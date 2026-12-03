@@ -2,6 +2,7 @@
 name = "vk"
 version = "0.5.0"
 edition = "2024"
+publish = false
 license = "ISC"
 description = "View unresolved GitHub pull request review comments in the terminal"
 readme = "README.md"
