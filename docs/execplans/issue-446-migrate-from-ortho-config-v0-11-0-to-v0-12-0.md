@@ -164,13 +164,12 @@ loader module with two helpers, and about ten configuration tests.
 
 ## Surprises & discoveries
 
-- Observation: the default-branch `Cargo.lock` lists `ortho_l10n 0.11.0`, but
-  `cargo tree -i ortho_l10n --locked` prints no reverse tree because the
-  package is not reachable from the default feature set. Evidence:
-  `cargo tree -i ortho_l10n --locked` output was empty while `Cargo.lock` names
-  the package. Impact: the migration must verify both the reachable graph and
-  the lockfile entries; an unreachable lock entry may still need a targeted
-  update.
+- Observation: the initial `cargo tree -i ortho_l10n --locked` query returned
+  no reverse tree, yet `ortho_config`'s own manifest names `ortho_l10n` as a
+  normal dependency. Evidence: `Cargo.lock` records the dependency edge, while
+  the first query produced no output before the package cache lock cleared.
+  Impact: verify the reverse tree again after the targeted lockfile update
+  rather than treating the empty first result as an unreachable package.
 - Observation: `config_loader.rs` pre-validates `VK_CONFIG_PATH` itself because
   v0.11.0 discovery treated an environment selector as optional. v0.12.0 makes
   the same selector required, so the guard and its path-anchoring helper are
