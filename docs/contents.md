@@ -14,7 +14,7 @@
 - [GitHub token guide](github-token.md): Use this to configure the GitHub token
   required by `vk` when reading pull request review data.
 - [Ortho Config users' guide](ortho-config-users-guide.md): Use this for
-  configuration file behaviour powered by `ortho_config`.
+  configuration file behaviour powered by `ortho_config` v0.12.0.
 - [End-to-end testing guide](vk-end-to-end-testing-guide.md): Use this to
   understand the repository's end-to-end test strategy and fixtures.
 
@@ -48,6 +48,9 @@
   releases.
 - [Ortho Config v0.7.0 migration guide](ortho-config-v0-7-0-migration-guide.md):
   Use this when updating configuration semantics for the v0.7.0 integration.
+- [Ortho Config v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
+  Use this when upgrading from v0.11.0, including fail-closed selectors,
+  required-value reporting, and merge precedence.
 
 ## Execution plans
 
@@ -59,3 +62,30 @@
     code generation for typed queries.
   - [Adopt Ortho Config v0.8.0](execplans/adopt-ortho-config-v0-8-0.md): Use
     this for the recorded plan behind the v0.8.0 configuration adoption work.
+  - [Migrate to Ortho Config v0.12.0](execplans/issue-446-migrate-from-ortho-config-v0-11-0-to-v0-12-0.md):
+    Records the living plan for the v0.11.0 to v0.12.0 migration.
+
+## Vendored OrthoConfig documents
+
+The OrthoConfig guides are imported byte-for-byte from `leynos/ortho-config` tag
+`v0.12.0` (annotated tag object `33317381aeab22b4639aa1733658b1c23e2baa2a`,
+commit `00d273c3bf3fa0b8009195c67be354df907c4a41`). Their SHA-256 digests are
+verified on import and the files must not be edited in place.
+
+- [Ortho Config users' guide](ortho-config-users-guide.md): imported from
+  `docs/users-guide.md`; SHA-256
+  `cf9bfb6f8d1b51a6153cca43d1c3b11d1ce9078a62e1163e7d889772bd5e7eaf`.
+- [Ortho Config v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
+  imported from `docs/v0-12-0-migration-guide.md`; SHA-256
+  `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1`.
+
+Relative links inside the imported files are resolved as follows:
+
+- `users-guide.md#...` maps to `ortho-config-users-guide.md#...`.
+- `v0-12-0-migration-guide.md#...` maps to
+  `ortho-config-v0-12-0-migration-guide.md#...`.
+- Any other relative path under `docs/` maps to
+  `https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/<path>`.
+- A `../` path maps to the same commit URL with the leading `../` removed,
+  for example `../CHANGELOG.md`, `../README.md`, `../examples/`, and
+  `../ortho_l10n/`.

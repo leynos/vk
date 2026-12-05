@@ -1,0 +1,492 @@
+# Migrate from `ortho_config` v0.11.0 to v0.12.0
+
+This ExecPlan (execution plan) is a living document. The sections `Constraints`,
+`Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
+be kept up to date as work proceeds.
+
+Status: IN PROGRESS
+
+Branch: `issue-446-migrate-from-ortho-config-v0-11-0-to-v0-12-0`
+
+Roadmap item: none. Issue [#446](https://github.com/leynos/vk/issues/446)
+authorizes implementation, validation, a draft pull request, and merge once
+equilibrium is reached. No release is authorized.
+
+## Purpose / big picture
+
+`vk` reads its global and per-subcommand settings through the `ortho_config`
+crate. This plan moves the application from the published `ortho_config`
+v0.11.0 release to the published v0.12.0 release without changing the
+application's command-line surface, configuration precedence, localization
+behaviour, terminal output, exit statuses, or generated artefacts. The change
+is observable to a maintainer as a dependency graph in which `ortho_config`,
+`ortho_config_macros`, and (when present) `ortho_l10n` resolve to 0.12.0, a
+clean run of every repository gate, and a small number of deliberate behaviour
+changes that v0.12.0 requires.
+
+One behaviour changes deliberately. A non-empty configuration selector
+(`--config-path` or `VK_CONFIG_PATH`) must now name a readable, valid file in
+an enabled format, even when automatic discovery would have found another file.
+Previously an unreadable or missing selected file could be suppressed by a
+successful automatic candidate; `vk` already rejected a parseable-but-invalid
+selected file through an application-owned pre-validation guard. Upstream
+v0.12.0 now fails closed for every explicit selector, so the application guard
+becomes redundant and is removed. An unset or empty selector still selects
+nothing and leaves automatic discovery in charge.
+
+After the change, a user can still run:
+
+```sh
+vk --repo leynos/vk pr 191
+VK_REPO=leynos/vk vk pr 191
+printf 'repo = "leynos/vk"\n' > ~/.config/vk/config.toml
+vk pr 191
+```
+
+and observe the same repository resolution as before. A user who sets
+`VK_CONFIG_PATH=/no/such/file.toml` now receives a configuration error instead
+of silently reading a different file.
+
+## Constraints
+
+- The upstream user guide and v0.12.0 migration guide are vendored
+  byte-for-byte. Their SHA-256 digests must match the values published in issue
+  #446. Local notes, link mappings, and suitability decisions live outside the
+  vendored copies.
+- Historical migration guides already in `docs/` remain untouched.
+- The application keeps the `toml`, `json5`, and `yaml` feature forwards in
+  `Cargo.toml`, keeps `ortho_config`'s default features enabled, and keeps the
+  optional `unstable-rest-resolve` feature.
+- No new runtime dependency is introduced. `serde_norway` remains a
+  development-only dependency for workflow-contract tests.
+- Tests must not mutate the process environment or working directory. Use
+  `ortho_config::MapEnv` or a child process configured with `Command::env`.
+- The application's public CLI, exit statuses, stdout/stderr contracts, and
+  localized output behaviour are preserved. The only intended diagnostic change
+  is the fail-closed explicit-selector policy described above.
+- Source files stay within the 400-line repository limit, and every module
+  keeps its module-level documentation.
+- `Cargo.lock` is updated with targeted Cargo operations rather than an
+  unrestricted graph refresh.
+- The compiler pin (`nightly-2026-12-01`) and the repository's lack of a
+  declared MSRV are retained. Upstream declares Rust 1.89.0, which the pinned
+  nightly satisfies. The pin is changed only if a gate proves it necessary.
+- Merge is authorized by the task. Publication of a release is not.
+
+## Tolerances (exception triggers)
+
+Budgets exclude this ExecPlan file and the two byte-for-byte vendored upstream
+documents. The vendored documents are identified by SHA-256 and are not edited
+after import. Counts compare the implementation branch with its merge base
+(`adb42d8d7a`, the surveyed default-branch commit) and measure net lines
+(additions minus deletions) unless stated otherwise.
+
+- Files: stop and escalate if more than 14 non-ExecPlan, non-vendored files
+  change.
+- Code: stop and escalate if code changes exceed 300 net lines, counting
+  `src/`, `tests/`, `graphql/`, and executable Makefile recipe changes.
+- Configuration: stop and escalate if configuration changes exceed 60 net
+  lines, counting `Cargo.toml`, `Cargo.lock`, and CI workflow YAML.
+- Documentation: stop and escalate if repository-authored documentation
+  changes exceed 450 net lines, excluding the ExecPlan and vendored upstream
+  documents.
+- Dependencies: stop and escalate if a dependency other than the OrthoConfig
+  family must change.
+- Interface: stop and escalate if a public API change beyond removing the
+  private `config_loader` pre-validation helpers is required.
+- Iterations: stop and escalate if a single gate still fails after three
+  attempted fixes, or if the same failure has no plausible cause after two
+  diagnostic cycles.
+- Time: stop and escalate if a single milestone (other than waiting for a
+  shared compile-admission queue) exceeds four hours.
+- Ambiguity: stop and present options if two interpretations of the
+  upstream contract would produce materially different user-visible behaviour.
+
+There is no comparable repository history for a v0.11-to-v0.12 budget. The
+closest historical plan, `docs/execplans/adopt-ortho-config-v0-8-0.md`, treated
+documentation replacement and a handful of source/tests edits as one migration;
+its budget was not numerically recorded. The estimates above are therefore
+anchored on the surveyed surface: four derives, one generic test helper, one
+loader module with two helpers, and about ten configuration tests.
+
+## Risks
+
+- Risk: the fail-closed selector policy changes user-visible behaviour for a
+  missing or unreadable `VK_CONFIG_PATH`. Severity: medium. Likelihood: high
+  (it is the upstream contract). Mitigation: document it in the user guide and
+  README, and pin it with application-level regression tests that show the
+  error even when a valid automatic candidate exists.
+- Risk: `RequiredConfigSchema` is a new bound on typed subcommand loaders and
+  breaks the generic test helper. Severity: low. Likelihood: high. Mitigation:
+  add the bound to the helper's `where` clause; the derived types already
+  implement it.
+- Risk: v0.12.0's declarative merge changes alias supersession, append-vector
+  ordering, and null resets. Severity: medium. Likelihood: medium. Mitigation:
+  add focused tests against the application's own `PrArgs`/`GlobalArgs` types
+  and retain the existing precedence suites.
+- Risk: the imported v0.12.0 user guide contains relative links whose targets
+  do not exist in this repository. Severity: low. Likelihood: high. Mitigation:
+  record a link mapping in this plan and in `docs/contents.md`; keep the
+  vendored bytes unchanged.
+- Risk: format-specific tests pass only with `--all-features`, while CI also
+  compiles narrower feature sets. Severity: medium. Likelihood: medium.
+  Mitigation: gate format tests with `#[cfg(feature = "...")]` and run
+  `cargo check` for the default, no-default, and individual/combined format
+  feature sets.
+- Risk: the shared compile-admission pool is saturated, so gates queue for a
+  long time. Severity: low. Likelihood: high. Mitigation: run gates
+  sequentially through the repository runner, allow long timeouts, and never
+  start a second build to "help".
+
+## Progress
+
+- [x] (2026-12-05) Reconnaissance: read `AGENTS.md`, repository docs, upstream
+  v0.12.0 migration guide and changelog, v0.11.0/v0.12.0 crate sources.
+- [x] (2026-12-05) Branch renamed and Lody session linked from issue #446.
+- [ ] Baseline gates recorded (check-fmt, lint, test) with compiler identity,
+  test counts, skips, feature combinations, and failures.
+- [ ] `EP-M1` ExecPlan committed and upstream documents imported with verified
+  SHA-256.
+- [ ] `EP-M2` Dependency graph resolves OrthoConfig 0.12.0 and the crate
+  compiles with the new bounds.
+- [ ] `EP-M3` Selector fail-closed behaviour and merge semantics pinned by
+  regression tests; configuration format coverage added.
+- [ ] `EP-M4` README, user guide, design, developer guide, and contents index
+  updated; all gates green.
+- [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
+  at equilibrium.
+- [ ] Post-merge verification and retrospective recorded.
+
+## Surprises & discoveries
+
+- Observation: the default-branch `Cargo.lock` lists `ortho_l10n 0.11.0`, but
+  `cargo tree -i ortho_l10n --locked` prints no reverse tree because the
+  package is not reachable from the default feature set. Evidence:
+  `cargo tree -i ortho_l10n --locked` output was empty while `Cargo.lock` names
+  the package. Impact: the migration must verify both the reachable graph and
+  the lockfile entries; an unreachable lock entry may still need a targeted
+  update.
+- Observation: `config_loader.rs` pre-validates `VK_CONFIG_PATH` itself because
+  v0.11.0 discovery treated an environment selector as optional. v0.12.0 makes
+  the same selector required, so the guard and its path-anchoring helper are
+  redundant. Evidence: v0.12.0 `derive/load_impl/discovery.rs` adds every
+  configured `env_var` through `ConfigDiscoveryBuilder::env_var`, and the
+  v0.12.0 changelog states that a non-empty selector is now a required
+  candidate.
+- Observation: the subcommand merge path still uses `Figment` (replace
+  semantics for arrays), while the global loader uses declarative
+  `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule
+  therefore applies to the global/declarative path, not to the existing
+  subcommand precedence tests' expectations. Evidence:
+  `ortho_config::subcommand::injected_env` builds a `Figment`, while
+  `config_loader.rs` calls `GlobalArgs::merge_from_layers`.
+
+## Decision log
+
+- D1. Decision: adopt the v0.12.0 fail-closed explicit-selector policy and
+  remove `validate_explicit_config_path`/`explicit_config_path` from
+  `src/config_loader.rs`. Rationale: the migration guide and changelog make the
+  selector required, and the application guard can no longer preserve its old
+  "missing file is tolerated" behaviour because discovery itself now errors.
+  Keeping the guard would duplicate a file read and retain a path-anchoring
+  rule that contradicts v0.12.0's `Path::is_absolute()` contract. The issue
+  explicitly asks that an invalid explicit selector fail even when a valid
+  automatic candidate exists. Date/Author: 2026-12-05, implementation agent.
+- D2. Decision: keep `ortho_config` default features enabled and keep the
+  existing `toml`, `json5`, and `yaml` feature forwards. Rationale: upstream's
+  default features carry `serde_json` and `toml`; the repository has always
+  relied on them, and the migration task requires preserving intentional
+  feature choices. Disabling defaults is unnecessary and risks removing the
+  JSON support the merge machinery needs. Date/Author: 2026-12-05,
+  implementation agent.
+- D3. Decision: do not add `rust-version` to `Cargo.toml`.
+  Rationale: ADR-0001 records that `vk` no longer declares an MSRV, and the
+  pinned nightly exceeds upstream's 1.89.0 floor. The task permits retaining
+  the current posture. Date/Author: 2026-12-05, implementation agent.
+- D4. Decision: leave the `unstable-rest-resolve` feature and its CI job
+  unchanged. Rationale: the feature is orthogonal to configuration, and the
+  task requires preserving it while running its gate. Date/Author: 2026-12-05,
+  implementation agent.
+
+## Outcomes & retrospective
+
+Pending completion.
+
+## Context and orientation
+
+The repository is a single Rust crate (`vk`, edition 2024, no declared MSRV)
+built and tested with `rustc 1.102.0-nightly (75a3786af 2026-11-30)` and
+`cargo 1.102.0-nightly (39eba940b 2026-11-27)` at commit `da6fe28` on branch
+`session/c3b43620` before renaming. The inspected default-branch baseline is
+`adb42d8d7a`.
+
+Configuration ownership:
+
+- `src/cli_args.rs` defines `GlobalArgs`, `PrArgs`, `IssueArgs`, and
+  `ResolveArgs`. All four derive `clap::Parser`, `serde` traits, and
+  `ortho_config::OrthoConfig` with `#[ortho_config(prefix = "VK")]`. `PrArgs`
+  owns the append-vector field `files` and the aliased boolean `show_outdated`
+  (`alias = "include_outdated"`). `ResolveArgs.reference` is a required
+  `String`; the other `reference` fields are `Option<String>`.
+- `src/main.rs` parses the outer `Cli`, calls
+  `config_loader::load_global_args_without_cli_overrides()`, merges the parsed
+  global CLI values with `GlobalArgs::merge`, then calls `load_and_merge()` from
+  `ortho_config::SubcmdConfigMerge` on each subcommand struct. Configuration
+  failures become `VkError::Config` and exit with status 1; authentication and
+  missing-comment failures keep statuses 2 and 3.
+- `src/config_loader.rs` is the application-owned adapter around the generated
+  composition. It filters process arguments down to the generated
+  `--config-path` selector, composes layers with
+  `GlobalArgs::compose_layers_from_iter_with_env`, drops an empty/null CLI
+  layer that would otherwise flatten grouped values, prepends
+  `GlobalArgs::default()`, and merges with `GlobalArgs::merge_from_layers`. It
+  also currently pre-validates `VK_CONFIG_PATH` with
+  `ortho_config::file::load_config_file`.
+- `src/auth.rs`, `src/commands.rs`, and `src/environment.rs` consume
+  `ortho_config::{EnvSource, ProcessEnv}` for injected environment access.
+  `src/auth.rs` and `src/commands.rs` are outside the migration's behavioural
+  scope except that their types must still compile against v0.12.0.
+- `tests/cli_args_merge.rs`, `tests/subcommand_merge.rs`, and
+  `tests/subcommand_precedence_process.rs` cover subcommand precedence with
+  injected `MapEnv` and child processes. `tests/support/subcommand.rs` is the
+  only generic wrapper around `SubcmdConfigMerge`; it needs the new
+  `RequiredConfigSchema` bound. `tests/support/env.rs` builds the injected
+  environment and pins the working directory.
+- `src/config_loader/tests.rs` covers clean defaults, a CLI `--config-path`
+  override, a broken explicit file, relative-selector anchoring, empty
+  selectors, and an unreadable working directory.
+- `tests/config_errors.rs` covers the broken `VK_CONFIG_PATH` child-process
+  diagnostic. `tests/auth.rs` exercises token precedence with a config file.
+
+Upstream artefacts:
+
+- The v0.12.0 annotated tag object is
+  `33317381aeab22b4639aa1733658b1c23e2baa2a`; it peels to commit
+  `00d273c3bf3fa0b8009195c67be354df907c4a41`.
+- `docs/users-guide.md` at that commit has SHA-256
+  `cf9bfb6f8d1b51a6153cca43d1c3b11d1ce9078a62e1163e7d889772bd5e7eaf`.
+- `docs/v0-12-0-migration-guide.md` at that commit has SHA-256
+  `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1`.
+- `CHANGELOG.md` at that commit has SHA-256
+  `e900c3409a2533af6abe1e2082bd863e3b88b10d7e34c64213de13bfb3e9e591` and
+  records the 0.12.0 changes summarized below.
+
+Gate commands are defined in `Makefile`:
+
+- `make check-fmt`: `cargo fmt --all -- --check` and
+  `mdtablefix --check --git --include-untracked --wrap --renumber --breaks
+  --ellipsis --fences`.
+- `make lint`: `cargo clippy --all-targets --all-features -- -D warnings`,
+  `RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo doc --no-deps`, and the
+  Whitaker Dylint suite on the LLVM backend.
+- `make test`: `cargo fetch --locked --target ...`, a `--no-run` build, the
+  `graphql_codegen_ui` trybuild test, then
+  `cargo test --all-targets --all-features`.
+- CI additionally runs `make test-workflow-contracts`, Markdown lint, coverage
+  with a ratchet, `make lint-clippy` with only `unstable-rest-resolve`, and
+  `make test-unstable-rest-resolve`.
+- Fresh Markdown is also checked by `markdownlint-cli2` and Mermaid diagrams by
+  `nixie`.
+
+## Conformance basis
+
+Upstream revision: `leynos/ortho-config` tag `v0.12.0`, commit
+`00d273c3bf3fa0b8009195c67be354df907c4a41`. There is no governing Terms of
+Reference or technical-design document for this repository's OrthoConfig
+adoption. The issue text and the imported migration guide are the authoritative
+requirements. The repository design reference is `docs/vk-design.md`; the
+working conventions are `AGENTS.md` and `docs/developers-guide.md`.
+
+Requirements extracted from the issue and upstream guide:
+
+- `REQ-DEP`: Declared and resolved OrthoConfig packages are 0.12.0; existing
+  features and all maintained lockfiles are aligned; transitive copies are
+  attributed to the owning dependency.
+- `REQ-DOC`: The two upstream documents are imported byte-for-byte from the
+  immutable commit, with source/destination paths and SHA-256 recorded; earlier
+  guides are retained; relative-link mappings are recorded.
+- `REQ-SELECTOR`: A non-empty explicit selector must load or fail even when an
+  automatic candidate loads; empty selectors select nothing; automatic
+  candidates remain optional.
+- `REQ-BOUND`: Typed subcommand loaders and generic wrappers carry
+  `RequiredConfigSchema`.
+- `REQ-PRECEDENCE`: Layered defaults, files, environment, and explicit CLI
+  values retain precedence; explicit CLI values equal to a default still win;
+  Serde aliases, append-vector ordering, and null resets behave as documented.
+- `REQ-ERRORS`: Missing required values surface as
+  `OrthoError::MissingRequiredValues` with ordered paths and usable routes;
+  existing `VkError` mapping and exit statuses are preserved.
+- `REQ-NOOP`: Nested `CsvEnv` keys, Windows path anchoring, the 64-file
+  `extends` limit, metadata/roff APIs, generated documentation, Fluent
+  isolation, per-field environment parsers, and structured output are assessed
+  and recorded as not applicable or not adopted with reasons.
+- `REQ-FORMATS`: TOML, JSON5, and YAML configuration behaviour is exercised
+  through the application loader, including YAML 1.2 scalar semantics and
+  duplicate-key rejection.
+- `REQ-GATES`: Formatting, lint, unit, behavioural, integration, documentation,
+  Markdown, Mermaid, and CI feature/target gates run on the migrated graph; the
+  baseline and migrated inventories are compared.
+- `REQ-DELIVERY`: A focused draft PR carries provenance, dependency evidence,
+  behavioural decisions, regression tests, exact commands, and results; the PR
+  reaches equilibrium, CI is green, and it is merged.
+
+Trace links:
+
+```plaintext
+REQ-DEP     -> EP-M2 -> Cargo.toml, Cargo.lock, cargo tree/metadata evidence
+REQ-DOC     -> EP-M1 -> docs/ortho-config-users-guide.md,
+                        docs/ortho-config-v0-12-0-migration-guide.md,
+                        sha256sum evidence, docs/contents.md
+REQ-SELECTOR-> EP-M3 -> src/config_loader.rs,
+                        config_loader::tests::*,
+                        tests/config_errors.rs
+REQ-BOUND   -> EP-M2 -> src/main.rs, tests/support/subcommand.rs
+REQ-PRECEDENCE -> EP-M3 -> tests/cli_args_merge.rs,
+                            tests/subcommand_merge.rs,
+                            config_loader::tests::*
+REQ-ERRORS  -> EP-M3 -> config_loader::tests::*,
+                        child-process configuration_error tests
+REQ-NOOP    -> EP-M4 -> docs/vk-design.md, docs/developers-guide.md,
+                        docs/users-guide.md
+REQ-FORMATS -> EP-M3 -> config_loader::tests::*
+REQ-GATES   -> EP-M4/EP-M5 -> make check-fmt, make lint, make test,
+                              make markdownlint, make nixie, feature checks, CI
+REQ-DELIVERY-> EP-M5 -> draft PR, CodeRabbit, GitHub Actions, merge commit
+```
+
+## Verification plan
+
+### Abstract model
+
+A configuration load reads an ordered set of layers. The lowest layer is the
+application default; then discovered files in ancestor-first order; then the
+environment; then explicitly parsed command-line values. A layer is a partial
+JSON object. Merge is left-to-right, so a later layer wins for scalars. For an
+append-strategy vector, elements are concatenated with lower-layer elements
+first, and a JSON `null` in a higher layer resets the accumulated vector to
+empty. A Serde alias is an alternative spelling for one field; a later layer's
+alias spelling supersedes an earlier layer's canonical spelling rather than
+creating a duplicate key.
+
+Discovery has one explicit selector per source (`--config-path` on the command
+line, `VK_CONFIG_PATH` in the environment) plus automatic candidates. A
+selector is a required candidate when non-empty; automatic candidates are
+optional. The first automatic candidate decides precedence, but every required
+candidate must load. Empty selectors are absent, not required.
+
+The application transform is: parse `Cli`, compose global layers with only the
+selector preserved, merge global defaults and layers, merge parsed global CLI
+values on top, then merge each subcommand's configuration and CLI values.
+Errors become `VkError::Config` before any network request.
+
+### Invariants and lemmas
+
+- `INV-SELECTOR`: For every non-empty explicit selector `p`, a load either
+  reads a file at `p` successfully or returns a configuration error; success
+  cannot be produced by an automatic candidate alone. `L-SELECTOR-MISSING` and
+  `L-SELECTOR-INVALID` establish the two failure shapes.
+- `INV-OPTIONAL`: An unset or empty selector contributes no required
+  candidate, so a valid automatic candidate still loads.
+- `INV-PRECEDENCE`: For each tier pair (default < file, file < environment,
+  environment < CLI), a higher-tier scalar replaces a lower-tier scalar,
+  including when the CLI value equals the type default.
+- `INV-COLLECTION`: An append vector accumulates lower layers first; a null
+  reset removes all earlier elements.
+- `INV-ALIAS`: Supplying one accepted spelling in a lower layer and another in
+  a higher layer yields the higher layer's value without a duplicate-field
+  error.
+- `INV-REQUIRED`: A typed loader whose required field is absent after merging
+  returns `OrthoError::MissingRequiredValues`, and the application maps it to a
+  configuration error without reaching the network.
+- `INV-FORMAT`: For each enabled format, an equivalent document produces the
+  same loaded value through `VK_CONFIG_PATH`.
+- `L-FEATURES`: Every supported feature combination compiles, and format tests
+  only run when their provider is enabled.
+
+### Axioms (trusted, not verified here)
+
+- Upstream v0.12.0 implements its documented selector, merge, alias, and
+  required-value contracts. This plan verifies the application's use of those
+  interfaces, not OrthoConfig's internal correctness.
+- `clap` parses the unchanged CLI grammar as before.
+- The host's filesystem and `tempfile` provide ordinary file semantics.
+- GitHub is reachable for CI and CodeRabbit; failures there are reported rather
+  than simulated.
+
+### Verification obligations
+
+| Obligation             | Method                                                                                              | Artefact                                               | Evidence                                                                        | Non-vacuity                                                                            |
+| ---------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `INV-SELECTOR` missing | Unit test through the application loader with an injected `MapEnv` and a valid automatic `.vk.toml` | `src/config_loader/tests.rs`                           | Load returns `Err` naming the missing selector; pre-migration code returns `Ok` | The test writes a valid fallback and proves it is not used                             |
+| `INV-SELECTOR` invalid | Unit test with a malformed selected file and a valid fallback                                       | `src/config_loader/tests.rs`                           | Load returns `Err`; fallback value is absent                                    | Pre-migration guard also fails, so add the missing-selector case for the new behaviour |
+| `INV-OPTIONAL`         | Unit tests for unset and empty selector with a valid automatic file                                 | `src/config_loader/tests.rs`                           | Load returns the automatic value                                                | Both selector states exercised                                                         |
+| `INV-PRECEDENCE`       | Existing `rstest` precedence tables plus a new equal-to-default CLI case                            | `tests/cli_args_merge.rs`, `tests/subcommand_merge.rs` | Merged values match expectations                                                | Each tier pair has a different value                                                   |
+| `INV-COLLECTION`       | Declarative-layer test on `PrArgs` with file then environment arrays and a null reset               | `tests/cli_args_merge.rs` or a focused module          | Order is file-then-environment; null yields empty                               | The pre-change implementation would fail the ordering/duplicate expectations           |
+| `INV-ALIAS`            | Declarative-layer test using `include_outdated` then `show_outdated`                                | same                                                   | Higher layer's value wins                                                       | Distinct spellings, distinct values                                                    |
+| `INV-REQUIRED`         | Unit test loading `ResolveArgs` with no reference through the typed loader                          | `src/main_tests.rs` or `tests/cli_args_merge.rs`       | `MissingRequiredValues` maps to `VkError::Config`; no network                   | Constructed from `Default` so the field is genuinely absent                            |
+| `INV-FORMAT`           | Loader tests for TOML, JSON5, YAML, YAML 1.2 scalars, and duplicate keys                            | `src/config_loader/tests.rs`                           | Same `repo` value per format; duplicates error                                  | Each test names a distinct file and a distinct value                                   |
+| `L-FEATURES`           | `cargo check` for default, no-default, each format, and combined formats                            | command logs                                           | Exit status 0 for each                                                          | Each command's feature list is printed                                                 |
+| `REQ-ERRORS`           | Child-process `vk` test with a broken selected file                                                 | `tests/config_errors.rs`                               | Exit status 1, stderr contains `configuration error`, no API access             | Stub server records zero requests                                                      |
+| `REQ-GATES`            | `make check-fmt`, `make lint`, `make test`, `make markdownlint`, `make nixie`, CI                   | logs under `/tmp`                                      | All exit 0; counts compared with baseline                                       | Baseline and migrated runs use identical commands                                      |
+
+No proof tool is selected: the contracts are finite input/state combinations
+owned by third-party merge code, and the application-specific obligations are
+observable through unit and child-process tests. This is proportionate; Kani or
+Verus would either restate the upstream library or add artificial proof
+obligations to integration glue.
+
+## Milestones
+
+### EP-M1: Documentation import and plan
+
+End state: this ExecPlan is committed; the upstream user guide replaces
+`docs/ortho-config-users-guide.md`; the v0.12.0 migration guide is added as
+`docs/ortho-config-v0-12-0-migration-guide.md`; both SHA-256 values are
+verified; `docs/contents.md` indexes them and records the relative-link mapping.
+
+Acceptance: `sha256sum` prints the two expected digests; `mdtablefix --check`
+accepts both files; `git diff --stat` shows only the intended documentation
+files.
+
+### EP-M2: Dependency alignment and compile
+
+End state: `Cargo.toml` requires `ortho_config = "0.12.0"`; targeted Cargo
+updates resolve `ortho_config`, `ortho_config_macros`, and any reachable
+`ortho_l10n` at 0.12.0; `cargo tree -i` and `cargo metadata` confirm the graph;
+the test generic carries `RequiredConfigSchema`;
+`cargo check --all-targets --all-features` passes.
+
+Acceptance: the graph commands print 0.12.0 for every reachable OrthoConfig
+package, no duplicate 0.11.0 copy remains, and the check exits 0.
+
+### EP-M3: Behavioural tests and selector policy
+
+End state: `src/config_loader.rs` relies on upstream fail-closed discovery and
+no longer pre-validates; the obsolete helpers and their tests are removed; new
+tests pin missing/invalid selectors, optional/empty selectors, aliases, append
+ordering, null resets, required values, and TOML/JSON5/YAML loading.
+`tests/support/subcommand.rs` compiles with the new bound.
+
+Acceptance: the focused tests pass, the fail-closed test fails against the
+pre-migration source, and `make test` passes.
+
+### EP-M4: Documentation and gates
+
+End state: README no longer cites v0.8.0 and explains the selector policy; the
+user guide, design document, developer guide, and contents index describe the
+v0.12.0 integration accurately; `make fmt` leaves the tree clean; every
+repository gate and feature check passes.
+
+Acceptance: `make check-fmt`, `make lint`, `make test`, `make markdownlint`, and
+`make nixie` exit 0; the feature matrix checks exit 0; the inventory
+comparison is recorded in the PR.
+
+### EP-M5: Delivery and merge
+
+End state: a draft PR titled with `(#446)` and `Closes #446` is open;
+CodeRabbit reviews have no unresolved actionable concerns; GitHub Actions is
+green; the PR is merged once it reaches equilibrium.
+
+Acceptance: the PR is mergeable, all required checks succeed, and the merge
+commit appears on `main`.
