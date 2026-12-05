@@ -145,15 +145,19 @@ loader module with two helpers, and about ten configuration tests.
   v0.12.0 migration guide and changelog, v0.11.0/v0.12.0 crate sources.
 - [x] (2026-12-05) Branch renamed and Lody session linked from issue #446.
 - [ ] Baseline gates recorded (check-fmt, lint, test) with compiler identity,
-  test counts, skips, feature combinations, and failures.
-- [ ] `EP-M1` ExecPlan committed and upstream documents imported with verified
-  SHA-256.
+  test counts, skips, feature combinations, and failures. The baseline run is
+  queued behind a saturated shared compile-admission pool; `make check-fmt`
+  passed with 22 files unchanged.
+- [x] (2026-12-05) `EP-M1` ExecPlan committed and upstream documents imported
+  with verified SHA-256 (commit `030826b`).
+- [x] (2026-12-05) Repository-authored documentation updated for the v0.12.0
+  selector policy (commit `8300b39`); final Markdown gates run with `EP-M4`.
 - [ ] `EP-M2` Dependency graph resolves OrthoConfig 0.12.0 and the crate
   compiles with the new bounds.
 - [ ] `EP-M3` Selector fail-closed behaviour and merge semantics pinned by
   regression tests; configuration format coverage added.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
-  updated; all gates green.
+  verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
   at equilibrium.
 - [ ] Post-merge verification and retrospective recorded.
@@ -258,6 +262,33 @@ Configuration ownership:
   selectors, and an unreadable working directory.
 - `tests/config_errors.rs` covers the broken `VK_CONFIG_PATH` child-process
   diagnostic. `tests/auth.rs` exercises token precedence with a config file.
+
+### Prior rollout reconciliation
+
+Issues [#278](https://github.com/leynos/vk/issues/278) and
+[#351](https://github.com/leynos/vk/issues/351) remain open at the surveyed
+baseline. Their applicable outstanding items are carried into this migration:
+
+- #278's README version drift is fixed in `EP-M4`.
+- #278's explicit-file protection is replaced by upstream's fail-closed
+  selector policy in `EP-M3`. The old missing/empty tolerance for
+  environment-selected paths cannot survive v0.12.0: a non-empty selector is
+  now required. Issue #446 and the imported migration guide authorize that
+  deliberate policy change; the user, design, and developer guides record it.
+  Unset and empty selectors still select nothing.
+- #278's format coverage is added in `EP-M3` with TOML, JSON5, YAML 1.2 scalar,
+  and duplicate-key tests, and the feature matrix is checked in `EP-M4`.
+- #278's hermetic-test requirement is already met by the injected `MapEnv`
+  fixtures; the new tests follow the same rule and add no process mutation.
+- #351's dependency-graph, compiler identity, documentation provenance, and
+  validation-evidence requirements map to `EP-M2`, `EP-M4`, and `EP-M5`.
+- #351's v0.10-specific metadata, IR 1.1, and generated-documentation items do
+  not apply: this repository builds no `DocMetadata`, `AgentContext`,
+  documentation IR, `cargo-orthohelp` invocation, or Fluent catalogue. `EP-M4`
+  records that assessment rather than adopting unused capabilities.
+- #351's "leave merge and release to the maintainer" instruction is superseded
+  for this task by issue #446's explicit merge authorization. No release or
+  publishing step is performed.
 
 Upstream artefacts:
 
