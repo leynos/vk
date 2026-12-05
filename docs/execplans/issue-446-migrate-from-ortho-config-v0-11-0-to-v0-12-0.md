@@ -178,6 +178,13 @@ loader module with two helpers, and about ten configuration tests.
   configured `env_var` through `ConfigDiscoveryBuilder::env_var`, and the
   v0.12.0 changelog states that a non-empty selector is now a required
   candidate.
+- Observation: a rust-analyzer `cargo check --workspace` held this worktree's
+  target-directory lock for about forty minutes during the baseline gates, so
+  the baseline `cargo doc` and Whitaker steps waited outside the admission
+  queue. Evidence: `lsof target/debug/.cargo-lock` named the rust-analyzer
+  `cargo check` process, and admission reported itself healthy throughout.
+  Impact: future gate runs may wait on the same exclusive lock; this is host
+  contention, not a migration failure, and no process was killed.
 - Observation: the subcommand merge path still uses `Figment` (replace
   semantics for arrays), while the global loader uses declarative
   `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule
@@ -290,6 +297,24 @@ baseline. Their applicable outstanding items are carried into this migration:
   for this task by issue #446's explicit merge authorization. No release or
   publishing step is performed.
 
+### Migration-guide applicability
+
+| Guide section           | Applies   | Handling                                                                                    |
+| ----------------------- | --------- | ------------------------------------------------------------------------------------------- |
+| Update dependencies     | yes       | `Cargo.toml` requires 0.12.0; targeted lockfile update                                      |
+| Nested environment keys | no        | no nested configuration structs or manual `CsvEnv` composition                              |
+| CLI and key precedence  | partly    | no Clap defaults; alias and declarative vector rules are tested                             |
+| Missing required values | yes       | derived schema; report order and routes tested with a probe                                 |
+| Subcommand bounds       | yes       | `RequiredConfigSchema` added to the generic test helper                                     |
+| Explicit selectors      | yes       | fail-closed policy adopted, documented, and tested                                          |
+| Windows path shapes     | inherited | app-owned anchoring removed; a Windows-only test records the expectation                    |
+| Deep `extends` chains   | no        | no maintained deep chain; the upstream 64-file limit applies                                |
+| Nested `cli(...)` keys  | no        | no nested CLI attributes or spelling opt-outs                                               |
+| Metadata construction   | no        | no `DocMetadata`, `AgentCommand`, or documentation IR                                       |
+| Roff helpers            | no        | no `cargo-orthohelp` use                                                                    |
+| Generated documentation | no        | no man pages, agent context, schemas, or localized summaries                                |
+| New capabilities        | no        | per-field parsers, structured output, Fluent isolation, and skill validation are not needed |
+
 Upstream artefacts:
 
 - The v0.12.0 annotated tag object is
@@ -302,6 +327,16 @@ Upstream artefacts:
 - `CHANGELOG.md` at that commit has SHA-256
   `e900c3409a2533af6abe1e2082bd863e3b88b10d7e34c64213de13bfb3e9e591` and
   records the 0.12.0 changes summarized below.
+
+A scratch-directory preview of `cargo update -p ortho_config --precise 0.12.0`
+against the surveyed lockfile changed exactly three packages, each by version
+and checksum only; no dependency list changed:
+
+```plaintext
+ortho_config        0.11.0 -> 0.12.0
+ortho_config_macros 0.11.0 -> 0.12.0
+ortho_l10n          0.11.0 -> 0.12.0
+```
 
 Relative links in the imported files map as follows:
 
@@ -330,6 +365,26 @@ Gate commands are defined in `Makefile`:
   `make test-unstable-rest-resolve`.
 - Fresh Markdown is also checked by `markdownlint-cli2` and Mermaid diagrams by
   `nixie`.
+
+### Baseline gate record
+
+The pre-migration baseline was inspected at the surveyed default-branch commit
+`adb42d8d7a` and run at the worktree commit `da6fe28` with the compiler
+identity recorded above:
+
+- `make check-fmt`: exit 0; 20 Markdown files unchanged before the import, 22
+  after the repository-authored updates.
+- `make lint`: Clippy completed after 48 minutes 20 seconds with two
+  pre-existing Cargo manifest warnings (unused dependencies `base64` and
+  `diffy`). Rustdoc completed and generated `target/doc/vk/index.html`.
+  Whitaker was still running in the shared admission queue when this record was
+  written; its result is appended when available.
+- `make test`: queued behind the same host-wide admission backlog; counts,
+  skips, and failures are appended when available.
+
+The baseline feature set is the Makefile's `--all-features` for lint and test,
+plus CI's `unstable-rest-resolve` feature job. No declared MSRV exists; the
+pinned nightly is the tested compiler.
 
 ## Conformance basis
 
