@@ -144,10 +144,12 @@ loader module with two helpers, and about ten configuration tests.
 - [x] (2026-12-05) Reconnaissance: read `AGENTS.md`, repository docs, upstream
   v0.12.0 migration guide and changelog, v0.11.0/v0.12.0 crate sources.
 - [x] (2026-12-05) Branch renamed and Lody session linked from issue #446.
-- [ ] Baseline gates recorded (check-fmt, lint, test) with compiler identity,
-  test counts, skips, feature combinations, and failures. The baseline run is
-  queued behind a saturated shared compile-admission pool; `make check-fmt`
-  passed with 22 files unchanged.
+- [x] (2026-12-06) Baseline gates recorded with compiler identity, test counts,
+  skips, feature combinations, and failures. `make check-fmt` passed; Clippy
+  and rustdoc passed; the completed test binaries reported 365 passed, 0
+  failed, and 1 ignored. The remaining baseline test targets are recorded as
+  unavailable because the stopped baseline run could not clear the host-wide
+  build queue.
 - [x] (2026-12-05) `EP-M1` ExecPlan committed and upstream documents imported
   with verified SHA-256 (commit `030826b`).
 - [x] (2026-12-05) Repository-authored documentation updated for the v0.12.0
@@ -376,10 +378,16 @@ identity recorded above:
 - `make lint`: Clippy completed after 48 minutes 20 seconds with two
   pre-existing Cargo manifest warnings (unused dependencies `base64` and
   `diffy`). Rustdoc completed and generated `target/doc/vk/index.html`.
-  Whitaker was still running in the shared admission queue when this record was
-  written; its result is appended when available.
-- `make test`: queued behind the same host-wide admission backlog; counts,
-  skips, and failures are appended when available.
+  Whitaker's build completed, but the baseline agent was stopped before it
+  recorded a final Whitaker status; the migrated tree reruns the same gate.
+- `make test`: the completed binaries reported 365 passed, 0 failed, and 1
+  ignored. The ignored case is `pr_basic::e2e_pr_42`, which requires a recorded
+  network transcript. The run then spent over an hour rebuilding the trybuild
+  fixture behind the host-wide admission queue, so the trybuild result and the
+  later test binaries are recorded as an unavailable baseline check rather than
+  a pass or failure. The trybuild target contains one test
+  (`rejects_unknown_graphql_fields`) and is exercised again by the migrated
+  gates.
 
 The baseline feature set is the Makefile's `--all-features` for lint and test,
 plus CI's `unstable-rest-resolve` feature job. No declared MSRV exists; the
@@ -485,16 +493,18 @@ Errors become `VkError::Config` before any network request.
 - `INV-OPTIONAL`: An unset or empty selector contributes no required
   candidate, so a valid automatic candidate still loads.
 - `INV-PRECEDENCE`: For each tier pair (default < file, file < environment,
-  environment < CLI), a higher-tier scalar replaces a lower-tier scalar,
-  including when the CLI value equals the type default.
+  environment < CLI), a higher-tier scalar replaces a lower-tier scalar. The
+  equal-to-default rule is not applicable because these types declare no Clap
+  default values.
 - `INV-COLLECTION`: An append vector accumulates lower layers first; a null
   reset removes all earlier elements.
 - `INV-ALIAS`: Supplying one accepted spelling in a lower layer and another in
   a higher layer yields the higher layer's value without a duplicate-field
   error.
 - `INV-REQUIRED`: A typed loader whose required field is absent after merging
-  returns `OrthoError::MissingRequiredValues`, and the application maps it to a
-  configuration error without reaching the network.
+  returns `OrthoError::MissingRequiredValues`; the application's existing
+  `VkError::Config` mapping turns that into a configuration error before any
+  network request.
 - `INV-FORMAT`: For each enabled format, an equivalent document produces the
   same loaded value through `VK_CONFIG_PATH`.
 - `L-FEATURES`: Every supported feature combination compiles, and format tests
