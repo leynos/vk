@@ -50,8 +50,12 @@ repo = "leynos/vk"
 ```
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
-file. See the [Ortho Config users' guide](ortho-config-users-guide.md) for the
-full configuration model.
+file. A non-empty selector must name a readable file in an enabled format; `vk`
+reports a configuration error when the file is missing, unreadable, or invalid,
+even when automatic discovery would have found another file. Leave the selector
+unset or empty to use automatic discovery. See the
+[Ortho Config users' guide](ortho-config-users-guide.md) for the full
+configuration model.
 
 ## Inspect pull request comments
 

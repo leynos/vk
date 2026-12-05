@@ -144,6 +144,20 @@ When adding a user-facing option:
    [Ortho Config users' guide](ortho-config-users-guide.md) when the option
    affects user configuration.
 
+Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
+`--config-path` value must load, even when an automatic candidate exists; leave
+the selector unset or empty to use automatic discovery. `src/config_loader.rs`
+preserves the generated `--config-path` argument and filters the empty CLI
+flatten group, while `ortho_config` v0.12.0 owns the required-candidate and
+path-anchoring rules. Do not reintroduce application-level selector
+pre-validation; it duplicates the upstream read and can drift from the upstream
+Windows path contract.
+
+Configuration tests use `ortho_config::MapEnv` with a pinned working directory,
+or a child process configured with `Command::env`. Format-specific tests are
+gated with `#[cfg(feature = "json5")]` or `#[cfg(feature = "yaml")]` so the
+default, no-default, and individual format feature builds keep compiling.
+
 ## API and command boundaries
 
 GitHub API behaviour belongs under [src/api/](../src/api/). Command
