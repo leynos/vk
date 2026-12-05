@@ -303,6 +303,17 @@ Upstream artefacts:
   `e900c3409a2533af6abe1e2082bd863e3b88b10d7e34c64213de13bfb3e9e591` and
   records the 0.12.0 changes summarized below.
 
+Relative links in the imported files map as follows:
+
+- `users-guide.md#...` maps to `ortho-config-users-guide.md#...`.
+- `v0-12-0-migration-guide.md#...` maps to
+  `ortho-config-v0-12-0-migration-guide.md#...`.
+- Any other relative path under `docs/` maps to
+  `https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/<path>`.
+- A `../` path maps to the same commit URL with the leading `../` removed,
+  for example `../CHANGELOG.md`, `../README.md`, `../examples/`, and
+  `../ortho_l10n/`.
+
 Gate commands are defined in `Makefile`:
 
 - `make check-fmt`: `cargo fmt --all -- --check` and
