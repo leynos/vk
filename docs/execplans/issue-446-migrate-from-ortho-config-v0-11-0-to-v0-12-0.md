@@ -199,15 +199,17 @@ loader module with two helpers, and about ten configuration tests.
   the selected-chain versus automatic-discovery vector semantics documented in
   the user guide, and the migration-guide index entry pointed at the pinned
   upstream guide.
-- [x] (2026-12-06) Fourth review round: drive-relative and drive-less-rooted
-  Windows selectors are rejected instead of escaping the injected directory,
-  higher layers replace lower collection values in scalar and array forms, the
-  test stub joins its worker on drop, and help/version cases cover both absent
-  and sentinel credentials.
+- [x] (2026-12-06) Fourth review round: drive-relative Windows selectors are
+  rejected, and a rooted selector is rejected only when the joined result
+  remains unanchorable; higher layers replace lower collection values in scalar
+  and array forms, the test stub joins its worker on drop, and help/version
+  cases cover both absent and sentinel credentials.
 - [x] (2026-12-06) Assessment follow-up: corrected the plan opening so issue
   #446's maintainer-merge wording and the operator's separate merge instruction
-  are distinct, and added a Windows CI job that runs the configuration-loader
-  unit tests, including the `#[cfg(windows)]` anchoring cases.
+  are distinct. A Windows CI lane is not admissible because the repository's
+  workflow contracts require every pull-request lane to use the hosted Linux
+  runner pair and forbid suite runs outside coverage, so the Windows-only tests
+  remain an execution limitation.
 - [x] (2026-12-06) Pre-merge follow-up: added the vk v0.6.0 migration guide,
   generated `proptest` cases for argv extraction and declarative layer
   ordering, and a `trybuild` compile-fail fixture for the
