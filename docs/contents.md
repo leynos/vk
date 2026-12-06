@@ -53,6 +53,10 @@
   required-value reporting, and merge precedence. The
   [local byte-for-byte copy](ortho-config-v0-12-0-migration-guide.md) is kept
   for search and provenance.
+- [vk v0.6.0 migration guide](vk-v0-6-0-migration-guide.md): Use this when
+  upgrading `vk` itself, covering fail-closed selectors, selected-file
+  subcommands, literal arguments after `--`, collection precedence, and Windows
+  path handling.
 
 ## Execution plans
 

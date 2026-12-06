@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod formats;
+mod properties;
 mod selector;
 
 /// Environment variable that selects an explicit configuration file.

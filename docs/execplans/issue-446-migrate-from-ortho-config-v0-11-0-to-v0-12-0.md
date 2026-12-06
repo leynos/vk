@@ -10,8 +10,10 @@ Status: IN PROGRESS
 Branch: `issue-446-migrate-from-ortho-config-v0-11-0-to-v0-12-0`
 
 Roadmap item: none. Issue [#446](https://github.com/leynos/vk/issues/446)
-authorizes implementation, validation, a draft pull request, and merge once
-equilibrium is reached. No release is authorized.
+authorizes implementation, validation, and a draft pull request, and asks to
+leave merge and release to the maintainer. The operator's execution instruction
+separately authorizes merge once equilibrium is reached. No release is
+authorized.
 
 ## Purpose / big picture
 
@@ -202,14 +204,22 @@ loader module with two helpers, and about ten configuration tests.
   higher layers replace lower collection values in scalar and array forms, the
   test stub joins its worker on drop, and help/version cases cover both absent
   and sentinel credentials.
+- [x] (2026-12-06) Assessment follow-up: corrected the plan opening so issue
+  #446's maintainer-merge wording and the operator's separate merge instruction
+  are distinct, and added a Windows CI job that runs the configuration-loader
+  unit tests, including the `#[cfg(windows)]` anchoring cases.
+- [x] (2026-12-06) Pre-merge follow-up: added the vk v0.6.0 migration guide,
+  generated `proptest` cases for argv extraction and declarative layer
+  ordering, and a `trybuild` compile-fail fixture for the
+  `RequiredConfigSchema` subcommand bound.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 702 passed, 0 failed, and 1 ignored. The
-  four no-default/format feature test combinations pass with 37, 36, 39, and 38
+  `make test` reports 19 binaries, 707 passed, 0 failed, and 1 ignored. The
+  four no-default/format feature test combinations pass with 38, 37, 40, and 39
   loader tests respectively. CodeScene reports no issues in the changed
   migration modules.
-- [ ] `EP-M4` README, user guide, design, developer guide, and contents index
+- [x] `EP-M4` README, user guide, design, developer guide, and contents index
   verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
   at equilibrium.
