@@ -192,10 +192,15 @@ loader module with two helpers, and about ten configuration tests.
   operator's separate merge instruction. The Windows-only subcommand anchoring
   tests are compiled only on Windows; this Linux host and CI do not provide a
   Windows runner, so their execution remains an evidence limitation.
+- [x] (2026-12-06) Third review round: named `rstest` output cases for the
+  executable boundary, singleton environment filters replacing lower arrays,
+  the selected-chain versus automatic-discovery vector semantics documented in
+  the user guide, and the migration-guide index entry pointed at the pinned
+  upstream guide.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 697 passed, 0 failed, and 1 ignored. The
+  `make test` reports 19 binaries, 698 passed, 0 failed, and 1 ignored. The
   four no-default/format feature test combinations pass with 34, 33, 36, and 35
   loader tests respectively. CodeScene reports no issues in the changed
   migration modules.

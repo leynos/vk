@@ -161,46 +161,38 @@ where
     let chain = load_config_file_as_chain(path)?.ok_or_else(|| missing_required_file(path))?;
     let name = T::command().get_name().to_owned();
     let cli_value = sanitize_value(cli)?;
-    let cli_arrays = array_keys(&cli_value);
     let mut environment = environment_layer(T::prefix(), &name, env)?;
-    let env_arrays = array_keys(&environment);
     let mut composer = MergeComposer::new();
 
     for (value, layer_path) in chain.values {
         if let Some(section) = subcommand_section(&value, &name) {
             let mut section = section.clone();
-            drop_keys(&mut section, &env_arrays);
-            drop_keys(&mut section, &cli_arrays);
+            drop_replaced_arrays(&mut section, &environment);
+            drop_replaced_arrays(&mut section, &cli_value);
             composer.push_file(section, Some(layer_path));
         }
     }
 
-    drop_keys(&mut environment, &cli_arrays);
+    drop_replaced_arrays(&mut environment, &cli_value);
     composer.push_environment(environment);
     composer.push_cli(cli_value);
     T::merge_layers(composer.layers(), &name)
 }
 
-/// Return the keys whose higher-layer value is an array.
+/// Remove lower-layer arrays that a higher layer replaces.
 ///
 /// The generated declarative merge appends vectors across layers so that an
 /// `extends` chain can accumulate values. Environment and CLI arrays are
 /// different: each is a complete selection that replaces arrays from lower
-/// layers, which is what the upstream subcommand loader's Figment merge does.
-fn array_keys(value: &serde_json::Value) -> Vec<&str> {
-    value
-        .as_object()
-        .into_iter()
-        .flat_map(|map| map.iter())
-        .filter(|(_, value)| value.is_array())
-        .map(|(key, _)| key.as_str())
-        .collect()
-}
-
-/// Remove `keys` from one JSON object layer.
-fn drop_keys(layer: &mut serde_json::Value, keys: &[&str]) {
-    layer.as_object_mut().into_iter().for_each(|map| {
-        map.retain(|key, _| !keys.contains(&key.as_str()));
+/// layers. The environment provider may hand a singleton value over as a
+/// string, so the higher layer is detected by key presence rather than by its
+/// JSON shape.
+fn drop_replaced_arrays(lower: &mut serde_json::Value, higher: &serde_json::Value) {
+    let Some(higher_keys) = higher.as_object() else {
+        return;
+    };
+    lower.as_object_mut().into_iter().for_each(|map| {
+        map.retain(|key, value| !(value.is_array() && higher_keys.contains_key(key)));
     });
 }
 
