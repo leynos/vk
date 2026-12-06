@@ -6,12 +6,11 @@
 //! `--config-path` while filtering the empty CLI layer that would otherwise
 //! flatten grouped global values to `null`.
 //!
-//! It also surfaces parse errors for the explicit `VK_CONFIG_PATH` file. The
-//! `ortho_config` discovery pipeline treats env-provided paths as optional and
-//! silently swallows broken candidates when any other layer (such as
-//! `~/.config/vk/config.toml`) loads successfully. When the user has set
-//! `VK_CONFIG_PATH` explicitly the intent is unambiguous, so we validate that
-//! file up-front and refuse to proceed if it fails to parse.
+//! `ortho_config` v0.12.0 treats every non-empty explicit selector as a
+//! required candidate. A missing, unreadable, malformed, or unanchorable
+//! `--config-path` or `VK_CONFIG_PATH` value therefore fails the load even when
+//! an automatic candidate exists. Selector validation belongs to discovery;
+//! this adapter deliberately reads the selected file only once.
 
 use crate::cli_args::GlobalArgs;
 use ortho_config::{
@@ -20,11 +19,7 @@ use ortho_config::{
 };
 use std::borrow::Cow;
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::Arc;
-
-/// Environment variable that selects an explicit configuration file.
-const EXPLICIT_CONFIG_PATH_ENV: &str = "VK_CONFIG_PATH";
 
 /// Load global configuration layers without letting an empty CLI flatten group
 /// overwrite file or environment values.
@@ -33,43 +28,6 @@ pub(crate) fn load_global_args_without_cli_overrides() -> ortho_config::OrthoRes
         std::env::args_os(),
         &Arc::new(ProcessEnv),
     )
-}
-
-/// Validate the file referenced by `VK_CONFIG_PATH`, if any is set.
-///
-/// Returns `Ok(())` when the variable is unset, empty, or points at a missing
-/// file. Returns the parse error when the file exists but cannot be parsed,
-/// so a misconfigured user-provided path surfaces a clear "configuration
-/// error" instead of being silently dropped by discovery's optional-layer
-/// fallback.
-fn validate_explicit_config_path(env: &dyn EnvSource) -> ortho_config::OrthoResult<()> {
-    let Some(path) = explicit_config_path(env) else {
-        return Ok(());
-    };
-    // `load_config_file` returns `Ok(None)` when the file does not exist; we
-    // tolerate that case to mirror ortho_config's existing semantics. Parse
-    // failures, however, become `Err` and propagate.
-    ortho_config::file::load_config_file(&path)?;
-    Ok(())
-}
-
-/// Return the path discovery will use for `VK_CONFIG_PATH`, if any.
-///
-/// An unset or empty value selects nothing. A relative value is resolved
-/// against the environment's working directory, as discovery does; when that
-/// directory cannot be read discovery drops the selector, so nothing is
-/// validated rather than reading a process-relative file.
-fn explicit_config_path(env: &dyn EnvSource) -> Option<PathBuf> {
-    let raw = env
-        .get(EXPLICIT_CONFIG_PATH_ENV)
-        .filter(|raw| !raw.is_empty())?;
-    let path = PathBuf::from(raw);
-    // A rooted path with no drive (`\config.toml` on Windows) names a fixed
-    // location on the current drive; discovery leaves it alone, so do we.
-    if path.is_absolute() || path.has_root() {
-        return Some(path);
-    }
-    env.current_dir().ok().map(|dir| dir.join(path))
 }
 
 /// Preserve generated discovery overrides from the process argv while
@@ -97,7 +55,6 @@ where
     T: Into<OsString> + Clone,
     E: EnvSource + ScanEnvSource + 'static,
 {
-    validate_explicit_config_path(env.as_ref())?;
     let composition = GlobalArgs::compose_layers_from_iter_with_env(args, Arc::clone(env));
     let (layers, errors) = composition.into_parts();
     let mut filtered_layers = Vec::with_capacity(layers.len() + 1);
@@ -119,8 +76,8 @@ where
     LayerComposition::new(filtered_layers, errors).into_merge_result(GlobalArgs::merge_from_layers)
 }
 
-/// Extract the generated `--config-path` discovery override from full process
-/// argv so the global loader can honour explicit config-file selection without
+/// Extract generated `--config-path` discovery overrides from full process argv
+/// so the global loader can honour explicit config-file selection without
 /// trying to parse subcommand tokens.
 fn global_discovery_args_from_iter<I, T>(args: I) -> Vec<OsString>
 where

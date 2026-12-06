@@ -18,6 +18,7 @@ use merge_cases::{
 use merge_support::to_owned_vec;
 use rstest::rstest;
 use sub_support::merge_with_sources;
+use vk::cli_args::PrArgs;
 
 fn assert_merge_case(case: MergeCase) {
     let MergeCase {
@@ -82,4 +83,18 @@ fn test_configuration_precedence(
 fn test_pr_load_and_merge_precedence(#[case] scenario: MergeScenario) {
     let case = merge_case(MergeSubcommand::Pr, scenario);
     assert_merge_case(case);
+}
+
+#[test]
+fn aliased_show_outdated_spelling_loads_from_the_file() {
+    let merged = merge_with_sources(
+        "[cmds.pr]\ninclude_outdated = true\n",
+        &[],
+        &PrArgs::default(),
+    );
+
+    assert!(
+        merged.show_outdated,
+        "the accepted alias must populate show_outdated",
+    );
 }

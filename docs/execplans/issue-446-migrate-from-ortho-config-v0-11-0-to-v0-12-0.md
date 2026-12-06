@@ -154,10 +154,13 @@ loader module with two helpers, and about ten configuration tests.
   with verified SHA-256 (commit `030826b`).
 - [x] (2026-12-05) Repository-authored documentation updated for the v0.12.0
   selector policy (commit `8300b39`); final Markdown gates run with `EP-M4`.
-- [ ] `EP-M2` Dependency graph resolves OrthoConfig 0.12.0 and the crate
-  compiles with the new bounds.
+- [x] (2026-12-06) `EP-M2` Dependency graph resolves OrthoConfig 0.12.0 and the
+  crate compiles with the new bounds. The targeted lockfile update changed only
+  the three OrthoConfig packages; `cargo check --all-targets --all-features`
+  passes with only the pre-existing unused-dependency warnings.
 - [ ] `EP-M3` Selector fail-closed behaviour and merge semantics pinned by
-  regression tests; configuration format coverage added.
+  regression tests; configuration format coverage added. The tests are
+  installed and compiling; focused results are pending.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
   verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
@@ -186,6 +189,12 @@ loader module with two helpers, and about ten configuration tests.
   `cargo check` process, and admission reported itself healthy throughout.
   Impact: future gate runs may wait on the same exclusive lock; this is host
   contention, not a migration failure, and no process was killed.
+- Observation: the host stayed heavily oversubscribed for hours, with load
+  averages between roughly 30 and 130 and 200 to 370 queued compiler requests.
+  Evidence: repeated `build-limits-status` output reported a healthy supervisor
+  with four held slots and hundreds of waiters from unrelated worktrees.
+  Impact: build and test timings in this plan reflect queueing, not compilation
+  cost. Queued gates were allowed to wait; no other agent's process was touched.
 - Observation: the subcommand merge path still uses `Figment` (replace
   semantics for arrays), while the global loader uses declarative
   `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule
@@ -220,6 +229,14 @@ loader module with two helpers, and about ten configuration tests.
   unchanged. Rationale: the feature is orthogonal to configuration, and the
   task requires preserving it while running its gate. Date/Author: 2026-12-05,
   implementation agent.
+- D5. Decision: expose the documented hidden `--config-path` option on the
+  outer `Cli` parser. Rationale: `config_loader` already preserved the
+  generated selector from the process arguments, and the README and user guide
+  already promised the flag, but the outer parser rejected it, leaving the
+  internal selector unreachable from the binary. Issue #278 explicitly requires
+  both `--config-path` syntaxes to survive global-argument extraction. The
+  option is hidden, optional, and does not alter existing invocations.
+  Date/Author: 2026-12-06, implementation agent.
 
 ## Outcomes & retrospective
 

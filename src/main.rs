@@ -78,6 +78,12 @@ enum Commands {
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Path to an explicit configuration file.
+    ///
+    /// The global loader reads the same process arguments and forwards this
+    /// selector to OrthoConfig discovery, where it is a required candidate.
+    #[arg(long, value_name = "PATH", hide = true)]
+    config_path: Option<std::path::PathBuf>,
     /// Subcommand to execute.
     #[command(subcommand)]
     command: crate::Commands,
@@ -241,6 +247,7 @@ async fn run() -> Result<(), VkError> {
     let Cli {
         command,
         global: global_cli,
+        ..
     } = Cli::parse();
 
     let result: Result<(), VkError> = async {
