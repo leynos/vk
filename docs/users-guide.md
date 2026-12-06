@@ -61,6 +61,13 @@ non-empty path. See the
 [Ortho Config users' guide](ortho-config-users-guide.md) for the full
 configuration model.
 
+A file selected explicitly is still allowed to use `extends`. Because the
+selected chain is merged declaratively, a `[cmds.<name>]` list in a parent and
+a later list of the same key in the child are concatenated, parent first.
+Automatic discovery keeps the upstream overlay behaviour, where the child
+replaces the parent list. Environment and command-line lists replace either
+form.
+
 ## Inspect pull request comments
 
 Show unresolved review comments for a pull request:

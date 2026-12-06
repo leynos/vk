@@ -242,14 +242,17 @@ loader module with two helpers, and about ten configuration tests.
   were collapsed into table-driven cases, the file name and contents were
   grouped in a typed `TestFile`, and the directory fixture uses `cap-std`.
   `cs check` now reports 10.00 for each changed module.
-- Observation: the automatic subcommand merge path still uses `Figment`
-  (replace semantics for arrays), while the global loader and the new
-  selector-aware subcommand adapter use declarative `merge_from_layers` (append
-  semantics). The selected file's `extends` chain therefore appends vectors
+- Observation: the automatic subcommand merge path uses `Figment` (replace
+  semantics for arrays), while the global loader and the new selector-aware
+  subcommand adapter use declarative `merge_from_layers` (append semantics).
+  The selected file's `extends` chain therefore appends vectors
   lower-layer-first, while the no-selector path keeps upstream's replace
-  semantics. Evidence: `ortho_config::subcommand::injected_env` builds a
-  `Figment`, while `config_loader.rs` and `config_loader/subcommand.rs` call
-  `merge_from_layers`.
+  semantics; environment and CLI arrays replace lower arrays in both paths.
+  This is a deliberate, documented difference for `extends` chains only: the
+  global loader must accumulate a chain, and the selected subcommand adapter
+  reuses one declarative merge for file, environment, and CLI layers. Evidence:
+  `ortho_config::subcommand::injected_env` builds a `Figment`, while
+  `config_loader.rs` and `config_loader/subcommand.rs` call `merge_from_layers`.
 
 ## Decision log
 
