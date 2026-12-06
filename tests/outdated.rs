@@ -6,6 +6,7 @@
 
 use assert_cmd::prelude::*;
 use predicates::{prelude::*, str::contains};
+use rstest::rstest;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
@@ -117,94 +118,93 @@ async fn run_pr_case(case: PrCase) {
     shutdown.shutdown().await;
 }
 
-#[tokio::test]
-async fn pr_outdated_output_cases() {
-    let cases = [
-        PrCase {
-            config: None,
-            env: &[],
-            args: &["pr", PR_URL],
-            threads: THREADS_BODY,
-            expected_stdout: "No unresolved comments.",
-            unexpected_stdout: Some("obsolete"),
-        },
-        PrCase {
-            config: None,
-            env: &[],
-            args: &["pr", PR_URL, "-o"],
-            threads: THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: None,
-        },
-        PrCase {
-            config: None,
-            env: &[],
-            args: &["pr", PR_URL, "-o", "file.rs"],
-            threads: MULTI_FILE_THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: Some("current"),
-        },
-    ];
-
-    for case in cases {
-        run_pr_case(case).await;
-    }
+/// Run one case on a current-thread runtime.
+fn run_case(case: PrCase) {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("build test runtime")
+        .block_on(run_pr_case(case));
 }
 
-#[tokio::test]
-async fn selected_file_output_cases() {
-    let cases = [
-        PrCase {
-            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
-            env: &[],
-            args: &["pr", PR_URL],
-            threads: THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: None,
-        },
-        PrCase {
-            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Cli)),
-            env: &[],
-            args: &["pr", PR_URL],
-            threads: THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: None,
-        },
-        PrCase {
-            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::CliJoined)),
-            env: &[],
-            args: &["pr", PR_URL],
-            threads: THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: None,
-        },
-        PrCase {
-            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
-            env: &[("VK_CMDS_PR_SHOW_OUTDATED", "false")],
-            args: &["pr", PR_URL],
-            threads: THREADS_BODY,
-            expected_stdout: "No unresolved comments.",
-            unexpected_stdout: Some("obsolete"),
-        },
-        PrCase {
-            config: Some(("[cmds.pr]\nshow_outdated = false\n", Selector::Cli)),
-            env: &[],
-            args: &["pr", PR_URL, "-o"],
-            threads: THREADS_BODY,
-            expected_stdout: "obsolete",
-            unexpected_stdout: None,
-        },
-        PrCase {
-            config: Some(("[cmds.pr]\nreference = \"1\"\n", Selector::Environment)),
-            env: &[],
-            args: &["--repo", "o/r", "pr"],
-            threads: THREADS_BODY,
-            expected_stdout: "No unresolved comments.",
-            unexpected_stdout: Some("obsolete"),
-        },
-    ];
+#[rstest]
+#[case::default_hides_outdated(PrCase {
+    config: None,
+    env: &[],
+    args: &["pr", PR_URL],
+    threads: THREADS_BODY,
+    expected_stdout: "No unresolved comments.",
+    unexpected_stdout: Some("obsolete"),
+})]
+#[case::flag_shows_outdated(PrCase {
+    config: None,
+    env: &[],
+    args: &["pr", PR_URL, "-o"],
+    threads: THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: None,
+})]
+#[case::file_filter_limits_outdated(PrCase {
+    config: None,
+    env: &[],
+    args: &["pr", PR_URL, "-o", "file.rs"],
+    threads: MULTI_FILE_THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: Some("current"),
+})]
+fn pr_outdated_output_cases(#[case] case: PrCase) {
+    run_case(case);
+}
 
-    for case in cases {
-        run_pr_case(case).await;
-    }
+#[rstest]
+#[case::environment_selector(PrCase {
+    config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
+    env: &[],
+    args: &["pr", PR_URL],
+    threads: THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: None,
+})]
+#[case::separate_cli_selector(PrCase {
+    config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Cli)),
+    env: &[],
+    args: &["pr", PR_URL],
+    threads: THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: None,
+})]
+#[case::joined_cli_selector(PrCase {
+    config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::CliJoined)),
+    env: &[],
+    args: &["pr", PR_URL],
+    threads: THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: None,
+})]
+#[case::environment_overrides_file(PrCase {
+    config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
+    env: &[("VK_CMDS_PR_SHOW_OUTDATED", "false")],
+    args: &["pr", PR_URL],
+    threads: THREADS_BODY,
+    expected_stdout: "No unresolved comments.",
+    unexpected_stdout: Some("obsolete"),
+})]
+#[case::cli_overrides_file(PrCase {
+    config: Some(("[cmds.pr]\nshow_outdated = false\n", Selector::Cli)),
+    env: &[],
+    args: &["pr", PR_URL, "-o"],
+    threads: THREADS_BODY,
+    expected_stdout: "obsolete",
+    unexpected_stdout: None,
+})]
+#[case::selected_reference(PrCase {
+    config: Some(("[cmds.pr]\nreference = \"1\"\n", Selector::Environment)),
+    env: &[],
+    args: &["--repo", "o/r", "pr"],
+    threads: THREADS_BODY,
+    expected_stdout: "No unresolved comments.",
+    unexpected_stdout: Some("obsolete"),
+})]
+fn selected_file_output_cases(#[case] case: PrCase) {
+    run_case(case);
 }

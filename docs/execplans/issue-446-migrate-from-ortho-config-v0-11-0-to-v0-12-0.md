@@ -195,7 +195,7 @@ loader module with two helpers, and about ten configuration tests.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 690 passed, 0 failed, and 1 ignored. The
+  `make test` reports 19 binaries, 697 passed, 0 failed, and 1 ignored. The
   four no-default/format feature test combinations pass with 34, 33, 36, and 35
   loader tests respectively. CodeScene reports no issues in the changed
   migration modules.
@@ -556,11 +556,13 @@ A configuration load reads an ordered set of layers. The lowest layer is the
 application default; then discovered files in ancestor-first order; then the
 environment; then explicitly parsed command-line values. A layer is a partial
 JSON object. Merge is left-to-right, so a later layer wins for scalars. For an
-append-strategy vector, elements are concatenated with lower-layer elements
-first, and a JSON `null` in a higher layer resets the accumulated vector to
-empty. A Serde alias is an alternative spelling for one field; a later layer's
-alias spelling supersedes an earlier layer's canonical spelling rather than
-creating a duplicate key.
+append-strategy vector within a file chain or global declarative merge,
+elements are concatenated with lower-layer elements first, and a JSON `null` in
+a higher layer resets the accumulated vector to empty. In the selector-aware
+subcommand loader, environment and CLI arrays are complete selections and
+replace arrays from lower layers. A Serde alias is an alternative spelling for
+one field; a later layer's alias spelling supersedes an earlier layer's
+canonical spelling rather than creating a duplicate key.
 
 Discovery has one explicit selector per source (`--config-path` on the command
 line, `VK_CONFIG_PATH` in the environment) plus automatic candidates. A
@@ -587,8 +589,10 @@ Errors become `VkError::Config` before any network request.
   environment < CLI), a higher-tier scalar replaces a lower-tier scalar. The
   equal-to-default rule is not applicable because these types declare no Clap
   default values.
-- `INV-COLLECTION`: An append vector accumulates lower layers first; a null
-  reset removes all earlier elements.
+- `INV-COLLECTION`: Within a file chain or global declarative merge, an append
+  vector accumulates lower layers first and a null reset removes all earlier
+  elements. In the selector-aware subcommand loader, environment and CLI arrays
+  replace lower-layer arrays rather than accumulating.
 - `INV-ALIAS`: Supplying one accepted spelling in a lower layer and another in
   a higher layer yields the higher layer's value without a duplicate-field
   error.
