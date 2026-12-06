@@ -94,24 +94,27 @@ fn load_error_from_file(file: &TestFile) -> String {
 
 /// Format cases enabled by the active feature set.
 fn format_cases() -> Vec<(TestFile, &'static str)> {
-    let mut cases = Vec::new();
-    cases.push((
+    #[cfg_attr(
+        not(any(feature = "json5", feature = "yaml")),
+        expect(unused_mut, reason = "no optional format case extends the base list")
+    )]
+    let mut cases = vec![(
         TestFile::new("config.toml", "repo = \"from-toml\"\n"),
         "from-toml",
-    ));
+    )];
     #[cfg(feature = "json5")]
-    cases.push((
+    cases.extend([(
         TestFile::new(
             "config.json5",
             "{\n  // JSON5 permits comments and unquoted keys.\n  repo: \"from-json5\",\n}\n",
         ),
         "from-json5",
-    ));
+    )]);
     #[cfg(feature = "yaml")]
-    cases.push((
+    cases.extend([(
         TestFile::new("config.yaml", "repo: from-yaml\n"),
         "from-yaml",
-    ));
+    )]);
     cases
 }
 
