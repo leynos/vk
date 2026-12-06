@@ -118,9 +118,9 @@ where
         return;
     }
 
-    let is_joined_selector = arg
-        .to_str()
-        .is_some_and(|value| value.starts_with("--config-path="));
+    // Compare encoded bytes so a joined selector survives a path that is not
+    // valid Unicode; converting the whole argument to `str` would drop it.
+    let is_joined_selector = arg.as_encoded_bytes().starts_with(b"--config-path=");
     if is_joined_selector {
         filtered.push(arg);
     }

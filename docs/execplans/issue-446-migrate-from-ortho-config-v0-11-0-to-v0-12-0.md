@@ -169,8 +169,13 @@ loader module with two helpers, and about ten configuration tests.
   stops at `--`; empty-selector guidance distinguishes an empty environment
   value from an empty CLI value; and the format evidence covers
   selected-subcommand values plus the YAML scalar matrix. Focused
-  `config_loader` tests grew to 28 on the default and JSON5 feature sets and 31
+  `config_loader` tests grew to 29 on the default and JSON5 feature sets and 32
   with YAML. Process precedence tests grew to 9 and all pass.
+- [x] (2026-12-06) CodeRabbit agent review follow-up: joined selectors whose
+  path is not valid Unicode are preserved by comparing encoded bytes; the
+  option-development procedure no longer asks contributors to edit the imported
+  guide; and the alias-supersession cases cover both spelling directions with
+  `true` and `false` higher values.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.

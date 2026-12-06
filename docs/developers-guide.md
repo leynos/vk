@@ -140,9 +140,10 @@ When adding a user-facing option:
 1. Add the field to the relevant argument structure.
 2. Define merge and precedence behaviour through `ortho_config`.
 3. Add tests for CLI, environment, and file configuration precedence.
-4. Update [User's guide](users-guide.md) and the
-   [Ortho Config users' guide](ortho-config-users-guide.md) when the option
-   affects user configuration.
+4. Update the [User's guide](users-guide.md) when the option affects user
+   configuration. The [Ortho Config users' guide](ortho-config-users-guide.md)
+   is imported byte-for-byte and must not be edited in place; send upstream
+   corrections to `leynos/ortho-config` instead.
 
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave

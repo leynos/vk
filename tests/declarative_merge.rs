@@ -52,18 +52,24 @@ fn a_null_higher_layer_resets_an_append_vector() {
 }
 
 #[rstest]
-#[case::canonical_over_alias(json!({"include_outdated": true}), json!({"show_outdated": false}))]
-#[case::alias_over_canonical(json!({"show_outdated": true}), json!({"include_outdated": false}))]
-fn a_higher_spelling_supersedes_a_lower_spelling(#[case] lower: Value, #[case] higher: Value) {
+#[case::canonical_over_alias_false(json!({"include_outdated": true}), json!({"show_outdated": false}), false)]
+#[case::canonical_over_alias_true(json!({"include_outdated": false}), json!({"show_outdated": true}), true)]
+#[case::alias_over_canonical_false(json!({"show_outdated": true}), json!({"include_outdated": false}), false)]
+#[case::alias_over_canonical_true(json!({"show_outdated": false}), json!({"include_outdated": true}), true)]
+fn a_higher_spelling_supersedes_a_lower_spelling(
+    #[case] lower: Value,
+    #[case] higher: Value,
+    #[case] expected: bool,
+) {
     let mut composer = MergeComposer::new();
     composer.push_layer(file_layer(lower));
     composer.push_environment(higher);
 
     let merged = merge_pr(composer);
 
-    assert!(
-        !merged.show_outdated,
-        "the higher spelling must supersede the lower spelling",
+    assert_eq!(
+        merged.show_outdated, expected,
+        "the higher spelling must determine the merged value",
     );
 }
 

@@ -303,6 +303,35 @@ fn literal_arguments_after_the_terminator_are_not_selectors() {
     );
 }
 
+/// A joined selector whose path is not valid Unicode must survive extraction.
+#[cfg(unix)]
+#[test]
+fn joined_and_separate_selectors_preserve_non_unicode_paths() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let path = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff]);
+    let mut joined = OsString::from("--config-path=");
+    joined.push(&path);
+
+    let joined_args = global_discovery_args_from_iter([OsString::from("vk"), joined.clone()]);
+    let separate_args = global_discovery_args_from_iter([
+        OsString::from("vk"),
+        OsString::from("--config-path"),
+        path.clone(),
+    ]);
+
+    assert_eq!(
+        joined_args,
+        vec![OsString::from("vk"), joined],
+        "the joined selector must preserve its non-Unicode path",
+    );
+    assert_eq!(
+        separate_args,
+        vec![OsString::from("vk"), OsString::from("--config-path"), path,],
+        "the separate selector must preserve its non-Unicode value",
+    );
+}
+
 #[test]
 fn config_path_forms_survive_global_argument_extraction() {
     let filtered = global_discovery_args_from_iter([
