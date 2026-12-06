@@ -56,6 +56,39 @@ fn load_with_selector(selector: &str) -> GlobalArgs {
         .expect("load global args")
 }
 
+/// Load the repository value from a selected file with `name` and `content`.
+fn load_repository_from_file(name: &str, content: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let path = write_file(dir.path(), name, content);
+    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
+    load_bare_vk(env).expect("load configuration").repo
+}
+
+/// Load a selected file and render the resulting configuration error.
+#[cfg(feature = "yaml")]
+fn load_error_from_file(name: &str, content: &str) -> String {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let path = write_file(dir.path(), name, content);
+    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
+    let err = load_bare_vk(env).expect_err("the selected file must fail the load");
+    format!("{err}")
+}
+
+/// Format cases enabled by the active feature set.
+fn format_cases() -> Vec<(&'static str, &'static str, &'static str)> {
+    let mut cases = Vec::new();
+    cases.push(("config.toml", "repo = \"from-toml\"\n", "from-toml"));
+    #[cfg(feature = "json5")]
+    cases.push((
+        "config.json5",
+        "{\n  // JSON5 permits comments and unquoted keys.\n  repo: \"from-json5\",\n}\n",
+        "from-json5",
+    ));
+    #[cfg(feature = "yaml")]
+    cases.push(("config.yaml", "repo: from-yaml\n", "from-yaml"));
+    cases
+}
+
 fn setup_global_args_without_cli_overrides<I, F>(configure: F) -> (tempfile::TempDir, GlobalArgs)
 where
     I: IntoIterator<Item = OsString>,
@@ -159,8 +192,11 @@ fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads(
 #[test]
 fn an_explicit_selector_that_names_a_directory_fails_the_load() {
     let dir = tempfile::tempdir().expect("create config sandbox");
+    cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority())
+        .expect("open config sandbox")
+        .create_dir("config.toml")
+        .expect("create directory in place of a config file");
     let selected = dir.path().join("config.toml");
-    std::fs::create_dir(&selected).expect("create directory in place of a config file");
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &selected);
 
     let err = load_bare_vk(env).expect_err("a directory is not a readable configuration file");
@@ -172,32 +208,23 @@ fn an_explicit_selector_that_names_a_directory_fails_the_load() {
 }
 
 #[test]
-fn an_unset_selector_uses_the_automatic_candidate() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    write_file(dir.path(), ".vk.toml", "repo = \"from-automatic\"\n");
+fn absent_or_empty_selectors_use_the_automatic_candidate() {
+    for (selector, description) in [(None, "unset"), (Some(""), "empty")] {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        write_file(dir.path(), ".vk.toml", "repo = \"from-automatic\"\n");
+        let mut env = sandbox_env(dir.path());
+        if let Some(value) = selector {
+            env = env.with_var(EXPLICIT_CONFIG_PATH_ENV, value);
+        }
 
-    let global = load_bare_vk(sandbox_env(dir.path())).expect("load automatic configuration");
+        let global = load_bare_vk(env).expect("load automatic configuration");
 
-    assert_eq!(
-        global.repo.as_deref(),
-        Some("from-automatic"),
-        "an unset selector must leave automatic discovery in charge",
-    );
-}
-
-#[test]
-fn an_empty_selector_uses_the_automatic_candidate() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    write_file(dir.path(), ".vk.toml", "repo = \"from-automatic\"\n");
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, "");
-
-    let global = load_bare_vk(env).expect("load automatic configuration");
-
-    assert_eq!(
-        global.repo.as_deref(),
-        Some("from-automatic"),
-        "an empty selector must select nothing",
-    );
+        assert_eq!(
+            global.repo.as_deref(),
+            Some("from-automatic"),
+            "an {description} selector must leave automatic discovery in charge",
+        );
+    }
 }
 
 #[test]
@@ -279,67 +306,21 @@ fn config_path_forms_survive_global_argument_extraction() {
 }
 
 #[test]
-fn a_toml_selector_loads_the_repository() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), "config.toml", "repo = \"from-toml\"\n");
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-
-    let global = load_bare_vk(env).expect("load TOML configuration");
-
-    assert_eq!(
-        global.repo.as_deref(),
-        Some("from-toml"),
-        "TOML must load through the application loader",
-    );
-}
-
-#[cfg(feature = "json5")]
-#[test]
-fn a_json5_selector_loads_the_repository() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(
-        dir.path(),
-        "config.json5",
-        "{\n  // JSON5 permits comments and unquoted keys.\n  repo: \"from-json5\",\n}\n",
-    );
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-
-    let global = load_bare_vk(env).expect("load JSON5 configuration");
-
-    assert_eq!(
-        global.repo.as_deref(),
-        Some("from-json5"),
-        "JSON5 must load through the application loader",
-    );
-}
-
-#[cfg(feature = "yaml")]
-#[test]
-fn a_yaml_selector_loads_the_repository() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), "config.yaml", "repo: from-yaml\n");
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-
-    let global = load_bare_vk(env).expect("load YAML configuration");
-
-    assert_eq!(
-        global.repo.as_deref(),
-        Some("from-yaml"),
-        "YAML must load through the application loader",
-    );
+fn enabled_formats_load_the_repository() {
+    for (name, content, expected) in format_cases() {
+        assert_eq!(
+            load_repository_from_file(name, content).as_deref(),
+            Some(expected),
+            "{name} must load through the application loader",
+        );
+    }
 }
 
 #[cfg(feature = "yaml")]
 #[test]
 fn yaml_1_2_keeps_yes_as_a_string() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), "config.yaml", "repo: yes\n");
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-
-    let global = load_bare_vk(env).expect("load YAML 1.2 configuration");
-
     assert_eq!(
-        global.repo.as_deref(),
+        load_repository_from_file("config.yaml", "repo: yes\n").as_deref(),
         Some("yes"),
         "YAML 1.2 must read `yes` as a string, not a boolean",
     );
@@ -348,12 +329,7 @@ fn yaml_1_2_keeps_yes_as_a_string() {
 #[cfg(feature = "yaml")]
 #[test]
 fn yaml_duplicate_keys_are_rejected() {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), "duplicate.yaml", "repo: one\nrepo: two\n");
-    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-
-    let err = load_bare_vk(env).expect_err("duplicate YAML keys must fail the load");
-    let rendered = format!("{err}");
+    let rendered = load_error_from_file("duplicate.yaml", "repo: one\nrepo: two\n");
     assert!(
         rendered.contains("duplicate.yaml"),
         "the diagnostic must name the selected file: {rendered}",

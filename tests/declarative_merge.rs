@@ -6,6 +6,7 @@
 //! supersession, and duplicate spellings within one layer.
 
 use ortho_config::{MergeComposer, MergeLayer};
+use rstest::rstest;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use vk::cli_args::PrArgs;
@@ -50,31 +51,19 @@ fn a_null_higher_layer_resets_an_append_vector() {
     );
 }
 
-#[test]
-fn a_higher_canonical_spelling_replaces_a_lower_alias_value() {
+#[rstest]
+#[case::canonical_over_alias(json!({"include_outdated": true}), json!({"show_outdated": false}))]
+#[case::alias_over_canonical(json!({"show_outdated": true}), json!({"include_outdated": false}))]
+fn a_higher_spelling_supersedes_a_lower_spelling(#[case] lower: Value, #[case] higher: Value) {
     let mut composer = MergeComposer::new();
-    composer.push_layer(file_layer(json!({"include_outdated": true})));
-    composer.push_environment(json!({"show_outdated": false}));
+    composer.push_layer(file_layer(lower));
+    composer.push_environment(higher);
 
     let merged = merge_pr(composer);
 
     assert!(
         !merged.show_outdated,
-        "the higher canonical spelling must supersede the lower alias",
-    );
-}
-
-#[test]
-fn a_higher_alias_spelling_replaces_a_lower_canonical_value() {
-    let mut composer = MergeComposer::new();
-    composer.push_layer(file_layer(json!({"show_outdated": true})));
-    composer.push_environment(json!({"include_outdated": false}));
-
-    let merged = merge_pr(composer);
-
-    assert!(
-        !merged.show_outdated,
-        "the higher alias spelling must supersede the lower canonical value",
+        "the higher spelling must supersede the lower spelling",
     );
 }
 
