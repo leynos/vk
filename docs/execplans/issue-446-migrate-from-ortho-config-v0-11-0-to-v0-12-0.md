@@ -174,8 +174,10 @@ loader module with two helpers, and about ten configuration tests.
 - [x] (2026-12-06) CodeRabbit agent review follow-up: joined selectors whose
   path is not valid Unicode are preserved by comparing encoded bytes; the
   option-development procedure no longer asks contributors to edit the imported
-  guide; and the alias-supersession cases cover both spelling directions with
-  `true` and `false` higher values.
+  guide; the alias-supersession cases cover both spelling directions with
+  `true` and `false` higher values; and the documentation index points
+  navigation at the immutable upstream guides while retaining the local copies
+  for search and provenance.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.

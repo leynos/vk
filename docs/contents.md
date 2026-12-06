@@ -72,11 +72,15 @@ The OrthoConfig guides are imported byte-for-byte from `leynos/ortho-config` tag
 commit `00d273c3bf3fa0b8009195c67be354df907c4a41`). Their SHA-256 digests are
 verified on import and the files must not be edited in place.
 
-- [Ortho Config users' guide](ortho-config-users-guide.md): imported from
-  `docs/users-guide.md`; SHA-256
+Read the upstream entries for navigation; the local byte-for-byte copies are
+retained for search and provenance, but their relative links keep the upstream
+spelling and do not resolve to the intended local documents.
+
+- [Ortho Config users' guide at `v0.12.0`](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
+  imported to `ortho-config-users-guide.md`; SHA-256
   `cf9bfb6f8d1b51a6153cca43d1c3b11d1ce9078a62e1163e7d889772bd5e7eaf`.
-- [Ortho Config v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
-  imported from `docs/v0-12-0-migration-guide.md`; SHA-256
+- [Ortho Config v0.12.0 migration guide at `v0.12.0`](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/v0-12-0-migration-guide.md):
+  imported to `ortho-config-v0-12-0-migration-guide.md`; SHA-256
   `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1`.
 
 Relative links inside the imported files are resolved as follows:
