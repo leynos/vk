@@ -342,36 +342,56 @@ fn missing_selected_file_is_reported() {
     );
 }
 
-/// A relative environment selector is anchored to the injected Windows drive.
+/// A relative environment selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
-fn a_relative_environment_selector_is_anchored_for_subcommands() {
-    let env = ortho_config::MapEnv::new()
-        .with_current_dir(r"C:\workspace")
-        .with_var("VK_CONFIG_PATH", r"selected.toml");
+fn a_relative_environment_selector_loads_a_subcommand() {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let path = write_file(
+        dir.path(),
+        &TestFile::new("selected.toml", "[cmds.pr]\nshow_outdated = true\n"),
+    );
+    let env = sandbox_env(dir.path()).with_var("VK_CONFIG_PATH", "selected.toml");
 
     let selected =
         selected_config_path_with_env(None, &env).expect("anchor the environment selector");
-
     assert_eq!(
         selected.as_deref(),
-        Some(std::path::Path::new(r"C:\workspace\selected.toml")),
+        Some(path.as_path()),
         "the environment selector must resolve on the injected drive",
+    );
+
+    let merged = load_pr(Arc::new(env), selected.as_deref())
+        .expect("load the environment-selected subcommand");
+    assert!(
+        merged.show_outdated,
+        "the selected environment file must supply subcommand values",
     );
 }
 
-/// A relative CLI selector is anchored to the injected Windows drive.
+/// A relative CLI selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
-fn a_relative_cli_selector_is_anchored_for_subcommands() {
-    let env = ortho_config::MapEnv::new().with_current_dir(r"C:\workspace");
+fn a_relative_cli_selector_loads_a_subcommand() {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let path = write_file(
+        dir.path(),
+        &TestFile::new("selected.toml", "[cmds.pr]\nshow_outdated = true\n"),
+    );
+    let env = sandbox_env(dir.path());
 
     let selected = selected_config_path_with_env(Some(Path::new("selected.toml")), &env)
         .expect("anchor the CLI selector");
-
     assert_eq!(
         selected.as_deref(),
-        Some(std::path::Path::new(r"C:\workspace\selected.toml")),
+        Some(path.as_path()),
         "the CLI selector must resolve on the injected drive",
+    );
+
+    let merged =
+        load_pr(Arc::new(env), selected.as_deref()).expect("load the CLI-selected subcommand");
+    assert!(
+        merged.show_outdated,
+        "the selected CLI file must supply subcommand values",
     );
 }

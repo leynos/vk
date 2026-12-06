@@ -26,8 +26,10 @@ const MULTI_FILE_THREADS_BODY: &str =
 enum Selector {
     /// `VK_CONFIG_PATH` in the child environment.
     Environment,
-    /// `--config-path` on the command line.
+    /// `--config-path PATH` on the command line.
     Cli,
+    /// `--config-path=PATH` on the command line.
+    CliJoined,
 }
 
 /// One executable-boundary PR output case.
@@ -68,6 +70,11 @@ fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Select
         }
         Selector::Cli => {
             cmd.arg("--config-path").arg(&path);
+        }
+        Selector::CliJoined => {
+            let mut argument = std::ffi::OsString::from("--config-path=");
+            argument.push(path.as_os_str());
+            cmd.arg(argument);
         }
     }
 }
@@ -157,6 +164,14 @@ async fn selected_file_output_cases() {
         },
         PrCase {
             config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Cli)),
+            env: &[],
+            args: &["pr", PR_URL],
+            threads: THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: None,
+        },
+        PrCase {
+            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::CliJoined)),
             env: &[],
             args: &["pr", PR_URL],
             threads: THREADS_BODY,

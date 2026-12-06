@@ -388,21 +388,21 @@ baseline. Their applicable outstanding items are carried into this migration:
 
 ### Migration-guide applicability
 
-| Guide section           | Applies   | Handling                                                                                    |
-| ----------------------- | --------- | ------------------------------------------------------------------------------------------- |
-| Update dependencies     | yes       | `Cargo.toml` requires 0.12.0; targeted lockfile update                                      |
-| Nested environment keys | no        | no nested configuration structs or manual `CsvEnv` composition                              |
-| CLI and key precedence  | partly    | no Clap defaults; alias and declarative vector rules are tested                             |
-| Missing required values | yes       | derived schema; report order and routes tested with a probe                                 |
-| Subcommand bounds       | yes       | `RequiredConfigSchema` added to the generic test helper                                     |
-| Explicit selectors      | yes       | fail-closed policy and subcommand propagation adopted, documented, and tested               |
-| Windows path shapes     | inherited | app-owned anchoring removed; a Windows-only test records the expectation                    |
-| Deep `extends` chains   | no        | no maintained deep chain; the upstream 64-file limit applies                                |
-| Nested `cli(...)` keys  | no        | no nested CLI attributes or spelling opt-outs                                               |
-| Metadata construction   | no        | no `DocMetadata`, `AgentCommand`, or documentation IR                                       |
-| Roff helpers            | no        | no `cargo-orthohelp` use                                                                    |
-| Generated documentation | no        | no man pages, agent context, schemas, or localized summaries                                |
-| New capabilities        | no        | per-field parsers, structured output, Fluent isolation, and skill validation are not needed |
+| Guide section           | Applies   | Handling                                                                                                |
+| ----------------------- | --------- | ------------------------------------------------------------------------------------------------------- |
+| Update dependencies     | yes       | `Cargo.toml` requires 0.12.0; targeted lockfile update                                                  |
+| Nested environment keys | no        | no nested configuration structs or manual `CsvEnv` composition                                          |
+| CLI and key precedence  | partly    | no Clap defaults; alias and declarative vector rules are tested                                         |
+| Missing required values | yes       | derived schema; report order and routes tested with a probe                                             |
+| Subcommand bounds       | yes       | `RequiredConfigSchema` added to the generic test helper                                                 |
+| Explicit selectors      | yes       | fail-closed policy and subcommand propagation adopted, documented, and tested                           |
+| Windows path shapes     | inherited | upstream anchoring retained; the subcommand adapter anchors injected selectors, with Windows-only tests |
+| Deep `extends` chains   | no        | no maintained deep chain; the upstream 64-file limit applies                                            |
+| Nested `cli(...)` keys  | no        | no nested CLI attributes or spelling opt-outs                                                           |
+| Metadata construction   | no        | no `DocMetadata`, `AgentCommand`, or documentation IR                                                   |
+| Roff helpers            | no        | no `cargo-orthohelp` use                                                                                |
+| Generated documentation | no        | no man pages, agent context, schemas, or localized summaries                                            |
+| New capabilities        | no        | per-field parsers, structured output, Fluent isolation, and skill validation are not needed             |
 
 Upstream artefacts:
 
