@@ -198,6 +198,10 @@ loader module with two helpers, and about ten configuration tests.
   with four held slots and hundreds of waiters from unrelated worktrees.
   Impact: build and test timings in this plan reflect queueing, not compilation
   cost. Queued gates were allowed to wait; no other agent's process was touched.
+- Observation: the first full lint run failed on
+  `clippy::doc_markdown` for the bare `OrthoConfig` name in the new
+  `Cli::config_path` doc comment. Backticking the crate name is the documented
+  fix; the corrected source is covered by the rerun.
 - Observation: the subcommand merge path still uses `Figment` (replace
   semantics for arrays), while the global loader uses declarative
   `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule

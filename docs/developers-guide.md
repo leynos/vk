@@ -150,9 +150,9 @@ the selector unset or empty to use automatic discovery. `src/config_loader.rs`
 preserves the generated `--config-path` argument and filters the empty CLI
 flatten group, while `ortho_config` v0.12.0 owns the required-candidate and
 path-anchoring rules. The outer `Cli` in `src/main.rs` exposes the hidden
-`--config-path` option so the selector is reachable from the binary. Do not reintroduce application-level selector
-pre-validation; it duplicates the upstream read and can drift from the upstream
-Windows path contract.
+`--config-path` option so the selector is reachable from the binary. Do not
+reintroduce application-level selector pre-validation; it duplicates the
+upstream read and can drift from the upstream Windows path contract.
 
 Configuration tests use `ortho_config::MapEnv` with a pinned working directory,
 or a child process configured with `Command::env`. Format-specific tests are
