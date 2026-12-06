@@ -202,6 +202,11 @@ loader module with two helpers, and about ten configuration tests.
   `clippy::doc_markdown` for the bare `OrthoConfig` name in the new
   `Cli::config_path` doc comment. Backticking the crate name is the documented
   fix; the corrected source is covered by the rerun.
+- Observation: CodeScene flagged code duplication and string-heavy arguments in
+  the new test modules, and Whitaker rejected `std::fs::create_dir`. The tests
+  were collapsed into table-driven cases, the file name and contents were
+  grouped in a typed `TestFile`, and the directory fixture uses `cap-std`.
+  `cs check` now reports 10.00 for each changed module.
 - Observation: the subcommand merge path still uses `Figment` (replace
   semantics for arrays), while the global loader uses declarative
   `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule
