@@ -48,9 +48,11 @@
   releases.
 - [Ortho Config v0.7.0 migration guide](ortho-config-v0-7-0-migration-guide.md):
   Use this when updating configuration semantics for the v0.7.0 integration.
-- [Ortho Config v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
+- [Ortho Config v0.12.0 migration guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/v0-12-0-migration-guide.md):
   Use this when upgrading from v0.11.0, including fail-closed selectors,
-  required-value reporting, and merge precedence.
+  required-value reporting, and merge precedence. The
+  [local byte-for-byte copy](ortho-config-v0-12-0-migration-guide.md) is kept
+  for search and provenance.
 
 ## Execution plans
 
