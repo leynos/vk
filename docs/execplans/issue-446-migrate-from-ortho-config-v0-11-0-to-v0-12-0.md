@@ -164,6 +164,19 @@ loader module with two helpers, and about ten configuration tests.
   test, 3 child-process configuration tests, 13 subcommand-merge tests, and 14
   precedence tests all pass. The documented hidden `--config-path` option is
   now reachable from the public CLI.
+- [x] (2026-12-06) CodeRabbit assessment follow-up: explicit selectors now
+  supply each subcommand's `[cmds.<name>]` section too; selector extraction
+  stops at `--`; empty-selector guidance distinguishes an empty environment
+  value from an empty CLI value; and the format evidence covers
+  selected-subcommand values plus the YAML scalar matrix. Focused
+  `config_loader` tests grew to 28 on the default and JSON5 feature sets and 31
+  with YAML. Process precedence tests grew to 9 and all pass.
+- [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
+  `make test`, `make markdownlint`, `make nixie`,
+  `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
+  `make test` reports 19 binaries, 679 passed, 0 failed, and 1 ignored. The
+  four no-default/format feature test combinations pass. CodeScene reports no
+  issues in the changed migration modules.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
   verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
@@ -207,13 +220,14 @@ loader module with two helpers, and about ten configuration tests.
   were collapsed into table-driven cases, the file name and contents were
   grouped in a typed `TestFile`, and the directory fixture uses `cap-std`.
   `cs check` now reports 10.00 for each changed module.
-- Observation: the subcommand merge path still uses `Figment` (replace
-  semantics for arrays), while the global loader uses declarative
-  `merge_from_layers` (append semantics). The v0.12.0 append-ordering rule
-  therefore applies to the global/declarative path, not to the existing
-  subcommand precedence tests' expectations. Evidence:
-  `ortho_config::subcommand::injected_env` builds a `Figment`, while
-  `config_loader.rs` calls `GlobalArgs::merge_from_layers`.
+- Observation: the automatic subcommand merge path still uses `Figment`
+  (replace semantics for arrays), while the global loader and the new
+  selector-aware subcommand adapter use declarative `merge_from_layers` (append
+  semantics). The selected file's `extends` chain therefore appends vectors
+  lower-layer-first, while the no-selector path keeps upstream's replace
+  semantics. Evidence: `ortho_config::subcommand::injected_env` builds a
+  `Figment`, while `config_loader.rs` and `config_loader/subcommand.rs` call
+  `merge_from_layers`.
 
 ## Decision log
 
@@ -249,6 +263,24 @@ loader module with two helpers, and about ten configuration tests.
   both `--config-path` syntaxes to survive global-argument extraction. The
   option is hidden, optional, and does not alter existing invocations.
   Date/Author: 2026-12-06, implementation agent.
+- D6. Decision: apply explicit selectors to subcommand configuration through
+  `config_loader::subcommand`. Rationale: v0.12.0's subcommand path discovery
+  has no selector hook, so a selected file could supply `repo` while its
+  `[cmds.pr]` table was ignored. The adapter composes the selected file chain's
+  focused sections, the environment layer, and the CLI layer with
+  `MergeComposer` and the derive-generated `merge_from_layers_with_program`,
+  keeping the selected file above automatic discovery but below environment and
+  CLI values. Without a selector the upstream loader is unchanged. Date/Author:
+  2026-12-06, implementation agent.
+- D7. Decision: stop selector extraction at `--`. Rationale: arguments after
+  the terminator are positional file filters and may legitimately begin with
+  `--config-path`. Extracting them as selectors made a literal filter select a
+  missing file. Date/Author: 2026-12-06, implementation agent.
+- D8. Decision: distinguish an empty `VK_CONFIG_PATH` from an empty
+  `--config-path=` in user-facing guidance. Rationale: v0.12.0 treats an empty
+  environment selector as "select nothing", while an empty required path is a
+  validation error; the previous wording collapsed both cases under automatic
+  discovery. Date/Author: 2026-12-06, implementation agent.
 
 ## Outcomes & retrospective
 
@@ -312,9 +344,14 @@ baseline. Their applicable outstanding items are carried into this migration:
   environment-selected paths cannot survive v0.12.0: a non-empty selector is
   now required. Issue #446 and the imported migration guide authorize that
   deliberate policy change; the user, design, and developer guides record it.
-  Unset and empty selectors still select nothing.
-- #278's format coverage is added in `EP-M3` with TOML, JSON5, YAML 1.2 scalar,
-  and duplicate-key tests, and the feature matrix is checked in `EP-M4`.
+  An unset or empty environment selector still selects nothing, while an empty
+  CLI selector is rejected. A selector now also supplies each subcommand's
+  `[cmds.<name>]` section and replaces automatic file discovery.
+- #278's format coverage is added in `EP-M3` with TOML, JSON5, and YAML 1.2
+  fixtures for both global and selected-subcommand values, the
+  `yes`/`no`/`on`/`off` string and `true`/`false` boolean distinctions, and
+  duplicate-key rejection. The feature matrix runs the tests, not only
+  `cargo check`.
 - #278's hermetic-test requirement is already met by the injected `MapEnv`
   fixtures; the new tests follow the same rule and add no process mutation.
 - #351's dependency-graph, compiler identity, documentation provenance, and
@@ -336,7 +373,7 @@ baseline. Their applicable outstanding items are carried into this migration:
 | CLI and key precedence  | partly    | no Clap defaults; alias and declarative vector rules are tested                             |
 | Missing required values | yes       | derived schema; report order and routes tested with a probe                                 |
 | Subcommand bounds       | yes       | `RequiredConfigSchema` added to the generic test helper                                     |
-| Explicit selectors      | yes       | fail-closed policy adopted, documented, and tested                                          |
+| Explicit selectors      | yes       | fail-closed policy and subcommand propagation adopted, documented, and tested               |
 | Windows path shapes     | inherited | app-owned anchoring removed; a Windows-only test records the expectation                    |
 | Deep `extends` chains   | no        | no maintained deep chain; the upstream 64-file limit applies                                |
 | Nested `cli(...)` keys  | no        | no nested CLI attributes or spelling opt-outs                                               |

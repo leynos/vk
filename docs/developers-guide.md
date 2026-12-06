@@ -145,14 +145,25 @@ When adding a user-facing option:
    affects user configuration.
 
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
-`--config-path` value must load, even when an automatic candidate exists; leave
-the selector unset or empty to use automatic discovery. `src/config_loader.rs`
-preserves the generated `--config-path` argument and filters the empty CLI
-flatten group, while `ortho_config` v0.12.0 owns the required-candidate and
-path-anchoring rules. The outer `Cli` in `src/main.rs` exposes the hidden
-`--config-path` option so the selector is reachable from the binary. Do not
-reintroduce application-level selector pre-validation; it duplicates the
-upstream read and can drift from the upstream Windows path contract.
+`--config-path` value must load, even when an automatic candidate exists. Leave
+`VK_CONFIG_PATH` unset or empty to use automatic discovery; an empty
+`--config-path=` is rejected because the option requires a non-empty path.
+`src/config_loader.rs` preserves the generated `--config-path` argument and
+filters the empty CLI flatten group, while `ortho_config` v0.12.0 owns the
+required-candidate and path-anchoring rules. The outer `Cli` in `src/main.rs`
+exposes the hidden, global `--config-path` option so the selector is reachable
+before or after the subcommand. Do not reintroduce application-level selector
+pre-validation; it duplicates the upstream read and can drift from the upstream
+Windows path contract.
+
+`src/config_loader/subcommand.rs` applies the selector to subcommand
+configuration. Upstream subcommand discovery reads only automatic candidates,
+so the module composes the selected file chain's `[cmds.<name>]` layers with
+the environment and CLI layers and merges them through the derive-generated
+declarative state machine. A selector replaces automatic file discovery and
+keeps environment and CLI precedence. Without a selector the upstream loader
+runs unchanged. Selector extraction stops at `--`, so literal arguments after
+the terminator cannot select a file.
 
 Configuration tests use `ortho_config::MapEnv` with a pinned working directory,
 or a child process configured with `Command::env`. Format-specific tests are

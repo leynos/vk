@@ -76,8 +76,10 @@ path provided via `VK_CONFIG_PATH`) to authenticate. If no token is set, you'll
 get a warning and anonymous requests may be rate limited. When `VK_CONFIG_PATH`
 or `--config-path` names a file, that file must be readable and valid; otherwise
 `vk` exits early with a `configuration error: …` message rather than silently
-falling back to auto-discovered configuration. Leave the selector unset or
-empty to use automatic discovery.
+falling back to auto-discovered configuration. The selected file also supplies
+each subcommand's `[cmds.<name>]` section and replaces automatic file
+discovery. Leave `VK_CONFIG_PATH` unset or empty to use automatic discovery; an
+empty `--config-path=` is rejected because the option requires a non-empty path.
 
 The token only needs read access. Select the `public_repo` scope (or `repo` for
 private repositories). See [docs/github-token.md](docs/github-token.md) for a

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod formats;
+mod selector;
 
 /// Environment variable that selects an explicit configuration file.
 const EXPLICIT_CONFIG_PATH_ENV: &str = "VK_CONFIG_PATH";
@@ -282,6 +283,23 @@ fn an_empty_cli_selector_fails_closed() {
     assert!(
         rendered.contains("config-path") || rendered.contains("configuration path is empty"),
         "the empty CLI selector must produce a configuration error: {rendered}",
+    );
+}
+
+#[test]
+fn literal_arguments_after_the_terminator_are_not_selectors() {
+    let filtered = global_discovery_args_from_iter([
+        OsString::from("vk"),
+        OsString::from("pr"),
+        OsString::from("1"),
+        OsString::from("--"),
+        OsString::from("--config-path=missing.toml"),
+    ]);
+
+    assert_eq!(
+        filtered,
+        vec![OsString::from("vk")],
+        "the terminator must stop selector extraction so literal file filters survive",
     );
 }
 

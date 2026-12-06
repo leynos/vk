@@ -90,6 +90,163 @@ fn run_with_bad_file_value(
     cmd.assert()
 }
 
+/// How a test passes the explicit selector to the binary.
+#[derive(Clone, Copy)]
+enum SelectorKind {
+    /// `VK_CONFIG_PATH` in the child environment.
+    Environment,
+    /// `--config-path` before the subcommand.
+    BeforeSubcommand,
+    /// `--config-path` after the subcommand and its positional arguments.
+    AfterSubcommand,
+}
+
+/// Run `vk pr` with an optional automatic file and a selected `selected.toml`.
+fn run_with_selected_file(
+    stub: &StubServer,
+    automatic: Option<(&str, &str)>,
+    selected_content: &str,
+    selector: SelectorKind,
+) -> assert_cmd::assert::Assert {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    if let Some((name, content)) = automatic {
+        capfs::write_file(&dir.path().join(name), content).expect("write automatic config");
+    }
+    let selected = dir.path().join("selected.toml");
+    capfs::write_file(&selected, selected_content).expect("write selected config");
+
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .current_dir(dir.path());
+    match selector {
+        SelectorKind::Environment => {
+            cmd.env("VK_CONFIG_PATH", &selected)
+                .args(["--repo", "foo/bar", "pr", "1"]);
+        }
+        SelectorKind::BeforeSubcommand => {
+            cmd.arg("--config-path")
+                .arg(&selected)
+                .args(["--repo", "foo/bar", "pr", "1"]);
+        }
+        SelectorKind::AfterSubcommand => {
+            cmd.args(["--repo", "foo/bar", "pr", "1", "--config-path"])
+                .arg(&selected);
+        }
+    }
+    cmd.assert()
+}
+
+#[rstest]
+#[case::environment(SelectorKind::Environment)]
+#[case::before_subcommand(SelectorKind::BeforeSubcommand)]
+#[case::after_subcommand(SelectorKind::AfterSubcommand)]
+fn selected_file_supplies_subcommand_values(#[case] selector: SelectorKind) {
+    let stub = StubServer::start();
+
+    run_with_selected_file(
+        &stub,
+        None,
+        "[cmds.pr]\nshow_outdated = \"later\"\n",
+        selector,
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error"));
+}
+
+#[test]
+fn automatic_subcommand_values_cannot_hide_a_selected_file_defect() {
+    let stub = StubServer::start();
+
+    run_with_selected_file(
+        &stub,
+        Some((".vk.toml", "[cmds.pr]\nshow_outdated = true\n")),
+        "[cmds.pr]\nshow_outdated = \"later\"\n",
+        SelectorKind::Environment,
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error"));
+}
+
+#[test]
+fn selected_file_replaces_conflicting_automatic_subcommand_values() {
+    let stub = StubServer::start();
+
+    run_with_selected_file(
+        &stub,
+        Some((".vk.toml", "[cmds.pr]\nshow_outdated = \"later\"\n")),
+        "[cmds.pr]\nshow_outdated = true\n",
+        SelectorKind::Environment,
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error").not());
+
+    let requests = stub.requests();
+    assert!(
+        !requests.is_empty(),
+        "the selected file must replace the conflicting automatic file: {requests:?}"
+    );
+}
+
+#[test]
+fn empty_cli_selector_is_rejected_before_any_request() {
+    let stub = StubServer::start();
+    let dir = tempfile::tempdir().expect("create temp dir");
+
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .current_dir(dir.path())
+        .args(["--config-path=", "--repo", "foo/bar", "pr", "1"]);
+
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("config-path"));
+    assert!(
+        stub.requests().is_empty(),
+        "an empty selector must fail before any API request: {:?}",
+        stub.requests()
+    );
+}
+
+#[test]
+fn literal_config_path_after_the_terminator_is_a_file_filter() {
+    let stub = StubServer::start();
+    let dir = tempfile::tempdir().expect("create temp dir");
+
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .current_dir(dir.path())
+        .args([
+            "--repo",
+            "foo/bar",
+            "pr",
+            "1",
+            "--",
+            "--config-path=missing.toml",
+        ]);
+
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("configuration error").not());
+
+    let requests = stub.requests();
+    assert!(
+        !requests.is_empty(),
+        "a literal argument after `--` must not be treated as a selector: {requests:?}"
+    );
+}
+
 #[rstest]
 fn file_value_of_the_wrong_type_fails_the_merge_without_an_environment_override() {
     let stub = StubServer::start();

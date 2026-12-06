@@ -21,6 +21,10 @@ use std::borrow::Cow;
 use std::ffi::OsString;
 use std::sync::Arc;
 
+mod subcommand;
+
+pub(crate) use subcommand::{load_subcommand_args, selected_config_path};
+
 /// Load global configuration layers without letting an empty CLI flatten group
 /// overwrite file or environment values.
 pub(crate) fn load_global_args_without_cli_overrides() -> ortho_config::OrthoResult<GlobalArgs> {
@@ -84,28 +88,42 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
-    let mut args = args.into_iter();
-    let mut filtered = vec![args.next().map_or_else(|| OsString::from("vk"), Into::into)];
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let terminator = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let (before_terminator, _) = args.split_at(terminator);
+    let mut args = before_terminator.iter().cloned();
+    let mut filtered = vec![args.next().unwrap_or_else(|| OsString::from("vk"))];
 
-    while let Some(raw_arg) = args.next() {
-        let arg = raw_arg.into();
-        if arg == "--config-path" {
-            filtered.push(arg);
-            if let Some(value) = args.next() {
-                filtered.push(value.into());
-            }
-            continue;
-        }
-
-        let Some(arg_str) = arg.to_str() else {
-            continue;
-        };
-        if arg_str.starts_with("--config-path=") {
-            filtered.push(arg);
-        }
+    // `--` ends option parsing: everything after it is a literal positional
+    // argument, including a file filter that spells `--config-path=...`.
+    while let Some(arg) = args.next() {
+        append_discovery_argument(arg, &mut args, &mut filtered);
     }
 
     filtered
+}
+
+/// Append `arg` when it is a discovery selector, consuming its value if it is
+/// the separate `--config-path <PATH>` spelling.
+fn append_discovery_argument<I>(arg: OsString, rest: &mut I, filtered: &mut Vec<OsString>)
+where
+    I: Iterator<Item = OsString>,
+{
+    if arg == "--config-path" {
+        filtered.push(arg);
+        filtered.extend(rest.next());
+        return;
+    }
+
+    let is_joined_selector = arg
+        .to_str()
+        .is_some_and(|value| value.starts_with("--config-path="));
+    if is_joined_selector {
+        filtered.push(arg);
+    }
 }
 
 #[cfg(test)]

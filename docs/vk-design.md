@@ -423,11 +423,25 @@ Explicit configuration selectors fail closed. A non-empty `--config-path` or
 `VK_CONFIG_PATH` value must name a readable file in an enabled format, even
 when automatic discovery would also find a candidate; a missing, unreadable,
 malformed, or disabled-format selector produces a configuration error. An unset
-or empty selector selects nothing and leaves automatic discovery in charge. The
-application loader in `config_loader.rs` preserves the generated
+or empty `VK_CONFIG_PATH` selects nothing and leaves automatic discovery in
+charge. An empty `--config-path=` is rejected because the option requires a
+non-empty path; the release guide draws the same distinction between an empty
+environment selector and an empty required path.
+
+A selector covers the whole configuration document. The global loader applies
+it to root settings, and `config_loader::subcommand` composes the selected file
+chain's `[cmds.<name>]` layers with the environment and CLI layers for the
+chosen subcommand. The selected file replaces automatic file discovery, so a
+`[cmds.<name>]` value in an automatic candidate cannot override or break the
+selection; environment and CLI values still sit above it. Without a selector,
+the upstream subcommand loader keeps automatic discovery unchanged. Arguments
+after `--` are literals and are never treated as selectors.
+
+The application loader in `config_loader.rs` preserves the generated
 `--config-path` argument, filters the empty CLI flatten group, and prepends the
-global defaults. The outer `Cli` exposes the hidden `--config-path` option so
-the selector reaches that loader from the binary. It does not pre-validate the
+global defaults. The outer `Cli` exposes the hidden, global `--config-path`
+option so the selector reaches that loader from the binary and is accepted
+after the subcommand as well as before it. It does not pre-validate the
 selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
