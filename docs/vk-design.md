@@ -426,7 +426,9 @@ malformed, or disabled-format selector produces a configuration error. An unset
 or empty selector selects nothing and leaves automatic discovery in charge. The
 application loader in `config_loader.rs` preserves the generated
 `--config-path` argument, filters the empty CLI flatten group, and prepends the
-global defaults. It does not pre-validate the selected file because v0.12.0
-marks every non-empty selector as a required discovery candidate; parse and
-selection failures are propagated as `VkError::Config` so the user sees a
-`configuration error: …` message instead of a silent fallback.
+global defaults. The outer `Cli` exposes the hidden `--config-path` option so
+the selector reaches that loader from the binary. It does not pre-validate the
+selected file because v0.12.0 marks every non-empty selector as a required
+discovery candidate; parse and selection failures are propagated as
+`VkError::Config` so the user sees a `configuration error: …` message instead
+of a silent fallback.

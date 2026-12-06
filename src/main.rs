@@ -81,7 +81,7 @@ struct Cli {
     /// Path to an explicit configuration file.
     ///
     /// The global loader reads the same process arguments and forwards this
-    /// selector to OrthoConfig discovery, where it is a required candidate.
+    /// selector to `OrthoConfig` discovery, where it is a required candidate.
     #[arg(long, value_name = "PATH", hide = true)]
     config_path: Option<std::path::PathBuf>,
     /// Subcommand to execute.

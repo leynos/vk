@@ -158,9 +158,12 @@ loader module with two helpers, and about ten configuration tests.
   crate compiles with the new bounds. The targeted lockfile update changed only
   the three OrthoConfig packages; `cargo check --all-targets --all-features`
   passes with only the pre-existing unused-dependency warnings.
-- [ ] `EP-M3` Selector fail-closed behaviour and merge semantics pinned by
-  regression tests; configuration format coverage added. The tests are
-  installed and compiling; focused results are pending.
+- [x] (2026-12-06) `EP-M3` Selector fail-closed behaviour and merge semantics
+  pinned by regression tests; configuration format coverage added. Focused
+  results: 17 loader unit tests, 5 declarative-merge tests, 1 required-value
+  test, 3 child-process configuration tests, 13 subcommand-merge tests, and 14
+  precedence tests all pass. The documented hidden `--config-path` option is
+  now reachable from the public CLI.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
   verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged

@@ -149,7 +149,8 @@ Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 the selector unset or empty to use automatic discovery. `src/config_loader.rs`
 preserves the generated `--config-path` argument and filters the empty CLI
 flatten group, while `ortho_config` v0.12.0 owns the required-candidate and
-path-anchoring rules. Do not reintroduce application-level selector
+path-anchoring rules. The outer `Cli` in `src/main.rs` exposes the hidden
+`--config-path` option so the selector is reachable from the binary. Do not reintroduce application-level selector
 pre-validation; it duplicates the upstream read and can drift from the upstream
 Windows path contract.
 
