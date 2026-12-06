@@ -212,8 +212,8 @@ loader module with two helpers, and about ten configuration tests.
   remain an execution limitation.
 - [x] (2026-12-06) Pre-merge follow-up: added the vk v0.6.0 migration guide,
   generated `proptest` cases for argv extraction and declarative layer
-  ordering, and a `trybuild` compile-fail fixture for the
-  `RequiredConfigSchema` subcommand bound.
+  ordering, a `trybuild` compile-fail fixture for the `RequiredConfigSchema`
+  subcommand bound, and the matching developer-guide passage.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.

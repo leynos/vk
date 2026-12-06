@@ -145,6 +145,14 @@ When adding a user-facing option:
    is imported byte-for-byte and must not be edited in place; send upstream
    corrections to `leynos/ortho-config` instead.
 
+Typed subcommand loaders such as `config_loader::load_subcommand_args` and
+`load_subcommand_args_with_env` require `ortho_config::RequiredConfigSchema` in
+addition to `OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`.
+Deriving `OrthoConfig` supplies the schema; a hand-written implementation must
+derive or implement `RequiredConfigSchema` before it can use the typed loaders.
+The generic test helper in `tests/support/subcommand.rs` carries the same
+bound, and `tests/ui/missing_required_schema.rs` pins the compile-time failure.
+
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
 `VK_CONFIG_PATH` unset or empty to use automatic discovery; an empty
