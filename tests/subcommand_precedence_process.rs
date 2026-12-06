@@ -10,58 +10,14 @@
 use assert_cmd::prelude::*;
 use predicates::prelude::*;
 use rstest::rstest;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
-use std::thread;
 
 #[path = "support/capfs.rs"]
 mod capfs;
+#[path = "support/stub.rs"]
+mod stub;
 
-/// Local HTTP stub that records the request line of every connection it accepts.
-struct StubServer {
-    url: String,
-    request_lines: Arc<Mutex<Vec<String>>>,
-}
-
-impl StubServer {
-    /// Bind an ephemeral loopback port and answer every request with a 500.
-    fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind the stub server");
-        let url = format!("http://{}", listener.local_addr().expect("stub address"));
-        let request_lines = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&request_lines);
-        thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let mut reader = BufReader::new(stream);
-                let mut first = String::new();
-                if reader.read_line(&mut first).is_err() {
-                    continue;
-                }
-                recorded
-                    .lock()
-                    .expect("stub request log")
-                    .push(first.trim_end().to_owned());
-                // Drain the headers so the client sees a well-formed exchange.
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
-                    line.clear();
-                }
-                // The client may already have gone; there is nobody to tell.
-                drop(reader.get_mut().write_all(
-                    b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                ));
-            }
-        });
-        Self { url, request_lines }
-    }
-
-    /// Request lines received so far.
-    fn requests(&self) -> Vec<String> {
-        self.request_lines.lock().expect("stub request log").clone()
-    }
-}
+use stub::StubServer;
 
 /// Run `vk pr` against a config file whose `show_outdated` has the wrong type.
 ///
@@ -81,7 +37,7 @@ fn run_with_bad_file_value(
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path())
         .env("XDG_CONFIG_DIRS", dir.path())
-        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .env("GITHUB_GRAPHQL_URL", stub.url())
         .current_dir(dir.path())
         .args(["--repo", "foo/bar", "pr", "1"]);
     if let Some(value) = show_outdated_env {
@@ -120,7 +76,7 @@ fn run_with_selected_file(
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path())
         .env("XDG_CONFIG_DIRS", dir.path())
-        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .env("GITHUB_GRAPHQL_URL", stub.url())
         .current_dir(dir.path());
     match selector {
         SelectorKind::Environment => {
@@ -191,6 +147,100 @@ fn selected_file_replaces_conflicting_automatic_subcommand_values() {
     );
 }
 
+/// Run `vk pr` with a CLI-selected file and an environment-selected file.
+fn run_with_two_selectors(
+    stub: &StubServer,
+    cli_content: &str,
+    env_content: &str,
+) -> assert_cmd::assert::Assert {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let cli = dir.path().join("cli.toml");
+    let env = dir.path().join("env.toml");
+    capfs::write_file(&cli, cli_content).expect("write CLI-selected config");
+    capfs::write_file(&env, env_content).expect("write environment-selected config");
+
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("VK_CONFIG_PATH", &env)
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", stub.url())
+        .current_dir(dir.path())
+        .arg("--config-path")
+        .arg(&cli)
+        .args(["--repo", "foo/bar", "pr", "1"]);
+    cmd.assert()
+}
+
+#[test]
+fn cli_selected_file_wins_over_a_loaded_environment_selector() {
+    let stub = StubServer::start();
+
+    run_with_two_selectors(
+        &stub,
+        "[cmds.pr]\nshow_outdated = \"later\"\n",
+        "[cmds.pr]\nshow_outdated = true\n",
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error"));
+    assert!(
+        stub.requests().is_empty(),
+        "the CLI-selected file must determine the subcommand values: {:?}",
+        stub.requests()
+    );
+}
+
+#[test]
+fn a_malformed_environment_subcommand_section_is_ignored_when_the_cli_selector_wins() {
+    let stub = StubServer::start();
+
+    run_with_two_selectors(
+        &stub,
+        "[cmds.pr]\nshow_outdated = true\n",
+        "[cmds.pr]\nshow_outdated = \"later\"\n",
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error").not());
+
+    let requests = stub.requests();
+    assert!(
+        !requests.is_empty(),
+        "the CLI-selected file must reach the API despite the environment file: {requests:?}"
+    );
+}
+
+#[test]
+fn missing_environment_selector_fails_even_when_the_cli_selector_loads() {
+    let stub = StubServer::start();
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let cli = dir.path().join("cli.toml");
+    let missing = dir.path().join("missing.toml");
+    capfs::write_file(&cli, "repo = \"cli\"\n").expect("write CLI-selected config");
+
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("VK_CONFIG_PATH", &missing)
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", stub.url())
+        .current_dir(dir.path())
+        .arg("--config-path")
+        .arg(&cli)
+        .args(["--repo", "foo/bar", "pr", "1"]);
+
+    cmd.assert().failure().stderr(
+        predicate::str::contains("configuration error")
+            .and(predicate::str::contains("missing.toml")),
+    );
+    assert!(
+        stub.requests().is_empty(),
+        "a missing environment selector must fail before any request: {:?}",
+        stub.requests()
+    );
+}
+
 #[test]
 fn empty_cli_selector_is_rejected_before_any_request() {
     let stub = StubServer::start();
@@ -201,7 +251,7 @@ fn empty_cli_selector_is_rejected_before_any_request() {
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path())
         .env("XDG_CONFIG_DIRS", dir.path())
-        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .env("GITHUB_GRAPHQL_URL", stub.url())
         .current_dir(dir.path())
         .args(["--config-path=", "--repo", "foo/bar", "pr", "1"]);
 
@@ -225,7 +275,7 @@ fn literal_config_path_after_the_terminator_is_a_file_filter() {
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path())
         .env("XDG_CONFIG_DIRS", dir.path())
-        .env("GITHUB_GRAPHQL_URL", &stub.url)
+        .env("GITHUB_GRAPHQL_URL", stub.url())
         .current_dir(dir.path())
         .args([
             "--repo",

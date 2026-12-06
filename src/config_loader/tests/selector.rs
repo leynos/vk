@@ -341,3 +341,37 @@ fn missing_selected_file_is_reported() {
         "the diagnostic must explain that the selector is required: {rendered}",
     );
 }
+
+/// A relative environment selector is anchored to the injected Windows drive.
+#[cfg(windows)]
+#[test]
+fn a_relative_environment_selector_is_anchored_for_subcommands() {
+    let env = ortho_config::MapEnv::new()
+        .with_current_dir(r"C:\workspace")
+        .with_var("VK_CONFIG_PATH", r"selected.toml");
+
+    let selected =
+        selected_config_path_with_env(None, &env).expect("anchor the environment selector");
+
+    assert_eq!(
+        selected.as_deref(),
+        Some(std::path::Path::new(r"C:\workspace\selected.toml")),
+        "the environment selector must resolve on the injected drive",
+    );
+}
+
+/// A relative CLI selector is anchored to the injected Windows drive.
+#[cfg(windows)]
+#[test]
+fn a_relative_cli_selector_is_anchored_for_subcommands() {
+    let env = ortho_config::MapEnv::new().with_current_dir(r"C:\workspace");
+
+    let selected = selected_config_path_with_env(Some(Path::new("selected.toml")), &env)
+        .expect("anchor the CLI selector");
+
+    assert_eq!(
+        selected.as_deref(),
+        Some(std::path::Path::new(r"C:\workspace\selected.toml")),
+        "the CLI selector must resolve on the injected drive",
+    );
+}

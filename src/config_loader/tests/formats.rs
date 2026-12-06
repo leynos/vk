@@ -169,6 +169,43 @@ fn yaml_1_2_loads_true_and_false_as_booleans() {
     }
 }
 
+/// Assert that a selector naming a disabled format fails rather than falling
+/// back to a valid automatic candidate.
+#[cfg(any(not(feature = "json5"), not(feature = "yaml")))]
+fn assert_disabled_format_fails(name: &'static str, content: &'static str) {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    write_file(
+        dir.path(),
+        &TestFile::new(".vk.toml", "repo = \"automatic\"\n"),
+    );
+    let selected = write_file(dir.path(), &TestFile::new(name, content));
+    let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &selected);
+
+    let global_error = load_bare_vk(env.clone()).expect_err("the disabled format must fail");
+    let subcommand_error =
+        load_subcommand_args_with_env(&PrArgs::default(), Some(&selected), Arc::new(env))
+            .expect_err("the disabled subcommand format must fail");
+
+    for rendered in [format!("{global_error}"), format!("{subcommand_error}")] {
+        assert!(
+            rendered.contains(name),
+            "the diagnostic must name the selected file: {rendered}",
+        );
+    }
+}
+
+#[cfg(not(feature = "json5"))]
+#[test]
+fn a_disabled_json5_selector_fails_instead_of_falling_back() {
+    assert_disabled_format_fails("selected.json5", "repo: \"selected\"\n");
+}
+
+#[cfg(not(feature = "yaml"))]
+#[test]
+fn a_disabled_yaml_selector_fails_instead_of_falling_back() {
+    assert_disabled_format_fails("selected.yaml", "repo: \"selected\"\n");
+}
+
 #[cfg(feature = "yaml")]
 #[test]
 fn yaml_duplicate_keys_are_rejected() {

@@ -1,26 +1,94 @@
 //! E2E tests for handling outdated review threads.
+//!
+//! Each case runs the binary against the local MITM server and asserts the
+//! rendered stdout. Cases can add a selected configuration file, environment
+//! values, and CLI arguments to exercise precedence at the executable boundary.
 
 use assert_cmd::prelude::*;
 use predicates::{prelude::*, str::contains};
+use std::path::Path;
+use std::process::Command;
 use tokio::task;
 
+#[path = "support/capfs.rs"]
+mod capfs;
 mod utils;
 use utils::{set_sequential_responder, start_mitm, vk_cmd};
 
-#[tokio::test]
-async fn pr_omits_outdated_threads_by_default() {
+const PR_URL: &str = "https://github.com/o/r/pull/1";
+const THREADS_BODY: &str = include_str!("fixtures/review_threads_outdated.json");
+const MULTI_FILE_THREADS_BODY: &str =
+    include_str!("fixtures/review_threads_outdated_multiple_files.json");
+
+/// How a test passes an explicit selector to the binary.
+#[derive(Clone, Copy)]
+enum Selector {
+    /// `VK_CONFIG_PATH` in the child environment.
+    Environment,
+    /// `--config-path` on the command line.
+    Cli,
+}
+
+/// One executable-boundary PR output case.
+struct PrCase {
+    /// Optional selected configuration content and selector spelling.
+    config: Option<(&'static str, Selector)>,
+    /// Environment values applied after isolation.
+    env: &'static [(&'static str, &'static str)],
+    /// CLI arguments after the binary name.
+    args: &'static [&'static str],
+    /// Review-thread response fixture.
+    threads: &'static str,
+    /// Text the rendered output must contain.
+    expected_stdout: &'static str,
+    /// Text the rendered output must not contain.
+    unexpected_stdout: Option<&'static str>,
+}
+
+/// Apply a selected configuration file to `cmd`.
+fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Selector) {
+    let path = dir.join("selected.toml");
+    capfs::write_file(&path, content).expect("write selected config");
+    match selector {
+        Selector::Environment => {
+            cmd.env("VK_CONFIG_PATH", &path);
+        }
+        Selector::Cli => {
+            cmd.arg("--config-path").arg(&path);
+        }
+    }
+}
+
+/// Run one case against a fresh server and configuration sandbox.
+async fn run_pr_case(case: PrCase) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body = include_str!("fixtures/review_threads_outdated.json").to_string();
+    let threads_body = case.threads.to_string();
     let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
     set_sequential_responder(&handler, vec![threads_body, reviews_body]);
 
     task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
         let mut cmd = vk_cmd(addr);
-        cmd.args(["pr", "https://github.com/o/r/pull/1"])
+        cmd.env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path())
+            .env("XDG_CONFIG_DIRS", dir.path());
+        if let Some((content, selector)) = case.config {
+            apply_selected(&mut cmd, dir.path(), content, selector);
+        }
+        for (key, value) in case.env {
+            cmd.env(key, value);
+        }
+
+        let assert = cmd
+            .args(case.args)
             .assert()
             .success()
-            .stdout(contains("No unresolved comments."))
-            .stderr(predicates::str::is_empty());
+            .stdout(contains(case.expected_stdout));
+        let assert = match case.unexpected_stdout {
+            Some(text) => assert.stdout(contains(text).not()),
+            None => assert,
+        };
+        assert.stderr(predicates::str::is_empty());
     })
     .await
     .expect("spawn blocking");
@@ -29,44 +97,85 @@ async fn pr_omits_outdated_threads_by_default() {
 }
 
 #[tokio::test]
-async fn pr_shows_outdated_when_flag_set() {
-    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body = include_str!("fixtures/review_threads_outdated.json").to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
-    set_sequential_responder(&handler, vec![threads_body, reviews_body]);
+async fn pr_outdated_output_cases() {
+    let cases = [
+        PrCase {
+            config: None,
+            env: &[],
+            args: &["pr", PR_URL],
+            threads: THREADS_BODY,
+            expected_stdout: "No unresolved comments.",
+            unexpected_stdout: Some("obsolete"),
+        },
+        PrCase {
+            config: None,
+            env: &[],
+            args: &["pr", PR_URL, "-o"],
+            threads: THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: None,
+        },
+        PrCase {
+            config: None,
+            env: &[],
+            args: &["pr", PR_URL, "-o", "file.rs"],
+            threads: MULTI_FILE_THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: Some("current"),
+        },
+    ];
 
-    task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
-        cmd.args(["pr", "https://github.com/o/r/pull/1", "-o"])
-            .assert()
-            .success()
-            .stdout(contains("obsolete"))
-            .stderr(predicates::str::is_empty());
-    })
-    .await
-    .expect("spawn blocking");
-
-    shutdown.shutdown().await;
+    for case in cases {
+        run_pr_case(case).await;
+    }
 }
 
 #[tokio::test]
-async fn pr_show_outdated_respects_file_filter() {
-    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body =
-        include_str!("fixtures/review_threads_outdated_multiple_files.json").to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
-    set_sequential_responder(&handler, vec![threads_body, reviews_body]);
+async fn selected_file_output_cases() {
+    let cases = [
+        PrCase {
+            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
+            env: &[],
+            args: &["pr", PR_URL],
+            threads: THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: None,
+        },
+        PrCase {
+            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Cli)),
+            env: &[],
+            args: &["pr", PR_URL],
+            threads: THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: None,
+        },
+        PrCase {
+            config: Some(("[cmds.pr]\nshow_outdated = true\n", Selector::Environment)),
+            env: &[("VK_CMDS_PR_SHOW_OUTDATED", "false")],
+            args: &["pr", PR_URL],
+            threads: THREADS_BODY,
+            expected_stdout: "No unresolved comments.",
+            unexpected_stdout: Some("obsolete"),
+        },
+        PrCase {
+            config: Some(("[cmds.pr]\nshow_outdated = false\n", Selector::Cli)),
+            env: &[],
+            args: &["pr", PR_URL, "-o"],
+            threads: THREADS_BODY,
+            expected_stdout: "obsolete",
+            unexpected_stdout: None,
+        },
+        PrCase {
+            config: Some(("[cmds.pr]\nreference = \"1\"\n", Selector::Environment)),
+            env: &[],
+            args: &["pr"],
+            threads: THREADS_BODY,
+            expected_stdout: "No unresolved comments.",
+            unexpected_stdout: Some("obsolete"),
+        },
+    ];
 
-    task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
-        cmd.args(["pr", "https://github.com/o/r/pull/1", "-o", "file.rs"])
-            .assert()
-            .success()
-            .stdout(contains("obsolete").and(contains("current").not()))
-            .stderr(predicates::str::is_empty());
-    })
-    .await
-    .expect("spawn blocking");
-
-    shutdown.shutdown().await;
+    for case in cases {
+        run_pr_case(case).await;
+    }
 }

@@ -181,12 +181,23 @@ loader module with two helpers, and about ten configuration tests.
 - [x] (2026-12-06) Second CodeRabbit review round: environment and CLI array
   values replace selected-file arrays, matching the automatic loader's
   precedence; the missing-selector process tests share an `rstest` fixture.
+- [x] (2026-12-06) Original-issue reassessment follow-up: added process tests
+  for help, version, and configuration failure (exit status, streams,
+  credential sentinel, and no request), disabled-format selector failures,
+  successful selected-file subcommand runs for both selector spellings with
+  environment and CLI precedence, simultaneous-selector characterisation, and
+  Windows-only anchoring tests for the subcommand adapter. Corrected the
+  delivery record to distinguish #446's maintainer-merge wording from the
+  operator's separate merge instruction. The Windows-only subcommand anchoring
+  tests are compiled only on Windows; this Linux host and CI do not provide a
+  Windows runner, so their execution remains an evidence limitation.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 685 passed, 0 failed, and 1 ignored. The
-  four no-default/format feature test combinations pass. CodeScene reports no
-  issues in the changed migration modules.
+  `make test` reports 19 binaries, 690 passed, 0 failed, and 1 ignored. The
+  four no-default/format feature test combinations pass with 34, 33, 36, and 35
+  loader tests respectively. CodeScene reports no issues in the changed
+  migration modules.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
   verified; all gates green.
 - [ ] `EP-M5` Draft PR opened, CodeRabbit concerns cleared, CI green, PR merged
@@ -370,9 +381,9 @@ baseline. Their applicable outstanding items are carried into this migration:
   not apply: this repository builds no `DocMetadata`, `AgentContext`,
   documentation IR, `cargo-orthohelp` invocation, or Fluent catalogue. `EP-M4`
   records that assessment rather than adopting unused capabilities.
-- #351's "leave merge and release to the maintainer" instruction is superseded
-  for this task by issue #446's explicit merge authorization. No release or
-  publishing step is performed.
+- #446 also says to leave merge and release to the maintainer. The operator's
+  execution instruction separately authorizes the agent to merge this PR once
+  it reaches equilibrium; no release or publishing step is performed.
 
 ### Migration-guide applicability
 
