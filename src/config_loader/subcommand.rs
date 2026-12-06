@@ -73,8 +73,9 @@ pub(crate) fn selected_config_path(cli_path: Option<&Path>) -> OrthoResult<Optio
 ///
 /// # Errors
 ///
-/// Returns a validation error when the CLI selector is empty or a relative
-/// selector cannot be anchored to the environment's working directory.
+/// Returns a validation error when the CLI selector is empty, a relative
+/// selector cannot be anchored to the environment's working directory, or a
+/// Windows drive-relative selector would escape that directory.
 pub(crate) fn selected_config_path_with_env<E>(
     cli_path: Option<&Path>,
     env: &E,
@@ -105,6 +106,13 @@ where
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
+    #[cfg(windows)]
+    if is_drive_relative(path) {
+        return Err(validation_error(
+            "config-path",
+            "drive-relative configuration paths cannot be anchored to the injected directory",
+        ));
+    }
     let dir = env.current_dir().map_err(|error| {
         validation_error(
             "config-path",
@@ -112,6 +120,15 @@ where
         )
     })?;
     Ok(dir.join(path))
+}
+
+/// Return true for a Windows path with a drive but no root.
+#[cfg(windows)]
+fn is_drive_relative(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(std::path::Component::Prefix(_))
+    )
 }
 
 /// Load subcommand configuration from the process environment.

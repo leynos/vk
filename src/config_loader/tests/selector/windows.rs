@@ -57,3 +57,23 @@ fn a_relative_cli_selector_loads_a_subcommand() {
         "the selected CLI file must supply subcommand values",
     );
 }
+
+/// A drive-relative selector is rejected rather than escaping the directory.
+#[cfg(windows)]
+#[test]
+fn drive_relative_selectors_are_rejected() {
+    let env = sandbox_env(std::path::Path::new(r"C:\workspace"))
+        .with_var("VK_CONFIG_PATH", r"C:selected.toml");
+
+    let environment_error = selected_config_path_with_env(None, &env)
+        .expect_err("a drive-relative environment selector must fail");
+    let cli_error = selected_config_path_with_env(Some(Path::new(r"C:selected.toml")), &env)
+        .expect_err("a drive-relative CLI selector must fail");
+
+    for rendered in [format!("{environment_error}"), format!("{cli_error}")] {
+        assert!(
+            rendered.contains("drive-relative"),
+            "the diagnostic must explain the drive-relative refusal: {rendered}",
+        );
+    }
+}

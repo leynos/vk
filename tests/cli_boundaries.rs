@@ -5,6 +5,7 @@
 
 use assert_cmd::prelude::*;
 use predicates::prelude::*;
+use rstest::rstest;
 use std::net::TcpListener;
 use std::process::Command;
 
@@ -42,38 +43,40 @@ fn assert_no_connection(listener: &TcpListener) {
     }
 }
 
-#[test]
-fn help_exits_zero_without_credentials_or_requests() {
-    let (listener, url) = unreachable_endpoint();
-    let mut cmd = isolated_vk();
-    cmd.env("GITHUB_GRAPHQL_URL", &url)
-        .env("GITHUB_TOKEN", SENTINEL)
-        .env("VK_GITHUB_TOKEN", SENTINEL)
-        .arg("--help");
-
-    cmd.assert()
-        .success()
-        .stdout(predicate::str::contains("Usage:").and(predicate::str::contains(SENTINEL).not()))
-        .stderr(predicate::str::is_empty());
-
-    assert_no_connection(&listener);
+/// Whether a command runs with credentials available.
+#[derive(Clone, Copy)]
+enum Credentials {
+    /// Neither token variable is set.
+    Absent,
+    /// Both token variables hold the sentinel.
+    Sentinel,
 }
 
-#[test]
-fn version_exits_zero_without_credentials_or_requests() {
+#[rstest]
+#[case::help_without_credentials("--help", Credentials::Absent)]
+#[case::help_with_sentinel("--help", Credentials::Sentinel)]
+#[case::version_without_credentials("--version", Credentials::Absent)]
+#[case::version_with_sentinel("--version", Credentials::Sentinel)]
+fn help_and_version_exit_zero_without_requests(
+    #[case] flag: &str,
+    #[case] credentials: Credentials,
+) {
     let (listener, url) = unreachable_endpoint();
     let mut cmd = isolated_vk();
-    cmd.env("GITHUB_GRAPHQL_URL", &url)
-        .env("GITHUB_TOKEN", SENTINEL)
-        .env("VK_GITHUB_TOKEN", SENTINEL)
-        .arg("--version");
+    cmd.env("GITHUB_GRAPHQL_URL", &url).arg(flag);
+    if matches!(credentials, Credentials::Sentinel) {
+        cmd.env("GITHUB_TOKEN", SENTINEL)
+            .env("VK_GITHUB_TOKEN", SENTINEL);
+    }
 
+    let expected = if flag == "--help" {
+        "Usage:"
+    } else {
+        env!("CARGO_PKG_VERSION")
+    };
     cmd.assert()
         .success()
-        .stdout(
-            predicate::str::contains(env!("CARGO_PKG_VERSION"))
-                .and(predicate::str::contains(SENTINEL).not()),
-        )
+        .stdout(predicate::str::contains(expected).and(predicate::str::contains(SENTINEL).not()))
         .stderr(predicate::str::is_empty());
 
     assert_no_connection(&listener);
