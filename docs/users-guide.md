@@ -58,8 +58,8 @@ file is missing, unreadable, or invalid, even when automatic discovery would
 have found another file. Leave `VK_CONFIG_PATH` unset or empty to use automatic
 discovery. An empty `--config-path=` is rejected because the option requires a
 non-empty path. See the
-[Ortho Config users' guide](ortho-config-users-guide.md) for the full
-configuration model.
+[Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md)
+for the full configuration model.
 
 A file selected explicitly is still allowed to use `extends`. Because the
 selected chain is merged declaratively, a `[cmds.<name>]` list in a parent and
@@ -194,6 +194,6 @@ export LANG=C.UTF-8
 
 - [README](../README.md): concise overview and quick examples.
 - [GitHub token guide](github-token.md): token creation and storage.
-- [Ortho Config users' guide](ortho-config-users-guide.md): configuration
-  discovery, merge precedence, and file formats.
+- [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
+  configuration discovery, merge precedence, and file formats.
 - [VK design](vk-design.md): behaviour rationale and architecture.
