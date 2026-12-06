@@ -197,13 +197,19 @@ fn assert_disabled_format_fails(name: &'static str, content: &'static str) {
 #[cfg(not(feature = "json5"))]
 #[test]
 fn a_disabled_json5_selector_fails_instead_of_falling_back() {
-    assert_disabled_format_fails("selected.json5", "repo: \"selected\"\n");
+    assert_disabled_format_fails(
+        "selected.json5",
+        "{ repo: \"selected\", cmds: { pr: { show_outdated: true } } }\n",
+    );
 }
 
 #[cfg(not(feature = "yaml"))]
 #[test]
 fn a_disabled_yaml_selector_fails_instead_of_falling_back() {
-    assert_disabled_format_fails("selected.yaml", "repo: \"selected\"\n");
+    assert_disabled_format_fails(
+        "selected.yaml",
+        "repo: \"selected\"\ncmds:\n  pr:\n    show_outdated: true\n",
+    );
 }
 
 #[cfg(feature = "yaml")]

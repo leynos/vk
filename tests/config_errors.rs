@@ -16,11 +16,12 @@ mod capfs;
 /// Build a `vk` command whose discovery roots all point at `dir`.
 fn isolated_vk(dir: &Path) -> Command {
     let mut cmd = Command::cargo_bin("vk").expect("binary");
-    cmd.env("HOME", dir)
+    cmd.env_clear()
+        .env("HOME", dir)
         .env("XDG_CONFIG_HOME", dir)
         .env("XDG_CONFIG_DIRS", dir)
-        .env_remove("APPDATA")
-        .env_remove("LOCALAPPDATA");
+        .env("NO_COLOR", "1")
+        .current_dir(dir);
     cmd
 }
 

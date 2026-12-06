@@ -6,6 +6,7 @@
 
 use assert_cmd::prelude::*;
 use predicates::{prelude::*, str::contains};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use tokio::task;
@@ -13,7 +14,7 @@ use tokio::task;
 #[path = "support/capfs.rs"]
 mod capfs;
 mod utils;
-use utils::{set_sequential_responder, start_mitm, vk_cmd};
+use utils::{set_sequential_responder, start_mitm};
 
 const PR_URL: &str = "https://github.com/o/r/pull/1";
 const THREADS_BODY: &str = include_str!("fixtures/review_threads_outdated.json");
@@ -45,6 +46,18 @@ struct PrCase {
     unexpected_stdout: Option<&'static str>,
 }
 
+/// Build an isolated `vk` command pointed at the MITM server.
+fn isolated_vk_cmd(addr: SocketAddr) -> Command {
+    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    cmd.env_clear()
+        .env("GITHUB_GRAPHQL_URL", format!("http://{addr}/graphql"))
+        .env("GITHUB_API_URL", format!("http://{addr}"))
+        .env("GITHUB_TOKEN", "dummy")
+        .env("NO_COLOR", "1")
+        .env("CLICOLOR_FORCE", "0");
+    cmd
+}
+
 /// Apply a selected configuration file to `cmd`.
 fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Selector) {
     let path = dir.join("selected.toml");
@@ -68,10 +81,11 @@ async fn run_pr_case(case: PrCase) {
 
     task::spawn_blocking(move || {
         let dir = tempfile::tempdir().expect("create config sandbox");
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = isolated_vk_cmd(addr);
         cmd.env("HOME", dir.path())
             .env("XDG_CONFIG_HOME", dir.path())
-            .env("XDG_CONFIG_DIRS", dir.path());
+            .env("XDG_CONFIG_DIRS", dir.path())
+            .current_dir(dir.path());
         if let Some((content, selector)) = case.config {
             apply_selected(&mut cmd, dir.path(), content, selector);
         }
@@ -168,7 +182,7 @@ async fn selected_file_output_cases() {
         PrCase {
             config: Some(("[cmds.pr]\nreference = \"1\"\n", Selector::Environment)),
             env: &[],
-            args: &["pr"],
+            args: &["--repo", "o/r", "pr"],
             threads: THREADS_BODY,
             expected_stdout: "No unresolved comments.",
             unexpected_stdout: Some("obsolete"),

@@ -32,8 +32,9 @@ Previously an unreadable or missing selected file could be suppressed by a
 successful automatic candidate; `vk` already rejected a parseable-but-invalid
 selected file through an application-owned pre-validation guard. Upstream
 v0.12.0 now fails closed for every explicit selector, so the application guard
-becomes redundant and is removed. An unset or empty selector still selects
-nothing and leaves automatic discovery in charge.
+becomes redundant and is removed. An unset or empty `VK_CONFIG_PATH` selects
+nothing and leaves automatic discovery in charge; an empty `--config-path=` is
+rejected because the option requires a non-empty path.
 
 After the change, a user can still run:
 
@@ -498,8 +499,9 @@ Requirements extracted from the issue and upstream guide:
   immutable commit, with source/destination paths and SHA-256 recorded; earlier
   guides are retained; relative-link mappings are recorded.
 - `REQ-SELECTOR`: A non-empty explicit selector must load or fail even when an
-  automatic candidate loads; empty selectors select nothing; automatic
-  candidates remain optional.
+  automatic candidate loads; an unset or empty environment selector selects
+  nothing, while an empty CLI selector is rejected; automatic candidates remain
+  optional.
 - `REQ-BOUND`: Typed subcommand loaders and generic wrappers carry
   `RequiredConfigSchema`.
 - `REQ-PRECEDENCE`: Layered defaults, files, environment, and explicit CLI
@@ -564,7 +566,8 @@ Discovery has one explicit selector per source (`--config-path` on the command
 line, `VK_CONFIG_PATH` in the environment) plus automatic candidates. A
 selector is a required candidate when non-empty; automatic candidates are
 optional. The first automatic candidate decides precedence, but every required
-candidate must load. Empty selectors are absent, not required.
+candidate must load. An unset or empty environment selector is absent, not
+required; an empty CLI selector is rejected.
 
 The application transform is: parse `Cli`, compose global layers with only the
 selector preserved, merge global defaults and layers, merge parsed global CLI
@@ -577,8 +580,9 @@ Errors become `VkError::Config` before any network request.
   reads a file at `p` successfully or returns a configuration error; success
   cannot be produced by an automatic candidate alone. `L-SELECTOR-MISSING` and
   `L-SELECTOR-INVALID` establish the two failure shapes.
-- `INV-OPTIONAL`: An unset or empty selector contributes no required
-  candidate, so a valid automatic candidate still loads.
+- `INV-OPTIONAL`: An unset or empty environment selector contributes no
+  required candidate, so a valid automatic candidate still loads; an empty CLI
+  selector is rejected.
 - `INV-PRECEDENCE`: For each tier pair (default < file, file < environment,
   environment < CLI), a higher-tier scalar replaces a lower-tier scalar. The
   equal-to-default rule is not applicable because these types declare no Clap
@@ -609,19 +613,19 @@ Errors become `VkError::Config` before any network request.
 
 ### Verification obligations
 
-| Obligation             | Method                                                                                              | Artefact                                               | Evidence                                                                        | Non-vacuity                                                                                        |
-| ---------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `INV-SELECTOR` missing | Unit test through the application loader with an injected `MapEnv` and a valid automatic `.vk.toml` | `src/config_loader/tests.rs`                           | Load returns `Err` naming the missing selector; pre-migration code returns `Ok` | The test writes a valid fallback and proves it is not used                                         |
-| `INV-SELECTOR` invalid | Unit test with a malformed selected file and a valid fallback                                       | `src/config_loader/tests.rs`                           | Load returns `Err`; fallback value is absent                                    | Pre-migration guard also fails, so add the missing-selector case for the new behaviour             |
-| `INV-OPTIONAL`         | Unit tests for unset and empty selector with a valid automatic file                                 | `src/config_loader/tests.rs`                           | Load returns the automatic value                                                | Both selector states exercised                                                                     |
-| `INV-PRECEDENCE`       | Existing `rstest` precedence tables; an alias-spelling case through the subcommand loader           | `tests/cli_args_merge.rs`, `tests/subcommand_merge.rs` | Merged values match expectations                                                | Each tier pair has a different value; the alias case uses a distinct spelling                      |
-| `INV-COLLECTION`       | Declarative-layer tests on `PrArgs` with file then environment arrays and a null reset              | `tests/declarative_merge.rs`                           | Order is file-then-environment; null yields empty                               | The pre-change implementation would fail the ordering/duplicate expectations                       |
-| `INV-ALIAS`            | Declarative-layer tests using `include_outdated` and `show_outdated` in both directions             | `tests/declarative_merge.rs`                           | Higher layer's value wins                                                       | Distinct spellings, distinct values                                                                |
-| `INV-REQUIRED`         | Probe type with two required fields loaded through `merge_from_layers`                              | `tests/required_values.rs`                             | `MissingRequiredValues`; declaration order; CLI and environment routes          | Both fields are genuinely absent and ordered in the report                                         |
-| `INV-FORMAT`           | Loader tests for TOML, JSON5, YAML, YAML 1.2 scalars, and duplicate keys                            | `src/config_loader/tests.rs`                           | Same `repo` value per format; duplicates error                                  | Each test names a distinct file and a distinct value                                               |
-| `L-FEATURES`           | `cargo check` for default, no-default, each format, and combined formats                            | command logs                                           | Exit status 0 for each                                                          | Each command's feature list is printed                                                             |
-| `REQ-ERRORS`           | Child-process `vk` tests with broken and missing selected files                                     | `tests/config_errors.rs`                               | Exit status 1, stderr contains `configuration error` and the path               | The selector is non-empty; the existing precedence suite proves merge failures make no API request |
-| `REQ-GATES`            | `make check-fmt`, `make lint`, `make test`, `make markdownlint`, `make nixie`, CI                   | logs under `/tmp`                                      | All exit 0; counts compared with baseline                                       | Baseline and migrated runs use identical commands                                                  |
+| Obligation             | Method                                                                                                       | Artefact                                               | Evidence                                                                        | Non-vacuity                                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `INV-SELECTOR` missing | Unit test through the application loader with an injected `MapEnv` and a valid automatic `.vk.toml`          | `src/config_loader/tests.rs`                           | Load returns `Err` naming the missing selector; pre-migration code returns `Ok` | The test writes a valid fallback and proves it is not used                                         |
+| `INV-SELECTOR` invalid | Unit test with a malformed selected file and a valid fallback                                                | `src/config_loader/tests.rs`                           | Load returns `Err`; fallback value is absent                                    | Pre-migration guard also fails, so add the missing-selector case for the new behaviour             |
+| `INV-OPTIONAL`         | Unit tests for unset and empty environment selectors with a valid automatic file, plus an empty CLI selector | `src/config_loader/tests.rs`                           | Environment states load the automatic value; empty CLI returns `Err`            | Both environment states and the CLI rejection are exercised                                        |
+| `INV-PRECEDENCE`       | Existing `rstest` precedence tables; an alias-spelling case through the subcommand loader                    | `tests/cli_args_merge.rs`, `tests/subcommand_merge.rs` | Merged values match expectations                                                | Each tier pair has a different value; the alias case uses a distinct spelling                      |
+| `INV-COLLECTION`       | Declarative-layer tests on `PrArgs` with file then environment arrays and a null reset                       | `tests/declarative_merge.rs`                           | Order is file-then-environment; null yields empty                               | The pre-change implementation would fail the ordering/duplicate expectations                       |
+| `INV-ALIAS`            | Declarative-layer tests using `include_outdated` and `show_outdated` in both directions                      | `tests/declarative_merge.rs`                           | Higher layer's value wins                                                       | Distinct spellings, distinct values                                                                |
+| `INV-REQUIRED`         | Probe type with two required fields loaded through `merge_from_layers`                                       | `tests/required_values.rs`                             | `MissingRequiredValues`; declaration order; CLI and environment routes          | Both fields are genuinely absent and ordered in the report                                         |
+| `INV-FORMAT`           | Loader tests for TOML, JSON5, YAML, YAML 1.2 scalars, and duplicate keys                                     | `src/config_loader/tests.rs`                           | Same `repo` value per format; duplicates error                                  | Each test names a distinct file and a distinct value                                               |
+| `L-FEATURES`           | `cargo check` for default, no-default, each format, and combined formats                                     | command logs                                           | Exit status 0 for each                                                          | Each command's feature list is printed                                                             |
+| `REQ-ERRORS`           | Child-process `vk` tests with broken and missing selected files                                              | `tests/config_errors.rs`                               | Exit status 1, stderr contains `configuration error` and the path               | The selector is non-empty; the existing precedence suite proves merge failures make no API request |
+| `REQ-GATES`            | `make check-fmt`, `make lint`, `make test`, `make markdownlint`, `make nixie`, CI                            | logs under `/tmp`                                      | All exit 0; counts compared with baseline                                       | Baseline and migrated runs use identical commands                                                  |
 
 No proof tool is selected: the contracts are finite input/state combinations
 owned by third-party merge code, and the application-specific obligations are
