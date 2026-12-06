@@ -31,7 +31,10 @@ use ortho_config::SubcmdConfigMerge;
 /// ```
 pub fn merge_with_sources<T>(config: &str, env: &[(&str, Option<&str>)], cli: &T) -> T
 where
-    T: SubcmdConfigMerge + ortho_config::OrthoConfig + serde::Serialize,
+    T: SubcmdConfigMerge
+        + ortho_config::OrthoConfig
+        + ortho_config::RequiredConfigSchema
+        + serde::Serialize,
     T: Default,
 {
     let merge_env = MergeEnv::new(config, env);

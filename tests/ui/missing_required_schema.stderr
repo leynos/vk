@@ -1,0 +1,20 @@
+error[E0599]: the method `load_and_merge` exists for struct `Probe`, but its trait bounds were not satisfied
+  --> tests/ui/missing_required_schema.rs:31:19
+   |
+13 | struct Probe {
+   | ------------ method `load_and_merge` not found for this struct because it doesn't satisfy `Probe: RequiredConfigSchema` or `Probe: SubcmdConfigMerge`
+...
+31 |     let _ = probe.load_and_merge();
+   |                   ^^^^^^^^^^^^^^ method cannot be called on `Probe` due to unsatisfied trait bounds
+   |
+   = note: the following trait bounds were not satisfied:
+           `Probe: RequiredConfigSchema`
+           which is required by `Probe: SubcmdConfigMerge`
+note: the trait `RequiredConfigSchema` must be implemented
+  --> $CARGO/ortho_config-$VERSION/src/required_values/schema.rs
+   |
+   | pub trait RequiredConfigSchema {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: items from traits can only be used if the trait is implemented and in scope
+   = note: the following trait defines an item `load_and_merge`, perhaps you need to implement it:
+           candidate #1: `SubcmdConfigMerge`

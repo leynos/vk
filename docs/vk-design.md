@@ -410,16 +410,39 @@ directory and tests pass the fixture's path.
 
 ## Configuration and features
 
-`vk` reads configuration files using `ortho_config`, which layers values from
-files, environment variables and CLI arguments. JSON5 and YAML formats are
-enabled through the `json5` and `yaml` features on `ortho_config`, which pull
-in the required parsers as transitive dependencies. The REST API base URL
-defaults to `https://api.github.com` but can be overridden with
-`GITHUB_API_URL` for testing.
+`vk` reads configuration files using `ortho_config` v0.12.0, which layers
+values from files, environment variables and CLI arguments. TOML is always
+available because `ortho_config`'s default features enable it; JSON5 and YAML
+formats are enabled through the `json5` and `yaml` features on `ortho_config`,
+which pull in the required parsers as transitive dependencies. The `Cargo.toml`
+forwards for `toml`, `json5`, and `yaml` are kept so callers can select formats
+explicitly. The REST API base URL defaults to `https://api.github.com` but can
+be overridden with `GITHUB_API_URL` for testing.
 
-When the user has set `VK_CONFIG_PATH` explicitly, the loader in
-`config_loader.rs` validates that file up-front via
-`ortho_config::file::load_config_file` before discovery runs. Parse failures
-are propagated as `VkError::Config` so the user sees a `configuration error: …`
-message instead of having the broken file silently dropped as an optional
-discovery layer.
+Explicit configuration selectors fail closed. A non-empty `--config-path` or
+`VK_CONFIG_PATH` value must name a readable file in an enabled format, even
+when automatic discovery would also find a candidate; a missing, unreadable,
+malformed, or disabled-format selector produces a configuration error. An unset
+or empty `VK_CONFIG_PATH` selects nothing and leaves automatic discovery in
+charge. An empty `--config-path=` is rejected because the option requires a
+non-empty path; the release guide draws the same distinction between an empty
+environment selector and an empty required path.
+
+A selector covers the whole configuration document. The global loader applies
+it to root settings, and `config_loader::subcommand` composes the selected file
+chain's `[cmds.<name>]` layers with the environment and CLI layers for the
+chosen subcommand. The selected file replaces automatic file discovery, so a
+`[cmds.<name>]` value in an automatic candidate cannot override or break the
+selection; environment and CLI values still sit above it. Without a selector,
+the upstream subcommand loader keeps automatic discovery unchanged. Arguments
+after `--` are literals and are never treated as selectors.
+
+The application loader in `config_loader.rs` preserves the generated
+`--config-path` argument, filters the empty CLI flatten group, and prepends the
+global defaults. The outer `Cli` exposes the hidden, global `--config-path`
+option so the selector reaches that loader from the binary and is accepted
+after the subcommand as well as before it. It does not pre-validate the
+selected file because v0.12.0 marks every non-empty selector as a required
+discovery candidate; parse and selection failures are propagated as
+`VkError::Config` so the user sees a `configuration error: …` message instead
+of a silent fallback.

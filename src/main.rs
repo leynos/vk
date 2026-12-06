@@ -38,7 +38,6 @@ pub use review_threads::{
 
 use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs};
 use clap::{Parser, Subcommand};
-use ortho_config::SubcmdConfigMerge;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -78,6 +77,14 @@ enum Commands {
     arg_required_else_help = true
 )]
 struct Cli {
+    /// Path to an explicit configuration file.
+    ///
+    /// The global loader reads the same process arguments and forwards this
+    /// selector to `OrthoConfig` discovery, where it is a required candidate.
+    /// Subcommand configuration reads the selected file's `[cmds.<name>]`
+    /// sections from the same file chain.
+    #[arg(long, value_name = "PATH", hide = true, global = true)]
+    config_path: Option<std::path::PathBuf>,
     /// Subcommand to execute.
     #[command(subcommand)]
     command: crate::Commands,
@@ -241,24 +248,29 @@ async fn run() -> Result<(), VkError> {
     let Cli {
         command,
         global: global_cli,
+        config_path,
     } = Cli::parse();
 
     let result: Result<(), VkError> = async {
         let mut global = config_loader::load_global_args_without_cli_overrides()?;
         let cli_token = global_cli.github_token.clone();
         global.merge(global_cli);
+        let selected_config = config_loader::selected_config_path(config_path.as_deref())?;
 
         match command {
             Commands::Pr(pr_cli) => {
-                let args = pr_cli.load_and_merge()?;
+                let args =
+                    config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
                 run_pr(args, &global, cli_token.as_deref()).await
             }
             Commands::Issue(issue_cli) => {
-                let args = issue_cli.load_and_merge()?;
+                let args =
+                    config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
                 run_issue(args, &global, cli_token.as_deref()).await
             }
             Commands::Resolve(resolve_cli) => {
-                let args = resolve_cli.load_and_merge()?;
+                let args =
+                    config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
                 run_resolve(args, &global, cli_token.as_deref()).await
             }
         }

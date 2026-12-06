@@ -1,0 +1,61 @@
+# vk v0.6.0 migration guide
+
+`vk` v0.6.0 upgrades the embedded `ortho_config` library from v0.11.0 to
+v0.12.0. The command-line grammar is unchanged, but configuration-file
+selection, subcommand loading, and collection precedence now follow the
+release's fail-closed rules. Review this guide before upgrading an existing
+installation.
+
+## Explicit configuration files now fail closed
+
+A non-empty `--config-path` or `VK_CONFIG_PATH` value must name a readable file
+in an enabled format. A missing, unreadable, malformed, or disabled-format file
+now fails the run with a `configuration error`, even when automatic discovery
+would have found another file. Previously an unreadable selected file could be
+suppressed by a successful automatic candidate.
+
+Leave `VK_CONFIG_PATH` unset or empty to keep automatic discovery. An empty
+`--config-path=` is rejected because the option requires a non-empty path; it
+does not fall back to automatic discovery.
+
+## A selected file covers subcommands too
+
+A selected file supplies global settings and each subcommand's `[cmds.<name>]`
+section. The selected file replaces automatic file discovery, so a conflicting
+automatic `[cmds.<name>]` value no longer takes part. Environment values
+(`VK_CMDS_<NAME>_*`) and command-line flags still take precedence over the
+selected file.
+
+Without a selector, subcommand loading still uses automatic discovery and its
+existing precedence.
+
+## Arguments after `--` are literals
+
+Everything after `--` is a positional argument. A file filter such as
+`vk pr 1 -- --config-path=missing.toml` is treated as a literal file name and
+never as a configuration selector.
+
+## Collection values follow the selected source
+
+For a selected file that uses `extends`, a `[cmds.<name>]` list in a parent and
+a later list of the same key in the child are concatenated, parent first.
+Automatic discovery keeps the upstream overlay behaviour, where the child
+replaces the parent list. Environment and command-line lists replace either
+form.
+
+## Windows path handling
+
+Relative selectors are anchored to the injected or process working directory. A
+Windows drive-relative selector such as `C:selected.toml`, or a selector that
+still has no absolute drive after anchoring, is rejected instead of resolving
+against process state.
+
+## Verification
+
+Run the repository gates after upgrading:
+
+```sh
+make check-fmt
+make lint
+make test
+```

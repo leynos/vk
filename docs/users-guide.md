@@ -50,8 +50,23 @@ repo = "leynos/vk"
 ```
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
-file. See the [Ortho Config users' guide](ortho-config-users-guide.md) for the
-full configuration model.
+file. The selected file supplies both global settings and each subcommand's
+`[cmds.<name>]` section, and it replaces automatic file discovery; environment
+and command-line values still take precedence. A non-empty selector must name a
+readable file in an enabled format; `vk` reports a configuration error when the
+file is missing, unreadable, or invalid, even when automatic discovery would
+have found another file. Leave `VK_CONFIG_PATH` unset or empty to use automatic
+discovery. An empty `--config-path=` is rejected because the option requires a
+non-empty path. See the
+[Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md)
+for the full configuration model.
+
+A file selected explicitly is still allowed to use `extends`. Because the
+selected chain is merged declaratively, a `[cmds.<name>]` list in a parent and
+a later list of the same key in the child are concatenated, parent first.
+Automatic discovery keeps the upstream overlay behaviour, where the child
+replaces the parent list. Environment and command-line lists replace either
+form.
 
 ## Inspect pull request comments
 
@@ -179,6 +194,6 @@ export LANG=C.UTF-8
 
 - [README](../README.md): concise overview and quick examples.
 - [GitHub token guide](github-token.md): token creation and storage.
-- [Ortho Config users' guide](ortho-config-users-guide.md): configuration
-  discovery, merge precedence, and file formats.
+- [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
+  configuration discovery, merge precedence, and file formats.
 - [VK design](vk-design.md): behaviour rationale and architecture.
