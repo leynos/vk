@@ -128,81 +128,6 @@ fn alias_in_the_selected_file_sets_the_canonical_field() {
 }
 
 #[test]
-fn cli_file_filters_replace_the_selected_file_list() {
-    let (_dir, env, path) = sandbox_with(&TestFile::new(
-        "selected.toml",
-        "[cmds.pr]\nfiles = [\"configured.txt\"]\n",
-    ));
-    let cli = PrArgs {
-        files: vec!["from-cli.txt".to_owned()],
-        ..PrArgs::default()
-    };
-
-    let merged = load_subcommand_args_with_env(&cli, Some(&path), env)
-        .expect("load subcommand values with a CLI file filter");
-
-    assert_eq!(
-        merged.files,
-        vec!["from-cli.txt".to_owned()],
-        "a CLI file filter must replace the configured file list",
-    );
-}
-
-#[test]
-fn environment_file_filters_replace_the_selected_file_list() {
-    let (_dir, env, path) = sandbox_with(&TestFile::new(
-        "selected.toml",
-        "[cmds.pr]\nfiles = [\"configured.txt\"]\n",
-    ));
-    let env = Arc::new(
-        (*env)
-            .clone()
-            .with_var("VK_CMDS_PR_FILES", r#"["from-env.txt"]"#),
-    );
-
-    let merged = load_pr(env, Some(&path)).expect("load subcommand values with an env filter");
-
-    assert_eq!(
-        merged.files,
-        vec!["from-env.txt".to_owned()],
-        "an environment file filter must replace the configured file list",
-    );
-}
-
-#[test]
-fn environment_singleton_file_filter_replaces_the_selected_file_list() {
-    let (_dir, env, path) = sandbox_with(&TestFile::new(
-        "selected.toml",
-        "[cmds.pr]\nfiles = [\"configured.txt\"]\n",
-    ));
-    let env = Arc::new((*env).clone().with_var("VK_CMDS_PR_FILES", "from-env.txt"));
-
-    let merged = load_pr(env, Some(&path)).expect("load subcommand values with an env singleton");
-
-    assert_eq!(
-        merged.files,
-        vec!["from-env.txt".to_owned()],
-        "a singleton environment filter must replace the configured file list",
-    );
-}
-
-#[test]
-fn selected_file_filters_survive_without_a_cli_filter() {
-    let (_dir, env, path) = sandbox_with(&TestFile::new(
-        "selected.toml",
-        "[cmds.pr]\nfiles = [\"configured.txt\"]\n",
-    ));
-
-    let merged = load_pr(env, Some(&path)).expect("load configured file filters");
-
-    assert_eq!(
-        merged.files,
-        vec!["configured.txt".to_owned()],
-        "configured file filters must apply when the CLI supplies none",
-    );
-}
-
-#[test]
 fn selected_extends_chain_appends_vectors() {
     let dir = tempfile::tempdir().expect("create config sandbox");
     write_file(
@@ -358,6 +283,8 @@ fn missing_selected_file_is_reported() {
         "the diagnostic must explain that the selector is required: {rendered}",
     );
 }
+
+mod filters;
 
 #[cfg(windows)]
 mod windows;

@@ -119,7 +119,15 @@ where
             &format!("cannot report a working directory: {error}"),
         )
     })?;
-    Ok(dir.join(path))
+    let joined = dir.join(path);
+    #[cfg(windows)]
+    if !joined.is_absolute() {
+        return Err(validation_error(
+            "config-path",
+            "configuration path does not resolve to an absolute location",
+        ));
+    }
+    Ok(joined)
 }
 
 /// Return true for a Windows path with a drive but no root.
@@ -184,32 +192,31 @@ where
     for (value, layer_path) in chain.values {
         if let Some(section) = subcommand_section(&value, &name) {
             let mut section = section.clone();
-            drop_replaced_arrays(&mut section, &environment);
-            drop_replaced_arrays(&mut section, &cli_value);
+            drop_replaced_values(&mut section, &environment);
+            drop_replaced_values(&mut section, &cli_value);
             composer.push_file(section, Some(layer_path));
         }
     }
 
-    drop_replaced_arrays(&mut environment, &cli_value);
+    drop_replaced_values(&mut environment, &cli_value);
     composer.push_environment(environment);
     composer.push_cli(cli_value);
     T::merge_layers(composer.layers(), &name)
 }
 
-/// Remove lower-layer arrays that a higher layer replaces.
+/// Remove lower-layer values that a higher layer replaces.
 ///
 /// The generated declarative merge appends vectors across layers so that an
-/// `extends` chain can accumulate values. Environment and CLI arrays are
-/// different: each is a complete selection that replaces arrays from lower
-/// layers. The environment provider may hand a singleton value over as a
-/// string, so the higher layer is detected by key presence rather than by its
-/// JSON shape.
-fn drop_replaced_arrays(lower: &mut serde_json::Value, higher: &serde_json::Value) {
+/// `extends` chain can accumulate values. Environment and CLI collections are
+/// different: each is a complete selection that replaces lower contributions.
+/// The environment provider and TOML both accept singleton collection values,
+/// so the whole lower key is removed rather than only array-shaped values.
+fn drop_replaced_values(lower: &mut serde_json::Value, higher: &serde_json::Value) {
     let Some(higher_keys) = higher.as_object() else {
         return;
     };
     lower.as_object_mut().into_iter().for_each(|map| {
-        map.retain(|key, value| !(value.is_array() && higher_keys.contains_key(key)));
+        map.retain(|key, _| !higher_keys.contains_key(key));
     });
 }
 

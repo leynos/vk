@@ -197,14 +197,16 @@ loader module with two helpers, and about ten configuration tests.
   the selected-chain versus automatic-discovery vector semantics documented in
   the user guide, and the migration-guide index entry pointed at the pinned
   upstream guide.
-- [x] (2026-12-06) Fourth review round: drive-relative Windows selectors are
-  rejected instead of escaping the injected directory, and help/version cases
-  cover both absent and sentinel credentials.
+- [x] (2026-12-06) Fourth review round: drive-relative and drive-less-rooted
+  Windows selectors are rejected instead of escaping the injected directory,
+  higher layers replace lower collection values in scalar and array forms, the
+  test stub joins its worker on drop, and help/version cases cover both absent
+  and sentinel credentials.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 700 passed, 0 failed, and 1 ignored. The
-  four no-default/format feature test combinations pass with 35, 34, 37, and 36
+  `make test` reports 19 binaries, 702 passed, 0 failed, and 1 ignored. The
+  four no-default/format feature test combinations pass with 37, 36, 39, and 38
   loader tests respectively. CodeScene reports no issues in the changed
   migration modules.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index

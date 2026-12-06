@@ -77,3 +77,18 @@ fn drive_relative_selectors_are_rejected() {
         );
     }
 }
+
+/// A drive-less injected directory cannot anchor a rooted selector.
+#[cfg(windows)]
+#[test]
+fn a_drive_less_injected_directory_rejects_a_rooted_selector() {
+    let env = sandbox_env(Path::new(r"\workspace")).with_var("VK_CONFIG_PATH", r"\selected.toml");
+
+    let error = selected_config_path_with_env(None, &env)
+        .expect_err("a drive-less root cannot be anchored");
+
+    assert!(
+        format!("{error}").contains("absolute"),
+        "the diagnostic must explain the incomplete anchor: {error}",
+    );
+}
