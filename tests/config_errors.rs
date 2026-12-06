@@ -6,7 +6,8 @@
 
 use assert_cmd::prelude::*;
 use predicates::prelude::*;
-use std::path::Path;
+use rstest::{fixture, rstest};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[path = "support/capfs.rs"]
@@ -45,31 +46,50 @@ fn invalid_config_file_reports_configuration_error() {
     );
 }
 
-#[test]
-fn missing_environment_selected_config_file_fails_the_run() {
-    let dir = tempfile::tempdir().expect("create temp dir");
-    capfs::write_file(&dir.path().join(".vk.toml"), "repo = \"automatic\"\n")
-        .expect("write automatic config");
-    let missing = dir.path().join("missing.toml");
-
-    let mut cmd = isolated_vk(dir.path());
-    cmd.env("VK_CONFIG_PATH", &missing).args(pr_arguments());
-
-    cmd.assert().failure().stderr(
-        predicate::str::contains("configuration error")
-            .and(predicate::str::contains("missing.toml")),
-    );
+/// Selector syntax used by a missing-file case.
+#[derive(Clone, Copy)]
+enum Selector {
+    /// `VK_CONFIG_PATH` in the child environment.
+    Environment,
+    /// `--config-path` on the command line.
+    Cli,
 }
 
-#[test]
-fn missing_cli_selected_config_file_fails_the_run() {
+impl Selector {
+    /// Apply this selector spelling to `cmd`.
+    fn apply(self, cmd: &mut Command, path: &Path) {
+        match self {
+            Self::Environment => {
+                cmd.env("VK_CONFIG_PATH", path);
+            }
+            Self::Cli => {
+                cmd.arg("--config-path").arg(path);
+            }
+        }
+    }
+}
+
+/// A sandbox with an automatic config and the missing selected path.
+#[fixture]
+fn missing_selector_case() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("create temp dir");
     capfs::write_file(&dir.path().join(".vk.toml"), "repo = \"automatic\"\n")
         .expect("write automatic config");
     let missing = dir.path().join("missing.toml");
+    (dir, missing)
+}
 
+#[rstest]
+#[case::environment(Selector::Environment)]
+#[case::cli(Selector::Cli)]
+fn missing_selected_config_file_fails_the_run(
+    #[case] selector: Selector,
+    missing_selector_case: (tempfile::TempDir, PathBuf),
+) {
+    let (dir, missing) = missing_selector_case;
     let mut cmd = isolated_vk(dir.path());
-    cmd.arg("--config-path").arg(&missing).args(pr_arguments());
+    selector.apply(&mut cmd, &missing);
+    cmd.args(pr_arguments());
 
     cmd.assert().failure().stderr(
         predicate::str::contains("configuration error")

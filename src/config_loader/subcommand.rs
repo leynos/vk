@@ -160,17 +160,48 @@ where
 {
     let chain = load_config_file_as_chain(path)?.ok_or_else(|| missing_required_file(path))?;
     let name = T::command().get_name().to_owned();
+    let cli_value = sanitize_value(cli)?;
+    let cli_arrays = array_keys(&cli_value);
+    let mut environment = environment_layer(T::prefix(), &name, env)?;
+    let env_arrays = array_keys(&environment);
     let mut composer = MergeComposer::new();
 
     for (value, layer_path) in chain.values {
         if let Some(section) = subcommand_section(&value, &name) {
-            composer.push_file(section.clone(), Some(layer_path));
+            let mut section = section.clone();
+            drop_keys(&mut section, &env_arrays);
+            drop_keys(&mut section, &cli_arrays);
+            composer.push_file(section, Some(layer_path));
         }
     }
 
-    composer.push_environment(environment_layer(T::prefix(), &name, env)?);
-    composer.push_cli(sanitize_value(cli)?);
+    drop_keys(&mut environment, &cli_arrays);
+    composer.push_environment(environment);
+    composer.push_cli(cli_value);
     T::merge_layers(composer.layers(), &name)
+}
+
+/// Return the keys whose higher-layer value is an array.
+///
+/// The generated declarative merge appends vectors across layers so that an
+/// `extends` chain can accumulate values. Environment and CLI arrays are
+/// different: each is a complete selection that replaces arrays from lower
+/// layers, which is what the upstream subcommand loader's Figment merge does.
+fn array_keys(value: &serde_json::Value) -> Vec<&str> {
+    value
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.iter())
+        .filter(|(_, value)| value.is_array())
+        .map(|(key, _)| key.as_str())
+        .collect()
+}
+
+/// Remove `keys` from one JSON object layer.
+fn drop_keys(layer: &mut serde_json::Value, keys: &[&str]) {
+    layer.as_object_mut().into_iter().for_each(|map| {
+        map.retain(|key, _| !keys.contains(&key.as_str()));
+    });
 }
 
 /// Return the `[cmds.<name>]` table from one configuration layer.

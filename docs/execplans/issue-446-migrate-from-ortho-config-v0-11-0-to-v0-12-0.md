@@ -169,7 +169,7 @@ loader module with two helpers, and about ten configuration tests.
   stops at `--`; empty-selector guidance distinguishes an empty environment
   value from an empty CLI value; and the format evidence covers
   selected-subcommand values plus the YAML scalar matrix. Focused
-  `config_loader` tests grew to 29 on the default and JSON5 feature sets and 32
+  `config_loader` tests grew to 32 on the default and JSON5 feature sets and 35
   with YAML. Process precedence tests grew to 9 and all pass.
 - [x] (2026-12-06) CodeRabbit agent review follow-up: joined selectors whose
   path is not valid Unicode are preserved by comparing encoded bytes; the
@@ -178,10 +178,13 @@ loader module with two helpers, and about ten configuration tests.
   `true` and `false` higher values; and the documentation index points
   navigation at the immutable upstream guides while retaining the local copies
   for search and provenance.
+- [x] (2026-12-06) Second CodeRabbit review round: environment and CLI array
+  values replace selected-file arrays, matching the automatic loader's
+  precedence; the missing-selector process tests share an `rstest` fixture.
 - [x] (2026-12-06) Final gates on the follow-up: `make check-fmt`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make test-unstable-rest-resolve` pass.
-  `make test` reports 19 binaries, 679 passed, 0 failed, and 1 ignored. The
+  `make test` reports 19 binaries, 685 passed, 0 failed, and 1 ignored. The
   four no-default/format feature test combinations pass. CodeScene reports no
   issues in the changed migration modules.
 - [ ] `EP-M4` README, user guide, design, developer guide, and contents index
