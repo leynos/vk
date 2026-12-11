@@ -5,8 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: DRAFT (awaiting user approval; three decisions in `Decision log` need
-an explicit answer)
+Status: IN PROGRESS (approved 2026-12-11; `EP-M1` under way)
 
 Branch: `watch-subcommand`
 
@@ -136,8 +135,11 @@ test lines.
 ## Progress
 
 - [x] (2026-12-11 16:10Z) Reconnaissance and initial draft completed.
-- [ ] Plan approved by the user; D1–D3 answered.
-- [ ] `EP-M0` live provider probe (needs the App ID and a test PR).
+- [x] (2026-12-11 16:40Z) Plan approved by the user; D1–D3 accepted; App ID
+  `6169914` supplied.
+- [x] (2026-12-11 16:45Z) `EP-M0` skipped: the session's safety hook forbids
+  the agent any access to `*.pem` paths, so the agent cannot run the probe (see
+  D7). The provider questions stay open until the user runs the built command.
 - [ ] `EP-M1` polling PR watch with App authentication and machine framing.
 - [ ] `EP-M2` revision identity, run targets, and the JSON Lines stream.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
@@ -205,6 +207,29 @@ test lines.
 - D6. Decision: subscriptions are never deleted automatically in this plan.
   Rationale: design §5 makes ownership proof a gate; passive expiry (24 hours)
   is safe. Date/Author: 2026-12-11, drafting agent.
+
+- D7. Decision: the agent does not touch the user's key. The session's
+  safety hook blocks every agent command naming a `*.pem` path, which is a
+  deliberate guardrail. `EP-M0` is therefore replaced by the user running the
+  built `vk watch` against a real PR after `EP-M1`; the user also sets the
+  key's mode to `0600`. Tests never use the real key: they use a throwaway RSA
+  key under `tests/fixtures/watch/`. Date/Author: 2026-12-11, implementing
+  agent.
+- D8. Decision: installation tokens are minted through the watch module's
+  own header-preserving HTTP port, with the JWT signed by `octocrab`'s
+  re-exported `jsonwebtoken`, rather than through an `octocrab` App client.
+  Rationale: design §7 requires every request, including authentication, to
+  pass one admission and accounting path, and one injected transport keeps the
+  provider testable with a fake. This is mechanical: the provider contract and
+  dependencies are unchanged. Date/Author: 2026-12-11, implementing agent.
+- D9. Decision: each milestone's `clap` grammar contains only options that
+  work at that plateau. `EP-M1` accepts PR URLs, `--expect-head`, `--transport`,
+  `--timeout`, `--json`, `--no-input`, `--limit`, `--plain`, `--color`, and
+  `--required`; `--transport sse` and `--required` return their documented
+  capability refusals until `EP-M4` and `EP-M5`. Run URLs, `--follow-head`, and
+  `--stream` arrive in `EP-M2`. Rationale: a flag that parses but does nothing
+  would misstate the contract to agents. Date/Author: 2026-12-11, implementing
+  agent.
 
 ## Outcomes & retrospective
 
@@ -410,8 +435,9 @@ Feature: Watch CI for a pull request revision
     And no request carried the personal token
 
   Scenario: Invalid options are reported in machine framing
-    When I run vk watch with --stream but without --json
+    When I run vk watch with --timeout "0s" and --json
     Then the exit code is 2
+    And stderr is one diagnostic document with code "invalid_timeout"
 
   Scenario: The deadline expires while checks are pending
     Given a pull request whose checks never complete
@@ -579,3 +605,7 @@ the reducer, verdict, and output modules are pure.
 ## Revision note
 
 - 2026-12-11: initial draft.
+- 2026-12-11: approved. Recorded D7–D9: the live probe is skipped because
+  the agent is barred from the key, token minting uses the watch HTTP port, and
+  each milestone exposes only working options. Milestone order and obligations
+  are unchanged.
