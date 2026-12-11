@@ -14,6 +14,7 @@ use ortho_config::EnvSource;
 
 use super::api::{ApiClient, RequestCounts};
 use super::auth::{LocalKeyProvider, load_signing_key};
+use super::budget::{FileBudget, LedgerStore};
 use super::clock::SystemClock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::early_mode::EarlyMode;
@@ -85,10 +86,16 @@ async fn observe_target(
     let key = load_signing_key(&host.private_key_path)?;
     let http = HyperHttp::new();
     let counts = RequestCounts::default();
+    let budget = FileBudget::new(
+        LedgerStore::locate(env),
+        &clock,
+        (host.api_origin.authority(), &host.app_id),
+        host.reserves,
+    );
     let provider = LocalKeyProvider::new(
         &host.app_id,
         key,
-        ApiClient::new(&http, &host.api_origin, &counts),
+        ApiClient::new(&http, &host.api_origin, &counts, &budget),
         &clock,
     );
     let session = Session {
@@ -98,6 +105,7 @@ async fn observe_target(
         clock: &clock,
         provider: &provider,
         counts: &counts,
+        budget: &budget,
         mode,
         style: Style {
             is_coloured: wants_colour(&plan, env, streams.is_stdout_terminal),

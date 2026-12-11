@@ -1,0 +1,6 @@
+---
+source: src/watch/session_tests/budget.rs
+expression: deferred.stdout
+---
+Watching https://github.com/octo/widgets/pull/7
+Waiting: the shared GitHub allowance is down to its reserve; reads resume when it resets

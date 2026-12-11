@@ -12,6 +12,7 @@ use hyper::body::Bytes;
 use thiserror::Error;
 use url::{Host, Url};
 
+use super::budget::{Account, Bucket, Budget, Deferral, Family, rate_report};
 use super::http::{HttpError, HttpPort};
 
 /// The production API origin.
@@ -68,6 +69,16 @@ impl ApiOrigin {
         }
     }
 
+    /// The host, and port if any, that requests are sent to.
+    ///
+    /// Rate-limit allowances belong to an API host, so this names the host
+    /// in the shared ledger.
+    pub(crate) fn authority(&self) -> &str {
+        self.0
+            .split_once("://")
+            .map_or(self.0.as_str(), |(_, authority)| authority)
+    }
+
     /// Absolute URL for `path`, which must begin with `/`.
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.0)
@@ -75,18 +86,37 @@ impl ApiOrigin {
 }
 
 /// A bearer credential that never appears in `Debug` output.
+///
+/// It knows whose rate-limit allowance it draws on, so a request cannot be
+/// charged to the wrong one.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct Secret(String);
+pub(crate) struct Secret {
+    /// The credential.
+    value: String,
+    /// Whose allowance requests made with it are charged to.
+    account: Account,
+}
 
 impl Secret {
-    /// Wrap a credential.
-    pub(crate) const fn new(value: String) -> Self {
-        Self(value)
+    /// Wrap a JWT that authenticates as the App itself.
+    pub(crate) const fn app_jwt(value: String) -> Self {
+        Self {
+            value,
+            account: Account::App,
+        }
+    }
+
+    /// Wrap a token issued to `installation_id`.
+    pub(crate) const fn installation_token(value: String, installation_id: u64) -> Self {
+        Self {
+            value,
+            account: Account::Installation(installation_id),
+        }
     }
 
     /// Build the `Authorization` header value, marked sensitive.
     fn bearer(&self) -> Option<HeaderValue> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.0)).ok()?;
+        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.value)).ok()?;
         value.set_sensitive(true);
         Some(value)
     }
@@ -141,9 +171,13 @@ pub(crate) enum ApiError {
     /// The request could not be built, for example from a malformed token.
     #[error("request could not be built")]
     InvalidRequest,
+    /// The shared budget did not admit the request; nothing was sent.
+    #[error("request deferred ({})", .0.reason.as_str())]
+    Deferred(Deferral),
 }
 
-/// Sends authenticated requests to the validated origin and counts them.
+/// Sends authenticated requests to the validated origin, admitting each
+/// against the shared budget and counting those that are sent.
 pub(crate) struct ApiClient<'a, H> {
     /// Transport.
     http: &'a H,
@@ -151,15 +185,23 @@ pub(crate) struct ApiClient<'a, H> {
     origin: &'a ApiOrigin,
     /// Per-invocation request counters.
     counts: &'a RequestCounts,
+    /// Allowance shared with other processes on this host.
+    budget: &'a dyn Budget,
 }
 
 impl<'a, H: HttpPort> ApiClient<'a, H> {
-    /// Bind a transport to an origin and counters.
-    pub(crate) const fn new(http: &'a H, origin: &'a ApiOrigin, counts: &'a RequestCounts) -> Self {
+    /// Bind a transport to an origin, counters, and the shared budget.
+    pub(crate) const fn new(
+        http: &'a H,
+        origin: &'a ApiOrigin,
+        counts: &'a RequestCounts,
+        budget: &'a dyn Budget,
+    ) -> Self {
         Self {
             http,
             origin,
             counts,
+            budget,
         }
     }
 
@@ -171,10 +213,8 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         credential: &Secret,
         body: Option<&serde_json::Value>,
     ) -> Result<Response<Bytes>, ApiError> {
-        self.counts
-            .rest
-            .set(self.counts.rest.get().saturating_add(1));
-        self.send(method, path, credential, body).await
+        let request = self.build(method, path, credential, body)?;
+        self.send(request, credential.account, Family::Rest).await
     }
 
     /// Send a GraphQL operation.
@@ -183,21 +223,48 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         credential: &Secret,
         body: &serde_json::Value,
     ) -> Result<Response<Bytes>, ApiError> {
-        self.counts
-            .graphql
-            .set(self.counts.graphql.get().saturating_add(1));
-        self.send(Method::POST, "/graphql", credential, Some(body))
+        let request = self.build(Method::POST, "/graphql", credential, Some(body))?;
+        self.send(request, credential.account, Family::Graphql)
             .await
     }
 
-    /// Build and send one request.
+    /// Send `request` if the budget admits it, and report how it ended.
+    ///
+    /// A request that is not admitted is neither sent nor counted.
     async fn send(
+        &self,
+        request: Request<Bytes>,
+        account: Account,
+        family: Family,
+    ) -> Result<Response<Bytes>, ApiError> {
+        let bucket = Bucket { account, family };
+        let reservation = self.budget.reserve(bucket).await.map_err(|deferral| {
+            tracing::debug!(
+                reason = deferral.reason.as_str(),
+                until = ?deferral.until,
+                "request deferred by the shared budget"
+            );
+            ApiError::Deferred(deferral)
+        })?;
+        let counter = match family {
+            Family::Rest => &self.counts.rest,
+            Family::Graphql => &self.counts.graphql,
+        };
+        counter.set(counter.get().saturating_add(1));
+        let outcome = self.http.send(request).await;
+        let report = outcome.as_ref().ok().map(rate_report);
+        self.budget.settle(reservation, report.as_ref());
+        Ok(outcome?)
+    }
+
+    /// Build one authenticated request to the validated origin.
+    fn build(
         &self,
         method: Method,
         path: &str,
         credential: &Secret,
         body: Option<&serde_json::Value>,
-    ) -> Result<Response<Bytes>, ApiError> {
+    ) -> Result<Request<Bytes>, ApiError> {
         let authorization = credential.bearer().ok_or(ApiError::InvalidRequest)?;
         let payload = body
             .map(serde_json::to_vec)
@@ -213,56 +280,12 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         if payload.is_some() {
             builder = builder.header(CONTENT_TYPE, "application/json");
         }
-        let request = builder
+        builder
             .body(Bytes::from(payload.unwrap_or_default()))
-            .map_err(|_| ApiError::InvalidRequest)?;
-        Ok(self.http.send(request).await?)
+            .map_err(|_| ApiError::InvalidRequest)
     }
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for origin validation and credential redaction.
-
-    use super::{ApiOrigin, OriginError, Secret};
-    use rstest::rstest;
-
-    #[rstest]
-    #[case::github("https://api.github.com")]
-    #[case::github_trailing_slash("https://api.github.com/")]
-    #[case::loopback_v4("http://127.0.0.1:8080")]
-    #[case::loopback_v6("http://[::1]:8080")]
-    fn accepts_trusted_origins(#[case] text: &str) {
-        assert!(
-            ApiOrigin::parse(text).is_ok(),
-            "{text} should be an accepted origin"
-        );
-    }
-
-    #[rstest]
-    #[case::other_host("https://example.com")]
-    #[case::plain_github("http://api.github.com")]
-    #[case::lookalike("https://api.github.com.example.com")]
-    #[case::loopback_name("http://localhost:8080")]
-    #[case::loopback_https_path("http://127.0.0.1:8080/api")]
-    #[case::private_network("http://192.168.1.10:8080")]
-    #[case::credentials("http://user:pw@127.0.0.1:8080")]
-    #[case::not_a_url("api.github.com")]
-    fn rejects_untrusted_origins(#[case] text: &str) {
-        assert_eq!(
-            ApiOrigin::parse(text),
-            Err(OriginError),
-            "{text} must not receive an installation token"
-        );
-    }
-
-    #[test]
-    fn secrets_are_redacted_in_debug_output() {
-        let secret = Secret::new("ghs_example".to_owned());
-        assert_eq!(
-            format!("{secret:?}"),
-            "Secret(<redacted>)",
-            "a credential must never be printed"
-        );
-    }
-}
+#[path = "api_tests.rs"]
+mod tests;

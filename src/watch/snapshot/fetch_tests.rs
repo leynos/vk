@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{GraphqlSnapshots, SnapshotSource};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::fake::{FakeProvider, credential};
+use crate::watch::budget::fake::OpenBudget;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -34,6 +35,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     let provider = FakeProvider::issuing("ghs_renewed");
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
+    let budget = OpenBudget::default();
     let clock = FakeClock::new();
     let target = PullRequestTarget {
         owner: "octo".to_owned(),
@@ -42,7 +44,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     };
     let source = GraphqlSnapshots {
         target: &target,
-        api: ApiClient::new(http, &origin, &counts),
+        api: ApiClient::new(http, &origin, &counts, &budget),
         counts: &counts,
         clock: &clock,
         tokens: Tokens {

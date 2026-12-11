@@ -16,6 +16,8 @@ mod watch_support;
 use stub_github::stdout_document;
 use watch_support::{PR_URL, field};
 
+#[path = "watch_bdd/quota.rs"]
+mod quota;
 #[path = "watch_bdd/runs.rs"]
 mod runs;
 #[path = "watch_bdd/state.rs"]

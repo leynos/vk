@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::{JOBS_PER_PAGE, RunSnapshots};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::fake::{FakeProvider, credential};
+use crate::watch::budget::fake::OpenBudget;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
@@ -32,6 +33,7 @@ struct Fetched {
 async fn fetch(http: &FakeHttp) -> Fetched {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
+    let budget = OpenBudget::default();
     let clock = FakeClock::new();
     let provider = FakeProvider::issuing("ghs_renewed");
     let target = RunTarget {
@@ -42,7 +44,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     };
     let source = RunSnapshots {
         target: &target,
-        api: ApiClient::new(http, &origin, &counts),
+        api: ApiClient::new(http, &origin, &counts, &budget),
         clock: &clock,
         tokens: Tokens {
             clock: &clock,

@@ -19,6 +19,8 @@ use crate::cli_args::WatchArgs;
 use crate::watch::api::{ApiOrigin, RequestCounts};
 use crate::watch::auth::AuthError;
 use crate::watch::auth::fake::FakeProvider;
+use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::{Budget, Reserves};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::diagnostic::{Diagnostic, DiagnosticClass};
 use crate::watch::host_config::HostConfig;
@@ -27,6 +29,8 @@ use crate::watch::output::human::Style;
 use crate::watch::plan::{OutputMode, WatchPlan};
 use crate::watch::snapshot::fixtures::{HEAD, OTHER, check_run, page};
 
+#[path = "session_tests/budget.rs"]
+mod budget;
 #[path = "session_tests/delivery.rs"]
 mod delivery;
 #[path = "session_tests/run_target.rs"]
@@ -55,6 +59,10 @@ fn host() -> HostConfig {
         api_origin: ApiOrigin::github(),
         poll_min: Duration::from_secs(60),
         poll_max: Duration::from_secs(120),
+        reserves: Reserves {
+            rest: 1500,
+            graphql: 1500,
+        },
     }
 }
 
@@ -82,6 +90,8 @@ struct Ran {
 struct Wiring<'a, F> {
     /// Source of installation tokens.
     provider: &'a FakeProvider,
+    /// Shared request budget.
+    budget: &'a dyn Budget,
     /// Output framing.
     mode: OutputMode,
     /// Resolves when the caller cancels.
@@ -105,6 +115,7 @@ async fn run_with<F: Future<Output = ()>>(
         clock: &clock,
         provider: wiring.provider,
         counts: &counts,
+        budget: wiring.budget,
         mode: wiring.mode,
         style: Style { is_coloured: false },
     };
@@ -114,8 +125,10 @@ async fn run_with<F: Future<Output = ()>>(
 /// Run an uncancelled session to completion against `http`.
 async fn run(http: &FakeHttp, provider: FakeProvider, plan: &WatchPlan, mode: OutputMode) -> Ran {
     let mut stdout = Vec::new();
+    let budget = OpenBudget::default();
     let wiring = Wiring {
         provider: &provider,
+        budget: &budget,
         mode,
         cancel: pending(),
     };

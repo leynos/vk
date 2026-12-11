@@ -201,7 +201,9 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
 /// by the tally; only a read that must be repeated is reported.
 const fn deferral(blocking: Blocking) -> Option<&'static str> {
     match blocking {
-        Blocking::UpstreamUnavailable | Blocking::EvidenceIncomplete(_) => Some(blocking.as_str()),
+        Blocking::UpstreamUnavailable | Blocking::EvidenceIncomplete(_) | Blocking::Deferred(_) => {
+            Some(blocking.as_str())
+        }
         Blocking::Starting | Blocking::NoChecks | Blocking::ChecksPending | Blocking::Verifying => {
             None
         }

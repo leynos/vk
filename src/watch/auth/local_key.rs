@@ -112,7 +112,7 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
             iss: self.app_id,
         };
         encode(&Header::new(Algorithm::RS256), &claims, &self.key)
-            .map(Secret::new)
+            .map(Secret::app_jwt)
             .map_err(|_| AuthError::Signing)
     }
 
@@ -141,6 +141,7 @@ fn classify(
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
+        ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
     })?;
     match response.status() {
         status if status.is_success() => Ok(response),
@@ -177,7 +178,7 @@ impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
         let reply: TokenReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
         Ok(InstallationCredential {
-            token: Secret::new(reply.token),
+            token: Secret::installation_token(reply.token, installation_id),
             expires_at: reply.expires_at,
             installation_id,
         })

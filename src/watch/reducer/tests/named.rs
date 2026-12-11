@@ -3,6 +3,7 @@
 use rstest::rstest;
 
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_with};
+use crate::watch::budget::DeferralReason;
 use crate::watch::reducer::{
     Blocking, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Verdict,
     WatchState,
@@ -156,6 +157,45 @@ fn fetch_failures_are_classified(#[case] failure: FetchFailure, #[case] stop: Op
         finished(&effects),
         stop.map(Outcome::Stopped).as_ref(),
         "unexpected handling of {failure:?}: {effects:?}"
+    );
+}
+
+#[test]
+fn a_deferred_read_is_waited_out_and_named_if_the_deadline_comes() {
+    let reason = DeferralReason::Reserve;
+    let mut state = WatchState::new(HeadPolicy::Pin(None));
+    let (ticket, _) = fetched(&state.step(Input::Start));
+
+    let effects = state.step(Input::FetchFailed {
+        ticket,
+        failure: FetchFailure::Deferred(reason),
+    });
+
+    assert_eq!(
+        effects,
+        [
+            Effect::Report(Progress::Blocked(Blocking::Deferred(reason))),
+            Effect::Wait
+        ],
+        "a deferral is reported and waited out; it is not a failure of the target"
+    );
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+    let effects = state.step(Input::FetchFailed {
+        ticket,
+        failure: FetchFailure::Deferred(reason),
+    });
+    assert_eq!(
+        effects,
+        [Effect::Wait],
+        "an unchanged reason is not reported again"
+    );
+    assert_eq!(
+        finished(&state.step(Input::DeadlineExpired)),
+        Some(&Outcome::Stopped(Stop::Timeout {
+            last: None,
+            blocking: Blocking::Deferred(reason),
+        })),
+        "the timeout names what held the reads back"
     );
 }
 

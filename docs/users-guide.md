@@ -264,11 +264,30 @@ Table: Keys of `watch-host.toml`.
 | `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
 | `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
 | `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
+| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
+| `graphql_reserve`   | `1500`                   | GraphQL points per hour that watches leave unspent.                      |
 
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
 or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
 `VK_WATCH_HOST_CONFIG` names an alternative file.
+
+### Shared request allowance
+
+Every watch on a host spends the same GitHub App allowance, so watches keep a
+small ledger in `$XDG_STATE_HOME/vk/watch-ledger.json` (by default
+`~/.local/state/vk/`). It holds counts and times only, never a credential or a
+repository name. Through it, concurrent watches together leave the configured
+reserve unspent, send at most four requests at once, and all honour a pause
+that GitHub asked any one of them for.
+
+A request the ledger does not admit is not sent. The watch waits and asks
+again, and if the deadline arrives first it exits with code 8 and one of these
+`last_observation.blocking` values: `quota_reserve` (reads resume when GitHub's
+window resets), `rate_limit_cooldown`, `quota_busy`, or
+`quota_ledger_unavailable`. A ledger that cannot be locked or parsed stops all
+requests instead of allowing unmetered polling; delete the file to start again
+from GitHub's next reply.
 
 ### Options
 

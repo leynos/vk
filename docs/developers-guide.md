@@ -236,6 +236,7 @@ Table: Ownership within `src/watch/`.
 | `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
 | `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
+| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
 | `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
 | `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
 | `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
@@ -264,6 +265,14 @@ Rules that hold across these modules:
   before decoding it. A new reader uses both instead of repeating renewal or
   status classification. `auth::TokenScope` names the repository and the read
   permissions a target needs, and a target asks for nothing more.
+- Every request is admitted by `budget::Budget` inside `api::ApiClient::send`
+  and settled there with the response's rate headers; nothing else reserves or
+  settles, and no code sends through `HttpPort` directly. A `Secret` knows
+  whose allowance it draws on, so a new call site cannot charge the wrong one.
+  `budget::model` is pure and owns the rules (`INV-budget`); `budget::store`
+  owns the lock and the file; `FileBudget` only joins them. A request that is
+  not admitted surfaces as `ApiError::Deferred`, and the reducer waits it out as
+  `Blocking::Deferred`. Tests use `budget::fake`.
 - Options whose capability is not implemented are refused in
   `entry::refuse_unavailable_capabilities` before any credential is used.
 

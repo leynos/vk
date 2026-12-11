@@ -5,6 +5,7 @@ use std::io::{self, Write};
 
 use super::{Wiring, one_check, plan, run, run_with};
 use crate::watch::auth::fake::FakeProvider;
+use crate::watch::budget::fake::OpenBudget;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::plan::OutputMode;
 
@@ -15,8 +16,10 @@ async fn cancellation_before_authentication_requests_no_token() {
     let plan = plan(|_| {});
     let mut stdout = Vec::new();
 
+    let budget = OpenBudget::default();
     let wiring = Wiring {
         provider: &provider,
+        budget: &budget,
         mode: OutputMode::Json,
         cancel: ready(()),
     };
@@ -52,8 +55,10 @@ async fn a_verdict_that_cannot_be_written_is_not_a_success() {
     let provider = FakeProvider::issuing("ghs_a");
     let plan = plan(|_| {});
 
+    let budget = OpenBudget::default();
     let wiring = Wiring {
         provider: &provider,
+        budget: &budget,
         mode: OutputMode::Json,
         cancel: pending(),
     };

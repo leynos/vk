@@ -4,6 +4,7 @@ use http::{Response, StatusCode};
 use hyper::body::Bytes;
 
 use crate::watch::api::ApiError;
+use crate::watch::budget::is_rate_limited;
 use crate::watch::http::HttpError;
 use crate::watch::reducer::FetchFailure;
 
@@ -22,6 +23,7 @@ pub(super) fn usable(
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
             FetchFailure::Protocol
         }
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
     })?;
     match response.status() {
         StatusCode::OK => Ok(response),
@@ -33,17 +35,4 @@ pub(super) fn usable(
         }
         _ => Err(FetchFailure::Protocol),
     }
-}
-
-/// Return true for a primary or secondary rate-limit response.
-fn is_rate_limited(response: &Response<Bytes>) -> bool {
-    let is_exhausted = response
-        .headers()
-        .get("x-ratelimit-remaining")
-        .is_some_and(|remaining| remaining == "0");
-    let is_limit_status = matches!(
-        response.status(),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
-    );
-    is_limit_status && (is_exhausted || response.headers().contains_key("retry-after"))
 }

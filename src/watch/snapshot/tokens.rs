@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use chrono::Duration as ChronoDuration;
 
 use crate::watch::api::Secret;
-use crate::watch::auth::{InstallationCredential, TokenProvider, TokenScope};
+use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::watch::clock::Clock;
 use crate::watch::reducer::FetchFailure;
 
@@ -40,17 +40,14 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
         let renew_at =
             self.credential.borrow().expires_at - ChronoDuration::minutes(RENEWAL_MARGIN_MINUTES);
         if self.clock.now() >= renew_at {
-            let renewed = self
-                .provider
-                .installation_token(self.scope)
-                .await
-                .map_err(|error| {
-                    if error.is_retryable() {
-                        FetchFailure::Transient
-                    } else {
-                        FetchFailure::AccessDenied
-                    }
-                })?;
+            let renewed =
+                self.provider.installation_token(self.scope).await.map_err(
+                    |error| match error {
+                        AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
+                        error if error.is_retryable() => FetchFailure::Transient,
+                        _ => FetchFailure::AccessDenied,
+                    },
+                )?;
             self.credential.replace(renewed);
         }
         Ok(self.credential.borrow().token.clone())
@@ -69,6 +66,7 @@ mod tests {
     use crate::watch::api::Secret;
     use crate::watch::auth::fake::{FakeProvider, credential};
     use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenScope};
+    use crate::watch::budget::DeferralReason;
     use crate::watch::clock::fake::FakeClock;
     use crate::watch::reducer::FetchFailure;
 
@@ -116,7 +114,7 @@ mod tests {
         let asked = ask(expiry_seconds, FakeProvider::issuing("ghs_renewed")).await;
         assert_eq!(
             asked.token,
-            Ok(Secret::new(expected.to_owned())),
+            Ok(Secret::installation_token(expected.to_owned(), 42)),
             "unexpected token for one expiring in {expiry_seconds}s"
         );
         assert_eq!(asked.renewals, renewals, "unexpected number of renewals");
@@ -125,6 +123,10 @@ mod tests {
     #[rstest]
     #[case::unavailable(AuthError::Unavailable, FetchFailure::Transient)]
     #[case::rejected(AuthError::AppRejected, FetchFailure::AccessDenied)]
+    #[case::deferred(
+        AuthError::Deferred(DeferralReason::Reserve),
+        FetchFailure::Deferred(DeferralReason::Reserve)
+    )]
     #[tokio::test]
     async fn a_failed_renewal_fails_the_read(
         #[case] error: AuthError,

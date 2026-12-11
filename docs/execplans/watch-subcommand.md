@@ -5,7 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (`EP-M1` and `EP-M2` complete; `EP-M3` next)
+Status: BLOCKED (`EP-M1` to `EP-M3` complete; the file tolerance is exceeded,
+see D22)
 
 Branch: `watch-subcommand`
 
@@ -166,7 +167,16 @@ test lines.
   feature commit then added run URLs, the REST reader
   (`src/watch/snapshot/run.rs`), attempt pinning in the reducer, and run
   wording in all three output framings. `EP-M2` is complete.
-- [ ] `EP-M3` host quota ledger and watch-owned retries.
+- [x] (2026-12-12) `EP-M3` host quota ledger and watch-owned retries.
+  `src/watch/budget/` holds the `Budget` port, the pure admission model
+  (`model.rs`), the rate-header reader (`headers.rs`), the locked ledger file
+  (`store.rs`), and `FileBudget`, which joins them. `ApiClient::send` reserves
+  before every request and settles with the response's headers. A deferral
+  travels as `ApiError::Deferred` → `FetchFailure::Deferred` or
+  `AuthError::Deferred` → `Blocking::Deferred`, is waited out on the polling
+  tick, and is named in the timeout diagnostic. `watch-host.toml` gained
+  `rest_reserve` and `graphql_reserve`. Process tests cover four concurrent
+  watchers, a shared pause, and a damaged ledger.
 - [ ] `EP-M4` native event-stream adapter and hybrid mode.
 - [ ] `EP-M5` `--required` policy discovery.
 - [ ] `EP-M6` agent context, documentation, ADR, and delivery closure.
@@ -242,6 +252,21 @@ test lines.
   `dylint_version_mismatch` in the first gate log. Impact:
   `whitaker-installer` was re-run on 2026-12-11, which reinstalled
   `cargo-dylint` 6.3.0 for the user.
+- Observation: the file tolerance was already at its limit when `EP-M2`
+  ended (109 of 110 files) and this was not noticed until `EP-M3` was written.
+  Evidence: `git diff --numstat 38e2328 -- . ':!docs/execplans'` listed 110
+  paths including `Cargo.lock` before `EP-M3`, which adds 17 files. Impact:
+  D22. The count is now taken before a milestone starts, not after.
+- Observation: eight seeded faults in the budget were each rejected. Evidence:
+  ignoring reservations in flight, not charging an abandoned reservation,
+  believing a higher count, reading a corrupt ledger as empty, skipping the
+  lock, dropping rate reports (unit and process level), and treating a deferral
+  as a transient failure failed between one and four tests each; `src/watch`
+  was then compared byte-for-byte with its backup.
+- Observation: Whitaker's `no_std_fs_operations` rejects `std::fs::File`
+  locking even on a handle opened through `cap_std`, cannot be suppressed in
+  source, and `cap_std` has no locks. Evidence: the first `make lint` of
+  `EP-M3`. Impact: the lock is a file created exclusively (D21).
 
 ## Decision log
 
@@ -407,6 +432,46 @@ test lines.
   token as weak as possible. The check-suite ID and pull request association
   that design §5 lists for a run are not retained yet: nothing uses them before
   `EP-M4`. Date/Author: 2026-12-11, implementing agent.
+- D21. The quota ledger is a JSON file, `watch-ledger.json`, in
+  `$XDG_STATE_HOME/vk/` (else `~/.local/state/vk/`), guarded by a lock file,
+  `watch-ledger.lock`, that is created exclusively, tried for at most a tenth
+  of a second, removed after the rewrite, and never held across a request or a
+  sleep. A lock older than ten seconds is presumed to belong to a dead process
+  and is removed. This replaces the kernel advisory lock of design §7, which
+  `cap_std` cannot take; the cost is that two processes finding the same stale
+  lock at once could both proceed and lose one count, which the next response
+  corrects. Allowances are keyed by API host, App, account (the App itself or
+  one installation), and family (REST or GraphQL). A request is admitted when
+  the known remainder, less reservations in flight, still covers the reserve;
+  when nothing is known, one request at a time probes; at most four are in
+  flight. A reservation that is never settled expires 45 seconds later and
+  stays charged. Within a window only a lower count is believed. A `429`, or a
+  `403` with `retry-after` or an exhausted allowance, starts a pause that every
+  process honours. A ledger that cannot be located, locked, or parsed defers
+  every request (`quota_ledger_unavailable`); it is never treated as empty.
+  Retries are the reducer's polling ticks: a deferral waits one tick and asks
+  the ledger again, which costs a file lock and no request. A deferral at
+  startup is retried the same way and ends as a timeout, not as an
+  authentication failure. Not built: a pacing slot beyond the jittered interval
+  and the single probe, and a division of the allowance between hosts sharing
+  an App; design §7 now says so. GraphQL reads reserve one point, the cost of
+  the checks query, and the response headers correct the count. Rationale:
+  design §7 and its initial policy; the two omissions need evidence from real
+  use before they earn configuration. Date/Author: 2026-12-12, implementing
+  agent.
+- D22. Escalation (open): the file tolerance is exceeded. The limit is 110
+  changed non-ExecPlan files. `EP-M2` ended at 109, and `EP-M3` brings the
+  branch to 126, because the 400-line file limit and the rule that tests live
+  beside their module make each module several files. `EP-M3` was already
+  written when the count was taken, so it is committed as a gated plateau and
+  work stops here. `EP-M4` to `EP-M6` need roughly 35 more files and about 300
+  more documentation lines against 84 remaining. Options: (a) raise the limits
+  to about 175 files and 1,500 documentation lines and continue; (b) merge
+  `EP-M1` to `EP-M3` as one pull request and plan the event stream,
+  `--required`, and closure separately; (c) stop at this plateau. The
+  implementing agent recommends (b): polling with shared quota is complete and
+  useful by itself, and the remaining milestones are separable. Date/Author:
+  2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -798,3 +863,7 @@ the reducer, verdict, and output modules are pure.
   identity, progress stream, a token-scope refactor, run targets). Recorded
   D17–D20. The documentation tolerance is now the binding one: about 120 lines
   remain for `EP-M3` to `EP-M6`.
+- 2026-12-12: `EP-M3` complete. Recorded D21 and the escalation D22. Status
+  set to BLOCKED: the file tolerance is exceeded and the documentation
+  tolerance cannot cover `EP-M4` to `EP-M6`, so those milestones wait for the
+  user's direction.

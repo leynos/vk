@@ -12,6 +12,7 @@ use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use super::api::Secret;
+use super::budget::DeferralReason;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 
 pub(crate) use local_key::{LocalKeyProvider, load_signing_key};
@@ -81,6 +82,9 @@ pub(crate) enum AuthError {
     /// GitHub could not be reached or answered with a server error.
     #[error("GitHub could not be reached while obtaining an installation token")]
     Unavailable,
+    /// The shared request budget did not admit a request; nothing was sent.
+    #[error("a request to GitHub was deferred by the shared request budget ({})", .0.as_str())]
+    Deferred(DeferralReason),
     /// GitHub answered in an unexpected shape.
     #[error("GitHub returned an unexpected response while obtaining an installation token")]
     Protocol,
@@ -119,23 +123,29 @@ impl AuthError {
             Self::NotInstalled { .. } => "app_not_installed",
             Self::PermissionsUnavailable { .. } => "permissions_unavailable",
             Self::Unavailable => "github_unavailable",
+            Self::Deferred(reason) => reason.as_str(),
             Self::Protocol => "unexpected_response",
         }
     }
 
     /// Whether repeating the invocation later may succeed.
     pub(crate) const fn is_retryable(&self) -> bool {
-        matches!(self, Self::Unavailable)
+        matches!(self, Self::Unavailable | Self::Deferred(_))
+    }
+
+    /// Exit class of the failure.
+    const fn class(&self) -> DiagnosticClass {
+        match self {
+            // Nothing was refused: the request was never sent.
+            Self::Deferred(_) => DiagnosticClass::ObservationUnavailable,
+            _ => DiagnosticClass::Authentication,
+        }
     }
 }
 
 impl From<AuthError> for Diagnostic {
     fn from(error: AuthError) -> Self {
-        let mut diagnostic = Self::new(
-            DiagnosticClass::Authentication,
-            error.code(),
-            error.to_string(),
-        );
+        let mut diagnostic = Self::new(error.class(), error.code(), error.to_string());
         diagnostic.retryable = error.is_retryable();
         diagnostic
     }
@@ -167,7 +177,7 @@ pub(crate) mod fake {
     /// A credential for installation 42 expiring `seconds` after the epoch.
     pub(crate) fn credential(token: &str, seconds: i64) -> InstallationCredential {
         InstallationCredential {
-            token: Secret::new(token.to_owned()),
+            token: Secret::installation_token(token.to_owned(), 42),
             expires_at: DateTime::<Utc>::UNIX_EPOCH + Duration::seconds(seconds),
             installation_id: 42,
         }

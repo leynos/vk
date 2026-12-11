@@ -9,6 +9,7 @@ use std::io::{self, Write};
 use chrono::{DateTime, Utc};
 
 use super::result::display_order;
+use crate::watch::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, Verdict};
 use crate::watch::sanitize::for_display;
@@ -72,6 +73,20 @@ impl Subject {
     }
 }
 
+/// Describe why the shared request budget is holding reads back.
+const fn describe_deferral(reason: DeferralReason) -> &'static str {
+    match reason {
+        DeferralReason::Reserve => {
+            "the shared GitHub allowance is down to its reserve; reads resume when it resets"
+        }
+        DeferralReason::Cooldown => "GitHub asked for a pause; reads resume when it ends",
+        DeferralReason::Busy => "other requests to GitHub are in flight; trying again",
+        DeferralReason::LedgerUnavailable => {
+            "the quota ledger could not be used; no reads are sent without it"
+        }
+    }
+}
+
 /// Describe why no verdict is available yet.
 const fn describe_blocking(subject: Subject, blocking: Blocking) -> &'static str {
     match (blocking, subject) {
@@ -83,6 +98,7 @@ const fn describe_blocking(subject: Subject, blocking: Blocking) -> &'static str
         (Blocking::UpstreamUnavailable, _) => "GitHub could not be read; trying again",
         (Blocking::Verifying, Subject::Checks) => "checks finished; confirming with a final read",
         (Blocking::Verifying, Subject::Run) => "the run finished; confirming with a final read",
+        (Blocking::Deferred(reason), _) => describe_deferral(reason),
     }
 }
 

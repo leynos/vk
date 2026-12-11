@@ -14,6 +14,7 @@ use super::{LocalKeyProvider, load_signing_key};
 use crate::fs_access::{read_to_string, write_string};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
+use crate::watch::budget::fake::OpenBudget;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -57,12 +58,17 @@ async fn mint(
 ) -> Result<crate::watch::auth::InstallationCredential, AuthError> {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
+    let budget = OpenBudget::default();
     let clock = FakeClock::new();
     clock.advance(std::time::Duration::from_hours(500_000));
     let (_directory, key_path) = owner_only_key_copy(0o600);
     let key = load_signing_key(&key_path).expect("fixture key loads");
-    let provider =
-        LocalKeyProvider::new(APP_ID, key, ApiClient::new(http, &origin, &counts), &clock);
+    let provider = LocalKeyProvider::new(
+        APP_ID,
+        key,
+        ApiClient::new(http, &origin, &counts, &budget),
+        &clock,
+    );
     provider.installation_token(target.token_scope()).await
 }
 

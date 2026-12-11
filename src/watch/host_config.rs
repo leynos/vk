@@ -17,6 +17,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::api::ApiOrigin;
+use super::budget::Reserves;
 use super::diagnostic::Diagnostic;
 use super::duration::parse_duration;
 
@@ -30,6 +31,8 @@ const DEFAULT_KEY_FILE: &str = "github-app.pem";
 const DEFAULT_POLL_MIN: Duration = Duration::from_secs(60);
 /// Default upper bound of the polling interval.
 const DEFAULT_POLL_MAX: Duration = Duration::from_secs(120);
+/// Allowance left unspent in each window unless the file says otherwise.
+const DEFAULT_RESERVE: u32 = 1500;
 
 /// Why host configuration could not be used.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -85,6 +88,8 @@ pub(crate) struct HostConfig {
     pub(crate) poll_min: Duration,
     /// Upper bound of the polling interval.
     pub(crate) poll_max: Duration,
+    /// Allowance that watch never spends.
+    pub(crate) reserves: Reserves,
 }
 
 /// The App ID as written: a number, or a client ID string.
@@ -111,6 +116,10 @@ struct RawHostConfig {
     poll_interval_min: Option<String>,
     /// Upper bound of the polling interval, such as `120s`.
     poll_interval_max: Option<String>,
+    /// REST calls per window that watch leaves unspent.
+    rest_reserve: Option<u32>,
+    /// GraphQL points per window that watch leaves unspent.
+    graphql_reserve: Option<u32>,
 }
 
 /// Locate the host configuration file for `env`.
@@ -196,6 +205,10 @@ fn validate(raw: RawHostConfig, path: &Path) -> Result<HostConfig, &'static str>
         api_origin,
         poll_min,
         poll_max,
+        reserves: Reserves {
+            rest: raw.rest_reserve.unwrap_or(DEFAULT_RESERVE),
+            graphql: raw.graphql_reserve.unwrap_or(DEFAULT_RESERVE),
+        },
     })
 }
 
@@ -213,6 +226,7 @@ mod tests {
     use super::{HostConfigError, load, locate};
     use crate::fs_access::write_string;
     use crate::watch::api::ApiOrigin;
+    use crate::watch::budget::Reserves;
 
     /// Write `contents` as a host configuration and return its path.
     fn host_file(contents: &str) -> (TempDir, PathBuf) {
@@ -269,6 +283,14 @@ mod tests {
             (Duration::from_secs(60), Duration::from_secs(120)),
             "default polling interval is 60-120 seconds"
         );
+        assert_eq!(
+            config.reserves,
+            Reserves {
+                rest: 1500,
+                graphql: 1500
+            },
+            "by default watch leaves 1500 of each allowance unspent"
+        );
     }
 
     #[test]
@@ -279,6 +301,8 @@ mod tests {
             "api_origin = \"http://127.0.0.1:9\"\n",
             "poll_interval_min = \"200ms\"\n",
             "poll_interval_max = \"1s\"\n",
+            "rest_reserve = 250\n",
+            "graphql_reserve = 0\n",
         ));
         let config = load(&path).expect("full configuration is valid");
         assert_eq!(config.app_id, "Iv23liExample", "client IDs are accepted");
@@ -288,6 +312,14 @@ mod tests {
             "an absolute key path is kept"
         );
         assert_eq!(config.poll_min, Duration::from_millis(200), "poll minimum");
+        assert_eq!(
+            config.reserves,
+            Reserves {
+                rest: 250,
+                graphql: 0
+            },
+            "each family's reserve is read from its own key"
+        );
     }
 
     #[test]
@@ -310,6 +342,8 @@ mod tests {
         "app_id = 1\npoll_interval_min = \"5s\"\npoll_interval_max = \"1s\"\n"
     )]
     #[case::zero_interval("app_id = 1\npoll_interval_min = \"0s\"\n")]
+    #[case::negative_reserve("app_id = 1\nrest_reserve = -1\n")]
+    #[case::fractional_reserve("app_id = 1\ngraphql_reserve = 1.5\n")]
     #[case::not_toml("app_id = = 1\n")]
     fn rejects_invalid_files(#[case] contents: &str) {
         let (_directory, path) = host_file(contents);

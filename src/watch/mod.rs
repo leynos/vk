@@ -8,6 +8,7 @@
 
 mod api;
 mod auth;
+mod budget;
 mod clock;
 pub(crate) mod diagnostic;
 pub(crate) mod duration;

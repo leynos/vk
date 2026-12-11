@@ -19,8 +19,13 @@ use serde_json::{Value, json};
 
 use crate::watch_support::{WatchRun, WatchSandbox};
 
+#[path = "stub_checks.rs"]
+mod checks;
+#[path = "stub_quota.rs"]
+mod quota;
 #[path = "stub_runs.rs"]
 mod runs;
+pub use checks::Check;
 pub use runs::{Job, RunState};
 
 /// Installation token the stub issues.
@@ -59,9 +64,6 @@ pub struct Recorded {
     pub body: String,
 }
 
-/// One check to report: name, status, and conclusion.
-pub type Check<'a> = (&'a str, &'a str, Option<&'a str>);
-
 /// What the stub will answer and what it has seen.
 #[derive(Default)]
 struct State {
@@ -71,6 +73,8 @@ struct State {
     pages: VecDeque<String>,
     /// Scripted reads of a workflow run.
     runs: runs::RunScript,
+    /// Scripted rate-limit behaviour.
+    quota: quota::Quota,
     /// Requests received.
     requests: Vec<Recorded>,
 }
@@ -188,44 +192,24 @@ impl StubGitHub {
 
     /// Queue one page of checks, with a cursor when more pages follow.
     pub fn enqueue_page(&self, head: &str, checks: &[Check<'_>], next_cursor: Option<&str>) {
-        let nodes: Vec<Value> = checks
-            .iter()
-            .map(|(name, status, conclusion)| {
-                json!({
-                    "__typename": "CheckRun",
-                    "name": name,
-                    "status": status,
-                    "conclusion": conclusion,
-                    "detailsUrl": format!("https://ci.example/{name}"),
-                    "checkSuite": { "app": { "slug": "actions" } }
-                })
-            })
-            .collect();
-        let body = json!({ "data": {
-            "repository": { "pullRequest": {
-                "state": "OPEN",
-                "headRefOid": head,
-                "baseRefName": "main",
-                "baseRefOid": STUB_BASE,
-                "commits": { "nodes": [ { "commit": {
-                    "oid": head,
-                    "statusCheckRollup": { "contexts": {
-                        "pageInfo": {
-                            "hasNextPage": next_cursor.is_some(),
-                            "endCursor": next_cursor
-                        },
-                        "nodes": nodes
-                    } }
-                } } ] }
-            } },
-            "rateLimit": { "cost": 1, "remaining": 4999 }
-        } });
-        lock(&self.state).pages.push_back(body.to_string());
+        let body = checks::page(head, checks, next_cursor);
+        lock(&self.state).pages.push_back(body);
     }
 
     /// Queue one read of the workflow run in `state` with the given `jobs`.
     pub fn enqueue_run(&self, state: &RunState<'_>, jobs: &[Job<'_>]) {
         lock(&self.state).runs.push(state, jobs);
+    }
+
+    /// Meter GraphQL requests against an allowance of `points`, which each
+    /// reply counts down and reports.
+    pub fn grant_graphql(&self, points: u32) {
+        lock(&self.state).quota.grant_graphql(points);
+    }
+
+    /// Refuse the next GraphQL request, asking for a wait of `seconds`.
+    pub fn limit_next_graphql(&self, seconds: u32) {
+        lock(&self.state).quota.limit_next_graphql(seconds);
     }
 
     /// Every request received so far.
@@ -304,10 +288,11 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         body: String::from_utf8_lossy(&body).into_owned(),
     };
     let (status, reply) = answer(&recorded, state);
+    let metering = lock(state).quota.take_headers();
     let mut stream = reader.into_inner();
     write!(
         stream,
-        "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+        "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\n{metering}content-length: {}\r\nconnection: close\r\n\r\n{reply}",
         reply.len()
     )?;
     stream.flush()
@@ -383,6 +368,10 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
     if !presents_installation_token(request) {
         return unauthorized();
     }
+    if let Some(refusal) = state.quota.refusal() {
+        return refusal;
+    }
+    state.quota.meter_graphql();
     // The last page repeats, so a test scripts only the states it cares about.
     let page = if state.pages.len() > 1 {
         state.pages.pop_front()

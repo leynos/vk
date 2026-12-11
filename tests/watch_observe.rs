@@ -17,6 +17,8 @@ mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub, stdout_document};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
+#[path = "watch_observe/quota.rs"]
+mod quota;
 #[path = "watch_observe/revision.rs"]
 mod revision;
 #[path = "watch_observe/run.rs"]
