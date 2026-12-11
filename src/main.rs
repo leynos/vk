@@ -299,7 +299,17 @@ async fn dispatch(
                 selected_config: selected_config.as_deref(),
                 has_cli_personal_token: cli_token.is_some(),
             };
-            exit_unless_success(watch::run(&invocation, &mut std::io::stderr().lock()));
+            // The handles are left unlocked: an observation spans awaits, and
+            // a held lock would block log events written from other threads.
+            let mut stdout = std::io::stdout();
+            let mut stderr = std::io::stderr();
+            let mut streams = watch::Streams {
+                is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+            };
+            let exit_code = watch::run(&invocation, &ortho_config::ProcessEnv, &mut streams).await;
+            exit_unless_success(exit_code);
             Ok(())
         }
     }

@@ -200,10 +200,13 @@ developer document.
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
-reaches files only through `src/fs_access.rs` (`create_file` and
-`read_to_string`), whose permitted callers are the GraphQL client's transcript
-writer and the `FETCH_HEAD` reader in `ref_parser/git.rs`. Each helper opens
-the path's parent as a `cap_std::fs::Dir` and acts on the file name beneath it.
+reaches files only through `src/fs_access.rs` (`create_file`, `read_to_string`,
+and `read_private_file`), whose permitted callers are the GraphQL client's
+transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, and the
+`vk watch` key loader in `watch/auth/local_key.rs`. `read_private_file` checks
+the permission bits on the open handle and refuses a file that group or other
+users can reach, so the file read is the file checked. Each helper opens the
+path's parent as a `cap_std::fs::Dir` and acts on the file name beneath it.
 `fs_access` is the one production module that calls `ambient_authority`,
 because the transcript path comes from the command line and Git reports where
 `FETCH_HEAD` lives; it does not confine a path to a preselected root.
@@ -216,6 +219,57 @@ target escapes it, including an absolute target, which `std::fs` would follow.
 A transcript path or `FETCH_HEAD` that is itself such a symlink therefore
 fails, and the callers handle that like any other I/O error. The restriction is
 intentional, and a test records it.
+
+### Watch observer
+
+`vk watch` lives under [src/watch/](../src/watch/) and is deliberately separate
+from the rest of the program: it authenticates as a GitHub App installation,
+owns its own HTTP port, and never reads a personal token. Its design is
+[VK watch design](vk-watch-design.md).
+
+Table: Ownership within `src/watch/`.
+
+| Module                        | Owns                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
+| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
+| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
+| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
+| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
+| `snapshot`                    | The paged GraphQL read and the classification of GitHub's check vocabulary.                |
+| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
+| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
+| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
+| `output`                      | Result documents, diagnostics, and the human transcript.                                   |
+
+Rules that hold across these modules:
+
+- The reducer decides; adapters do. A change to when a verdict is published
+  belongs in `reducer` and must keep
+  `verdicts_rest_only_on_verified_complete_evidence` passing. That property is
+  checked for non-vacuity by `generated_sequences_reach_every_material_class`.
+- A credential is attached only to a URL that `api::ApiClient` builds from the
+  validated origin. A URL taken from a response is never authenticated.
+- `api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must not reach
+  logs, diagnostics, or snapshots.
+- Time comes from `clock::Clock`. Tests use `clock::fake::FakeClock`, which
+  advances only when something sleeps on it, so no watch unit test waits.
+- Unknown values from GitHub become `CheckState::Unknown`, which can never
+  contribute to a passing verdict. The GraphQL response is decoded into the
+  hand-written shapes in `snapshot/wire.rs` for that reason; the
+  `graphql_client` derive there validates the query against the vendored schema
+  and supplies its variables.
+- Options whose capability is not implemented are refused in
+  `entry::refuse_unavailable_capabilities` before any credential is used.
+
+Process tests run the real binary against `tests/support/watch/stub_github.rs`,
+a loopback stand-in for the three requests a polling watch makes. The sandbox in
+`tests/support/watch/mod.rs` clears the environment and uses a temporary home,
+so a developer's token or host configuration cannot leak into a test. The key
+pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it
+authenticates nothing and must never be replaced by a real key. Git does not
+preserve owner-only permissions, so tests copy the private half to a temporary
+file with mode `0600` before loading it.
 
 ### REST resolve client
 

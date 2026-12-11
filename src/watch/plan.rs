@@ -11,6 +11,7 @@ use thiserror::Error;
 use super::diagnostic::Diagnostic;
 use super::duration::{DEFAULT_TIMEOUT, DurationError, parse_timeout};
 use super::target::{PullRequestTarget, SUPPORTED_RESOURCES, TargetError, parse_target};
+use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
 
 /// Check records displayed when `--limit` is absent.
@@ -30,6 +31,11 @@ impl CommitSha {
         let is_full_sha = text.len() == FULL_SHA_LENGTH
             && text.chars().all(|character| character.is_ascii_hexdigit());
         is_full_sha.then(|| Self(text.to_ascii_lowercase()))
+    }
+
+    /// The SHA as lower-case hexadecimal text.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -65,6 +71,10 @@ pub(crate) struct WatchPlan {
     pub(crate) timeout: Duration,
     /// Maximum check records to display.
     pub(crate) limit: u32,
+    /// Requested colour policy for the human transcript.
+    pub(crate) color: ColorPolicy,
+    /// Whether the human transcript must be undecorated.
+    pub(crate) is_plain: bool,
 }
 
 /// Why an invocation was rejected before observation began.
@@ -152,6 +162,8 @@ impl WatchPlan {
             transport: args.transport.unwrap_or(TransportPolicy::Auto),
             timeout,
             limit,
+            color: args.color.unwrap_or(ColorPolicy::Auto),
+            is_plain: args.plain,
         })
     }
 }

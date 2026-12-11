@@ -179,6 +179,171 @@ deliberate transport boundary is recorded in
 [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
+## Watch CI for a pull request
+
+`vk watch` waits until the checks for one pull request revision finish, then
+reports whether they passed:
+
+```bash
+vk watch https://github.com/leynos/vk/pull/191 --timeout 45m
+```
+
+The command pins the head commit it first sees and observes that commit only.
+It polls GitHub, and when every check has finished it reads the checks once
+more before reporting, so a verdict is never based on a single read. If the
+head moves, the watch stops with exit code 4 instead of following the new
+commit; start a new watch for the new head.
+
+This release polls and evaluates every check and commit status that GitHub
+reports for the revision. `--required` and `--transport sse` are accepted on
+the command line but are refused with exit code 5 until those capabilities are
+implemented; the watch never silently substitutes a weaker observation.
+
+### Set up the GitHub App
+
+`vk watch` authenticates as a GitHub App installation and never uses a personal
+token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
+key are ignored, and `--github-token` is refused. The App must be installed on
+the repository with read access to metadata, pull requests, checks, and commit
+statuses.
+
+Create `~/.config/vk/watch-host.toml` (or
+`$XDG_CONFIG_HOME/vk/watch-host.toml`):
+
+```toml
+app_id = 123456
+```
+
+The App's private key is read from `github-app.pem` in the same directory. The
+key file must be readable by its owner only (`chmod 600`); `vk watch` refuses a
+key that other users can read or write.
+
+Table: Keys of `watch-host.toml`.
+
+| Key                 | Default                  | Meaning                                                                  |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| `app_id`            | required                 | The App ID or client ID.                                                 |
+| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.     |
+| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
+| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
+| `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
+
+These keys decide where a credential is created and sent, so they are read only
+from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
+or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
+`VK_WATCH_HOST_CONFIG` names an alternative file.
+
+### Options
+
+Table: Options of `vk watch`.
+
+| Option               | Meaning                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `--timeout DURATION` | Overall deadline, such as `90s`, `45m`, or `1h30m`; default `45m`, maximum `24h`.     |
+| `--expect-head SHA`  | Stop with exit code 4 unless the pull request head is this full 40-character SHA.     |
+| `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
+| `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
+| `--transport POLICY` | `auto` or `poll`. `sse` is refused in this release.                                   |
+| `--plain`            | Do not decorate the human transcript.                                                 |
+| `--color WHEN`       | `auto`, `always`, or `never`. `NO_COLOR` disables automatic colour.                   |
+| `--no-input`         | Accepted for scripts; `vk watch` never prompts.                                       |
+
+`timeout`, `transport`, `limit`, `plain`, and `color` may be set under
+`[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
+variables. The target, `--expect-head`, `--json`, and `--no-input` are read
+from the command line only.
+
+### Exit codes
+
+Table: Exit codes of `vk watch`.
+
+| Code | Class                     | Meaning                                                                     |
+| ---- | ------------------------- | --------------------------------------------------------------------------- |
+| 0    | `satisfied`               | Every observed check finished with success, neutral, or skipped.            |
+| 1    | `checks_failed`           | The observation completed and at least one check failed.                    |
+| 2    | `usage`                   | Invalid target, options, or configuration, including host configuration.    |
+| 3    | `authentication`          | The key, the App, or the installation cannot read the pull request.         |
+| 4    | `superseded`              | The pull request head is not the pinned revision.                           |
+| 5    | `observation_unavailable` | An unsupported capability, incomplete evidence, or an unclassifiable check. |
+| 8    | `timeout`                 | The deadline expired; the diagnostic carries the last state seen.           |
+| 130  | `interrupted`             | The watch was cancelled with Ctrl-C or `SIGTERM`.                           |
+
+Exit code 1 is the only non-zero code that comes with a result. A pull request
+with no checks is not treated as passing: the watch waits for checks to appear
+until the deadline.
+
+### Machine output
+
+With `--json`, a completed observation writes exactly one line to stdout and
+nothing to stderr. The document is shown here across several lines for reading:
+
+```json
+{
+  "schema_version": "1",
+  "kind": "vk.watch.result",
+  "target": {
+    "type": "pull_request",
+    "url": "https://github.com/leynos/vk/pull/191",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "evaluated_sha": "1111111111111111111111111111111111111111"
+  },
+  "selection": "all_observed",
+  "verdict": "satisfied",
+  "evidence_complete": true,
+  "observed_at": "2026-12-11T01:02:03Z",
+  "counts": {
+    "satisfied": 7,
+    "failed": 0,
+    "pending": 0,
+    "unknown": 0
+  },
+  "check_items": {
+    "total": 7,
+    "returned": 7,
+    "truncated": false,
+    "items": []
+  },
+  "transport": "poll",
+  "auth": {
+    "kind": "app_installation",
+    "app_id": "123456",
+    "installation_id": "456"
+  },
+  "requests": {
+    "rest": 2,
+    "graphql": 3,
+    "graphql_points": 3,
+    "reconnects": 0
+  },
+  "exit_code": 0
+}
+```
+
+The `items` array is shortened here; each item has `name`, `kind`, `state`,
+and, when GitHub supplies them, `url` and `app`. Failed checks are listed
+first. A valid result document is not a passing verdict: read `verdict` or the
+exit code.
+
+Every other outcome writes nothing to stdout and exactly one diagnostic line to
+stderr:
+
+```json
+{
+  "schema_version": "1",
+  "kind": "vk.watch.diagnostic",
+  "class": "superseded",
+  "code": "head_superseded",
+  "exit_code": 4,
+  "retryable": false,
+  "message": "the pull request head is 2222222222222222222222222222222222222222, not the pinned revision 1111111111111111111111111111111111111111"
+}
+```
+
+This holds for failures before the watch starts too, such as an invalid option
+or an unreadable configuration file. Without `--json`, progress and the final
+summary are written to stdout as plain lines, and diagnostics to stderr. Log
+events are kept off stderr under `--json` unless `RUST_LOG` is set.
+
 ## Troubleshoot terminal output
 
 `vk` renders comments with terminal Markdown and uses emoji to make output
@@ -193,6 +358,8 @@ export LANG=C.UTF-8
 ## Related reference
 
 - [README](../README.md): concise overview and quick examples.
+- [VK watch design](vk-watch-design.md): the full design for `vk watch`,
+  including capabilities that are not implemented yet.
 - [GitHub token guide](github-token.md): token creation and storage.
 - [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
   configuration discovery, merge precedence, and file formats.

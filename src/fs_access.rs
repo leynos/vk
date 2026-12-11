@@ -67,6 +67,84 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+/// Largest private file read into memory; a PEM-encoded key is a few KiB.
+const MAX_PRIVATE_FILE_BYTES: u64 = 64 * 1024;
+
+/// Why a private file was not read.
+#[derive(Debug)]
+pub(crate) enum PrivateFileError {
+    /// The file could not be opened or read, or is implausibly large.
+    Io(io::Error),
+    /// Users other than the owner can read or write the file.
+    TooPermissive {
+        /// Permission bits found on the file.
+        mode: u32,
+    },
+}
+
+impl From<io::Error> for PrivateFileError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// Read a secret file, refusing one that other users can reach.
+///
+/// The check is made on the open handle, so the file that is read is the file
+/// that was checked. On platforms without Unix permission bits the check is
+/// skipped.
+///
+/// # Errors
+///
+/// Returns [`PrivateFileError::TooPermissive`] when any group or other
+/// permission bit is set, and [`PrivateFileError::Io`] for I/O failures,
+/// invalid UTF-8, or a file larger than 64 KiB.
+pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError> {
+    let (parent, name) = parent_and_name(path)?;
+    let file = open_parent(parent)?.open(name)?;
+    let metadata = file.metadata()?;
+    if let Some(mode) = shared_access_mode(&metadata) {
+        return Err(PrivateFileError::TooPermissive { mode });
+    }
+    if metadata.len() > MAX_PRIVATE_FILE_BYTES {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "private file is too large").into());
+    }
+    let mut contents = String::new();
+    file.take(MAX_PRIVATE_FILE_BYTES)
+        .read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// The permission bits of a file that group or other users can access.
+#[cfg(unix)]
+fn shared_access_mode(metadata: &cap_std::fs::Metadata) -> Option<u32> {
+    use cap_std::fs::PermissionsExt;
+
+    let mode = metadata.permissions().mode() & 0o777;
+    (mode & 0o077 != 0).then_some(mode)
+}
+
+/// Platforms without Unix permission bits have nothing to check.
+#[cfg(not(unix))]
+fn shared_access_mode(_metadata: &cap_std::fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// Set the Unix permission bits of the file at `path`.
+///
+/// Test-only: fixtures need owner-only and deliberately open files.
+///
+/// # Errors
+///
+/// Returns the I/O error when the file cannot be opened or changed.
+#[cfg(all(test, unix))]
+pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use cap_std::fs::{Permissions, PermissionsExt};
+
+    let (parent, name) = parent_and_name(path)?;
+    open_parent(parent)?.set_permissions(name, Permissions::from_mode(mode))
+}
+
 /// Write `contents` to the file at `path`, creating or truncating it.
 ///
 /// Test-only convenience over [`create_file`].

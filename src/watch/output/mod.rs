@@ -3,9 +3,12 @@
 //! Machine framing writes exactly one document and a newline to one stream.
 //! Human framing writes sanitized text. Neither depends on a terminal.
 
+pub(crate) mod human;
+pub(crate) mod result;
+
 use std::io::{self, Write};
 
-use super::diagnostic::Diagnostic;
+use super::diagnostic::{Diagnostic, LastObservation};
 use super::plan::OutputMode;
 use super::sanitize::for_display;
 
@@ -43,7 +46,27 @@ fn write_human_diagnostic(diagnostic: &Diagnostic, stderr: &mut dyn Write) -> io
     if !diagnostic.accepted.is_empty() {
         writeln!(stderr, "  accepted: {}", diagnostic.accepted.join(", "))?;
     }
+    if let Some(last) = &diagnostic.last_observation {
+        write_last_observation(last, stderr)?;
+    }
     Ok(())
+}
+
+/// Describe the last state seen before a deadline expired.
+fn write_last_observation(last: &LastObservation, stderr: &mut dyn Write) -> io::Result<()> {
+    let Some(head_sha) = &last.head_sha else {
+        return writeln!(stderr, "  nothing had been read from GitHub");
+    };
+    let counts = last.counts.unwrap_or_default();
+    writeln!(
+        stderr,
+        "  last read: revision {}, {} satisfied, {} failed, {} pending, {} unknown",
+        for_display(head_sha),
+        counts.satisfied,
+        counts.failed,
+        counts.pending,
+        counts.unknown
+    )
 }
 
 #[cfg(test)]

@@ -26,3 +26,39 @@ Feature: Watch CI for a pull request revision
     When I run vk watch with "--timeout 0s"
     Then the exit code is 2
     And stderr starts with "vk watch: "
+
+  Scenario: Checks that pass are reported once, after verification
+    Given GitHub reports a check that is pending and then succeeds
+    When I run vk watch with "--json --timeout 30s"
+    Then the exit code is 0
+    And stdout is one result document with verdict "satisfied"
+    And stderr is empty
+
+  Scenario: A failed check on a later page fails the verdict
+    Given GitHub reports a failed check on the second page
+    When I run vk watch with "--json --timeout 30s"
+    Then the exit code is 1
+    And stdout is one result document with verdict "failed"
+
+  Scenario: A passing check on another revision is not a pass
+    Given GitHub reports a passing check at head "2222222222222222222222222222222222222222"
+    When I run vk watch with "--json --timeout 30s --expect-head 1111111111111111111111111111111111111111"
+    Then the exit code is 4
+    And stdout is empty
+    And stderr is one diagnostic document with code "head_superseded"
+
+  Scenario: A personal token is never used
+    Given the environment variable "GITHUB_TOKEN" is "ghp_personalTokenExample"
+    And the GitHub App is not installed on the repository
+    When I run vk watch with "--json --timeout 30s"
+    Then the exit code is 3
+    And stderr is one diagnostic document with code "app_not_installed"
+    And no request to GitHub carries "ghp_personalTokenExample"
+    And no checks were read
+
+  Scenario: The deadline ends a watch that cannot conclude
+    Given GitHub reports a check that never finishes
+    When I run vk watch with "--json --timeout 1s"
+    Then the exit code is 8
+    And stdout is empty
+    And stderr is one diagnostic document with code "timeout"

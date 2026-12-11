@@ -1,0 +1,13 @@
+---
+source: tests/watch_observe.rs
+expression: "serde_json::to_string_pretty(&run.stderr_document()).expect(\"document renders\")"
+---
+{
+  "class": "superseded",
+  "code": "head_superseded",
+  "exit_code": 4,
+  "kind": "vk.watch.diagnostic",
+  "message": "the pull request head is 2222222222222222222222222222222222222222, not the pinned revision 1111111111111111111111111111111111111111",
+  "retryable": false,
+  "schema_version": "1"
+}

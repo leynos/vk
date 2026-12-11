@@ -7,7 +7,7 @@ expression: pretty
   "code": "invalid_timeout",
   "exit_code": 2,
   "kind": "vk.watch.diagnostic",
-  "message": "--timeout: duration must be terms such as 90s, 45m, or 2h (units: s, m, h)",
+  "message": "--timeout: duration must be terms such as 90s, 45m, or 2h (units: ms, s, m, h)",
   "retryable": false,
   "schema_version": "1"
 }

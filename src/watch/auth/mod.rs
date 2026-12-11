@@ -1,0 +1,197 @@
+//! GitHub App installation credentials for watch.
+//!
+//! Watch authenticates only as an App installation. [`TokenProvider`] is the
+//! port: the one adapter here signs a JSON Web Token (JWT) with a private key
+//! held on this host and exchanges it for a short-lived installation token.
+//! A helper that keeps the key under another account could implement the
+//! same trait later. No personal token is ever consulted.
+
+mod local_key;
+
+use chrono::{DateTime, Utc};
+use thiserror::Error;
+
+use super::api::Secret;
+use super::diagnostic::{Diagnostic, DiagnosticClass};
+use super::target::PullRequestTarget;
+
+pub(crate) use local_key::{LocalKeyProvider, load_signing_key};
+
+/// A short-lived installation token and its provenance.
+#[derive(Debug, Clone)]
+pub(crate) struct InstallationCredential {
+    /// The bearer token.
+    pub(crate) token: Secret,
+    /// When GitHub expires the token.
+    pub(crate) expires_at: DateTime<Utc>,
+    /// Installation the token belongs to.
+    pub(crate) installation_id: u64,
+}
+
+/// Why an installation token could not be obtained.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub(crate) enum AuthError {
+    /// The private key file could not be read.
+    #[error("the GitHub App private key at {path} could not be read ({kind})")]
+    KeyUnreadable {
+        /// Key location.
+        path: String,
+        /// I/O error category.
+        kind: std::io::ErrorKind,
+    },
+    /// The private key is accessible to other users.
+    #[error(
+        "the GitHub App private key at {path} is accessible to other users (mode {mode:03o}); \
+         run `chmod 600` on it"
+    )]
+    KeyTooPermissive {
+        /// Key location.
+        path: String,
+        /// Permission bits found.
+        mode: u32,
+    },
+    /// The file is not an RSA private key in PEM form.
+    #[error("the file at {path} is not an RSA private key in PEM form")]
+    KeyInvalid {
+        /// Key location.
+        path: String,
+    },
+    /// The token request could not be signed.
+    #[error("the App token request could not be signed")]
+    Signing,
+    /// GitHub rejected the App's signature or identity.
+    #[error("GitHub rejected the App credentials; check app_id and the private key")]
+    AppRejected,
+    /// The App is not installed on the repository.
+    #[error("the GitHub App is not installed on {owner}/{repo}, or the repository does not exist")]
+    NotInstalled {
+        /// Repository owner.
+        owner: String,
+        /// Repository name.
+        repo: String,
+    },
+    /// The installation lacks a permission watch needs.
+    #[error(
+        "the App installation cannot grant the read permissions watch needs: {}",
+        REQUIRED_PERMISSIONS.join(", ")
+    )]
+    PermissionsUnavailable,
+    /// GitHub could not be reached or answered with a server error.
+    #[error("GitHub could not be reached while obtaining an installation token")]
+    Unavailable,
+    /// GitHub answered in an unexpected shape.
+    #[error("GitHub returned an unexpected response while obtaining an installation token")]
+    Protocol,
+}
+
+/// Repository permissions requested for a pull request watch, all read-only.
+pub(crate) const REQUIRED_PERMISSIONS: &[&str] =
+    &["metadata", "pull_requests", "checks", "statuses"];
+
+impl AuthError {
+    /// Stable machine-readable code.
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::KeyUnreadable { .. } => "private_key_unreadable",
+            Self::KeyTooPermissive { .. } => "private_key_too_permissive",
+            Self::KeyInvalid { .. } => "private_key_invalid",
+            Self::Signing => "signing_failed",
+            Self::AppRejected => "app_rejected",
+            Self::NotInstalled { .. } => "app_not_installed",
+            Self::PermissionsUnavailable => "permissions_unavailable",
+            Self::Unavailable => "github_unavailable",
+            Self::Protocol => "unexpected_response",
+        }
+    }
+
+    /// Whether repeating the invocation later may succeed.
+    pub(crate) const fn is_retryable(&self) -> bool {
+        matches!(self, Self::Unavailable)
+    }
+}
+
+impl From<AuthError> for Diagnostic {
+    fn from(error: AuthError) -> Self {
+        let mut diagnostic = Self::new(
+            DiagnosticClass::Authentication,
+            error.code(),
+            error.to_string(),
+        );
+        diagnostic.retryable = error.is_retryable();
+        diagnostic
+    }
+}
+
+/// Obtains installation tokens for a watch target.
+pub(crate) trait TokenProvider {
+    /// Mint a token scoped to the target's repository with read permissions.
+    async fn installation_token(
+        &self,
+        target: &PullRequestTarget,
+    ) -> Result<InstallationCredential, AuthError>;
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    //! A token provider that needs no key and no network.
+
+    use std::cell::Cell;
+    use std::future::Future;
+
+    use futures::future::lazy;
+
+    use chrono::{DateTime, Duration, Utc};
+
+    use super::{AuthError, InstallationCredential, TokenProvider};
+    use crate::watch::api::Secret;
+    use crate::watch::target::PullRequestTarget;
+
+    /// A credential for installation 42 expiring `seconds` after the epoch.
+    pub(crate) fn credential(token: &str, seconds: i64) -> InstallationCredential {
+        InstallationCredential {
+            token: Secret::new(token.to_owned()),
+            expires_at: DateTime::<Utc>::UNIX_EPOCH + Duration::seconds(seconds),
+            installation_id: 42,
+        }
+    }
+
+    /// Counts requests and answers each with the same outcome.
+    pub(crate) struct FakeProvider {
+        /// Number of tokens requested.
+        pub(crate) calls: Cell<u32>,
+        /// Outcome of each request: a token valid for an hour, or an error.
+        pub(crate) outcome: Result<&'static str, AuthError>,
+    }
+
+    impl FakeProvider {
+        /// A provider that issues `token`.
+        pub(crate) const fn issuing(token: &'static str) -> Self {
+            Self {
+                calls: Cell::new(0),
+                outcome: Ok(token),
+            }
+        }
+
+        /// A provider that fails with `error`.
+        pub(crate) const fn failing(error: AuthError) -> Self {
+            Self {
+                calls: Cell::new(0),
+                outcome: Err(error),
+            }
+        }
+    }
+
+    impl TokenProvider for FakeProvider {
+        fn installation_token(
+            &self,
+            _target: &PullRequestTarget,
+        ) -> impl Future<Output = Result<InstallationCredential, AuthError>> {
+            // Deferred to the first poll, as the real provider's work is, so
+            // a future that is never polled counts nothing.
+            lazy(|_| {
+                self.calls.set(self.calls.get() + 1);
+                self.outcome.clone().map(|token| credential(token, 3600))
+            })
+        }
+    }
+}

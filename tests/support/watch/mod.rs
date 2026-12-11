@@ -5,6 +5,7 @@
 //! that a developer's own token or host configuration cannot leak into a
 //! test, and that a test can never reach GitHub with real credentials.
 
+use std::path::Path;
 use std::process::{Command, Output};
 
 use assert_cmd::cargo::CommandCargoExt;
@@ -39,6 +40,25 @@ pub struct WatchRun {
 }
 
 impl WatchRun {
+    /// Collect what a finished `vk` process produced.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process was killed by a signal or wrote invalid UTF-8.
+    #[must_use]
+    pub fn from_output(output: Output) -> Self {
+        let Output {
+            status,
+            stdout,
+            stderr,
+        } = output;
+        Self {
+            code: status.code().expect("vk exits with a code"),
+            stdout: String::from_utf8(stdout).expect("stdout is UTF-8"),
+            stderr: String::from_utf8(stderr).expect("stderr is UTF-8"),
+        }
+    }
+
     /// Parse stderr as exactly one JSON document followed by a newline.
     ///
     /// # Panics
@@ -75,6 +95,30 @@ impl WatchSandbox {
         self.env.push((key.to_owned(), value.to_owned()));
     }
 
+    /// The sandbox's home directory.
+    #[must_use]
+    pub fn home(&self) -> &Path {
+        self.home.path()
+    }
+
+    /// Build the `vk` command for `arguments` inside the sandbox.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the binary cannot be located.
+    #[must_use]
+    pub fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::cargo_bin("vk").expect("locate vk binary");
+        command
+            .env_clear()
+            .env("HOME", self.home())
+            .env("XDG_CONFIG_HOME", self.home().join(".config"))
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .current_dir(self.home())
+            .args(arguments);
+        command
+    }
+
     /// Run `vk` with `arguments` inside the sandbox.
     ///
     /// # Panics
@@ -82,24 +126,7 @@ impl WatchSandbox {
     /// Panics when the binary cannot be started or is killed by a signal.
     #[must_use]
     pub fn run(&self, arguments: &[&str]) -> WatchRun {
-        let mut command = Command::cargo_bin("vk").expect("locate vk binary");
-        command
-            .env_clear()
-            .env("HOME", self.home.path())
-            .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
-            .envs(self.env.iter().map(|(key, value)| (key, value)))
-            .current_dir(self.home.path())
-            .args(arguments);
-        let Output {
-            status,
-            stdout,
-            stderr,
-        } = command.output().expect("run vk");
-        WatchRun {
-            code: status.code().expect("vk exits with a code"),
-            stdout: String::from_utf8(stdout).expect("stdout is UTF-8"),
-            stderr: String::from_utf8(stderr).expect("stderr is UTF-8"),
-        }
+        WatchRun::from_output(self.command(arguments).output().expect("run vk"))
     }
 }
 

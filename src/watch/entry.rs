@@ -7,16 +7,26 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::pin::pin;
 
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use ortho_config::EnvSource;
 
+use super::api::{ApiClient, RequestCounts};
+use super::auth::{LocalKeyProvider, load_signing_key};
+use super::clock::SystemClock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::early_mode::EarlyMode;
+use super::host_config;
+use super::http::HyperHttp;
+use super::output::human::Style;
 use super::output::write_diagnostic;
 use super::plan::{OutputMode, WatchPlan};
 use super::sanitize::for_display;
+use super::session::Session;
 use crate::VkError;
-use crate::cli_args::WatchArgs;
+use crate::cli_args::watch::ColorPolicy;
+use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::config_loader;
 
 /// Machine-safe message for any configuration failure.
@@ -36,14 +46,134 @@ pub(crate) struct Invocation<'a> {
     pub(crate) has_cli_personal_token: bool,
 }
 
+/// The process streams a watch invocation writes to.
+pub(crate) struct Streams<'a> {
+    /// Standard output: the result document or the human transcript.
+    pub(crate) stdout: &'a mut dyn Write,
+    /// Standard error: diagnostics.
+    pub(crate) stderr: &'a mut dyn Write,
+    /// Whether standard output is a terminal, for automatic colour.
+    pub(crate) is_stdout_terminal: bool,
+}
+
 /// Run `watch` and return the process exit code.
-pub(crate) fn run(invocation: &Invocation<'_>, stderr: &mut dyn Write) -> u8 {
+pub(crate) async fn run(
+    invocation: &Invocation<'_>,
+    env: &dyn EnvSource,
+    streams: &mut Streams<'_>,
+) -> u8 {
     let mode = OutputMode::from_json_flag(invocation.cli.json);
-    let diagnostic = match prepare(invocation) {
-        Ok(_plan) => observer_unavailable(),
-        Err(diagnostic) => diagnostic,
+    match observe_target(invocation, env, mode, streams).await {
+        Ok(exit_code) => exit_code,
+        Err(diagnostic) => report(mode, &diagnostic, streams.stderr),
+    }
+}
+
+/// Validate the invocation, compose the production adapters, and observe.
+async fn observe_target(
+    invocation: &Invocation<'_>,
+    env: &dyn EnvSource,
+    mode: OutputMode,
+    streams: &mut Streams<'_>,
+) -> Result<u8, Diagnostic> {
+    // The clock starts first so that the deadline covers configuration,
+    // authentication, and every later pause.
+    let clock = SystemClock::new();
+    let plan = prepare(invocation)?;
+    refuse_unavailable_capabilities(&plan)?;
+    let host = host_config::locate(env).and_then(|path| host_config::load(&path))?;
+    let key = load_signing_key(&host.private_key_path)?;
+    let http = HyperHttp::new();
+    let counts = RequestCounts::default();
+    let provider = LocalKeyProvider::new(
+        &host.app_id,
+        key,
+        ApiClient::new(&http, &host.api_origin, &counts),
+        &clock,
+    );
+    let session = Session {
+        plan: &plan,
+        host: &host,
+        http: &http,
+        clock: &clock,
+        provider: &provider,
+        counts: &counts,
+        mode,
+        style: Style {
+            is_coloured: wants_colour(&plan, env, streams.is_stdout_terminal),
+        },
     };
-    report(mode, &diagnostic, stderr)
+    session.run(pin!(cancellation()), streams.stdout).await
+}
+
+/// Refuse options whose capability a later milestone delivers.
+///
+/// Refusing is the safe answer: silently observing all checks when the
+/// caller asked for required ones, or polling when they required a stream,
+/// would report a verdict for a question they did not ask.
+fn refuse_unavailable_capabilities(plan: &WatchPlan) -> Result<(), Diagnostic> {
+    if plan.is_required_selection {
+        return Err(Diagnostic::new(
+            DiagnosticClass::ObservationUnavailable,
+            "requirements_unavailable",
+            "this build cannot discover required checks; omit --required to observe all checks",
+        ));
+    }
+    if plan.transport == TransportPolicy::Sse {
+        return Err(Diagnostic::new(
+            DiagnosticClass::ObservationUnavailable,
+            "transport_unavailable",
+            "this build cannot use event streams; use --transport auto or poll",
+        )
+        .with_accepted(vec!["auto".to_owned(), "poll".to_owned()]));
+    }
+    Ok(())
+}
+
+/// Decide whether the human transcript is coloured.
+fn wants_colour(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> bool {
+    let is_colour_disabled =
+        plan.is_plain || env.get("NO_COLOR").is_some_and(|value| !value.is_empty());
+    match plan.color {
+        ColorPolicy::Always => true,
+        ColorPolicy::Never => false,
+        ColorPolicy::Auto => is_stdout_terminal && !is_colour_disabled,
+    }
+}
+
+/// Resolve when the caller cancels: Ctrl-C, or a termination signal.
+///
+/// If a handler cannot be installed the signal's default action still ends
+/// the process, so that source simply never resolves here.
+async fn cancellation() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        () = interrupt => {}
+        () = termination() => {}
+    }
+}
+
+/// Resolve on `SIGTERM`, which supervisors send to stop a child.
+#[cfg(unix)]
+async fn termination() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    match signal(SignalKind::terminate()) {
+        Ok(mut stream) => {
+            stream.recv().await;
+        }
+        Err(_) => std::future::pending::<()>().await,
+    }
+}
+
+/// Platforms without `SIGTERM` are cancelled by Ctrl-C alone.
+#[cfg(not(unix))]
+async fn termination() {
+    std::future::pending::<()>().await;
 }
 
 /// Merge configuration and validate the invocation.
@@ -67,15 +197,6 @@ fn with_command_line_only_fields(merged: WatchArgs, cli: &WatchArgs) -> WatchArg
         no_input: cli.no_input,
         ..merged
     }
-}
-
-/// Interim outcome until the observer lands in the next `EP-M1` commit.
-fn observer_unavailable() -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticClass::ObservationUnavailable,
-        "observer_unavailable",
-        "this build validates watch invocations but cannot observe CI yet",
-    )
 }
 
 /// Build the diagnostic for a configuration failure.

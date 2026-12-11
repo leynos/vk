@@ -1,0 +1,142 @@
+//! Tests for the human transcript.
+
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+
+use super::{HumanProgress, Style, Summary, write_header, write_summary};
+use crate::watch::observe::ProgressSink;
+use crate::watch::reducer::{Blocking, Progress, Verdict};
+use crate::watch::snapshot::{
+    CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
+};
+
+/// A check with a details link.
+fn check(name: &str, state: CheckState) -> CheckRecord {
+    CheckRecord {
+        name: name.to_owned(),
+        kind: CheckKind::CheckRun,
+        state,
+        url: Some(format!("https://ci.example/{name}")),
+        app: None,
+    }
+}
+
+/// A complete snapshot of the given checks.
+fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
+    Snapshot {
+        head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+        pr_state: PrState::Open,
+        checks,
+        completeness: Completeness::Complete,
+        observed_at: DateTime::<Utc>::UNIX_EPOCH,
+    }
+}
+
+/// Render a summary without colour, four seconds after the snapshot.
+fn render(verdict: Verdict, snapshot: &Snapshot, limit: usize, is_coloured: bool) -> String {
+    let mut buffer = Vec::new();
+    let summary = Summary {
+        verdict,
+        snapshot,
+        limit,
+        now: DateTime::<Utc>::UNIX_EPOCH + ChronoDuration::seconds(4),
+        style: Style { is_coloured },
+    };
+    write_summary(&mut buffer, &summary).expect("writing to memory succeeds");
+    String::from_utf8(buffer).expect("output is UTF-8")
+}
+
+#[test]
+fn progress_reads_as_an_append_only_transcript() {
+    let mut buffer = Vec::new();
+    write_header(&mut buffer, "https://github.com/octo/widgets/pull/7").expect("header");
+    let mut sink = HumanProgress::new(&mut buffer);
+    let events = [
+        Progress::Pinned {
+            head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+        },
+        Progress::Counts(Counts {
+            satisfied: 2,
+            failed: 0,
+            pending: 3,
+            unknown: 0,
+        }),
+        Progress::Blocked(Blocking::ChecksPending),
+        Progress::Counts(Counts {
+            satisfied: 4,
+            failed: 0,
+            pending: 0,
+            unknown: 1,
+        }),
+        Progress::Blocked(Blocking::Verifying),
+    ];
+    for event in &events {
+        sink.report(event).expect("writing to memory succeeds");
+    }
+    insta::assert_snapshot!(String::from_utf8(buffer).expect("output is UTF-8"), @r"
+    Watching https://github.com/octo/widgets/pull/7
+    Revision 1234567890ab
+    Checks: 2 satisfied, 0 failed, 3 pending
+    Waiting: checks are still running
+    Checks: 4 satisfied, 0 failed, 0 pending, 1 unknown
+    Waiting: checks finished; confirming with a final read
+    ");
+}
+
+#[test]
+fn a_satisfied_summary_is_one_line() {
+    let snapshot = snapshot(vec![
+        check("build", CheckState::Success),
+        check("docs", CheckState::Skipped),
+    ]);
+    insta::assert_snapshot!(render(Verdict::Satisfied, &snapshot, 50, false), @"
+    ✔ CI satisfied for 1234567890ab: 2 satisfied, 0 failed, 0 pending (all observed checks; read 4s ago)
+    ");
+}
+
+#[test]
+fn a_failed_summary_links_failures_and_counts_the_hidden_ones() {
+    let snapshot = snapshot(vec![
+        check("build", CheckState::Success),
+        check("lint", CheckState::Failure),
+        check("test", CheckState::Failure),
+        check("fuzz", CheckState::Failure),
+    ]);
+    insta::assert_snapshot!(render(Verdict::Failed, &snapshot, 2, false), @"
+    ✖ CI failed for 1234567890ab: 1 satisfied, 3 failed, 0 pending (all observed checks; read 4s ago)
+      ✖ lint  https://ci.example/lint
+      ✖ test  https://ci.example/test
+      … and 1 more failed checks
+    ");
+}
+
+#[test]
+fn names_from_github_cannot_inject_terminal_control_sequences() {
+    let mut hostile = check("evil\u{1b}[2J\nname", CheckState::Failure);
+    hostile.url = Some("https://ci.example/\u{7}".to_owned());
+    let text = render(Verdict::Failed, &snapshot(vec![hostile]), 50, false);
+    assert!(
+        !text.contains('\u{1b}') && !text.contains('\u{7}'),
+        "control characters from GitHub must not reach the terminal: {text:?}"
+    );
+    assert_eq!(
+        text.lines().count(),
+        2,
+        "an embedded newline cannot forge a line: {text:?}"
+    );
+}
+
+#[test]
+fn colour_only_decorates_the_headline() {
+    let snapshot = snapshot(vec![check("build", CheckState::Success)]);
+    let coloured = render(Verdict::Satisfied, &snapshot, 50, true);
+    let plain = render(Verdict::Satisfied, &snapshot, 50, false);
+    assert!(
+        coloured.starts_with("\u{1b}[32m✔ CI satisfied\u{1b}[0m"),
+        "the headline is coloured on request: {coloured:?}"
+    );
+    assert_eq!(
+        coloured.replace("\u{1b}[32m", "").replace("\u{1b}[0m", ""),
+        plain,
+        "colour adds no information that the text lacks"
+    );
+}

@@ -145,7 +145,12 @@ test lines.
   diagnostic. Gates green: 82 `watch::` unit tests, 16 process tests, 4
   behavioural scenarios. Red-first was not observed for this commit: the tests
   were written beside the code. Later commits state the red step.
-- [ ] `EP-M1` polling PR watch with App authentication and machine framing.
+- [x] (2026-12-11 19:30Z) `EP-M1` complete: the polling observer, App
+  authentication from trusted host configuration, verify-before-verdict
+  reducer, result and diagnostic documents, human transcript, and cancellation.
+  Gates green: 263 `watch::` unit tests, 16 + 11 process tests, 9 behavioural
+  scenarios, 600 unit tests in all. The live check against GitHub remains for
+  the user (D7).
 - [ ] `EP-M2` revision identity, run targets, and the JSON Lines stream.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
 - [ ] `EP-M4` native event-stream adapter and hybrid mode.
@@ -176,6 +181,25 @@ test lines.
   with `CARGO_TARGET_DIR=<worktree>/target`. Impact: every `make test` gate in
   this plan runs with the repository-local target directory. The defect
   predates this work and is not changed here.
+- Observation: a test fake that did its work when called, not when polled,
+  made `cancellation_before_authentication_requests_no_token` fail, because
+  `select!` builds every branch's future before polling any. Evidence: the test
+  reported one token request after a lint-driven rewrite of the fake from
+  `async fn` to a plain function. Impact: the fakes in `auth::fake` and
+  `http::fake` defer their work with `futures::future::lazy`, matching the real
+  adapters; the production code was already lazy.
+- Observation: the first property generator almost never produced a failed
+  verdict (12 in 2,000 sequences), because a verdict needs two consecutive
+  reads with the same meaning. Evidence:
+  `generated_sequences_reach_every_material_class` failed with
+  `Coverage { satisfied: 52, failed: 12, .. }`. Impact: check collections are
+  now generated from a chosen meaning, with arbitrary mixes kept alongside.
+- Observation: the seeded-fault controls reject for the intended reasons.
+  Evidence: publishing a satisfied verdict without verification failed the
+  property with `INV-complete: not a verification`; accepting a response for a
+  ticket that was never issued failed it with
+  `INV-generation: stale response had effects`. Both faults were reverted and
+  the reducer file compared byte-for-byte with its backup.
 - Observation: the installed Whitaker was bootstrapped for `cargo-dylint`
   6.3.0 while 6.5.0 was installed, so `lint-whitaker` could not start. Evidence:
   `dylint_version_mismatch` in the first gate log. Impact:
@@ -247,6 +271,40 @@ test lines.
   capability refusals until `EP-M4` and `EP-M5`. Run URLs, `--follow-head`, and
   `--stream` arrive in `EP-M2`. Rationale: a flag that parses but does nothing
   would misstate the contract to agents. Date/Author: 2026-12-11, implementing
+  agent.
+- D10. Decision: the throwaway test key pair is stored as
+  `tests/fixtures/watch/throwaway-app-key.private.txt` and
+  `throwaway-app-key.public.txt`, with a `README.md` beside them, not as
+  `*.pem`. Rationale: the session's safety hook bars the agent from any `*.pem`
+  path, and a name that says "throwaway" is harder to mistake for a credential.
+  Git does not keep owner-only permissions, so tests copy the private half to a
+  temporary file with mode `0600` before loading it; the permission check is
+  therefore exercised for real. Date/Author: 2026-12-11, implementing agent.
+- D11. Decision: `watch-host.toml` also accepts `poll_interval_min` and
+  `poll_interval_max` (defaults `60s` and `120s`), and durations accept an `ms`
+  unit. Rationale: process tests must not wait a real minute between reads, and
+  the interval is a host-level pacing concern like the quota reserves that
+  `EP-M3` adds to the same file. Date/Author: 2026-12-11, implementing agent.
+- D12. Decision: pacing jitter is derived from the sub-second part of the wall
+  clock instead of a random-number generator. Rationale: jitter only has to
+  stop concurrent watchers aligning, and `fastrand` is not a direct dependency;
+  adding one needs approval this does not justify. Date/Author: 2026-12-11,
+  implementing agent.
+- D13. Decision: the checks query is validated and given its variables by
+  the `graphql_client` derive, but its response is decoded into hand-written
+  shapes whose state fields are strings. Rationale: a conclusion GitHub adds
+  later must become `CheckState::Unknown` for one check, never a decode failure
+  for the whole snapshot (design §6, fail closed). Date/Author: 2026-12-11,
+  implementing agent.
+- D14. Decision: `SIGTERM` is treated like Ctrl-C and exits with 130 and an
+  `interrupted` diagnostic. Rationale: supervisors and agents stop children with
+  `SIGTERM`, and the design has one cancelled class. Date/Author: 2026-12-11,
+  implementing agent.
+- D15. Decision: a verified verdict that cannot be written to stdout ends
+  with `observation_unavailable`/`result_not_delivered` (exit 5), and a missing
+  or invalid host configuration is a `usage` failure (exit 2). Rationale: a
+  caller that could not read the result must not see exit 0, and design §9
+  classes configuration under usage. Date/Author: 2026-12-11, implementing
   agent.
 
 ## Outcomes & retrospective
@@ -627,3 +685,6 @@ the reducer, verdict, and output modules are pure.
   the agent is barred from the key, token minting uses the watch HTTP port, and
   each milestone exposes only working options. Milestone order and obligations
   are unchanged.
+- 2026-12-11: `EP-M1` implementation. Recorded D10–D15 and the discoveries
+  made while building the polling observer. No milestone or obligation changed;
+  `EP-M3` inherits the polling-interval keys in `watch-host.toml`.

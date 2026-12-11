@@ -21,9 +21,11 @@ listing.
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── resolve/
-│   └── review_threads/
+│   ├── review_threads/
+│   └── watch/
 ├── tests/
 │   ├── e2e/
+│   ├── features/
 │   ├── fixtures/
 │   ├── snapshots/
 │   ├── support/
@@ -58,8 +60,12 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/resolve/`: Review-thread resolution through GraphQL and optional REST
   paths.
 - `src/review_threads/`: Review-thread domain modelling and related behaviour.
+- `src/watch/`: The `vk watch` observer: GitHub App authentication, the
+  observation state machine, and its output documents.
 - `tests/`: Integration, command-line, end-to-end, and regression tests.
 - `tests/e2e/`: End-to-end tests that exercise externally observable workflows.
+- `tests/features/`: Gherkin feature files bound by `rstest-bdd` step
+  definitions in `tests/`.
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.

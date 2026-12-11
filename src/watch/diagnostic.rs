@@ -8,6 +8,8 @@
 
 use serde::Serialize;
 
+use super::snapshot::Counts;
+
 /// Schema version of the watch documents.
 pub(crate) const SCHEMA_VERSION: &str = "1";
 
@@ -16,8 +18,16 @@ pub(crate) const SCHEMA_VERSION: &str = "1";
 pub(crate) enum DiagnosticClass {
     /// Invalid target, options, or configuration.
     Usage,
+    /// Credentials or required resource access unavailable.
+    Authentication,
+    /// The pinned head changed.
+    Superseded,
     /// Unsupported capability, incomplete policy, or unclassifiable evidence.
     ObservationUnavailable,
+    /// The overall deadline expired.
+    Timeout,
+    /// The caller cancelled observation.
+    Interrupted,
 }
 
 impl DiagnosticClass {
@@ -25,7 +35,11 @@ impl DiagnosticClass {
     pub(crate) const fn exit_code(self) -> u8 {
         match self {
             Self::Usage => 2,
+            Self::Authentication => 3,
+            Self::Superseded => 4,
             Self::ObservationUnavailable => 5,
+            Self::Timeout => 8,
+            Self::Interrupted => 130,
         }
     }
 
@@ -33,9 +47,29 @@ impl DiagnosticClass {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
+            Self::Authentication => "authentication",
+            Self::Superseded => "superseded",
             Self::ObservationUnavailable => "observation_unavailable",
+            Self::Timeout => "timeout",
+            Self::Interrupted => "interrupted",
         }
     }
+}
+
+/// The last state seen before a deadline expired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct LastObservation {
+    /// What was preventing a verdict.
+    pub(crate) blocking: &'static str,
+    /// Head commit of the last snapshot, if one was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) head_sha: Option<String>,
+    /// When the last snapshot was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) observed_at: Option<String>,
+    /// Tally of the last snapshot's checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) counts: Option<Counts>,
 }
 
 /// One operational failure, ready for either renderer.
@@ -53,6 +87,8 @@ pub(crate) struct Diagnostic {
     pub(crate) accepted: Vec<String>,
     /// Extra detail shown only to a human reader.
     pub(crate) human_detail: Option<String>,
+    /// Last state seen before a timeout.
+    pub(crate) last_observation: Option<Box<LastObservation>>,
 }
 
 impl Diagnostic {
@@ -74,6 +110,7 @@ impl Diagnostic {
             retryable: false,
             accepted: Vec::new(),
             human_detail: None,
+            last_observation: None,
         }
     }
 
@@ -102,6 +139,7 @@ impl Diagnostic {
             retryable: self.retryable,
             message: &self.message,
             accepted: &self.accepted,
+            last_observation: self.last_observation.as_deref(),
         }
     }
 }
@@ -126,6 +164,9 @@ pub(crate) struct DiagnosticDocument<'a> {
     /// Accepted values for a rejected closed-set input.
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     accepted: &'a [String],
+    /// Last state seen, for a timeout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_observation: Option<&'a LastObservation>,
 }
 
 #[cfg(test)]
@@ -137,7 +178,11 @@ mod tests {
 
     #[rstest]
     #[case(DiagnosticClass::Usage, 2, "usage")]
+    #[case(DiagnosticClass::Authentication, 3, "authentication")]
+    #[case(DiagnosticClass::Superseded, 4, "superseded")]
     #[case(DiagnosticClass::ObservationUnavailable, 5, "observation_unavailable")]
+    #[case(DiagnosticClass::Timeout, 8, "timeout")]
+    #[case(DiagnosticClass::Interrupted, 130, "interrupted")]
     fn classes_map_to_documented_exit_codes(
         #[case] class: DiagnosticClass,
         #[case] code: u8,

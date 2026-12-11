@@ -8,8 +8,11 @@ use std::cell::RefCell;
 use rstest::fixture;
 use rstest_bdd_macros::{given, scenario, then, when};
 
+#[path = "support/watch/stub_github.rs"]
+mod stub_github;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
+use stub_github::{StubGitHub, stdout_document};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
 /// Mutable state shared by the steps of one scenario.
@@ -18,12 +21,31 @@ struct World {
     sandbox: WatchSandbox,
     /// Result of the most recent invocation.
     run: Option<WatchRun>,
+    /// Stand-in for the GitHub API, started by the first step that needs it.
+    github: Option<StubGitHub>,
 }
 
 impl World {
     /// Run `vk` with whitespace-separated `arguments`.
     fn invoke(&mut self, arguments: &[&str]) {
         self.run = Some(self.sandbox.run(arguments));
+    }
+
+    /// The GitHub stand-in, started and configured on first use.
+    fn github(&mut self) -> &StubGitHub {
+        let sandbox = &self.sandbox;
+        self.github.get_or_insert_with(|| {
+            let github = StubGitHub::start();
+            github.configure(sandbox);
+            github
+        })
+    }
+
+    /// The GitHub stand-in a Given step started.
+    fn started_github(&self) -> &StubGitHub {
+        self.github
+            .as_ref()
+            .expect("a Given step started the GitHub stand-in first")
     }
 
     /// The most recent invocation.
@@ -37,12 +59,60 @@ fn world() -> RefCell<World> {
     RefCell::new(World {
         sandbox: WatchSandbox::new(),
         run: None,
+        github: None,
     })
 }
 
 #[given("the environment variable {name:string} is {value:string}")]
 fn environment_variable(world: &RefCell<World>, name: &str, value: &str) {
     world.borrow_mut().sandbox.set_env(name, value);
+}
+
+/// Head commit the stand-in reports unless a step names another.
+const HEAD: &str = "1111111111111111111111111111111111111111";
+
+#[given("GitHub reports a check that is pending and then succeeds")]
+fn github_reports_pending_then_success(world: &RefCell<World>) {
+    let mut world = world.borrow_mut();
+    let github = world.github();
+    github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    github.enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+}
+
+#[given("GitHub reports a failed check on the second page")]
+fn github_reports_failure_on_second_page(world: &RefCell<World>) {
+    let mut world = world.borrow_mut();
+    let github = world.github();
+    // The routine read and its verification each fetch both pages.
+    for _ in 0..2 {
+        github.enqueue_page(
+            HEAD,
+            &[("build", "COMPLETED", Some("SUCCESS"))],
+            Some("cursor-1"),
+        );
+        github.enqueue_checks(HEAD, &[("deploy-check", "COMPLETED", Some("FAILURE"))]);
+    }
+}
+
+#[given("GitHub reports a passing check at head {head:string}")]
+fn github_reports_pass_at_head(world: &RefCell<World>, head: &str) {
+    let mut world = world.borrow_mut();
+    world
+        .github()
+        .enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
+}
+
+#[given("GitHub reports a check that never finishes")]
+fn github_reports_endless_check(world: &RefCell<World>) {
+    let mut world = world.borrow_mut();
+    world
+        .github()
+        .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+}
+
+#[given("the GitHub App is not installed on the repository")]
+fn app_is_not_installed(world: &RefCell<World>) {
+    world.borrow_mut().github().fail_installation_lookup(404);
 }
 
 #[when("I run vk watch with {options:string}")]
@@ -71,6 +141,54 @@ fn exit_code_is(world: &RefCell<World>, code: i32) {
 fn stdout_is_empty(world: &RefCell<World>) {
     let world = world.borrow();
     assert_eq!(world.last_run().stdout, "", "stdout must be empty");
+}
+
+#[then("stderr is empty")]
+fn stderr_is_empty(world: &RefCell<World>) {
+    let world = world.borrow();
+    assert_eq!(world.last_run().stderr, "", "stderr must be empty");
+}
+
+#[then("stdout is one result document with verdict {verdict:string}")]
+fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
+    let world = world.borrow();
+    let document = stdout_document(world.last_run());
+    assert_eq!(
+        field(&document, "kind"),
+        "vk.watch.result",
+        "stdout must hold a result document: {document}"
+    );
+    assert_eq!(
+        field(&document, "verdict"),
+        verdict,
+        "unexpected verdict: {document}"
+    );
+}
+
+#[then("no request to GitHub carries {secret:string}")]
+fn no_request_carries(world: &RefCell<World>, secret: &str) {
+    let world = world.borrow();
+    let requests = world.started_github().requests();
+    assert!(
+        !requests.is_empty(),
+        "the App credential path was attempted"
+    );
+    assert!(
+        requests.iter().all(
+            |request| !request.authorization.contains(secret) && !request.body.contains(secret)
+        ),
+        "a personal token must never be sent: {requests:?}"
+    );
+}
+
+#[then("no checks were read")]
+fn no_checks_were_read(world: &RefCell<World>) {
+    let world = world.borrow();
+    assert_eq!(
+        world.started_github().graphql_requests(),
+        0,
+        "no GraphQL request may be made without an installation token"
+    );
 }
 
 #[then("stderr is one diagnostic document with code {code:string}")]
@@ -151,5 +269,45 @@ fn personal_token_is_refused(world: RefCell<World>) {
     name = "Configuration cannot switch on machine framing"
 )]
 fn configuration_cannot_switch_framing(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "Checks that pass are reported once, after verification"
+)]
+fn passing_checks_are_reported_once(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A failed check on a later page fails the verdict"
+)]
+fn late_page_failure_fails_the_verdict(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A passing check on another revision is not a pass"
+)]
+fn passing_check_on_another_revision_is_superseded(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A personal token is never used"
+)]
+fn personal_token_is_never_used(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "The deadline ends a watch that cannot conclude"
+)]
+fn deadline_ends_an_inconclusive_watch(world: RefCell<World>) {
     drop(world);
 }

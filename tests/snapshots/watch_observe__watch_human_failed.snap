@@ -1,0 +1,12 @@
+---
+source: tests/watch_observe.rs
+expression: transcript
+---
+Watching https://github.com/leynos/example/pull/7
+Revision 111111111111
+Checks: 0 satisfied, 0 failed, 1 pending
+Waiting: checks are still running
+Checks: 0 satisfied, 1 failed, 0 pending
+Waiting: checks finished; confirming with a final read
+✖ CI failed for 111111111111: 0 satisfied, 1 failed, 0 pending (all observed checks; read [age] ago)
+  ✖ build  https://ci.example/build

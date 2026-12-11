@@ -1,7 +1,7 @@
 //! Parse the `--timeout` duration and enforce its bounds.
 //!
 //! The accepted grammar is one or more `<integer><unit>` terms with the units
-//! `s`, `m`, and `h`, for example `45m`, `2h`, or `1h30m`. The watch deadline
+//! `ms`, `s`, `m`, and `h`, for example `45m`, `2h`, or `1h30m`. The watch deadline
 //! must be positive and no longer than 24 hours.
 
 use std::time::Duration;
@@ -16,7 +16,7 @@ pub(crate) const MAX_TIMEOUT: Duration = Duration::from_hours(24);
 #[derive(Debug, Error, PartialEq, Eq, Clone, Copy)]
 pub(crate) enum DurationError {
     /// The text does not follow the `<integer><unit>` grammar.
-    #[error("duration must be terms such as 90s, 45m, or 2h (units: s, m, h)")]
+    #[error("duration must be terms such as 90s, 45m, or 2h (units: ms, s, m, h)")]
     Malformed,
     /// The duration is zero.
     #[error("duration must be greater than zero")]
@@ -39,48 +39,70 @@ pub(crate) enum DurationError {
 /// assert_eq!(parse_timeout("1h30m"), Ok(Duration::from_secs(5400)));
 /// ```
 pub(crate) fn parse_timeout(text: &str) -> Result<Duration, DurationError> {
-    let seconds = total_seconds(text.trim())?;
-    if seconds == 0 {
+    let duration = parse_duration(text)?;
+    if duration.is_zero() {
         return Err(DurationError::Zero);
     }
-    let duration = Duration::from_secs(seconds);
     if duration > MAX_TIMEOUT {
         return Err(DurationError::TooLong);
     }
     Ok(duration)
 }
 
-/// Sum every `<integer><unit>` term, rejecting anything else.
-fn total_seconds(text: &str) -> Result<u64, DurationError> {
+/// Parse a duration without applying the deadline's bounds.
+///
+/// # Errors
+///
+/// Returns [`DurationError::Malformed`] when the text does not follow the
+/// grammar.
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(parse_duration("250ms"), Ok(Duration::from_millis(250)));
+/// ```
+pub(crate) fn parse_duration(text: &str) -> Result<Duration, DurationError> {
+    total_millis(text.trim()).map(Duration::from_millis)
+}
+
+/// Sum every `<integer><unit>` term in milliseconds, rejecting anything else.
+fn total_millis(text: &str) -> Result<u64, DurationError> {
     let mut total: u64 = 0;
-    let mut digits = String::new();
-    let mut has_term = false;
-    for character in text.chars() {
-        if character.is_ascii_digit() {
-            digits.push(character);
-            continue;
-        }
-        let scale = unit_seconds(character).ok_or(DurationError::Malformed)?;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let (digits, after_digits) = split_while(rest, |character| character.is_ascii_digit());
+        let (unit, after_unit) =
+            split_while(after_digits, |character| character.is_ascii_lowercase());
         let count: u64 = digits.parse().map_err(|_| DurationError::Malformed)?;
-        digits.clear();
-        has_term = true;
+        let scale = unit_millis(unit).ok_or(DurationError::Malformed)?;
         // Saturation keeps an absurd input an out-of-range error rather than
         // an arithmetic overflow.
         total = total.saturating_add(count.saturating_mul(scale));
+        rest = after_unit;
     }
-    if has_term && digits.is_empty() {
-        Ok(total)
-    } else {
+    if text.is_empty() {
         Err(DurationError::Malformed)
+    } else {
+        Ok(total)
     }
 }
 
-/// Seconds represented by one unit letter.
-const fn unit_seconds(unit: char) -> Option<u64> {
+/// Split `text` after its longest prefix whose characters satisfy `accept`.
+fn split_while(text: &str, accept: impl Fn(char) -> bool) -> (&str, &str) {
+    let end = text
+        .char_indices()
+        .find(|(_, character)| !accept(*character))
+        .map_or(text.len(), |(index, _)| index);
+    text.split_at(end)
+}
+
+/// Milliseconds represented by one unit.
+fn unit_millis(unit: &str) -> Option<u64> {
     match unit {
-        's' => Some(1),
-        'm' => Some(60),
-        'h' => Some(3600),
+        "ms" => Some(1),
+        "s" => Some(1_000),
+        "m" => Some(60_000),
+        "h" => Some(3_600_000),
         _ => None,
     }
 }
@@ -89,7 +111,7 @@ const fn unit_seconds(unit: char) -> Option<u64> {
 mod tests {
     //! Tests for deadline parsing and bounds.
 
-    use super::{DurationError, parse_timeout};
+    use super::{DurationError, parse_duration, parse_timeout};
     use rstest::rstest;
     use std::time::Duration;
 
@@ -109,9 +131,23 @@ mod tests {
     }
 
     #[rstest]
+    #[case::milliseconds("250ms", 250)]
+    #[case::mixed("1s500ms", 1500)]
+    #[case::zero_is_not_a_deadline_concern("0s", 0)]
+    fn parses_unbounded_durations(#[case] text: &str, #[case] millis: u64) {
+        assert_eq!(
+            parse_duration(text),
+            Ok(Duration::from_millis(millis)),
+            "{text} should parse to {millis} milliseconds"
+        );
+    }
+
+    #[rstest]
     #[case::empty("", DurationError::Malformed)]
     #[case::bare_number("45", DurationError::Malformed)]
     #[case::unknown_unit("3d", DurationError::Malformed)]
+    #[case::upper_case_unit("5M", DurationError::Malformed)]
+    #[case::unit_prefix_only("5mss", DurationError::Malformed)]
     #[case::unit_without_count("m", DurationError::Malformed)]
     #[case::fraction("1.5h", DurationError::Malformed)]
     #[case::negative("-5m", DurationError::Malformed)]

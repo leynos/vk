@@ -25,6 +25,16 @@ pub(crate) struct PullRequestTarget {
     pub(crate) number: u64,
 }
 
+impl PullRequestTarget {
+    /// The canonical URL of the pull request.
+    pub(crate) fn url(&self) -> String {
+        format!(
+            "https://{GITHUB_HOST}/{}/{}/pull/{}",
+            self.owner, self.repo, self.number
+        )
+    }
+}
+
 /// Why a target URL was rejected.
 #[derive(Debug, Error, PartialEq, Eq, Clone)]
 pub(crate) enum TargetError {
