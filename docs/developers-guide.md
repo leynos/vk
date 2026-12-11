@@ -236,7 +236,7 @@ Table: Ownership within `src/watch/`.
 | `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
 | `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
-| `snapshot`                    | The paged GraphQL read and the classification of GitHub's check vocabulary.                |
+| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
 | `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
 | `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
 | `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
@@ -259,11 +259,16 @@ Rules that hold across these modules:
   hand-written shapes in `snapshot/wire.rs` for that reason; the
   `graphql_client` derive there validates the query against the vendored schema
   and supplies its variables.
+- Every snapshot reader takes its token from `snapshot::Tokens`, which the
+  session builds, and passes each reply through `snapshot::response::usable`
+  before decoding it. A new reader uses both instead of repeating renewal or
+  status classification. `auth::TokenScope` names the repository and the read
+  permissions a target needs, and a target asks for nothing more.
 - Options whose capability is not implemented are refused in
   `entry::refuse_unavailable_capabilities` before any credential is used.
 
 Process tests run the real binary against `tests/support/watch/stub_github.rs`,
-a loopback stand-in for the three requests a polling watch makes. The sandbox in
+a loopback stand-in for the requests a polling watch makes. The sandbox in
 `tests/support/watch/mod.rs` clears the environment and uses a temporary home,
 so a developer's token or host configuration cannot leak into a test. The key
 pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it

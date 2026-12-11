@@ -4,13 +4,14 @@ expression: pretty
 ---
 {
   "accepted": [
-    "pull"
+    "pull",
+    "actions/runs"
   ],
   "class": "usage",
   "code": "unsupported_resource",
   "exit_code": 2,
   "kind": "vk.watch.diagnostic",
-  "message": "unsupported resource path 'issues'; supported: pull",
+  "message": "unsupported resource path 'issues'; supported: pull, actions/runs",
   "retryable": false,
   "schema_version": "1"
 }

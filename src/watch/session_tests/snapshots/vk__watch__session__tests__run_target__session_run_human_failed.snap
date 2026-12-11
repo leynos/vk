@@ -1,0 +1,12 @@
+---
+source: src/watch/session_tests/run_target.rs
+expression: ran.stdout
+---
+Watching https://github.com/octo/widgets/actions/runs/42
+Revision 111111111111, attempt 1
+Jobs: 0 satisfied, 0 failed, 2 pending
+Waiting: the run is still in progress
+Jobs: 1 satisfied, 1 failed, 0 pending
+Waiting: the run finished; confirming with a final read
+✖ CI failed for 111111111111, attempt 1: 1 satisfied, 1 failed, 0 pending (jobs of the run; read 0s ago)
+  ✖ build  https://github.com/octo/widgets/actions/runs/42/job/build

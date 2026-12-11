@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (`EP-M1` complete; `EP-M2` under way)
+Status: IN PROGRESS (`EP-M1` and `EP-M2` complete; `EP-M3` next)
 
 Branch: `watch-subcommand`
 
@@ -160,7 +160,12 @@ test lines.
   `started`, `snapshot`, `check_changed`, `head_changed`, and `deferred`
   records with contiguous sequence numbers, ending in the result. The reducer
   now reports which checks changed between reads.
-- [ ] `EP-M2`, third commit: Actions run targets pinned to run and attempt.
+- [x] (2026-12-11 23:55Z) `EP-M2`, third commit: Actions run targets. A
+  refactor commit first gave `TokenProvider` a `TokenScope`, moved token
+  renewal into `snapshot::Tokens`, and shared response classification; the
+  feature commit then added run URLs, the REST reader
+  (`src/watch/snapshot/run.rs`), attempt pinning in the reducer, and run
+  wording in all three output framings. `EP-M2` is complete.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
 - [ ] `EP-M4` native event-stream adapter and hybrid mode.
 - [ ] `EP-M5` `--required` policy discovery.
@@ -210,6 +215,22 @@ test lines.
   and failed both `a_base_change_during_verification_is_not_published` cases.
   The coverage test now runs each policy separately and requires more than 20
   verdicts after a followed move and more than 20 rebased verifications.
+- Observation: seeded faults for run targets are rejected. Evidence: following
+  a re-run failed six named tests and the `INV-attempt` property
+  (`attempt 1 must end a watch pinned to 2`); reporting the run record in place
+  of its jobs failed sixteen tests; reading jobs without naming the attempt
+  failed `asks_for_the_attempt_the_run_reported_with_the_installation_token`.
+  Each fault was reverted from a backup and the suite re-run green.
+- Observation: documentation stands at about 1,080 of the 1,200 net lines
+  allowed after `EP-M2`, with the README, developers' guide, design amendments,
+  and ADR 003 of `EP-M6` still to write. Impact: the documentation tolerance
+  will be reached before `EP-M6` can finish; work stops for a decision when it
+  is, as the tolerance requires.
+- Observation: the first run of a freshly linked `vk` binary by the process
+  suites can take over 20 seconds on this host, against about one second warm.
+  Evidence: `watch_observe` took 37.17 s once after a relink and 1.07 s on the
+  next run with identical code. Impact: none on results; a slow first run is
+  not evidence of a regression.
 - Observation: the seeded-fault controls reject for the intended reasons.
   Evidence: publishing a satisfied verdict without verification failed the
   property with `INV-complete: not a verification`; accepting a response for a
@@ -368,6 +389,24 @@ test lines.
   and an unbounded burst of records for a thousand-check revision would defeat
   the bound the design sets on output. Date/Author: 2026-12-11, implementing
   agent.
+
+- D20. Decision: a workflow run target is read through REST (the run, then
+  the jobs of the attempt the run reported) with a token limited to `metadata`
+  and `actions` read. The verdict is GitHub's conclusion for the run; jobs are
+  reported (`counts`, `check_items`, progress) but never evaluated, because a
+  job that is allowed to fail does not fail its run. The observation pins the
+  first attempt it reads; a URL ending in `/attempts/N` requires `N` to be
+  current. Any other attempt ends the watch with `attempt_superseded` (exit 4).
+  `--required`, `--expect-head`, and `--follow-head` are usage errors for a run
+  (`pull_request_only_option`). A job list beyond 1,000 records is incomplete
+  evidence rather than a silently truncated tally. The result's `target` gains
+  `run_id`, `attempt`, and `state`, and omits `selection`. Rationale: design §3
+  and §8 ask for exactly this identity and refusal; reading the run before its
+  jobs means the jobs are never older than the conclusion they are shown
+  beside; and asking only for the permissions a target needs keeps a leaked
+  token as weak as possible. The check-suite ID and pull request association
+  that design §5 lists for a run are not retained yet: nothing uses them before
+  `EP-M4`. Date/Author: 2026-12-11, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -755,3 +794,7 @@ the reducer, verdict, and output modules are pure.
   a decision on budget or on splitting the delivery.
 - 2026-12-11: D16 resolved; code limit raised to 30,000 net lines. Work
   resumes at `EP-M2` in this branch.
+- 2026-12-11: `EP-M2` complete in four commits (follow-head and base
+  identity, progress stream, a token-scope refactor, run targets). Recorded
+  D17–D20. The documentation tolerance is now the binding one: about 120 lines
+  remain for `EP-M3` to `EP-M6`.

@@ -53,15 +53,36 @@ fn describe_counts(counts: Counts) -> String {
     )
 }
 
+/// What a transcript is about, which decides how it words progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    /// The checks of a pull request revision.
+    Checks,
+    /// One attempt of a workflow run and its jobs.
+    Run,
+}
+
+impl Subject {
+    /// Label of the tally line.
+    const fn tally_label(self) -> &'static str {
+        match self {
+            Self::Checks => "Checks",
+            Self::Run => "Jobs",
+        }
+    }
+}
+
 /// Describe why no verdict is available yet.
-const fn describe_blocking(blocking: Blocking) -> &'static str {
-    match blocking {
-        Blocking::Starting => "reading the pull request",
-        Blocking::NoChecks => "no checks have been reported for this revision yet",
-        Blocking::ChecksPending => "checks are still running",
-        Blocking::EvidenceIncomplete(_) => "the last read was incomplete; reading again",
-        Blocking::UpstreamUnavailable => "GitHub could not be read; trying again",
-        Blocking::Verifying => "checks finished; confirming with a final read",
+const fn describe_blocking(subject: Subject, blocking: Blocking) -> &'static str {
+    match (blocking, subject) {
+        (Blocking::Starting, _) => "reading from GitHub",
+        (Blocking::NoChecks, _) => "no checks have been reported for this revision yet",
+        (Blocking::ChecksPending, Subject::Checks) => "checks are still running",
+        (Blocking::ChecksPending, Subject::Run) => "the run is still in progress",
+        (Blocking::EvidenceIncomplete(_), _) => "the last read was incomplete; reading again",
+        (Blocking::UpstreamUnavailable, _) => "GitHub could not be read; trying again",
+        (Blocking::Verifying, Subject::Checks) => "checks finished; confirming with a final read",
+        (Blocking::Verifying, Subject::Run) => "the run finished; confirming with a final read",
     }
 }
 
@@ -80,6 +101,8 @@ pub(crate) struct HumanProgress<'a> {
     out: &'a mut dyn Write,
     /// Tally most recently written for the head being observed.
     last_tally: Option<Counts>,
+    /// What is being observed, once the first read says.
+    subject: Subject,
 }
 
 impl<'a> HumanProgress<'a> {
@@ -88,6 +111,7 @@ impl<'a> HumanProgress<'a> {
         Self {
             out,
             last_tally: None,
+            subject: Subject::Checks,
         }
     }
 }
@@ -95,8 +119,15 @@ impl<'a> HumanProgress<'a> {
 impl ProgressSink for HumanProgress<'_> {
     fn report(&mut self, progress: &Progress) -> io::Result<()> {
         match progress {
-            Progress::Pinned { head_sha } => {
-                writeln!(self.out, "Revision {}", for_display(&short_sha(head_sha)))
+            Progress::Pinned { head_sha, attempt } => {
+                let revision = for_display(&short_sha(head_sha));
+                match attempt {
+                    Some(attempt) => {
+                        self.subject = Subject::Run;
+                        writeln!(self.out, "Revision {revision}, attempt {attempt}")
+                    }
+                    None => writeln!(self.out, "Revision {revision}"),
+                }
             }
             Progress::HeadChanged { from, to } => {
                 self.last_tally = None;
@@ -113,10 +144,12 @@ impl ProgressSink for HumanProgress<'_> {
                 if self.last_tally.replace(*counts) == Some(*counts) {
                     return Ok(());
                 }
-                writeln!(self.out, "Checks: {}", describe_counts(*counts))
+                let label = self.subject.tally_label();
+                writeln!(self.out, "{label}: {}", describe_counts(*counts))
             }
             Progress::Blocked(blocking) => {
-                writeln!(self.out, "Waiting: {}", describe_blocking(*blocking))
+                let reason = describe_blocking(self.subject, *blocking);
+                writeln!(self.out, "Waiting: {reason}")
             }
         }?;
         self.out.flush()
@@ -158,16 +191,38 @@ pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::R
         Verdict::Failed => summary.style.paint("31", "✖ CI failed"),
     };
     let age = (summary.now - snapshot.observed_at).num_seconds().max(0);
-    writeln!(
-        out,
-        "{headline} for {}: {} (all observed checks; read {age}s ago)",
-        for_display(&short_sha(&snapshot.head_sha)),
-        describe_counts(Counts::of(&snapshot.checks)),
-    )?;
+    let revision = for_display(&short_sha(&snapshot.head_sha));
+    let tally = describe_counts(Counts::of(snapshot.reported()));
+    match snapshot.attempt {
+        Some(attempt) => writeln!(
+            out,
+            "{headline} for {revision}, attempt {attempt}: {tally} (jobs of the run; read {age}s ago)",
+        ),
+        None => writeln!(
+            out,
+            "{headline} for {revision}: {tally} (all observed checks; read {age}s ago)",
+        ),
+    }?;
     if summary.verdict == Verdict::Failed {
-        write_failures(out, &snapshot.checks, summary.limit)?;
+        write_failures(out, failure_listing(snapshot), summary.limit)?;
     }
     out.flush()
+}
+
+/// The records whose failures explain a failed verdict.
+///
+/// A workflow run can fail without any job failing, for instance when it
+/// could not start; the run itself is then the only thing to point at.
+fn failure_listing(snapshot: &Snapshot) -> &[CheckRecord] {
+    let reported = snapshot.reported();
+    if reported
+        .iter()
+        .any(|record| record.state == CheckState::Failure)
+    {
+        reported
+    } else {
+        &snapshot.checks
+    }
 }
 
 /// List failed checks with their links, up to `limit`.

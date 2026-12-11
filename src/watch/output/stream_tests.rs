@@ -23,6 +23,7 @@ struct Written {
 fn stream(limit: usize, events: &[Progress]) -> Written {
     let mut buffer = Vec::new();
     let context = StreamContext {
+        target_kind: "pull_request",
         target_url: "https://github.com/octo/widgets/pull/7",
         limit,
         now: || DateTime::<Utc>::UNIX_EPOCH,
@@ -70,6 +71,7 @@ fn first_read() -> Vec<Progress> {
     vec![
         Progress::Pinned {
             head_sha: HEAD.to_owned(),
+            attempt: None,
         },
         Progress::Checks {
             counts: tally(0, 1),
@@ -130,6 +132,7 @@ fn a_tally_after_a_move_names_the_new_head() {
         &[
             Progress::Pinned {
                 head_sha: HEAD.to_owned(),
+                attempt: None,
             },
             Progress::HeadChanged {
                 from: HEAD.to_owned(),

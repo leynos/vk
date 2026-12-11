@@ -26,6 +26,8 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
         head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
+        attempt: None,
+        jobs: Vec::new(),
         checks,
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -54,6 +56,7 @@ fn progress_reads_as_an_append_only_transcript() {
     let events = [
         Progress::Pinned {
             head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+            attempt: None,
         },
         Progress::Checks {
             counts: Counts {
@@ -187,5 +190,94 @@ fn colour_only_decorates_the_headline() {
         coloured.replace("\u{1b}[32m", "").replace("\u{1b}[0m", ""),
         plain,
         "colour adds no information that the text lacks"
+    );
+}
+
+/// A snapshot of a run on attempt 3 in `run_state` with the given jobs.
+fn run_snapshot(run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
+    let run = CheckRecord {
+        kind: CheckKind::WorkflowRun,
+        url: Some("https://github.com/octo/widgets/actions/runs/42".to_owned()),
+        ..check("CI", run_state)
+    };
+    Snapshot {
+        attempt: Some(3),
+        jobs,
+        ..snapshot(vec![run])
+    }
+}
+
+#[test]
+fn a_run_summary_names_the_attempt_and_counts_its_jobs() {
+    let jobs = vec![
+        check("build", CheckState::Success),
+        check("lint", CheckState::Failure),
+    ];
+    let rendered = render(
+        Verdict::Satisfied,
+        &run_snapshot(CheckState::Success, jobs),
+        10,
+        false,
+    );
+    assert_eq!(
+        rendered,
+        concat!(
+            "✔ CI satisfied for 1234567890ab, attempt 3: 1 satisfied, 1 failed, 0 pending ",
+            "(jobs of the run; read 4s ago)\n"
+        ),
+        "a satisfied run lists no failures, even for a job it tolerates"
+    );
+}
+
+#[test]
+fn a_run_that_failed_without_a_failed_job_points_at_the_run() {
+    let jobs = vec![check("build", CheckState::Success)];
+    let rendered = render(
+        Verdict::Failed,
+        &run_snapshot(CheckState::Failure, jobs),
+        10,
+        false,
+    );
+    assert!(
+        rendered.ends_with("  ✖ CI  https://github.com/octo/widgets/actions/runs/42\n"),
+        "the run itself explains the failure when no job does: {rendered}"
+    );
+}
+
+#[test]
+fn run_progress_is_worded_for_a_run() {
+    let mut buffer = Vec::new();
+    let mut sink = HumanProgress::new(&mut buffer);
+    let events = [
+        Progress::Blocked(Blocking::Starting),
+        Progress::Pinned {
+            head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+            attempt: Some(3),
+        },
+        Progress::Checks {
+            counts: Counts {
+                satisfied: 1,
+                failed: 0,
+                pending: 2,
+                unknown: 0,
+            },
+            changes: Vec::new(),
+        },
+        Progress::Blocked(Blocking::ChecksPending),
+        Progress::Blocked(Blocking::Verifying),
+    ];
+    for event in &events {
+        sink.report(event).expect("writing to memory succeeds");
+    }
+    assert_eq!(
+        String::from_utf8(buffer).expect("output is UTF-8"),
+        concat!(
+            "Waiting: reading from GitHub\n",
+            "Revision 1234567890ab, attempt 3\n",
+            "Jobs: 1 satisfied, 0 failed, 2 pending\n",
+            "Waiting: the run is still in progress\n",
+            "Waiting: the run finished; confirming with a final read\n",
+        ),
+        "a run transcript speaks of the attempt, its jobs, and the run"
     );
 }

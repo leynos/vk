@@ -60,6 +60,8 @@ pub(crate) struct WatchState {
     pinned_head: Option<String>,
     /// Whether a moved head restarts the observation instead of ending it.
     follows_head: bool,
+    /// Attempt of a workflow run the observation is bound to, once known.
+    pinned_attempt: Option<u64>,
     /// Ticket number for the next request.
     next_ticket: u64,
     /// Current phase.
@@ -80,11 +82,20 @@ impl WatchState {
         Self {
             pinned_head,
             follows_head,
+            pinned_attempt: None,
             next_ticket: 0,
             phase: Phase::Idle,
             last: None,
             blocking: Blocking::Starting,
         }
+    }
+
+    /// Require a workflow run to be on `attempt` from the first read.
+    ///
+    /// Without this, the observation pins whichever attempt it reads first.
+    pub(crate) const fn expecting_attempt(mut self, attempt: Option<u64>) -> Self {
+        self.pinned_attempt = attempt;
+        self
     }
 
     /// Apply one input and return the effects it causes.
@@ -128,6 +139,9 @@ impl WatchState {
     /// Handle the snapshot that answers the outstanding request.
     fn accept(&mut self, snapshot: Snapshot, candidate: Option<Candidate>) -> Vec<Effect> {
         let mut effects = Vec::new();
+        if let Some(stop) = self.bind_attempt(snapshot.attempt) {
+            return self.finish(Outcome::Stopped(stop));
+        }
         let candidate = match self.bind(&snapshot.head_sha) {
             Binding::Superseded(stop) => return self.finish(Outcome::Stopped(stop)),
             Binding::Moved(progress) => {
@@ -143,10 +157,10 @@ impl WatchState {
         let changes = self
             .last
             .as_ref()
-            .map(|last| check_changes(&last.checks, &snapshot.checks));
+            .map(|last| check_changes(last.reported(), snapshot.reported()));
         if changes.as_ref().is_none_or(|changes| !changes.is_empty()) {
             effects.push(Effect::Report(Progress::Checks {
-                counts: Counts::of(&snapshot.checks),
+                counts: Counts::of(snapshot.reported()),
                 changes: changes.unwrap_or_default(),
             }));
         }
@@ -156,17 +170,29 @@ impl WatchState {
         effects
     }
 
+    /// Bind the observation to the attempt a workflow run snapshot reports.
+    ///
+    /// A run that has been re-run is a different execution of the same
+    /// commit; it is never followed silently.
+    fn bind_attempt(&mut self, found: Option<u64>) -> Option<Stop> {
+        let found = found?;
+        let pinned = *self.pinned_attempt.get_or_insert(found);
+        (pinned != found).then_some(Stop::AttemptSuperseded { pinned, found })
+    }
+
     /// Bind the observation to the head a snapshot reports.
     fn bind(&mut self, found: &str) -> Binding {
         let is_first_read = self.last.is_none();
+        let pinned_now = Progress::Pinned {
+            head_sha: found.to_owned(),
+            attempt: self.pinned_attempt,
+        };
         let Some(pinned) = self.pinned_head.replace(found.to_owned()) else {
-            return Binding::First(Progress::Pinned {
-                head_sha: found.to_owned(),
-            });
+            return Binding::First(pinned_now);
         };
         if pinned == found {
             return if is_first_read {
-                Binding::First(Progress::Pinned { head_sha: pinned })
+                Binding::First(pinned_now)
             } else {
                 Binding::Unchanged
             };

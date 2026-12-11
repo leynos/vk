@@ -29,6 +29,18 @@ fn conclusion_state(conclusion: Option<&str>) -> CheckState {
     }
 }
 
+/// Classify a workflow run or job from the REST API's lower-case vocabulary.
+///
+/// The REST and GraphQL APIs name the same states in different cases, and a
+/// run that has not been given a status yet is still pending.
+pub(super) fn rest_state(status: Option<&str>, conclusion: Option<&str>) -> CheckState {
+    let Some(status) = status else {
+        return CheckState::Pending;
+    };
+    let conclusion = conclusion.map(str::to_ascii_uppercase);
+    check_run_state(&status.to_ascii_uppercase(), conclusion.as_deref())
+}
+
 /// Classify a commit status context from its state.
 pub(super) fn status_state(state: &str) -> CheckState {
     match state {
@@ -53,9 +65,33 @@ pub(super) fn pr_state(state: &str) -> Option<PrState> {
 mod tests {
     //! Tests for vocabulary classification.
 
-    use super::{check_run_state, pr_state, status_state};
+    use super::{check_run_state, pr_state, rest_state, status_state};
     use crate::watch::snapshot::{CheckState, PrState};
     use rstest::rstest;
+
+    #[rstest]
+    #[case::unreported(None, None, CheckState::Pending)]
+    #[case::queued(Some("queued"), None, CheckState::Pending)]
+    #[case::running(Some("in_progress"), None, CheckState::Pending)]
+    #[case::passed(Some("completed"), Some("success"), CheckState::Success)]
+    #[case::skipped(Some("completed"), Some("skipped"), CheckState::Skipped)]
+    #[case::failed(Some("completed"), Some("failure"), CheckState::Failure)]
+    #[case::cancelled(Some("completed"), Some("cancelled"), CheckState::Failure)]
+    #[case::timed_out(Some("completed"), Some("timed_out"), CheckState::Failure)]
+    #[case::completed_without_conclusion(Some("completed"), None, CheckState::Unknown)]
+    #[case::new_conclusion(Some("completed"), Some("quarantined"), CheckState::Unknown)]
+    #[case::new_status(Some("hibernating"), None, CheckState::Unknown)]
+    fn classifies_rest_runs_and_jobs(
+        #[case] status: Option<&str>,
+        #[case] conclusion: Option<&str>,
+        #[case] expected: CheckState,
+    ) {
+        assert_eq!(
+            rest_state(status, conclusion),
+            expected,
+            "unexpected state for {status:?}/{conclusion:?}"
+        );
+    }
 
     #[rstest]
     #[case("QUEUED", None, CheckState::Pending)]

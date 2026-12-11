@@ -35,6 +35,10 @@ pub(crate) enum CheckKind {
     CheckRun,
     /// A legacy commit status context.
     Status,
+    /// A workflow run, the evidence a run watch is decided on.
+    WorkflowRun,
+    /// A job of a workflow run, shown beside the run.
+    Job,
 }
 
 impl CheckKind {
@@ -43,6 +47,8 @@ impl CheckKind {
         match self {
             Self::CheckRun => "check_run",
             Self::Status => "status",
+            Self::WorkflowRun => "workflow_run",
+            Self::Job => "job",
         }
     }
 }
@@ -101,7 +107,7 @@ pub(crate) struct CheckRecord {
 pub(crate) enum IncompleteReason {
     /// More records exist than the collection bound allows.
     CollectionLimit,
-    /// The head commit changed between pages of one read.
+    /// The head commit or the collection changed between pages of one read.
     InconsistentRead,
     /// The rollup belongs to a commit other than the pull request head.
     StaleRollup,
@@ -148,21 +154,44 @@ pub(crate) struct Base {
     pub(crate) sha: String,
 }
 
-/// One complete or explicitly partial read of a pull request.
+/// One complete or explicitly partial read of a watch target.
+///
+/// For a pull request, `checks` are its head commit's checks and statuses.
+/// For a workflow run, `checks` holds the run itself, `attempt` says which
+/// attempt was read, and `jobs` lists that attempt's jobs for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Snapshot {
-    /// Full SHA of the pull request head when the read began.
+    /// Full SHA of the commit the evidence belongs to: the pull request head
+    /// when the read began, or the commit a run was started for.
     pub(crate) head_sha: String,
+    /// Attempt of a workflow run that was read; `None` for a pull request.
+    pub(crate) attempt: Option<u64>,
     /// What the pull request would merge into when the read began.
     pub(crate) base: Base,
     /// Lifecycle state of the pull request.
     pub(crate) pr_state: PrState,
-    /// Checks and statuses collected for the head commit.
+    /// The evidence a verdict is decided on.
     pub(crate) checks: Vec<CheckRecord>,
+    /// Jobs of a workflow run attempt. They are reported, not evaluated:
+    /// GitHub decides whether a run passed, and a job that is allowed to
+    /// fail does not fail its run.
+    pub(crate) jobs: Vec<CheckRecord>,
     /// Whether `checks` is the whole evidence.
     pub(crate) completeness: Completeness,
     /// When the read finished.
     pub(crate) observed_at: DateTime<Utc>,
+}
+
+impl Snapshot {
+    /// The records to count and list for a reader: a run's jobs, or a pull
+    /// request's checks.
+    pub(crate) fn reported(&self) -> &[CheckRecord] {
+        if self.attempt.is_some() {
+            &self.jobs
+        } else {
+            &self.checks
+        }
+    }
 }
 
 /// Tally of check states in one snapshot.

@@ -1,10 +1,10 @@
 //! A loopback stand-in for the GitHub API that `vk watch` calls.
 //!
-//! The stub answers the three requests a polling watch makes: the
-//! installation lookup, the token exchange, and the GraphQL checks query. It
-//! records every request so that tests can assert which credentials were
-//! presented, and it refuses GraphQL requests that do not carry the
-//! installation token it issued.
+//! The stub answers the requests a polling watch makes: the installation
+//! lookup, the token exchange, the GraphQL checks query for a pull request,
+//! and the REST reads of a workflow run. It records every request so that
+//! tests can assert which credentials were presented, and it refuses reads
+//! that do not carry the installation token it issued.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -18,6 +18,10 @@ use cap_std::fs::Dir;
 use serde_json::{Value, json};
 
 use crate::watch_support::{WatchRun, WatchSandbox};
+
+#[path = "stub_runs.rs"]
+mod runs;
+pub use runs::{Job, RunState};
 
 /// Installation token the stub issues.
 pub const STUB_TOKEN: &str = "ghs_stubInstallationToken";
@@ -65,6 +69,8 @@ struct State {
     installation_status: Option<u16>,
     /// GraphQL bodies to return in order; the last one repeats.
     pages: VecDeque<String>,
+    /// Scripted reads of a workflow run.
+    runs: runs::RunScript,
     /// Requests received.
     requests: Vec<Recorded>,
 }
@@ -217,6 +223,11 @@ impl StubGitHub {
         lock(&self.state).pages.push_back(body.to_string());
     }
 
+    /// Queue one read of the workflow run in `state` with the given `jobs`.
+    pub fn enqueue_run(&self, state: &RunState<'_>, jobs: &[Job<'_>]) {
+        lock(&self.state).runs.push(state, jobs);
+    }
+
     /// Every request received so far.
     #[must_use]
     pub fn requests(&self) -> Vec<Recorded> {
@@ -311,6 +322,7 @@ fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
         ("GET", path) if is_installation_lookup(path) => answer_lookup(request, &state),
         ("POST", path) if path == token_path => answer_token_exchange(request),
         ("POST", "/graphql") => answer_graphql(request, &mut state),
+        ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut state),
         _ => (404, json!({ "message": "Not Found" }).to_string()),
     }
 }
@@ -353,9 +365,22 @@ fn answer_token_exchange(request: &Recorded) -> (u16, String) {
     (201, reply.to_string())
 }
 
+/// Whether `request` presents the installation token the stub issued.
+fn presents_installation_token(request: &Recorded) -> bool {
+    request.authorization == format!("Bearer {STUB_TOKEN}")
+}
+
+/// Answer a read of a workflow run or of its jobs.
+fn answer_run(request: &Recorded, state: &mut State) -> (u16, String) {
+    if !presents_installation_token(request) {
+        return unauthorized();
+    }
+    state.runs.answer(&request.path)
+}
+
 /// Answer a GraphQL request with the next scripted page.
 fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
-    if request.authorization != format!("Bearer {STUB_TOKEN}") {
+    if !presents_installation_token(request) {
         return unauthorized();
     }
     // The last page repeats, so a test scripts only the states it cares about.

@@ -29,6 +29,8 @@ use crate::watch::snapshot::fixtures::{HEAD, OTHER, check_run, page};
 
 #[path = "session_tests/delivery.rs"]
 mod delivery;
+#[path = "session_tests/run_target.rs"]
+mod run_target;
 #[path = "session_tests/stream.rs"]
 mod stream;
 

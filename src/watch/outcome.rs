@@ -23,6 +23,11 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
                 for_display(&pinned)
             ),
         ),
+        Stop::AttemptSuperseded { pinned, found } => Diagnostic::new(
+            DiagnosticClass::Superseded,
+            "attempt_superseded",
+            format!("the workflow run is on attempt {found}, not the pinned attempt {pinned}"),
+        ),
         Stop::TargetClosed(state) => Diagnostic::new(
             DiagnosticClass::ObservationUnavailable,
             "target_closed",
@@ -47,7 +52,7 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
         Stop::AccessDenied => Diagnostic::new(
             DiagnosticClass::Authentication,
             "access_denied",
-            "the App installation cannot read the pull request or its checks",
+            "the App installation cannot read the target or its checks",
         ),
         Stop::Protocol => Diagnostic::new(
             DiagnosticClass::ObservationUnavailable,
@@ -82,7 +87,7 @@ fn timeout_diagnostic(last: Option<&Snapshot>, blocking: Blocking) -> Diagnostic
                 .observed_at
                 .to_rfc3339_opts(SecondsFormat::Secs, true)
         }),
-        counts: last.map(|snapshot| Counts::of(&snapshot.checks)),
+        counts: last.map(|snapshot| Counts::of(snapshot.reported())),
     }));
     diagnostic
 }
@@ -106,6 +111,8 @@ mod tests {
             head_sha: "1".repeat(40),
             pr_state: PrState::Open,
             base: Base::default(),
+            attempt: None,
+            jobs: Vec::new(),
             checks: vec![CheckRecord {
                 name: "build".to_owned(),
                 kind: CheckKind::CheckRun,
@@ -124,6 +131,7 @@ mod tests {
         4,
         "head_superseded"
     )]
+    #[case::rerun(Stop::AttemptSuperseded { pinned: 1, found: 2 }, 4, "attempt_superseded")]
     #[case::closed(Stop::TargetClosed(PrState::Closed), 5, "target_closed")]
     #[case::merged(Stop::TargetClosed(PrState::Merged), 5, "target_closed")]
     #[case::unclassifiable(Stop::Unclassifiable, 5, "unclassifiable_check")]
@@ -152,6 +160,38 @@ mod tests {
             diagnostic.class.exit_code(),
             0,
             "no stop may look like a satisfied verdict"
+        );
+    }
+
+    #[test]
+    fn a_run_timeout_counts_the_jobs_last_seen() {
+        let job = |name: &str, state: CheckState| CheckRecord {
+            name: name.to_owned(),
+            kind: CheckKind::Job,
+            state,
+            url: None,
+            app: None,
+        };
+        let last = Snapshot {
+            attempt: Some(1),
+            jobs: vec![
+                job("build", CheckState::Success),
+                job("test", CheckState::Pending),
+            ],
+            ..pending_snapshot()
+        };
+        let diagnostic = stop_diagnostic(Stop::Timeout {
+            last: Some(Box::new(last)),
+            blocking: Blocking::ChecksPending,
+        });
+        let counts = diagnostic
+            .last_observation
+            .and_then(|observation| observation.counts)
+            .map(|counts| (counts.satisfied, counts.pending));
+        assert_eq!(
+            counts,
+            Some((1, 1)),
+            "the tally describes the run's jobs, as the progress lines did"
         );
     }
 

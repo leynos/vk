@@ -1,17 +1,19 @@
 //! Parse and validate the watch target URL.
 //!
-//! The first release accepts only canonical GitHub pull request URLs of the
-//! form `https://github.com/OWNER/REPO/pull/NUMBER`. Parsing happens before
-//! any credential is acquired, and a rejected resource path names the
-//! accepted ones so a caller can correct the invocation without guessing.
+//! Watch accepts canonical GitHub URLs for a pull request
+//! (`https://github.com/OWNER/REPO/pull/NUMBER`) and for an Actions workflow
+//! run (`https://github.com/OWNER/REPO/actions/runs/ID`, optionally followed
+//! by `/attempts/N`). Parsing happens before any credential is acquired, and
+//! a rejected resource path names the accepted ones so a caller can correct
+//! the invocation without guessing.
 
 use thiserror::Error;
 use url::Url;
 
-use super::auth::{PULL_REQUEST_PERMISSIONS, TokenScope};
+use super::auth::{PULL_REQUEST_PERMISSIONS, RUN_PERMISSIONS, TokenScope};
 
-/// Resource path segments a watch target may name.
-pub(crate) const SUPPORTED_RESOURCES: &[&str] = &["pull"];
+/// Resource paths a watch target may name.
+pub(crate) const SUPPORTED_RESOURCES: &[&str] = &["pull", "actions/runs"];
 
 /// The only host that serves watch targets.
 const GITHUB_HOST: &str = "github.com";
@@ -27,7 +29,37 @@ pub(crate) struct PullRequestTarget {
     pub(crate) number: u64,
 }
 
+/// An Actions workflow run identified by a canonical GitHub URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunTarget {
+    /// Account that owns the repository.
+    pub(crate) owner: String,
+    /// Repository name.
+    pub(crate) repo: String,
+    /// Workflow run ID.
+    pub(crate) run_id: u64,
+    /// Attempt the URL names; `None` pins whichever attempt is read first.
+    pub(crate) attempt: Option<u64>,
+}
+
+/// What a watch observes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// The checks of a pull request revision.
+    PullRequest(PullRequestTarget),
+    /// One attempt of a workflow run.
+    Run(RunTarget),
+}
+
 impl PullRequestTarget {
+    /// The canonical URL of the pull request.
+    pub(crate) fn url(&self) -> String {
+        format!(
+            "https://{GITHUB_HOST}/{}/{}/pull/{}",
+            self.owner, self.repo, self.number
+        )
+    }
+
     /// What a token must be able to read to watch this pull request.
     pub(crate) fn token_scope(&self) -> TokenScope<'_> {
         TokenScope {
@@ -36,21 +68,61 @@ impl PullRequestTarget {
             permissions: PULL_REQUEST_PERMISSIONS,
         }
     }
+}
 
-    /// The canonical URL of the pull request.
+impl RunTarget {
+    /// The canonical URL of the run, without an attempt.
     pub(crate) fn url(&self) -> String {
         format!(
-            "https://{GITHUB_HOST}/{}/{}/pull/{}",
-            self.owner, self.repo, self.number
+            "https://{GITHUB_HOST}/{}/{}/actions/runs/{}",
+            self.owner, self.repo, self.run_id
         )
+    }
+
+    /// What a token must be able to read to watch this run.
+    pub(crate) fn token_scope(&self) -> TokenScope<'_> {
+        TokenScope {
+            owner: &self.owner,
+            repo: &self.repo,
+            permissions: RUN_PERMISSIONS,
+        }
+    }
+}
+
+impl Target {
+    /// The canonical URL of the target.
+    pub(crate) fn url(&self) -> String {
+        match self {
+            Self::PullRequest(pull_request) => pull_request.url(),
+            Self::Run(run) => run.url(),
+        }
+    }
+
+    /// What a token must be able to read to watch this target.
+    pub(crate) fn token_scope(&self) -> TokenScope<'_> {
+        match self {
+            Self::PullRequest(pull_request) => pull_request.token_scope(),
+            Self::Run(run) => run.token_scope(),
+        }
+    }
+
+    /// Stable name of the target kind used in documents.
+    pub(crate) const fn kind(&self) -> &'static str {
+        match self {
+            Self::PullRequest(_) => "pull_request",
+            Self::Run(_) => "workflow_run",
+        }
     }
 }
 
 /// Why a target URL was rejected.
 #[derive(Debug, Error, PartialEq, Eq, Clone)]
 pub(crate) enum TargetError {
-    /// The text is not an absolute `https://github.com/` URL.
-    #[error("target must be a canonical https://github.com/OWNER/REPO/pull/NUMBER URL")]
+    /// The text is not an absolute `https://github.com/` URL of a known shape.
+    #[error(
+        "target must be a canonical https://github.com/OWNER/REPO/pull/NUMBER or \
+         https://github.com/OWNER/REPO/actions/runs/ID URL"
+    )]
     NotCanonical,
     /// The URL names a resource kind watch cannot observe.
     #[error("unsupported resource path '{found}'; supported: {}", SUPPORTED_RESOURCES.join(", "))]
@@ -58,12 +130,12 @@ pub(crate) enum TargetError {
         /// Resource segment found in the URL, sanitized for display.
         found: String,
     },
-    /// The pull request number is not a positive integer.
-    #[error("pull request number must be a positive integer")]
+    /// A pull request number, run ID, or attempt is not a positive integer.
+    #[error("pull request numbers, run IDs, and attempts must be positive integers")]
     InvalidNumber,
 }
 
-/// Parse a canonical pull request URL.
+/// Parse a canonical pull request or workflow run URL.
 ///
 /// # Errors
 ///
@@ -74,31 +146,49 @@ pub(crate) enum TargetError {
 ///
 /// ```ignore
 /// let target = parse_target("https://github.com/leynos/vk/pull/7")?;
-/// assert_eq!(target.number, 7);
+/// assert_eq!(target.kind(), "pull_request");
 /// ```
-pub(crate) fn parse_target(text: &str) -> Result<PullRequestTarget, TargetError> {
+pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
     let url = Url::parse(text).map_err(|_| TargetError::NotCanonical)?;
     if !is_canonical_origin(&url) {
         return Err(TargetError::NotCanonical);
     }
     let segments: Vec<&str> = url.path_segments().into_iter().flatten().collect();
-    let [owner, repo, resource, number] = segments.as_slice() else {
+    let [owner, repo, resource @ ..] = segments.as_slice() else {
         return Err(TargetError::NotCanonical);
     };
     if !is_name(owner) || !is_name(repo) {
         return Err(TargetError::NotCanonical);
     }
-    if !SUPPORTED_RESOURCES.contains(resource) {
-        return Err(TargetError::UnsupportedResource {
-            found: super::sanitize::for_display(resource),
-        });
+    let (owner, repo) = ((*owner).to_owned(), (*repo).to_owned());
+    match resource {
+        ["pull", number] => Ok(Target::PullRequest(PullRequestTarget {
+            owner,
+            repo,
+            number: parse_number(number)?,
+        })),
+        ["actions", "runs", run_id] => Ok(Target::Run(RunTarget {
+            owner,
+            repo,
+            run_id: parse_number(run_id)?,
+            attempt: None,
+        })),
+        ["actions", "runs", run_id, "attempts", attempt] => Ok(Target::Run(RunTarget {
+            owner,
+            repo,
+            run_id: parse_number(run_id)?,
+            attempt: Some(parse_number(attempt)?),
+        })),
+        // Any other path under `actions` is a malformed run URL, not a
+        // different resource: the canonical shape is the useful answer.
+        ["actions", ..] => Err(TargetError::NotCanonical),
+        // A path of the right length for a pull request that names some
+        // other resource: say which resources are understood.
+        [other, _] => Err(TargetError::UnsupportedResource {
+            found: super::sanitize::for_display(other),
+        }),
+        _ => Err(TargetError::NotCanonical),
     }
-    let number = parse_number(number)?;
-    Ok(PullRequestTarget {
-        owner: (*owner).to_owned(),
-        repo: (*repo).to_owned(),
-        number,
-    })
 }
 
 /// Return true when the URL is a bare `https://github.com` origin and path.
@@ -122,7 +212,7 @@ fn is_name(segment: &str) -> bool {
             .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
 }
 
-/// Parse a decimal pull request number without a sign or leading zero.
+/// Parse a decimal number without a sign or leading zero.
 fn parse_number(text: &str) -> Result<u64, TargetError> {
     let is_plain_decimal =
         !text.starts_with('0') && text.chars().all(|character| character.is_ascii_digit());
@@ -133,76 +223,5 @@ fn parse_number(text: &str) -> Result<u64, TargetError> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for target URL parsing.
-
-    use super::{PullRequestTarget, TargetError, parse_target};
-    use rstest::rstest;
-
-    #[test]
-    fn parses_a_canonical_pull_request_url() {
-        let target = parse_target("https://github.com/leynos/vk.rs/pull/123");
-        assert_eq!(
-            target,
-            Ok(PullRequestTarget {
-                owner: "leynos".to_owned(),
-                repo: "vk.rs".to_owned(),
-                number: 123,
-            }),
-            "a canonical URL should yield its owner, repository, and number"
-        );
-    }
-
-    #[rstest]
-    #[case::not_a_url("leynos/vk#7")]
-    #[case::plain_http("http://github.com/leynos/vk/pull/7")]
-    #[case::other_host("https://example.com/leynos/vk/pull/7")]
-    #[case::lookalike_host("https://github.com.example.com/leynos/vk/pull/7")]
-    #[case::api_host("https://api.github.com/repos/leynos/vk/pulls/7")]
-    #[case::credentials("https://user:secret@github.com/leynos/vk/pull/7")]
-    #[case::port("https://github.com:8443/leynos/vk/pull/7")]
-    #[case::query("https://github.com/leynos/vk/pull/7?w=1")]
-    #[case::fragment("https://github.com/leynos/vk/pull/7#discussion_r1")]
-    #[case::extra_segment("https://github.com/leynos/vk/pull/7/files")]
-    #[case::trailing_slash("https://github.com/leynos/vk/pull/7/")]
-    #[case::missing_number("https://github.com/leynos/vk/pull")]
-    #[case::odd_owner("https://github.com/ley%20nos/vk/pull/7")]
-    fn rejects_non_canonical_urls(#[case] text: &str) {
-        assert_eq!(
-            parse_target(text),
-            Err(TargetError::NotCanonical),
-            "{text} is not a canonical pull request URL"
-        );
-    }
-
-    #[rstest]
-    #[case::issue("https://github.com/leynos/vk/issues/7", "issues")]
-    #[case::run("https://github.com/leynos/vk/actions/7", "actions")]
-    fn names_supported_resources_when_one_is_unsupported(#[case] text: &str, #[case] found: &str) {
-        let error = parse_target(text).expect_err("unsupported resource is rejected");
-        assert_eq!(
-            error,
-            TargetError::UnsupportedResource {
-                found: found.to_owned()
-            },
-            "the rejected segment should be reported"
-        );
-        assert!(
-            error.to_string().contains("supported: pull"),
-            "the message must enumerate accepted resources: {error}"
-        );
-    }
-
-    #[rstest]
-    #[case::zero("https://github.com/leynos/vk/pull/0")]
-    #[case::leading_zero("https://github.com/leynos/vk/pull/007")]
-    #[case::word("https://github.com/leynos/vk/pull/latest")]
-    #[case::overflow("https://github.com/leynos/vk/pull/99999999999999999999999")]
-    fn rejects_invalid_numbers(#[case] text: &str) {
-        assert_eq!(
-            parse_target(text),
-            Err(TargetError::InvalidNumber),
-            "{text} carries an invalid pull request number"
-        );
-    }
-}
+#[path = "target_tests.rs"]
+mod tests;

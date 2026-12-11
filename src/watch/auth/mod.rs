@@ -90,6 +90,9 @@ pub(crate) enum AuthError {
 pub(crate) const PULL_REQUEST_PERMISSIONS: &[&str] =
     &["metadata", "pull_requests", "checks", "statuses"];
 
+/// Repository permissions requested for a workflow run watch, all read-only.
+pub(crate) const RUN_PERMISSIONS: &[&str] = &["metadata", "actions"];
+
 /// What an installation token must be able to read.
 ///
 /// A token is minted for one repository and only the read permissions the

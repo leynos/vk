@@ -46,6 +46,9 @@ enum Event<'a> {
         target: Target<'a>,
         /// Head the observation is bound to.
         head_sha: &'a str,
+        /// Attempt the observation is bound to, for a workflow run.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt: Option<u64>,
         /// Transport in use.
         transport: &'static str,
     },
@@ -96,7 +99,7 @@ struct Target<'a> {
 struct Check<'a> {
     /// Check-run name or status context.
     name: &'a str,
-    /// `check_run` or `status`.
+    /// `check_run`, `status`, or `job`.
     kind: &'static str,
 }
 
@@ -113,6 +116,8 @@ struct Changes {
 
 /// What a stream needs to know about the invocation.
 pub(crate) struct StreamContext<'a, N> {
+    /// Stable name of the target kind.
+    pub(crate) target_kind: &'static str,
     /// Canonical URL of the target.
     pub(crate) target_url: &'a str,
     /// Most `check_changed` records written for one read.
@@ -206,15 +211,16 @@ const fn deferral(blocking: Blocking) -> Option<&'static str> {
 impl<N: Fn() -> DateTime<Utc>> ProgressSink for StreamProgress<'_, N> {
     fn report(&mut self, progress: &Progress) -> io::Result<()> {
         match progress {
-            Progress::Pinned { head_sha } => {
+            Progress::Pinned { head_sha, attempt } => {
                 self.head_sha.clone_from(head_sha);
-                let target_url = self.context.target_url;
+                let target = Target {
+                    kind: self.context.target_kind,
+                    url: self.context.target_url,
+                };
                 self.write(Event::Started {
-                    target: Target {
-                        kind: "pull_request",
-                        url: target_url,
-                    },
+                    target,
                     head_sha,
+                    attempt: *attempt,
                     transport: "poll",
                 })
             }

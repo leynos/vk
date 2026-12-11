@@ -33,6 +33,8 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
         head_sha: HEAD.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
+        attempt: None,
+        jobs: Vec::new(),
         checks: states
             .iter()
             .map(|state| CheckRecord {
@@ -112,6 +114,7 @@ impl ProgressSink for RecordingSink {
 fn limits(deadline: Duration) -> Limits {
     Limits {
         head_policy: HeadPolicy::Pin(None),
+        expected_attempt: None,
         deadline,
         poll_min: Duration::from_secs(60),
         poll_max: Duration::from_secs(120),
@@ -183,7 +186,8 @@ async fn polls_until_checks_finish_then_verifies(
         Some(
             [
                 Progress::Pinned {
-                    head_sha: HEAD.to_owned()
+                    head_sha: HEAD.to_owned(),
+                    attempt: None,
                 },
                 Progress::Checks {
                     counts: pending_counts,

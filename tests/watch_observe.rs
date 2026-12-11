@@ -19,6 +19,8 @@ use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
 #[path = "watch_observe/revision.rs"]
 mod revision;
+#[path = "watch_observe/run.rs"]
+mod run;
 #[path = "watch_observe/stream.rs"]
 mod stream;
 

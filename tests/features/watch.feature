@@ -14,6 +14,7 @@ Feature: Watch CI for a pull request revision
     Then the exit code is 2
     And stderr is one diagnostic document with code "unsupported_resource"
     And the diagnostic accepts "pull"
+    And the diagnostic accepts "actions/runs"
 
   Scenario: A personal token on the command line is refused
     When I run vk with "--github-token example-token watch https://github.com/leynos/example/pull/7 --json"

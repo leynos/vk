@@ -25,7 +25,8 @@ use super::output::result::{Provenance, ResultDocument};
 use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
 use super::reducer::{Blocking, Outcome, Stop, Verdict};
-use super::snapshot::{GraphqlSnapshots, Snapshot, SnapshotSource, Tokens};
+use super::snapshot::{GraphqlSnapshots, RunSnapshots, Snapshot, SnapshotSource, Tokens};
+use super::target::Target;
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {
@@ -69,27 +70,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         }
         let credential = self.authenticate(cancel.as_mut()).await?;
         let installation_id = credential.installation_id;
-        let source = GraphqlSnapshots {
-            target: &self.plan.target,
-            api: ApiClient::new(self.http, &self.host.api_origin, self.counts),
-            counts: self.counts,
-            clock: self.clock,
-            tokens: Tokens {
-                clock: self.clock,
-                provider: self.provider,
-                scope: self.plan.target.token_scope(),
-                credential: RefCell::new(credential),
-            },
-        };
-        let limits = Limits {
-            head_policy: self.plan.head_policy.clone(),
-            deadline: self.plan.timeout,
-            poll_min: self.host.poll_min,
-            poll_max: self.host.poll_max,
-        };
-        let (outcome, sequence) = self
-            .observe_reporting(limits, &source, cancel, stdout)
-            .await;
+        let (outcome, sequence) = self.observe_target(credential, cancel, stdout).await;
         match outcome {
             Outcome::Completed { verdict, snapshot } => {
                 let completed = Completed {
@@ -106,13 +87,63 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         }
     }
 
+    /// Observe the plan's target with the reader its kind needs.
+    async fn observe_target<F>(
+        &self,
+        credential: InstallationCredential,
+        cancel: Pin<&mut F>,
+        stdout: &mut dyn Write,
+    ) -> (Outcome, Option<u64>)
+    where
+        F: Future<Output = ()>,
+    {
+        let api = ApiClient::new(self.http, &self.host.api_origin, self.counts);
+        let tokens = Tokens {
+            clock: self.clock,
+            provider: self.provider,
+            scope: self.plan.target.token_scope(),
+            credential: RefCell::new(credential),
+        };
+        match &self.plan.target {
+            Target::PullRequest(target) => {
+                let source = GraphqlSnapshots {
+                    target,
+                    api,
+                    counts: self.counts,
+                    clock: self.clock,
+                    tokens,
+                };
+                self.observe_reporting(&source, cancel, stdout).await
+            }
+            Target::Run(target) => {
+                let source = RunSnapshots {
+                    target,
+                    api,
+                    clock: self.clock,
+                    tokens,
+                };
+                self.observe_reporting(&source, cancel, stdout).await
+            }
+        }
+    }
+
+    /// Bounds of this observation.
+    fn limits(&self) -> Limits {
+        Limits {
+            head_policy: self.plan.head_policy.clone(),
+            expected_attempt: self.plan.expected_attempt(),
+            deadline: self.plan.timeout,
+            poll_min: self.host.poll_min,
+            poll_max: self.host.poll_max,
+        }
+    }
+
     /// Observe, reporting progress in the session's framing.
     ///
     /// Returns the outcome and, for a progress stream, the sequence number
     /// its terminal result record must carry.
     async fn observe_reporting<S, F>(
         &self,
-        limits: Limits,
         source: &S,
         cancel: Pin<&mut F>,
         stdout: &mut dyn Write,
@@ -121,6 +152,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         S: SnapshotSource,
         F: Future<Output = ()>,
     {
+        let limits = self.limits();
         if self.mode == OutputMode::Human {
             let mut sink = HumanProgress::new(stdout);
             let outcome = observe(limits, source, self.clock, cancel, &mut sink).await;
@@ -132,6 +164,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         }
         let target_url = self.plan.target.url();
         let context = StreamContext {
+            target_kind: self.plan.target.kind(),
             target_url: &target_url,
             limit: self.display_limit(),
             now: || self.clock.now(),
@@ -180,7 +213,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         match self.mode {
             OutputMode::Json => {
                 let provenance = Provenance {
-                    target_url: self.plan.target.url(),
+                    target: &self.plan.target,
                     app_id: &self.host.app_id,
                     installation_id,
                     requests: self.counts,

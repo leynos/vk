@@ -1,7 +1,8 @@
 //! Behavioural tests for `vk watch`.
 //!
-//! The scenarios in `tests/features/watch.feature` run the real binary in a
-//! sandbox and assert on its exit code and streams.
+//! The scenarios in `tests/features/watch.feature` and
+//! `tests/features/watch_runs.feature` run the real binary in a sandbox and
+//! assert on its exit code and streams.
 
 use std::cell::RefCell;
 
@@ -15,6 +16,8 @@ mod watch_support;
 use stub_github::stdout_document;
 use watch_support::{PR_URL, field};
 
+#[path = "watch_bdd/runs.rs"]
+mod runs;
 #[path = "watch_bdd/state.rs"]
 mod state;
 use state::World;

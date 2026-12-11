@@ -122,6 +122,13 @@ pub(crate) enum Stop {
         /// Head found on the pull request.
         found: String,
     },
+    /// The workflow run is on another attempt than the pinned one.
+    AttemptSuperseded {
+        /// Attempt the observation was pinned to.
+        pinned: u64,
+        /// Attempt the run is on.
+        found: u64,
+    },
     /// The pull request closed or merged with CI unresolved.
     TargetClosed(PrState),
     /// A terminal check has a conclusion that cannot be classified.
@@ -160,10 +167,12 @@ pub(crate) enum Outcome {
 /// A change worth telling the reader about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Progress {
-    /// Observation is pinned to this head.
+    /// Observation is pinned to this revision.
     Pinned {
-        /// Full head SHA.
+        /// Full SHA of the commit observed.
         head_sha: String,
+        /// Attempt observed, for a workflow run.
+        attempt: Option<u64>,
     },
     /// The head moved and observation started again on the new one.
     HeadChanged {

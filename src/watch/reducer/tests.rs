@@ -1,10 +1,12 @@
 //! Tests for the observation state machine.
 //!
 //! `named` documents the design's terminal-verdict table case by case, and
-//! `revision` the rows about a moved head or base.
+//! `revision` the rows about a moved head or base, and `attempt` those about
+//! workflow runs.
 //! `property` drives generated input sequences and checks each effect against
 //! a model that tracks only what the driver could know from earlier effects.
 
+mod attempt;
 mod named;
 mod property;
 mod revision;
@@ -26,6 +28,8 @@ pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
         head_sha: head.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
+        attempt: None,
+        jobs: Vec::new(),
         checks: states
             .iter()
             .enumerate()

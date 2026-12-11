@@ -9,6 +9,7 @@ use graphql_client::GraphQLQuery;
 use http::Response;
 use hyper::body::Bytes;
 
+use super::MAX_RECORDS;
 use super::classify::{check_run_state, pr_state, status_state};
 use super::model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
@@ -23,8 +24,6 @@ use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
-/// Most check records collected for one snapshot.
-const MAX_RECORDS: usize = 1000;
 /// Name shown for a context the credential cannot read.
 const INACCESSIBLE_CHECK: &str = "(inaccessible check)";
 
@@ -187,9 +186,11 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         }
         Ok(Snapshot {
             head_sha,
+            attempt: None,
             base,
             pr_state,
             checks,
+            jobs: Vec::new(),
             completeness,
             observed_at: self.clock.now(),
         })

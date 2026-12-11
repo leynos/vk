@@ -30,6 +30,8 @@ pub(crate) trait ProgressSink {
 pub(crate) struct Limits {
     /// What to do when the pull request head moves.
     pub(crate) head_policy: HeadPolicy,
+    /// Attempt a workflow run must already be on, when the target names one.
+    pub(crate) expected_attempt: Option<u64>,
     /// Monotonic clock reading at which the deadline expires.
     pub(crate) deadline: Duration,
     /// Shortest pause between routine snapshots.
@@ -51,7 +53,8 @@ where
     C: Clock,
     F: Future<Output = ()>,
 {
-    let mut state = WatchState::new(limits.head_policy.clone());
+    let mut state =
+        WatchState::new(limits.head_policy.clone()).expecting_attempt(limits.expected_attempt);
     let mut queue: VecDeque<Effect> = state.step(Input::Start).into();
     while let Some(effect) = queue.pop_front() {
         let input = match effect {

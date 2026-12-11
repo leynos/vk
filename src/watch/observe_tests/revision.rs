@@ -22,6 +22,7 @@ async fn a_followed_head_is_observed_within_the_original_deadline() {
     let mut sink = RecordingSink::default();
     let limits = Limits {
         head_policy: HeadPolicy::Follow,
+        expected_attempt: None,
         ..limits(Duration::from_secs(600))
     };
 
@@ -57,6 +58,7 @@ async fn an_expected_head_that_does_not_match_is_superseded() {
     let pinned = "2".repeat(40);
     let limits = Limits {
         head_policy: HeadPolicy::Pin(Some(pinned.clone())),
+        expected_attempt: None,
         ..limits(Duration::from_secs(3600))
     };
 

@@ -210,13 +210,39 @@ reports for the revision. `--required` and `--transport sse` are accepted on
 the command line but are refused with exit code 5 until those capabilities are
 implemented; the watch never silently substitutes a weaker observation.
 
+### Watch a workflow run
+
+The target may instead be one GitHub Actions workflow run:
+
+```bash
+vk watch https://github.com/leynos/vk/actions/runs/9876543210 --json
+```
+
+The watch is bound to the attempt the run is on when it is first read, and it
+reports the conclusion GitHub gives that attempt. If the run is re-run, the
+watch stops with exit code 4 and the code `attempt_superseded` instead of
+following the new attempt. A URL ending in `/attempts/N` requires attempt `N`
+to be the current one, and is superseded otherwise.
+
+The verdict follows the run, not its jobs: a job that the workflow allows to
+fail is counted as failed although the run is satisfied. `counts` and
+`check_items` describe the jobs of the attempt, with `kind` set to `job`, and
+the human transcript lists them as `Jobs`. In place of the pull request fields
+the result's `target` carries `"type": "workflow_run"`, `run_id` (a string),
+`attempt`, `state` (the run's own state), and `head_sha`; there is no
+`selection` field. A run with more than 1,000 jobs is refused with exit code 5.
+
+`--required`, `--expect-head`, and `--follow-head` apply only to pull requests
+and are usage errors for a run. A run watch needs the App to have read access
+to metadata and Actions, and asks for no other permission.
+
 ### Set up the GitHub App
 
 `vk watch` authenticates as a GitHub App installation and never uses a personal
 token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
 key are ignored, and `--github-token` is refused. The App must be installed on
 the repository with read access to metadata, pull requests, checks, and commit
-statuses.
+statuses, and to Actions when workflow runs are watched.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):
@@ -275,8 +301,8 @@ Table: Exit codes of `vk watch`.
 | 0    | `satisfied`               | Every observed check finished with success, neutral, or skipped.            |
 | 1    | `checks_failed`           | The observation completed and at least one check failed.                    |
 | 2    | `usage`                   | Invalid target, options, or configuration, including host configuration.    |
-| 3    | `authentication`          | The key, the App, or the installation cannot read the pull request.         |
-| 4    | `superseded`              | The pull request head is not the pinned revision.                           |
+| 3    | `authentication`          | The key, the App, or the installation cannot read the target.               |
+| 4    | `superseded`              | The pull request head or the run attempt is not the pinned one.             |
 | 5    | `observation_unavailable` | An unsupported capability, incomplete evidence, or an unclassifiable check. |
 | 8    | `timeout`                 | The deadline expired; the diagnostic carries the last state seen.           |
 | 130  | `interrupted`             | The watch was cancelled with Ctrl-C or `SIGTERM`.                           |

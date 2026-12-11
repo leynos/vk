@@ -11,11 +11,12 @@ use crate::watch::api::RequestCounts;
 use crate::watch::diagnostic::SCHEMA_VERSION;
 use crate::watch::reducer::Verdict;
 use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};
+use crate::watch::target::Target;
 
 /// Facts about the invocation that a result records as provenance.
 pub(crate) struct Provenance<'a> {
-    /// Canonical URL of the pull request.
-    pub(crate) target_url: String,
+    /// What was observed.
+    pub(crate) target: &'a Target,
     /// App ID or client ID used to authenticate.
     pub(crate) app_id: &'a str,
     /// Installation that issued the token.
@@ -56,9 +57,11 @@ pub(crate) struct ResultDocument {
     sequence: Option<u64>,
     /// What was observed.
     target: TargetSection,
-    /// Selection policy; `all_observed` makes no claim about required checks
-    /// that never reported.
-    selection: &'static str,
+    /// Selection policy of a pull request watch; `all_observed` makes no
+    /// claim about required checks that never reported. A workflow run has
+    /// no selection: its verdict is the run's own conclusion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<&'static str>,
     /// `satisfied` or `failed`.
     verdict: &'static str,
     /// Whether the internal collection was complete; always true here.
@@ -67,7 +70,7 @@ pub(crate) struct ResultDocument {
     observed_at: String,
     /// Tally over the complete collection.
     counts: CountsSection,
-    /// Bounded projection of the checks.
+    /// Bounded projection of the checks, or of a workflow run's jobs.
     check_items: CheckItems,
     /// Transport actually used.
     transport: &'static str,
@@ -81,20 +84,61 @@ pub(crate) struct ResultDocument {
 
 /// The observed target and revision.
 #[derive(Debug, Serialize)]
-struct TargetSection {
-    /// Target kind.
-    #[serde(rename = "type")]
-    kind: &'static str,
-    /// Canonical URL.
-    url: String,
-    /// Head commit of the pull request.
-    head_sha: String,
-    /// Commit whose checks were evaluated.
-    evaluated_sha: String,
-    /// Branch the pull request targets.
-    base_ref: String,
-    /// Commit the base branch pointed at when the evidence was read.
-    base_sha: String,
+#[serde(tag = "type", rename_all = "snake_case")]
+enum TargetSection {
+    /// A pull request revision.
+    PullRequest {
+        /// Canonical URL.
+        url: String,
+        /// Head commit of the pull request.
+        head_sha: String,
+        /// Commit whose checks were evaluated.
+        evaluated_sha: String,
+        /// Branch the pull request targets.
+        base_ref: String,
+        /// Commit the base branch pointed at when the evidence was read.
+        base_sha: String,
+    },
+    /// One attempt of a workflow run.
+    WorkflowRun {
+        /// Canonical URL of the run.
+        url: String,
+        /// Run ID, as a string because it is an opaque identifier.
+        run_id: String,
+        /// Attempt whose conclusion is the verdict.
+        attempt: Option<u64>,
+        /// Classified state of the run itself. The verdict follows this,
+        /// not the tally of jobs: a job that is allowed to fail does not
+        /// fail its run.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<&'static str>,
+        /// Commit the run was started for.
+        head_sha: String,
+    },
+}
+
+impl TargetSection {
+    /// Describe `target` as `snapshot` found it.
+    fn new(target: &Target, snapshot: &Snapshot) -> Self {
+        let url = target.url();
+        let head_sha = snapshot.head_sha.clone();
+        match target {
+            Target::PullRequest(_) => Self::PullRequest {
+                url,
+                evaluated_sha: head_sha.clone(),
+                head_sha,
+                base_ref: snapshot.base.ref_name.clone(),
+                base_sha: snapshot.base.sha.clone(),
+            },
+            Target::Run(run) => Self::WorkflowRun {
+                url,
+                run_id: run.run_id.to_string(),
+                attempt: snapshot.attempt,
+                state: snapshot.checks.first().map(|run| run.state.as_str()),
+                head_sha,
+            },
+        }
+    }
 }
 
 /// Tally of check states.
@@ -139,7 +183,7 @@ struct CheckItems {
 struct CheckItem {
     /// Check-run name or status context.
     name: String,
-    /// `check_run` or `status`.
+    /// `check_run`, `status`, or `job`.
     kind: &'static str,
     /// Classified state.
     state: &'static str,
@@ -193,7 +237,8 @@ impl ResultDocument {
 
     /// Build the document for a verified verdict.
     pub(crate) fn new(verdict: Verdict, snapshot: &Snapshot, provenance: &Provenance<'_>) -> Self {
-        let items: Vec<CheckItem> = display_order(&snapshot.checks)
+        let reported = snapshot.reported();
+        let items: Vec<CheckItem> = display_order(reported)
             .take(provenance.limit)
             .map(|check| CheckItem {
                 name: check.name.clone(),
@@ -207,25 +252,21 @@ impl ResultDocument {
             schema_version: SCHEMA_VERSION,
             kind: "vk.watch.result",
             sequence: None,
-            target: TargetSection {
-                kind: "pull_request",
-                url: provenance.target_url.clone(),
-                head_sha: snapshot.head_sha.clone(),
-                evaluated_sha: snapshot.head_sha.clone(),
-                base_ref: snapshot.base.ref_name.clone(),
-                base_sha: snapshot.base.sha.clone(),
+            target: TargetSection::new(provenance.target, snapshot),
+            selection: match provenance.target {
+                Target::PullRequest(_) => Some("all_observed"),
+                Target::Run(_) => None,
             },
-            selection: "all_observed",
             verdict: verdict.as_str(),
             evidence_complete: true,
             observed_at: snapshot
                 .observed_at
                 .to_rfc3339_opts(SecondsFormat::Secs, true),
-            counts: Counts::of(&snapshot.checks).into(),
+            counts: Counts::of(reported).into(),
             check_items: CheckItems {
-                total: snapshot.checks.len(),
+                total: reported.len(),
                 returned: items.len(),
-                truncated: items.len() < snapshot.checks.len(),
+                truncated: items.len() < reported.len(),
                 items,
             },
             transport: "poll",
