@@ -8,6 +8,10 @@ use clap::Parser;
 use ortho_config::OrthoConfig;
 use serde::{Deserialize, Serialize};
 
+pub mod watch;
+
+pub use watch::{TransportPolicy, WatchArgs};
+
 /// Global options that apply to every sub-command (e.g. `--repo`).
 #[derive(Parser, Deserialize, Serialize, Default, Debug, OrthoConfig, Clone)]
 #[ortho_config(prefix = "VK")]

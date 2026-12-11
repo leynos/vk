@@ -89,6 +89,9 @@ camino = "1.2"
 tempfile = "3.22.0"
 serial_test = "3.2.0"
 rstest = "0.28.0"
+# Behavioural tests bind Gherkin scenarios to `rstest` fixtures (AGENTS.md).
+rstest-bdd = "0.6.0"
+rstest-bdd-macros = "0.6.0"
 assert_cmd = "2.0"
 third-wheel = "0.6"
 tokio = { version = "1.36.0", features = ["full"] }

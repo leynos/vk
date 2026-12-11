@@ -140,6 +140,11 @@ test lines.
 - [x] (2026-12-11 16:45Z) `EP-M0` skipped: the session's safety hook forbids
   the agent any access to `*.pem` paths, so the agent cannot run the probe (see
   D7). The provider questions stay open until the user runs the built command.
+- [x] (2026-12-11 17:30Z) `EP-M1`, first commit: the command contract,
+  validation, and machine framing, ending in an interim `observer_unavailable`
+  diagnostic. Gates green: 82 `watch::` unit tests, 16 process tests, 4
+  behavioural scenarios. Red-first was not observed for this commit: the tests
+  were written beside the code. Later commits state the red step.
 - [ ] `EP-M1` polling PR watch with App authentication and machine framing.
 - [ ] `EP-M2` revision identity, run targets, and the JSON Lines stream.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
@@ -163,6 +168,19 @@ test lines.
   `outcome` of `subscription_ended` or `reconnect`. Evidence: GitHub Event
   Streams documentation, read 2026-12-11. Impact: the 45-second idle watchdog
   in the design holds; the adapter acts on `outcome`.
+- Observation: `make test` cannot pass under an out-of-tree
+  `CARGO_TARGET_DIR`. Evidence: the `trybuild` fixture
+  `tests/ui/invalid_issue_field.rs` names its schema with `../../../../` paths,
+  which resolve only from `<repo>/target/tests/trybuild/vk`; the gate failed
+  with `FileNotFound` under the session's shared target directory and passed
+  with `CARGO_TARGET_DIR=<worktree>/target`. Impact: every `make test` gate in
+  this plan runs with the repository-local target directory. The defect
+  predates this work and is not changed here.
+- Observation: the installed Whitaker was bootstrapped for `cargo-dylint`
+  6.3.0 while 6.5.0 was installed, so `lint-whitaker` could not start. Evidence:
+  `dylint_version_mismatch` in the first gate log. Impact:
+  `whitaker-installer` was re-run on 2026-12-11, which reinstalled
+  `cargo-dylint` 6.3.0 for the user.
 
 ## Decision log
 

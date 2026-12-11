@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "personal_token_conflict",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "--github-token cannot be used with watch: watch authenticates only as a GitHub App installation",
+  "retryable": false,
+  "schema_version": "1"
+}

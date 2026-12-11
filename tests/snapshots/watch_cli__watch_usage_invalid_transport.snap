@@ -1,0 +1,18 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "accepted": [
+    "auto",
+    "sse",
+    "poll"
+  ],
+  "class": "usage",
+  "code": "invalid_value",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "invalid value: --transport <POLICY>",
+  "retryable": false,
+  "schema_version": "1"
+}

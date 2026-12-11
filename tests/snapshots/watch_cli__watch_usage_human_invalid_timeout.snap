@@ -1,0 +1,5 @@
+---
+source: tests/watch_cli.rs
+expression: run.stderr
+---
+vk watch: --timeout: duration must be greater than zero [usage/invalid_timeout]

@@ -1,0 +1,114 @@
+//! Decide the output mode before ordinary argument parsing.
+//!
+//! A usage error must be machine-framed when `--json` was requested, yet the
+//! error occurs before `clap` has produced any parsed value. This module
+//! walks the raw argument vector with the real command grammar: it skips
+//! option values, stops at `--`, and recognizes `--json` only as an option of
+//! the `watch` sub-command. A substring scan would mistake another option's
+//! value, or a literal argument after `--`, for the flag.
+
+use std::ffi::OsString;
+
+use clap::{Arg, Command};
+
+/// Name of the sub-command whose framing this module decides.
+const WATCH_COMMAND: &str = "watch";
+/// Long name of the machine-output flag.
+const JSON_FLAG: &str = "json";
+
+/// What the raw argument vector says about output framing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct EarlyMode {
+    /// Whether the selected sub-command is `watch`.
+    pub(crate) is_watch: bool,
+    /// Whether `watch` was asked for machine output.
+    pub(crate) wants_json: bool,
+}
+
+/// Inspect `argv` (including the program name) against the `root` grammar.
+///
+/// # Examples
+///
+/// ```ignore
+/// let mode = detect(&Cli::command(), &["vk".into(), "watch".into(), "--json".into()]);
+/// assert!(mode.is_watch && mode.wants_json);
+/// ```
+pub(crate) fn detect(root: &Command, argv: &[OsString]) -> EarlyMode {
+    let mut mode = EarlyMode::default();
+    let mut selected: Option<&Command> = None;
+    let mut tokens = argv.iter().skip(1);
+    while let Some(token) = tokens.next() {
+        // A token that is not Unicode cannot spell an option name, so it is a
+        // positional argument.
+        let Some(text) = token.to_str() else { continue };
+        if text == "--" {
+            break;
+        }
+        let scope = Scope { root, selected };
+        if let Some(long) = text.strip_prefix("--") {
+            let (name, has_inline_value) = long
+                .split_once('=')
+                .map_or((long, false), |(name, _)| (name, true));
+            let is_bare_json_flag = name == JSON_FLAG && !has_inline_value;
+            if mode.is_watch && is_bare_json_flag {
+                mode.wants_json = true;
+            } else if !has_inline_value && scope.long_takes_value(name) {
+                tokens.next();
+            }
+        } else if let Some(cluster) = text.strip_prefix('-').filter(|rest| !rest.is_empty()) {
+            if scope.short_cluster_takes_next(cluster) {
+                tokens.next();
+            }
+        } else if selected.is_none() {
+            selected = root.find_subcommand(text);
+            mode.is_watch = selected.is_some_and(|command| command.get_name() == WATCH_COMMAND);
+        }
+    }
+    mode
+}
+
+/// Commands whose options are valid at the current position.
+struct Scope<'a> {
+    /// Top-level command, whose options remain visible for global arguments.
+    root: &'a Command,
+    /// Selected sub-command, once one has been seen.
+    selected: Option<&'a Command>,
+}
+
+impl Scope<'_> {
+    /// Find an option visible at this position.
+    fn find(&self, matches: impl Fn(&Arg) -> bool) -> Option<&Arg> {
+        self.selected
+            .into_iter()
+            .chain(std::iter::once(self.root))
+            .flat_map(Command::get_arguments)
+            .find(|arg| matches(arg))
+    }
+
+    /// Return true when the long option `name` consumes the next token.
+    fn long_takes_value(&self, name: &str) -> bool {
+        self.find(|arg| arg.get_long() == Some(name))
+            .is_some_and(|arg| arg.get_action().takes_values())
+    }
+
+    /// Return true when a short-option cluster consumes the next token.
+    ///
+    /// The first value-taking option ends the cluster: it takes the rest of
+    /// the cluster as its value, or the next token when nothing follows it.
+    fn short_cluster_takes_next(&self, cluster: &str) -> bool {
+        let mut letters = cluster.chars();
+        while let Some(letter) = letters.next() {
+            let takes_value = self
+                .find(|arg| arg.get_short() == Some(letter))
+                .is_some_and(|arg| arg.get_action().takes_values());
+            if takes_value {
+                return letters.next().is_none();
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+#[path = "early_mode_tests.rs"]
+mod tests;
