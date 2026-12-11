@@ -25,7 +25,7 @@ use super::output::result::{Provenance, ResultDocument};
 use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
 use super::reducer::{Blocking, Outcome, Stop, Verdict};
-use super::snapshot::{GraphqlSnapshots, Snapshot, SnapshotSource};
+use super::snapshot::{GraphqlSnapshots, Snapshot, SnapshotSource, Tokens};
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {
@@ -74,8 +74,12 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             api: ApiClient::new(self.http, &self.host.api_origin, self.counts),
             counts: self.counts,
             clock: self.clock,
-            provider: self.provider,
-            credential: RefCell::new(credential),
+            tokens: Tokens {
+                clock: self.clock,
+                provider: self.provider,
+                scope: self.plan.target.token_scope(),
+                credential: RefCell::new(credential),
+            },
         };
         let limits = Limits {
             head_policy: self.plan.head_policy.clone(),
@@ -154,7 +158,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         tokio::select! {
             biased;
             () = cancel => Err(stop_diagnostic(Stop::Interrupted)),
-            result = self.provider.installation_token(&self.plan.target) => {
+            result = self.provider.installation_token(self.plan.target.token_scope()) => {
                 result.map_err(Diagnostic::from)
             }
             () = self.clock.sleep(remaining) => Err(stop_diagnostic(Stop::Timeout {

@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 
 use super::{GraphqlSnapshots, SnapshotSource};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::AuthError;
 use crate::watch::auth::fake::{FakeProvider, credential};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
+use crate::watch::snapshot::Tokens;
 use crate::watch::snapshot::fixtures::{BASE, HEAD, OTHER, check_run, page};
 use crate::watch::snapshot::{
     Base, CheckKind, CheckState, Completeness, IncompleteReason, Snapshot,
@@ -27,12 +27,11 @@ struct Fetched {
     graphql_requests: u32,
     /// GraphQL points charged.
     graphql_points: u32,
-    /// Tokens requested from the provider.
-    renewals: u32,
 }
 
-/// Fetch one snapshot against `http` with a token expiring at `expiry_seconds`.
-async fn fetch_with(http: &FakeHttp, expiry_seconds: i64, provider: FakeProvider) -> Fetched {
+/// Fetch one snapshot against `http` with a long-lived token.
+async fn fetch(http: &FakeHttp) -> Fetched {
+    let provider = FakeProvider::issuing("ghs_renewed");
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let clock = FakeClock::new();
@@ -46,22 +45,19 @@ async fn fetch_with(http: &FakeHttp, expiry_seconds: i64, provider: FakeProvider
         api: ApiClient::new(http, &origin, &counts),
         counts: &counts,
         clock: &clock,
-        provider: &provider,
-        credential: RefCell::new(credential("ghs_first", expiry_seconds)),
+        tokens: Tokens {
+            clock: &clock,
+            provider: &provider,
+            scope: target.token_scope(),
+            credential: RefCell::new(credential("ghs_first", 3600)),
+        },
     };
     let result = source.fetch().await;
     Fetched {
         result,
         graphql_requests: counts.graphql(),
         graphql_points: counts.graphql_points(),
-        renewals: provider.calls.get(),
     }
-}
-
-/// Fetch one snapshot with a long-lived token.
-async fn fetch(http: &FakeHttp) -> Fetched {
-    let provider = FakeProvider::issuing("ghs_renewed");
-    fetch_with(http, 3600, provider).await
 }
 
 #[tokio::test]
@@ -352,46 +348,5 @@ async fn a_further_page_without_a_cursor_is_a_protocol_error() {
         fetch(&http).await.result,
         Err(FetchFailure::Protocol),
         "a page that cannot be followed must not be treated as the last"
-    );
-}
-
-#[tokio::test]
-async fn renews_a_token_that_is_about_to_expire() {
-    let http = FakeHttp::default();
-    http.reply(200, &page(HEAD, HEAD, &json!([]), None));
-    let provider = FakeProvider::issuing("ghs_renewed");
-
-    let fetched = fetch_with(&http, 120, provider).await;
-
-    fetched.result.expect("snapshot is read");
-    assert_eq!(
-        fetched.renewals, 1,
-        "a token within five minutes of expiry is renewed"
-    );
-    assert_eq!(
-        http.sent()
-            .first()
-            .map(|request| request.authorization.clone()),
-        Some("Bearer ghs_renewed".to_owned()),
-        "the renewed token authenticates the read"
-    );
-}
-
-#[rstest]
-#[case::unavailable(AuthError::Unavailable, FetchFailure::Transient)]
-#[case::rejected(AuthError::AppRejected, FetchFailure::AccessDenied)]
-#[tokio::test]
-async fn a_failed_renewal_is_classified(#[case] error: AuthError, #[case] expected: FetchFailure) {
-    let http = FakeHttp::default();
-    let provider = FakeProvider::failing(error);
-    let fetched = fetch_with(&http, 120, provider).await;
-    assert_eq!(
-        fetched.result,
-        Err(expected),
-        "unexpected renewal classification"
-    );
-    assert!(
-        http.sent().is_empty(),
-        "nothing is read with an expiring token"
     );
 }

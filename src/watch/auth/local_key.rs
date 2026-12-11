@@ -16,12 +16,11 @@ use octocrab::jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{AuthError, InstallationCredential, REQUIRED_PERMISSIONS, TokenProvider};
+use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::fs_access::{PrivateFileError, read_private_file};
 use crate::watch::api::{ApiClient, ApiError, Secret};
 use crate::watch::clock::Clock;
 use crate::watch::http::{HttpError, HttpPort};
-use crate::watch::target::PullRequestTarget;
 
 /// Seconds a JWT is back-dated to tolerate clock drift.
 const JWT_BACKDATE_SECONDS: i64 = 60;
@@ -118,16 +117,12 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
     }
 
     /// Find the installation that covers the target repository.
-    async fn installation_id(
-        &self,
-        jwt: &Secret,
-        target: &PullRequestTarget,
-    ) -> Result<u64, AuthError> {
-        let path = format!("/repos/{}/{}/installation", target.owner, target.repo);
+    async fn installation_id(&self, jwt: &Secret, scope: TokenScope<'_>) -> Result<u64, AuthError> {
+        let path = format!("/repos/{}/{}/installation", scope.owner, scope.repo);
         let response = self.api.rest(Method::GET, &path, jwt, None).await;
-        let response = classify(response, || AuthError::NotInstalled {
-            owner: target.owner.clone(),
-            repo: target.repo.clone(),
+        let response = classify(response, scope, || AuthError::NotInstalled {
+            owner: scope.owner.to_owned(),
+            repo: scope.repo.to_owned(),
         })?;
         let reply: InstallationReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
@@ -140,6 +135,7 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
 /// `not_found` builds the error for a 404, whose meaning depends on the call.
 fn classify(
     response: Result<Response<Bytes>, ApiError>,
+    scope: TokenScope<'_>,
     not_found: impl FnOnce() -> AuthError,
 ) -> Result<Response<Bytes>, AuthError> {
     let response = response.map_err(|error| match error {
@@ -151,7 +147,9 @@ fn classify(
         StatusCode::UNAUTHORIZED => Err(AuthError::AppRejected),
         StatusCode::NOT_FOUND => Err(not_found()),
         StatusCode::UNPROCESSABLE_ENTITY | StatusCode::FORBIDDEN => {
-            Err(AuthError::PermissionsUnavailable)
+            Err(AuthError::PermissionsUnavailable {
+                permissions: scope.permissions,
+            })
         }
         status if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS => {
             Err(AuthError::Unavailable)
@@ -163,18 +161,19 @@ fn classify(
 impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
     async fn installation_token(
         &self,
-        target: &PullRequestTarget,
+        scope: TokenScope<'_>,
     ) -> Result<InstallationCredential, AuthError> {
         let jwt = self.app_jwt()?;
-        let installation_id = self.installation_id(&jwt, target).await?;
-        let permissions: serde_json::Map<String, serde_json::Value> = REQUIRED_PERMISSIONS
+        let installation_id = self.installation_id(&jwt, scope).await?;
+        let permissions: serde_json::Map<String, serde_json::Value> = scope
+            .permissions
             .iter()
             .map(|&name| (name.to_owned(), json!("read")))
             .collect();
-        let body = json!({ "repositories": [target.repo], "permissions": permissions });
+        let body = json!({ "repositories": [scope.repo], "permissions": permissions });
         let path = format!("/app/installations/{installation_id}/access_tokens");
         let response = self.api.rest(Method::POST, &path, &jwt, Some(&body)).await;
-        let response = classify(response, || AuthError::AppRejected)?;
+        let response = classify(response, scope, || AuthError::AppRejected)?;
         let reply: TokenReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
         Ok(InstallationCredential {

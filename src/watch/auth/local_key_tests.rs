@@ -13,7 +13,7 @@ use serde_json::json;
 use super::{LocalKeyProvider, load_signing_key};
 use crate::fs_access::{read_to_string, write_string};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::{AuthError, TokenProvider};
+use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -63,7 +63,7 @@ async fn mint(
     let key = load_signing_key(&key_path).expect("fixture key loads");
     let provider =
         LocalKeyProvider::new(APP_ID, key, ApiClient::new(http, &origin, &counts), &clock);
-    provider.installation_token(target).await
+    provider.installation_token(target.token_scope()).await
 }
 
 #[rstest]
@@ -182,8 +182,14 @@ async fn classifies_installation_lookup_failures(
 }
 
 #[rstest]
-#[case::permission_not_granted(422, AuthError::PermissionsUnavailable)]
-#[case::forbidden(403, AuthError::PermissionsUnavailable)]
+#[case::permission_not_granted(
+    422,
+    AuthError::PermissionsUnavailable { permissions: PULL_REQUEST_PERMISSIONS }
+)]
+#[case::forbidden(
+    403,
+    AuthError::PermissionsUnavailable { permissions: PULL_REQUEST_PERMISSIONS }
+)]
 #[case::installation_gone(404, AuthError::AppRejected)]
 #[tokio::test]
 async fn classifies_token_exchange_failures(

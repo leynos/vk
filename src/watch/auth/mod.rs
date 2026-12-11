@@ -13,7 +13,6 @@ use thiserror::Error;
 
 use super::api::Secret;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
-use super::target::PullRequestTarget;
 
 pub(crate) use local_key::{LocalKeyProvider, load_signing_key};
 
@@ -73,9 +72,12 @@ pub(crate) enum AuthError {
     /// The installation lacks a permission watch needs.
     #[error(
         "the App installation cannot grant the read permissions watch needs: {}",
-        REQUIRED_PERMISSIONS.join(", ")
+        permissions.join(", ")
     )]
-    PermissionsUnavailable,
+    PermissionsUnavailable {
+        /// Permissions that were requested.
+        permissions: &'static [&'static str],
+    },
     /// GitHub could not be reached or answered with a server error.
     #[error("GitHub could not be reached while obtaining an installation token")]
     Unavailable,
@@ -85,8 +87,22 @@ pub(crate) enum AuthError {
 }
 
 /// Repository permissions requested for a pull request watch, all read-only.
-pub(crate) const REQUIRED_PERMISSIONS: &[&str] =
+pub(crate) const PULL_REQUEST_PERMISSIONS: &[&str] =
     &["metadata", "pull_requests", "checks", "statuses"];
+
+/// What an installation token must be able to read.
+///
+/// A token is minted for one repository and only the read permissions the
+/// target needs, so a leaked token is worth as little as possible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TokenScope<'a> {
+    /// Account that owns the repository.
+    pub(crate) owner: &'a str,
+    /// Repository name.
+    pub(crate) repo: &'a str,
+    /// Repository permissions to request, each with read access.
+    pub(crate) permissions: &'static [&'static str],
+}
 
 impl AuthError {
     /// Stable machine-readable code.
@@ -98,7 +114,7 @@ impl AuthError {
             Self::Signing => "signing_failed",
             Self::AppRejected => "app_rejected",
             Self::NotInstalled { .. } => "app_not_installed",
-            Self::PermissionsUnavailable => "permissions_unavailable",
+            Self::PermissionsUnavailable { .. } => "permissions_unavailable",
             Self::Unavailable => "github_unavailable",
             Self::Protocol => "unexpected_response",
         }
@@ -124,10 +140,10 @@ impl From<AuthError> for Diagnostic {
 
 /// Obtains installation tokens for a watch target.
 pub(crate) trait TokenProvider {
-    /// Mint a token scoped to the target's repository with read permissions.
+    /// Mint a token limited to `scope`.
     async fn installation_token(
         &self,
-        target: &PullRequestTarget,
+        scope: TokenScope<'_>,
     ) -> Result<InstallationCredential, AuthError>;
 }
 
@@ -142,9 +158,8 @@ pub(crate) mod fake {
 
     use chrono::{DateTime, Duration, Utc};
 
-    use super::{AuthError, InstallationCredential, TokenProvider};
+    use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
     use crate::watch::api::Secret;
-    use crate::watch::target::PullRequestTarget;
 
     /// A credential for installation 42 expiring `seconds` after the epoch.
     pub(crate) fn credential(token: &str, seconds: i64) -> InstallationCredential {
@@ -184,7 +199,7 @@ pub(crate) mod fake {
     impl TokenProvider for FakeProvider {
         fn installation_token(
             &self,
-            _target: &PullRequestTarget,
+            _scope: TokenScope<'_>,
         ) -> impl Future<Output = Result<InstallationCredential, AuthError>> {
             // Deferred to the first poll, as the real provider's work is, so
             // a future that is never polled counts nothing.

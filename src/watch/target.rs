@@ -8,6 +8,8 @@
 use thiserror::Error;
 use url::Url;
 
+use super::auth::{PULL_REQUEST_PERMISSIONS, TokenScope};
+
 /// Resource path segments a watch target may name.
 pub(crate) const SUPPORTED_RESOURCES: &[&str] = &["pull"];
 
@@ -26,6 +28,15 @@ pub(crate) struct PullRequestTarget {
 }
 
 impl PullRequestTarget {
+    /// What a token must be able to read to watch this pull request.
+    pub(crate) fn token_scope(&self) -> TokenScope<'_> {
+        TokenScope {
+            owner: &self.owner,
+            repo: &self.repo,
+            permissions: PULL_REQUEST_PERMISSIONS,
+        }
+    }
+
     /// The canonical URL of the pull request.
     pub(crate) fn url(&self) -> String {
         format!(

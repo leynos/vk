@@ -5,22 +5,21 @@
 //! pages, or the collection bound is reached, the snapshot says so instead of
 //! presenting a partial collection as the whole evidence.
 
-use std::cell::RefCell;
-
-use chrono::Duration as ChronoDuration;
 use graphql_client::GraphQLQuery;
-use http::{Response, StatusCode};
+use http::Response;
 use hyper::body::Bytes;
 
 use super::classify::{check_run_state, pr_state, status_state};
 use super::model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
 };
+use super::response::usable;
+use super::tokens::Tokens;
 use super::wire::{Data, Envelope, PullRequest, RollupNode, WatchPrChecks, watch_pr_checks};
-use crate::watch::api::{ApiClient, ApiError, RequestCounts};
-use crate::watch::auth::{InstallationCredential, TokenProvider};
+use crate::watch::api::{ApiClient, ApiError, RequestCounts, Secret};
+use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
-use crate::watch::http::{HttpError, HttpPort};
+use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
@@ -28,8 +27,6 @@ use crate::watch::target::PullRequestTarget;
 const MAX_RECORDS: usize = 1000;
 /// Name shown for a context the credential cannot read.
 const INACCESSIBLE_CHECK: &str = "(inaccessible check)";
-/// Minutes before expiry at which the token is renewed.
-const RENEWAL_MARGIN_MINUTES: i64 = 5;
 
 /// Supplies snapshots of the watch target.
 pub(crate) trait SnapshotSource {
@@ -47,40 +44,17 @@ pub(crate) struct GraphqlSnapshots<'a, H, C, P> {
     pub(crate) counts: &'a RequestCounts,
     /// Time source.
     pub(crate) clock: &'a C,
-    /// Renews the installation token before it expires.
-    pub(crate) provider: &'a P,
-    /// Current installation token.
-    pub(crate) credential: RefCell<InstallationCredential>,
+    /// Installation token, renewed before it expires.
+    pub(crate) tokens: Tokens<'a, C, P>,
 }
 
 impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
-    /// Renew the installation token when it is close to expiry.
-    ///
-    /// Renewal never extends the watch deadline; it only keeps reads
-    /// authenticated across a long observation.
-    async fn renew_if_due(&self) -> Result<(), FetchFailure> {
-        let renew_at =
-            self.credential.borrow().expires_at - ChronoDuration::minutes(RENEWAL_MARGIN_MINUTES);
-        if self.clock.now() < renew_at {
-            return Ok(());
-        }
-        let renewed = self
-            .provider
-            .installation_token(self.target)
-            .await
-            .map_err(|error| {
-                if error.is_retryable() {
-                    FetchFailure::Transient
-                } else {
-                    FetchFailure::AccessDenied
-                }
-            })?;
-        self.credential.replace(renewed);
-        Ok(())
-    }
-
     /// Fetch one page of contexts.
-    async fn page(&self, cursor: Option<String>) -> Result<PullRequest, FetchFailure> {
+    async fn page(
+        &self,
+        token: &Secret,
+        cursor: Option<String>,
+    ) -> Result<PullRequest, FetchFailure> {
         let variables = watch_pr_checks::Variables {
             owner: self.target.owner.clone(),
             name: self.target.repo.clone(),
@@ -89,8 +63,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
         };
         let body = serde_json::to_value(WatchPrChecks::build_query(variables))
             .map_err(|_| FetchFailure::Protocol)?;
-        let token = self.credential.borrow().token.clone();
-        let response = self.api.graphql(&token, &body).await;
+        let response = self.api.graphql(token, &body).await;
         let data = decode(response)?;
         if let Some(rate_limit) = &data.rate_limit {
             self.counts.charge_graphql_points(rate_limit.cost);
@@ -103,22 +76,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
 
 /// Classify a transport result and decode the response data.
 fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
-    let response = response.map_err(|error| match error {
-        ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
-        ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
-            FetchFailure::Protocol
-        }
-    })?;
-    match response.status() {
-        StatusCode::OK => {}
-        status if is_rate_limited(&response) || status.is_server_error() => {
-            return Err(FetchFailure::Transient);
-        }
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-            return Err(FetchFailure::AccessDenied);
-        }
-        _ => return Err(FetchFailure::Protocol),
-    }
+    let response = usable(response)?;
     let envelope: Envelope =
         serde_json::from_slice(response.body()).map_err(|_| FetchFailure::Protocol)?;
     let has_error_kind = |kind: &str| {
@@ -139,19 +97,6 @@ fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFail
         return Err(FetchFailure::Protocol);
     }
     envelope.data.ok_or(FetchFailure::Protocol)
-}
-
-/// Return true for a primary or secondary rate-limit response.
-fn is_rate_limited(response: &Response<Bytes>) -> bool {
-    let is_exhausted = response
-        .headers()
-        .get("x-ratelimit-remaining")
-        .is_some_and(|remaining| remaining == "0");
-    let is_limit_status = matches!(
-        response.status(),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
-    );
-    is_limit_status && (is_exhausted || response.headers().contains_key("retry-after"))
 }
 
 /// Convert one wire context into a check record.
@@ -195,8 +140,8 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
 
 impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshots<'_, H, C, P> {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
-        self.renew_if_due().await?;
-        let first = self.page(None).await?;
+        let token = self.tokens.current().await?;
+        let first = self.page(&token, None).await?;
         let head_sha = first.head_ref_oid.clone();
         let base = Base {
             ref_name: first.base_ref_name.clone(),
@@ -238,7 +183,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             }
             // A further page without a cursor cannot be requested.
             let cursor = next.end_cursor.ok_or(FetchFailure::Protocol)?;
-            page = self.page(Some(cursor)).await?;
+            page = self.page(&token, Some(cursor)).await?;
         }
         Ok(Snapshot {
             head_sha,
