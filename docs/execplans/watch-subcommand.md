@@ -5,8 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: BLOCKED (`EP-M1` to `EP-M3` complete; the file tolerance is exceeded,
-see D22)
+Status: IN PROGRESS (`EP-M1` to `EP-M3` complete; `EP-M4` next)
 
 Branch: `watch-subcommand`
 
@@ -91,12 +90,14 @@ under-counted tests. This plan therefore budgets tests explicitly: the estimate
 is about 3,800 production lines across roughly 30 small modules and about 4,500
 test lines.
 
-- Files: stop if more than 110 non-ExecPlan files change.
+- Files: stop if more than 175 non-ExecPlan files change (raised from 110 by
+  the user on 2026-12-12; see D22).
 - Code: stop if code exceeds 30,000 net lines (raised from 10,000 by the user
   on 2026-12-11; see D16).
 - Configuration: stop if `Cargo.toml` changes exceed 40 net lines or fixture
   and snapshot data exceed 2,500 net lines.
-- Documentation: stop if documentation exceeds 1,200 net lines.
+- Documentation: stop if documentation exceeds 1,500 net lines (raised from
+  1,200 by the user on 2026-12-12; see D22).
 - Interface: stop if any existing command's flags, output, or exit codes must
   change, or if `src/lib.rs` must export more than the watch argument types.
 - Dependencies: stop if a dependency outside `Constraints` is needed.
@@ -459,7 +460,7 @@ test lines.
   design §7 and its initial policy; the two omissions need evidence from real
   use before they earn configuration. Date/Author: 2026-12-12, implementing
   agent.
-- D22. Escalation (open): the file tolerance is exceeded. The limit is 110
+- D22. Escalation (resolved): the file tolerance is exceeded. The limit is 110
   changed non-ExecPlan files. `EP-M2` ended at 109, and `EP-M3` brings the
   branch to 126, because the 400-line file limit and the rule that tests live
   beside their module make each module several files. `EP-M3` was already
@@ -470,8 +471,9 @@ test lines.
   `EP-M1` to `EP-M3` as one pull request and plan the event stream,
   `--required`, and closure separately; (c) stop at this plateau. The
   implementing agent recommends (b): polling with shared quota is complete and
-  useful by itself, and the remaining milestones are separable. Date/Author:
-  2026-12-12, implementing agent.
+  useful by itself, and the remaining milestones are separable. Resolution: on
+  2026-12-12 the user chose (a): 175 files and 1,500 documentation lines, and
+  work continues in this branch. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -867,3 +869,5 @@ the reducer, verdict, and output modules are pure.
   set to BLOCKED: the file tolerance is exceeded and the documentation
   tolerance cannot cover `EP-M4` to `EP-M6`, so those milestones wait for the
   user's direction.
+- 2026-12-12: D22 resolved; limits raised to 175 files and 1,500
+  documentation lines. Work resumes at `EP-M4`.
