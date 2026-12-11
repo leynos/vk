@@ -24,7 +24,7 @@ use super::auth::TokenProvider;
 use super::clock::Clock;
 use super::http::HttpPort;
 use super::reducer::FetchFailure;
-use super::snapshot::{Base, PrState, Snapshot, SnapshotSource, Tokens};
+use super::snapshot::{Base, Snapshot, SnapshotSource, Tokens};
 use super::target::PullRequestTarget;
 use super::verdict::{Evaluation, evaluate};
 
@@ -122,11 +122,11 @@ where
 {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let mut snapshot = self.observed.fetch().await?;
-        if snapshot.pr_state != PrState::Open {
-            // The watch ends on the state alone, and the base branch of a
-            // merged pull request may no longer exist to have a policy.
-            return Ok(snapshot);
-        }
+        // A merged or closed pull request is held to the policy too: the
+        // reducer still gives a verdict on checks that have finished, and a
+        // verdict called required must not rest on every observed check. A
+        // base branch that is gone cannot be read, which ends the watch as
+        // an unavailable policy rather than a guess.
         let remembered = self.remembered(&snapshot.base);
         let was_remembered = remembered.is_some();
         let mut requirements = match remembered {

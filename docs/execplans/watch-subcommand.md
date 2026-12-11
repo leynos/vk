@@ -671,6 +671,14 @@ test lines.
   values. Still untested against GitHub: a live wait, a head change, event
   streams, commit statuses, and `--required` with the permission. Date/Author:
   2026-12-12, implementing agent.
+- D28. Decision (2026-12-12, second live run). With Administration: read
+  granted, `--required` gave a correct verdict on an open pull request, from a
+  ruleset. On a merged one it reported `"selection": "required"` over every
+  observed check and failed on an optional one: the wrapper passed a pull
+  request that was not open through unfiltered, on the false premise that its
+  state alone ends the watch. The policy is now applied whatever the state; a
+  base branch that is gone ends the watch as an unavailable policy. Red was
+  observed for this fix. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1120,3 +1128,5 @@ the reducer, verdict, and output modules are pure.
   operator.
 - 2026-12-12: after completion, recorded D27: the first field trial and the
   changes made from it. The live gaps it lists remain.
+- 2026-12-12: recorded D28, a defect in `--required` for merged pull requests
+  found by the second live run, and its fix.

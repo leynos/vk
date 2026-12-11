@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::future::{Future, ready};
 use std::time::Duration;
 
+use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::RequiredSnapshots;
@@ -318,21 +319,27 @@ async fn a_policy_that_cannot_be_read_fails_the_read() {
     );
 }
 
+#[rstest]
+#[case::merged(PrState::Merged)]
+#[case::closed(PrState::Closed)]
 #[tokio::test]
-async fn a_pull_request_that_is_not_open_is_passed_on_without_a_policy() {
+async fn a_pull_request_that_is_not_open_is_still_held_to_the_policy(#[case] state: PrState) {
     let setting = Setting::new();
-    setting.observed.pr_state.set(PrState::Merged);
+    setting.observed.pr_state.set(state);
+    setting.observed.build.set(CheckState::Success);
+    setting.require(&["build"]);
 
     let results = setting.fetch(1, |_| {}).await;
 
+    let snapshot = first(&results).as_ref().expect("the snapshot is read");
+    let names: Vec<&str> = snapshot
+        .checks
+        .iter()
+        .map(|check| check.name.as_str())
+        .collect();
     assert_eq!(
-        first(&results).as_ref().map(|snapshot| snapshot.pr_state),
-        Ok(PrState::Merged),
-        "the state is what ends the watch"
-    );
-    assert_eq!(
-        setting.policy_requests(),
-        0,
-        "nothing is asked of a base that may be gone"
+        (snapshot.pr_state, names),
+        (state, vec!["build"]),
+        "a verdict called required must not count an optional check of a merged pull request"
     );
 }
