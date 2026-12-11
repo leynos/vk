@@ -69,10 +69,118 @@ pub(crate) enum Input {
     },
     /// The pacing interval after a `Wait` effect elapsed.
     TickElapsed,
+    /// The event stream changed state or delivered an event.
+    Stream(StreamSignal),
     /// The overall deadline expired.
     DeadlineExpired,
     /// The caller cancelled observation.
     Cancelled,
+}
+
+/// Whether the observation uses an event stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamPolicy {
+    /// Poll only; stream inputs are ignored.
+    Off,
+    /// Use a stream when one can be had, and poll otherwise.
+    Preferred,
+    /// End the observation when no stream can be had.
+    Required,
+}
+
+/// Why no event stream is attached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamLoss {
+    /// The account is not enrolled in the Event Streams preview.
+    NotEnabled,
+    /// The installation holds as many subscriptions as it may.
+    SubscriptionLimit,
+    /// GitHub refused the subscription or the stream.
+    Forbidden,
+    /// GitHub does not know the pull request or the subscription.
+    NotFound,
+    /// GitHub ended the subscription.
+    SubscriptionEnded,
+    /// GitHub answered in an unexpected shape.
+    Protocol,
+    /// The shared request budget is holding the subscription back.
+    Deferred,
+    /// The connection failed, went quiet, or was closed.
+    Disconnected,
+}
+
+impl StreamLoss {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotEnabled => "event_streams_not_enabled",
+            Self::SubscriptionLimit => "subscription_limit",
+            Self::Forbidden => "event_stream_forbidden",
+            Self::NotFound => "event_stream_not_found",
+            Self::SubscriptionEnded => "subscription_ended",
+            Self::Protocol => "event_stream_protocol",
+            Self::Deferred => "event_stream_deferred",
+            Self::Disconnected => "event_stream_disconnected",
+        }
+    }
+
+    /// One clause saying why, for a person.
+    pub(crate) const fn describe(self) -> &'static str {
+        match self {
+            Self::NotEnabled => "event streams are not enabled for this account",
+            Self::SubscriptionLimit => "the installation has no event subscriptions to spare",
+            Self::Forbidden => "GitHub refused the event subscription",
+            Self::NotFound => "GitHub found nothing to subscribe to",
+            Self::SubscriptionEnded => "GitHub ended the event subscription",
+            Self::Protocol => "the event stream was not in the expected form",
+            Self::Deferred => "the shared request budget is holding the event stream back",
+            Self::Disconnected => "the event stream is disconnected",
+        }
+    }
+}
+
+/// What the event stream adapter tells the observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamSignal {
+    /// The stream is attached; changes from now on are announced.
+    Attached,
+    /// The stream is not attached for now; the adapter keeps trying.
+    Detached(StreamLoss),
+    /// No stream can be had; the adapter has given up.
+    Unavailable(StreamLoss),
+    /// Something about the pull request changed.
+    Hint,
+}
+
+/// How the observation learns of changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Transport {
+    /// Reads on a timer.
+    Poll,
+    /// Reads when the event stream announces a change.
+    Sse,
+    /// The event stream, plus reads on a timer for what it does not cover.
+    Hybrid,
+}
+
+impl Transport {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Poll => "poll",
+            Self::Sse => "sse",
+            Self::Hybrid => "hybrid",
+        }
+    }
+}
+
+/// How long to pause before the next routine read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Cadence {
+    /// The polling interval: nothing else announces changes.
+    Routine,
+    /// A long safety interval: the event stream announces changes.
+    Safety,
 }
 
 /// A definitive CI verdict for the pinned revision.
@@ -145,6 +253,8 @@ pub(crate) enum Stop {
     AccessDenied,
     /// GitHub answered in an unexpected shape.
     Protocol,
+    /// An event stream was required and cannot be had.
+    StreamUnavailable(StreamLoss),
     /// The deadline expired.
     Timeout {
         /// Last snapshot read, if any.
@@ -198,6 +308,13 @@ pub(crate) enum Progress {
     },
     /// The reason no verdict is available changed.
     Blocked(Blocking),
+    /// The way the observation learns of changes was decided or changed.
+    Transport {
+        /// How changes are learned of from now on.
+        mode: Transport,
+        /// Why no event stream is attached, when polling for that reason.
+        reason: Option<StreamLoss>,
+    },
 }
 
 /// Work the state machine asks its driver to do.
@@ -210,8 +327,8 @@ pub(crate) enum Effect {
         /// Why the snapshot is wanted.
         purpose: Purpose,
     },
-    /// Wait one pacing interval, then send [`Input::TickElapsed`].
-    Wait,
+    /// Wait one interval of this cadence, then send [`Input::TickElapsed`].
+    Wait(Cadence),
     /// Tell the reader about a change.
     Report(Progress),
     /// Stop with this outcome.

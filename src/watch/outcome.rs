@@ -59,6 +59,15 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
             "unexpected_response",
             "GitHub returned a response vk could not interpret",
         ),
+        Stop::StreamUnavailable(loss) => Diagnostic::new(
+            DiagnosticClass::ObservationUnavailable,
+            "transport_unavailable",
+            format!(
+                "--transport sse needs an event stream, but {} ({})",
+                loss.describe(),
+                loss.as_str()
+            ),
+        ),
         Stop::Timeout { last, blocking } => timeout_diagnostic(last.as_deref(), blocking),
         Stop::Interrupted => Diagnostic::new(
             DiagnosticClass::Interrupted,

@@ -1,0 +1,227 @@
+//! Listener tests for endings that cannot be repaired: refusals, protocol
+//! faults, and tokens that cannot be renewed.
+
+use std::cell::RefCell;
+
+use rstest::rstest;
+use serde_json::{Value, json};
+
+use super::{
+    EXPIRED, HEARTBEAT, INSTALLATION, LOST, Setting, heard, listen, requests, subscribe_ok,
+};
+use crate::watch::auth::AuthError;
+use crate::watch::auth::fake::FakeProvider;
+use crate::watch::budget::DeferralReason;
+use crate::watch::budget::fake::{ClosedBudget, FakeCapability};
+use crate::watch::http::fake::{FakeBody, FakeHttp};
+use crate::watch::reducer::{StreamLoss, StreamSignal};
+use crate::watch::stream::parser::MAX_FRAME_BYTES;
+
+#[rstest]
+#[case::expired_at_once(&[EXPIRED])]
+#[case::gone_before_attaching(&[])]
+#[tokio::test]
+async fn a_subscription_that_will_not_stay_is_given_up(#[case] first_stream: &[&str]) {
+    let http = FakeHttp::default();
+    let gone = json!({ "message": "Not Found" });
+    subscribe_ok(&http);
+    if first_stream.is_empty() {
+        http.refuse_stream(404, &gone);
+    } else {
+        http.stream(FakeBody::ending(first_stream));
+    }
+    subscribe_ok(&http);
+    http.refuse_stream(404, &gone);
+
+    let signals = heard(&http, 10).await;
+
+    assert_eq!(
+        signals.last(),
+        Some(&StreamSignal::Unavailable(StreamLoss::NotFound)),
+        "one fresh subscription is tried, not an endless series: {signals:?}"
+    );
+    assert_eq!(
+        requests(&http).len(),
+        4,
+        "two subscriptions and two attempts to attach, then nothing"
+    );
+}
+
+#[rstest]
+#[case::deleted(
+    r#"{"outcome":"subscription_ended","reason":"deleted"}"#,
+    StreamLoss::SubscriptionEnded
+)]
+#[case::revoked(
+    r#"{"outcome":"subscription_ended","reason":"access_revoked"}"#,
+    StreamLoss::SubscriptionEnded
+)]
+#[case::unknown_reason(
+    r#"{"outcome":"subscription_ended","reason":"novel"}"#,
+    StreamLoss::SubscriptionEnded
+)]
+#[case::unknown_outcome(r#"{"outcome":"novel"}"#, StreamLoss::Protocol)]
+#[case::unreadable("not json", StreamLoss::Protocol)]
+#[tokio::test]
+async fn an_ending_that_cannot_be_repaired_is_final(#[case] data: &str, #[case] loss: StreamLoss) {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    let end = format!("event: github.stream.end\ndata: {data}\n\n");
+    http.stream(FakeBody::ending(&[HEARTBEAT, &end]));
+
+    let signals = heard(&http, 10).await;
+
+    assert_eq!(
+        signals,
+        [StreamSignal::Attached, StreamSignal::Unavailable(loss)],
+        "nothing is attached again after {data}"
+    );
+    assert_eq!(requests(&http).len(), 2, "and nothing more is requested");
+}
+
+#[tokio::test]
+async fn a_frame_too_large_to_be_an_event_ends_listening() {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    let flood = "x".repeat(MAX_FRAME_BYTES + 1);
+    http.stream(FakeBody::ending(&["data: ", &flood]));
+
+    let signals = heard(&http, 10).await;
+
+    assert_eq!(
+        signals,
+        [
+            StreamSignal::Attached,
+            StreamSignal::Unavailable(StreamLoss::Protocol)
+        ],
+        "an unbounded frame is not buffered and not retried"
+    );
+}
+
+#[tokio::test]
+async fn an_account_outside_the_preview_is_remembered() {
+    let http = FakeHttp::default();
+    http.reply(
+        403,
+        &json!({ "message": "Event subscriptions are not enabled for this account." }),
+    );
+
+    let result = listen(&http, Setting::default(), 10).await;
+
+    assert_eq!(
+        result.signals,
+        [StreamSignal::Unavailable(StreamLoss::NotEnabled)],
+        "there is no stream to be had"
+    );
+    assert_eq!(result.noted, [INSTALLATION], "and the host remembers it");
+}
+
+#[tokio::test]
+async fn a_remembered_finding_costs_no_request() {
+    let http = FakeHttp::default();
+    let setting = Setting {
+        capability: FakeCapability {
+            disabled: RefCell::new(vec![INSTALLATION]),
+        },
+        ..Setting::default()
+    };
+
+    let result = listen(&http, setting, 10).await;
+
+    assert_eq!(
+        result.signals,
+        [StreamSignal::Unavailable(StreamLoss::NotEnabled)],
+        "the answer is the remembered one"
+    );
+    assert_eq!(http.sent(), [], "GitHub is not asked again");
+}
+
+#[rstest]
+#[case::limit(422, json!({ "message": "Subscription limit exceeded" }), StreamLoss::SubscriptionLimit)]
+#[case::forbidden(403, json!({ "message": "Resource not accessible by integration" }), StreamLoss::Forbidden)]
+#[case::not_found(404, json!({ "message": "Not Found" }), StreamLoss::NotFound)]
+#[tokio::test]
+async fn other_refusals_are_final_but_not_remembered(
+    #[case] status: u16,
+    #[case] body: Value,
+    #[case] loss: StreamLoss,
+) {
+    let http = FakeHttp::default();
+    http.reply(status, &body);
+
+    let result = listen(&http, Setting::default(), 10).await;
+
+    assert_eq!(
+        result.signals,
+        [StreamSignal::Unavailable(loss)],
+        "HTTP {status} ends listening"
+    );
+    assert_eq!(
+        result.noted,
+        Vec::<u64>::new(),
+        "only the exact not-enabled refusal says anything about the account"
+    );
+}
+
+#[tokio::test]
+async fn a_success_that_is_not_a_stream_is_a_protocol_fault() {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    http.refuse_stream(200, &json!({ "events": [] }));
+
+    let signals = heard(&http, 10).await;
+
+    assert_eq!(
+        signals,
+        [StreamSignal::Unavailable(StreamLoss::Protocol)],
+        "a JSON body is never read as if it were events"
+    );
+}
+
+#[tokio::test]
+async fn a_deferred_request_is_retried_and_named() {
+    let http = FakeHttp::default();
+    let budget = ClosedBudget(DeferralReason::Reserve);
+    let setting = Setting {
+        budget: Some(&budget),
+        ..Setting::default()
+    };
+
+    let result = listen(&http, setting, 3).await;
+
+    assert_eq!(
+        result.signals,
+        [StreamSignal::Detached(StreamLoss::Deferred); 3],
+        "the shared budget may admit the request later"
+    );
+    assert_eq!(http.sent(), [], "nothing is sent while it does not");
+}
+
+#[rstest]
+#[case::refused(
+    AuthError::AppRejected,
+    StreamSignal::Unavailable(StreamLoss::Forbidden)
+)]
+#[case::unreachable(AuthError::Unavailable, LOST)]
+#[tokio::test]
+async fn a_token_that_cannot_be_renewed_decides_the_outcome(
+    #[case] error: AuthError,
+    #[case] expected: StreamSignal,
+) {
+    let http = FakeHttp::default();
+    let setting = Setting {
+        provider: FakeProvider::failing(error),
+        // Inside the renewal margin, so a replacement is asked for first.
+        token_seconds: 60,
+        ..Setting::default()
+    };
+
+    let result = listen(&http, setting, 1).await;
+
+    assert_eq!(
+        result.signals,
+        [expected],
+        "the listener ends as the renewal did"
+    );
+    assert_eq!(http.sent(), [], "no request is made without a valid token");
+}

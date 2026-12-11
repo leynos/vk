@@ -36,7 +36,7 @@ expression: without_timestamp(stdout_document(&run))
     "graphql": 3,
     "graphql_points": 3,
     "reconnects": 0,
-    "rest": 2
+    "rest": 3
   },
   "schema_version": "1",
   "selection": "all_observed",

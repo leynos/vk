@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::watch::api::RequestCounts;
 use crate::watch::diagnostic::SCHEMA_VERSION;
-use crate::watch::reducer::Verdict;
+use crate::watch::reducer::{Transport, Verdict};
 use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};
 use crate::watch::target::Target;
 
@@ -25,6 +25,10 @@ pub(crate) struct Provenance<'a> {
     pub(crate) requests: &'a RequestCounts,
     /// Maximum check items to include.
     pub(crate) limit: usize,
+    /// Transport in use when the verdict was reached.
+    pub(crate) transport: Transport,
+    /// Times the event stream was attached again after its first attachment.
+    pub(crate) reconnects: u32,
 }
 
 impl Verdict {
@@ -269,7 +273,7 @@ impl ResultDocument {
                 truncated: items.len() < reported.len(),
                 items,
             },
-            transport: "poll",
+            transport: provenance.transport.as_str(),
             auth: AuthSection {
                 kind: "app_installation",
                 app_id: provenance.app_id.to_owned(),
@@ -279,7 +283,7 @@ impl ResultDocument {
                 rest: provenance.requests.rest(),
                 graphql: provenance.requests.graphql(),
                 graphql_points: provenance.requests.graphql_points(),
-                reconnects: 0,
+                reconnects: provenance.reconnects,
             },
             exit_code: verdict.exit_code(),
         }

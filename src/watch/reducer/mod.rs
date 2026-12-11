@@ -10,14 +10,19 @@
 //! - a head that moves ends a pinned observation, and starts a following
 //!   one again with no evidence carried over;
 //! - a response to a request that is no longer awaited changes nothing;
+//! - with an event stream, the first read follows the first word from the
+//!   stream, and a read that an event overtook is never the basis of a
+//!   verdict;
 //! - nothing happens after the observation has finished.
 
+mod stream;
 mod types;
 
+use stream::StreamState;
 use types::Candidate;
 pub(crate) use types::{
-    Blocking, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Ticket,
-    Verdict,
+    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop,
+    StreamLoss, StreamPolicy, StreamSignal, Ticket, Transport, Verdict,
 };
 
 use super::snapshot::{Completeness, Counts, PrState, Snapshot, check_changes};
@@ -28,6 +33,8 @@ use super::verdict::{Evaluation, evaluate};
 enum Phase {
     /// Not yet started.
     Idle,
+    /// Started, and waiting to hear whether an event stream is attached.
+    Attaching,
     /// A snapshot request is outstanding.
     Fetching {
         /// Ticket of the outstanding request.
@@ -70,6 +77,13 @@ pub(crate) struct WatchState {
     last: Option<Box<Snapshot>>,
     /// What currently prevents a verdict.
     blocking: Blocking,
+    /// What is known of the event stream.
+    stream: StreamState,
+    /// Whether the outstanding read was overtaken by an event or an
+    /// attachment, and so may describe a state that no longer holds.
+    is_overtaken: bool,
+    /// Whether the next pause is skipped because the last read was overtaken.
+    rereads_at_once: bool,
 }
 
 impl WatchState {
@@ -87,6 +101,9 @@ impl WatchState {
             phase: Phase::Idle,
             last: None,
             blocking: Blocking::Starting,
+            stream: StreamState::default(),
+            is_overtaken: false,
+            rereads_at_once: false,
         }
     }
 
@@ -110,9 +127,9 @@ impl WatchState {
                 };
                 self.finish(Outcome::Stopped(stop))
             }
-            (Phase::Idle, Input::Start) | (Phase::Waiting, Input::TickElapsed) => {
-                vec![self.fetch(None)]
-            }
+            (Phase::Idle, Input::Start) => self.start(),
+            (Phase::Waiting, Input::TickElapsed) => vec![self.fetch(None)],
+            (_, Input::Stream(signal)) => self.on_stream(signal),
             (
                 Phase::Fetching { ticket, candidate },
                 Input::Snapshot {
@@ -139,6 +156,11 @@ impl WatchState {
     /// Handle the snapshot that answers the outstanding request.
     fn accept(&mut self, snapshot: Snapshot, candidate: Option<Candidate>) -> Vec<Effect> {
         let mut effects = Vec::new();
+        // A read that an event overtook confirms nothing, and is followed
+        // by another at once instead of a pause.
+        let was_overtaken = std::mem::take(&mut self.is_overtaken);
+        let candidate = candidate.filter(|_| !was_overtaken);
+        self.rereads_at_once = was_overtaken;
         if let Some(stop) = self.bind_attempt(snapshot.attempt) {
             return self.finish(Outcome::Stopped(stop));
         }
@@ -166,6 +188,8 @@ impl WatchState {
         }
         let snapshot = Box::new(snapshot);
         self.last = Some(snapshot.clone());
+        // The transport is told first, so that it is known when the head is.
+        effects.splice(0..0, self.report_transport());
         effects.extend(self.decide(snapshot, candidate.as_ref()));
         effects
     }
@@ -256,6 +280,9 @@ impl WatchState {
 
     /// Handle a failure of the outstanding request.
     fn fetch_failed(&mut self, failure: FetchFailure) -> Vec<Effect> {
+        // The pause that follows a failure is kept; the read after it is as
+        // fresh as a read made now would be.
+        self.is_overtaken = false;
         match failure {
             FetchFailure::Transient => self.wait(Blocking::UpstreamUnavailable),
             FetchFailure::Deferred(reason) => self.wait(Blocking::Deferred(reason)),
@@ -274,14 +301,19 @@ impl WatchState {
             Purpose::Routine
         };
         self.phase = Phase::Fetching { ticket, candidate };
+        self.rereads_at_once = false;
         Effect::Fetch { ticket, purpose }
     }
 
     /// Pace before the next routine snapshot, reporting a changed reason.
     fn wait(&mut self, blocking: Blocking) -> Vec<Effect> {
         let mut effects = self.block(blocking);
-        self.phase = Phase::Waiting;
-        effects.push(Effect::Wait);
+        if self.rereads_at_once {
+            effects.push(self.fetch(None));
+        } else {
+            self.phase = Phase::Waiting;
+            effects.push(Effect::Wait(self.cadence()));
+        }
         effects
     }
 

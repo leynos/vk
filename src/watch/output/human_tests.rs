@@ -1,10 +1,11 @@
 //! Tests for the human transcript.
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use rstest::rstest;
 
 use super::{HumanProgress, Style, Summary, write_header, write_summary};
 use crate::watch::observe::ProgressSink;
-use crate::watch::reducer::{Blocking, Progress, Verdict};
+use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport, Verdict};
 use crate::watch::snapshot::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
 };
@@ -279,5 +280,40 @@ fn run_progress_is_worded_for_a_run() {
             "Waiting: the run finished; confirming with a final read\n",
         ),
         "a run transcript speaks of the attempt, its jobs, and the run"
+    );
+}
+
+#[rstest]
+#[case::listening(Transport::Sse, None, "Listening for events from GitHub\n")]
+#[case::hybrid(
+    Transport::Hybrid,
+    None,
+    "Listening for events from GitHub; commit statuses are polled\n"
+)]
+#[case::not_enabled(
+    Transport::Poll,
+    Some(StreamLoss::NotEnabled),
+    "Polling: event streams are not enabled for this account\n"
+)]
+#[case::disconnected(
+    Transport::Poll,
+    Some(StreamLoss::Disconnected),
+    "Polling: the event stream is disconnected\n"
+)]
+fn the_transport_is_said_in_one_line(
+    #[case] mode: Transport,
+    #[case] reason: Option<StreamLoss>,
+    #[case] expected: &str,
+) {
+    let mut buffer = Vec::new();
+    let mut sink = HumanProgress::new(&mut buffer);
+
+    sink.report(&Progress::Transport { mode, reason })
+        .expect("writing to memory succeeds");
+
+    assert_eq!(
+        String::from_utf8(buffer).expect("output is UTF-8"),
+        expected,
+        "a reader is told how changes are learned of, and why when it is by polling"
     );
 }

@@ -96,6 +96,10 @@ pub(crate) struct Ledger {
     /// Allowances by bucket key.
     #[serde(default)]
     pub(crate) allowances: BTreeMap<String, Allowance>,
+    /// Installations whose account is known to lack the Event Streams
+    /// preview, by installation key, with the time the finding lapses.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) streams_disabled_until: BTreeMap<String, DateTime<Utc>>,
 }
 
 impl Default for Ledger {
@@ -103,6 +107,7 @@ impl Default for Ledger {
         Self {
             version: LEDGER_VERSION,
             allowances: BTreeMap::new(),
+            streams_disabled_until: BTreeMap::new(),
         }
     }
 }
@@ -114,6 +119,7 @@ impl Ledger {
             allowance.refresh(now);
             !allowance.is_blank()
         });
+        self.streams_disabled_until.retain(|_, until| *until > now);
     }
 }
 

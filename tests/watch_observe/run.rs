@@ -183,3 +183,24 @@ fn pull_request_options_are_refused_before_any_request(passing_run: Harness, #[c
         "a usage error is reported before any request"
     );
 }
+
+#[rstest]
+fn a_run_cannot_be_watched_over_an_event_stream(passing_run: Harness) {
+    let run = watch_run(&passing_run, &["--json", "--transport", "sse"]);
+
+    assert_eq!(run.code, 5, "no stream covers a workflow run: {run:?}");
+    assert_eq!(run.stdout, "", "a refusal is never a verdict");
+    let document = run.stderr_document();
+    assert_eq!(
+        (field(&document, "code"), field(&document, "accepted")),
+        (
+            &serde_json::json!("transport_unavailable"),
+            &serde_json::json!(["auto", "poll"])
+        ),
+        "the diagnostic names the transports a run accepts: {document}"
+    );
+    assert!(
+        passing_run.github.requests().is_empty(),
+        "the refusal happens before any credential is used"
+    );
+}

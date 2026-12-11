@@ -6,7 +6,7 @@ use rstest::rstest;
 
 use super::{HEAD, fetched, finished, snapshot};
 use crate::watch::reducer::{
-    Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Verdict, WatchState,
+    Cadence, Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Verdict, WatchState,
 };
 use crate::watch::snapshot::{CheckKind, CheckRecord, CheckState, Snapshot};
 
@@ -68,7 +68,11 @@ fn the_first_read_pins_the_attempt_it_finds() {
 #[test]
 fn a_rerun_supersedes_the_pinned_attempt() {
     let (mut state, effects) = started(None, run_on(1, CheckState::Pending, Vec::new()));
-    assert_eq!(effects.last(), Some(&Effect::Wait), "the run is pending");
+    assert_eq!(
+        effects.last(),
+        Some(&Effect::Wait(Cadence::Routine)),
+        "the run is pending"
+    );
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
 
     // The re-run passes, but it is not the execution that was being watched.
@@ -178,7 +182,7 @@ fn a_pending_run_is_not_decided_by_finished_jobs() {
     );
     assert_eq!(
         effects.last(),
-        Some(&Effect::Wait),
+        Some(&Effect::Wait(Cadence::Routine)),
         "the run is still watched"
     );
 }
@@ -225,7 +229,7 @@ fn job_changes_are_reported_while_the_run_is_pending() {
 /// The ticket of the request the reducer is waiting on, ticking first when
 /// it is pausing between reads.
 fn awaited_ticket(state: &mut WatchState, effects: &[Effect]) -> crate::watch::reducer::Ticket {
-    if effects.last() == Some(&Effect::Wait) {
+    if effects.last() == Some(&Effect::Wait(Cadence::Routine)) {
         return fetched(&state.step(Input::TickElapsed)).0;
     }
     fetched(effects).0

@@ -24,6 +24,7 @@ mod reducer;
 pub(crate) mod sanitize;
 mod session;
 mod snapshot;
+mod stream;
 pub(crate) mod target;
 mod verdict;
 

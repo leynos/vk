@@ -2,14 +2,16 @@
 //!
 //! `named` documents the design's terminal-verdict table case by case, and
 //! `revision` the rows about a moved head or base, and `attempt` those about
-//! workflow runs.
+//! workflow runs, and `stream` the rules for an event stream.
 //! `property` drives generated input sequences and checks each effect against
 //! a model that tracks only what the driver could know from earlier effects.
 
 mod attempt;
 mod named;
+mod overtaken;
 mod property;
 mod revision;
+mod stream;
 
 use chrono::{DateTime, Utc};
 

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{StreamContext, StreamProgress};
 use crate::watch::observe::ProgressSink;
-use crate::watch::reducer::{Blocking, Progress};
+use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport};
 use crate::watch::snapshot::{CheckChange, CheckKind, CheckState, Counts, IncompleteReason};
 
 /// Head most cases report.
@@ -244,5 +244,84 @@ fn hostile_names_stay_inside_one_json_string() {
             .and_then(|record| record.pointer("/check/name")),
         Some(&json!("evil\n{\"event\":\"result\"}")),
         "the name survives intact as data"
+    );
+}
+
+/// A change of transport.
+const fn transport(mode: Transport, reason: Option<StreamLoss>) -> Progress {
+    Progress::Transport { mode, reason }
+}
+
+#[test]
+fn a_stream_starts_by_naming_its_transport_and_why_it_polls() {
+    let mut events = vec![transport(Transport::Poll, Some(StreamLoss::NotEnabled))];
+    events.extend(first_read());
+
+    let written = stream(50, &events);
+
+    let started = written.records.first().expect("a first record");
+    assert_eq!(
+        (
+            started.get("event"),
+            started.get("transport"),
+            started.get("transport_reason")
+        ),
+        (
+            Some(&json!("started")),
+            Some(&json!("poll")),
+            Some(&json!("event_streams_not_enabled"))
+        ),
+        "the reason for polling is a stable code on the first record"
+    );
+    assert_eq!(
+        written.next_sequence, 2,
+        "a transport known before the first record is not a record of its own"
+    );
+}
+
+#[test]
+fn a_stream_that_listens_gives_no_reason() {
+    let mut events = vec![transport(Transport::Sse, None)];
+    events.extend(first_read());
+
+    let written = stream(50, &events);
+
+    let started = written.records.first().expect("a first record");
+    assert_eq!(
+        (started.get("transport"), started.get("transport_reason")),
+        (Some(&json!("sse")), None),
+        "an absent reason is an absent field, not a null"
+    );
+}
+
+#[test]
+fn a_later_change_of_transport_is_a_record_in_sequence() {
+    let mut events = vec![transport(Transport::Sse, None)];
+    events.extend(first_read());
+    events.push(transport(Transport::Poll, Some(StreamLoss::Disconnected)));
+    events.push(transport(Transport::Hybrid, None));
+
+    let written = stream(50, &events);
+
+    let changes: Vec<&Value> = written
+        .records
+        .iter()
+        .filter(|record| record.get("event") == Some(&json!("transport_changed")))
+        .collect();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|record| (
+                record.get("sequence").and_then(Value::as_u64),
+                record.get("transport").and_then(Value::as_str),
+                record.get("reason").and_then(Value::as_str),
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (Some(2), Some("poll"), Some("event_stream_disconnected")),
+            (Some(3), Some("hybrid"), None)
+        ],
+        "each change says what the transport is now and why: {:?}",
+        written.records
     );
 }

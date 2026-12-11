@@ -15,11 +15,11 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::Session;
-use crate::cli_args::WatchArgs;
+use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::watch::api::{ApiOrigin, RequestCounts};
 use crate::watch::auth::AuthError;
 use crate::watch::auth::fake::FakeProvider;
-use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::fake::{FakeCapability, OpenBudget};
 use crate::watch::budget::{Budget, Reserves};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::diagnostic::{Diagnostic, DiagnosticClass};
@@ -37,14 +37,20 @@ mod delivery;
 mod run_target;
 #[path = "session_tests/stream.rs"]
 mod stream;
+#[path = "session_tests/transport.rs"]
+mod transport;
 
 /// Pull request every session observes.
 const PR_URL: &str = "https://github.com/octo/widgets/pull/7";
 
 /// Build a plan for `PR_URL` after applying `adjust` to the arguments.
+///
+/// The plan polls unless `adjust` says otherwise, so that a test scripts
+/// only reads; the event stream has tests of its own.
 fn plan(adjust: impl FnOnce(&mut WatchArgs)) -> WatchPlan {
     let mut args = WatchArgs {
         target: PR_URL.to_owned(),
+        transport: Some(TransportPolicy::Poll),
         ..WatchArgs::default()
     };
     adjust(&mut args);
@@ -108,6 +114,7 @@ async fn run_with<F: Future<Output = ()>>(
     let host = host();
     let clock = FakeClock::new();
     let counts = RequestCounts::default();
+    let capability = FakeCapability::default();
     let session = Session {
         plan,
         host: &host,
@@ -116,6 +123,7 @@ async fn run_with<F: Future<Output = ()>>(
         provider: wiring.provider,
         counts: &counts,
         budget: wiring.budget,
+        capability: &capability,
         mode: wiring.mode,
         style: Style { is_coloured: false },
     };

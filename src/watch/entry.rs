@@ -25,6 +25,7 @@ use super::output::write_diagnostic;
 use super::plan::{OutputMode, WatchPlan};
 use super::sanitize::for_display;
 use super::session::Session;
+use super::target::Target;
 use crate::VkError;
 use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
@@ -106,6 +107,7 @@ async fn observe_target(
         provider: &provider,
         counts: &counts,
         budget: &budget,
+        capability: &budget,
         mode,
         style: Style {
             is_coloured: wants_colour(&plan, env, streams.is_stdout_terminal),
@@ -127,11 +129,11 @@ fn refuse_unavailable_capabilities(plan: &WatchPlan) -> Result<(), Diagnostic> {
             "this build cannot discover required checks; omit --required to observe all checks",
         ));
     }
-    if plan.transport == TransportPolicy::Sse {
+    if plan.transport == TransportPolicy::Sse && matches!(plan.target, Target::Run(_)) {
         return Err(Diagnostic::new(
             DiagnosticClass::ObservationUnavailable,
             "transport_unavailable",
-            "this build cannot use event streams; use --transport auto or poll",
+            "event streams cover pull requests only; a workflow run is polled",
         )
         .with_accepted(vec!["auto".to_owned(), "poll".to_owned()]));
     }

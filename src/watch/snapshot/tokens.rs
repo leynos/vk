@@ -14,7 +14,8 @@ const RENEWAL_MARGIN_MINUTES: i64 = 5;
 
 /// The installation token a snapshot source reads with.
 ///
-/// Owned by one source for one invocation; nothing is cached beyond it.
+/// Shared by one invocation's snapshot source and event listener, so that
+/// both read with the same token; nothing is cached beyond the invocation.
 pub(crate) struct Tokens<'a, C, P> {
     /// Time source.
     pub(crate) clock: &'a C,

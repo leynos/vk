@@ -2,7 +2,9 @@
 //! base that changes while the head stays put.
 
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_under};
-use crate::watch::reducer::{Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Verdict};
+use crate::watch::reducer::{
+    Cadence, Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Verdict,
+};
 use crate::watch::snapshot::{Base, CheckState, Snapshot};
 
 /// A passing snapshot of `head`.
@@ -96,7 +98,7 @@ fn a_followed_head_with_running_checks_keeps_waiting() {
     );
     assert_eq!(
         effects.last(),
-        Some(&Effect::Wait),
+        Some(&Effect::Wait(Cadence::Routine)),
         "the new head's checks are awaited: {effects:?}"
     );
 }
@@ -163,7 +165,7 @@ fn a_read_that_finds_nothing_new_reports_no_tally() {
 
     assert_eq!(
         effects,
-        [Effect::Wait],
+        [Effect::Wait(Cadence::Routine)],
         "a quiet read produces no progress at all"
     );
 }

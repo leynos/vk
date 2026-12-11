@@ -7,6 +7,7 @@
 //! directory; it has no daemon, listener, or leader. A request that is not
 //! admitted is deferred, never sent anyway.
 
+mod capability;
 mod file;
 mod headers;
 mod model;
@@ -17,6 +18,7 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 
+pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
 pub(crate) use headers::{Pause, RateReport, is_rate_limited, rate_report};
 pub(crate) use store::LedgerStore;
@@ -121,7 +123,10 @@ pub(crate) mod fake {
 
     use std::cell::RefCell;
 
-    use super::{Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation};
+    use super::{
+        Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation,
+        StreamCapability,
+    };
 
     /// Admits every request and records what crossed it.
     #[derive(Default)]
@@ -146,6 +151,23 @@ pub(crate) mod fake {
 
         fn settle(&self, _reservation: Reservation, report: Option<&RateReport>) {
             self.settled.borrow_mut().push(report.copied());
+        }
+    }
+
+    /// Remembers what it is told about the preview, for one test.
+    #[derive(Default)]
+    pub(crate) struct FakeCapability {
+        /// Installations noted as lacking the preview.
+        pub(crate) disabled: RefCell<Vec<u64>>,
+    }
+
+    impl StreamCapability for FakeCapability {
+        fn is_known_disabled(&self, installation_id: u64) -> bool {
+            self.disabled.borrow().contains(&installation_id)
+        }
+
+        fn note_disabled(&self, installation_id: u64) {
+            self.disabled.borrow_mut().push(installation_id);
         }
     }
 

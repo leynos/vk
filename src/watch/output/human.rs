@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use super::result::display_order;
 use crate::watch::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
-use crate::watch::reducer::{Blocking, Progress, Verdict};
+use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport, Verdict};
 use crate::watch::sanitize::for_display;
 use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};
 
@@ -70,6 +70,18 @@ impl Subject {
             Self::Checks => "Checks",
             Self::Run => "Jobs",
         }
+    }
+}
+
+/// Say how the watch learns of changes from now on.
+fn describe_transport(mode: Transport, reason: Option<StreamLoss>) -> String {
+    match (mode, reason) {
+        (Transport::Sse, _) => "Listening for events from GitHub".to_owned(),
+        (Transport::Hybrid, _) => {
+            "Listening for events from GitHub; commit statuses are polled".to_owned()
+        }
+        (Transport::Poll, Some(loss)) => format!("Polling: {}", loss.describe()),
+        (Transport::Poll, None) => "Polling".to_owned(),
     }
 }
 
@@ -166,6 +178,9 @@ impl ProgressSink for HumanProgress<'_> {
             Progress::Blocked(blocking) => {
                 let reason = describe_blocking(self.subject, *blocking);
                 writeln!(self.out, "Waiting: {reason}")
+            }
+            Progress::Transport { mode, reason } => {
+                writeln!(self.out, "{}", describe_transport(*mode, *reason))
             }
         }?;
         self.out.flush()

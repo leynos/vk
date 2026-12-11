@@ -17,6 +17,8 @@ mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub, stdout_document};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
+#[path = "watch_observe/events.rs"]
+mod events;
 #[path = "watch_observe/quota.rs"]
 mod quota;
 #[path = "watch_observe/revision.rs"]
@@ -281,7 +283,6 @@ fn the_human_transcript_goes_to_stdout(harness: Harness) {
 
 #[rstest]
 #[case::required(&["--required"], "requirements_unavailable")]
-#[case::event_stream(&["--transport", "sse"], "transport_unavailable")]
 fn an_unavailable_capability_is_refused_before_any_request(
     harness: Harness,
     #[case] options: &[&str],

@@ -1,8 +1,9 @@
 //! A loopback stand-in for the GitHub API that `vk watch` calls.
 //!
-//! The stub answers the requests a polling watch makes: the installation
-//! lookup, the token exchange, the GraphQL checks query for a pull request,
-//! and the REST reads of a workflow run. It records every request so that
+//! The stub answers the requests a watch makes: the installation lookup,
+//! the token exchange, the GraphQL checks query for a pull request, the
+//! REST reads of a workflow run, and event subscriptions with their
+//! streams. It records every request so that
 //! tests can assert which credentials were presented, and it refuses reads
 //! that do not carry the installation token it issued.
 
@@ -13,19 +14,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use cap_std::ambient_authority;
-use cap_std::fs::Dir;
 use serde_json::{Value, json};
 
-use crate::watch_support::{WatchRun, WatchSandbox};
+use crate::watch_support::WatchRun;
 
 #[path = "stub_checks.rs"]
 mod checks;
+#[path = "stub_config.rs"]
+mod config;
+#[path = "stub_events.rs"]
+mod events;
 #[path = "stub_quota.rs"]
 mod quota;
 #[path = "stub_runs.rs"]
 mod runs;
 pub use checks::Check;
+pub use events::StreamStep;
 pub use runs::{Job, RunState};
 
 /// Installation token the stub issues.
@@ -75,6 +79,8 @@ struct State {
     runs: runs::RunScript,
     /// Scripted rate-limit behaviour.
     quota: quota::Quota,
+    /// Scripted event subscriptions and streams.
+    events: events::EventScript,
     /// Requests received.
     requests: Vec<Recorded>,
 }
@@ -121,7 +127,7 @@ impl StubGitHub {
                     if let Ok(stream) = stream {
                         // A malformed or abandoned connection only affects
                         // the client that made it.
-                        let _ignored = serve(stream, &state);
+                        let _ignored = serve(stream, &state, &is_stopping);
                     }
                 }
             })
@@ -138,46 +144,6 @@ impl StubGitHub {
     #[must_use]
     pub fn origin(&self) -> String {
         format!("http://{}", self.address)
-    }
-
-    /// Point the sandbox's trusted host configuration at this stub.
-    ///
-    /// Writes `watch-host.toml` and an owner-only copy of the throwaway key
-    /// into the sandbox's configuration directory, with a polling interval
-    /// short enough for tests.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the files cannot be written.
-    pub fn configure(&self, sandbox: &WatchSandbox) {
-        let directory = sandbox.home().join(".config").join("vk");
-        Dir::create_ambient_dir_all(&directory, ambient_authority())
-            .expect("create sandbox configuration directory");
-        let config = Dir::open_ambient_dir(&directory, ambient_authority())
-            .expect("open sandbox configuration directory");
-        let fixtures = Dir::open_ambient_dir(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/watch"),
-            ambient_authority(),
-        )
-        .expect("open watch fixtures");
-        let key = fixtures
-            .read_to_string("throwaway-app-key.private.txt")
-            .expect("read throwaway key");
-        config.write("app-key.txt", key).expect("write key copy");
-        restrict_to_owner(&config, "app-key.txt");
-        let host = format!(
-            concat!(
-                "app_id = 6169914\n",
-                "private_key_path = \"app-key.txt\"\n",
-                "api_origin = \"{}\"\n",
-                "poll_interval_min = \"20ms\"\n",
-                "poll_interval_max = \"40ms\"\n",
-            ),
-            self.origin()
-        );
-        config
-            .write("watch-host.toml", host)
-            .expect("write host configuration");
     }
 
     /// Answer the installation lookup with `status` instead of success.
@@ -212,6 +178,17 @@ impl StubGitHub {
         lock(&self.state).quota.limit_next_graphql(seconds);
     }
 
+    /// Enrol the account in the Event Streams preview. The first stream
+    /// attached follows `steps`; every stream then idles on heartbeats.
+    pub fn stream_events(&self, steps: &[StreamStep]) {
+        lock(&self.state).events.enable(steps);
+    }
+
+    /// Enrol the account, but answer the stream request with plain JSON.
+    pub fn answer_streams_with_json(&self) {
+        lock(&self.state).events.enable_without_streams();
+    }
+
     /// Every request received so far.
     #[must_use]
     pub fn requests(&self) -> Vec<Recorded> {
@@ -233,28 +210,20 @@ impl Drop for StubGitHub {
         self.is_stopping.store(true, Ordering::SeqCst);
         // Wake the accept loop so that it notices the flag.
         drop(TcpStream::connect(self.address));
-        if let Some(worker) = self.worker.take() {
+        // Taken before joining: a stream still running locks the state.
+        let streams = lock(&self.state).events.take_workers();
+        for worker in self.worker.take().into_iter().chain(streams) {
             drop(worker.join());
         }
     }
 }
 
-/// Remove group and other access, as `vk watch` requires of a key.
-#[cfg(unix)]
-fn restrict_to_owner(directory: &Dir, name: &str) {
-    use cap_std::fs::{Permissions, PermissionsExt};
-
-    directory
-        .set_permissions(name, Permissions::from_mode(0o600))
-        .expect("restrict key permissions");
-}
-
-/// Platforms without permission bits need no restriction.
-#[cfg(not(unix))]
-fn restrict_to_owner(_directory: &Dir, _name: &str) {}
-
 /// Read one request from `stream`, record it, and answer it.
-fn serve(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
+fn serve(
+    stream: TcpStream,
+    state: &Arc<Mutex<State>>,
+    is_stopping: &Arc<AtomicBool>,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     reader.read_line(&mut request_line)?;
@@ -287,9 +256,12 @@ fn serve(stream: TcpStream, state: &Mutex<State>) -> std::io::Result<()> {
         authorization,
         body: String::from_utf8_lossy(&body).into_owned(),
     };
+    let mut stream = reader.into_inner();
+    if events::opens_stream(&recorded, state) {
+        return events::serve_stream(stream, recorded, state, Arc::clone(is_stopping));
+    }
     let (status, reply) = answer(&recorded, state);
     let metering = lock(state).quota.take_headers();
-    let mut stream = reader.into_inner();
     write!(
         stream,
         "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\n{metering}content-length: {}\r\nconnection: close\r\n\r\n{reply}",
@@ -308,6 +280,13 @@ fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
         ("POST", path) if path == token_path => answer_token_exchange(request),
         ("POST", "/graphql") => answer_graphql(request, &mut state),
         ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut state),
+        (_, path) if path.starts_with(events::SUBSCRIPTIONS) => {
+            if presents_installation_token(request) {
+                state.events.answer(request)
+            } else {
+                unauthorized()
+            }
+        }
         _ => (404, json!({ "message": "Not Found" }).to_string()),
     }
 }

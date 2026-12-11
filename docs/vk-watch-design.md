@@ -318,6 +318,12 @@ Cache a confirmed preview-disabled capability result for the installation in
 host state, with a proposed one-hour expiry. Do not cache a generic `403` as
 preview denial: permission and rate-limit failures require different handling.
 
+As delivered: a stream that drops, or whose subscription expires, is reported
+and polled around while the listener attaches again, under `--transport sse`
+too; only a refusal that retrying cannot repair ends an `sse` watch. Workflow
+runs are always polled: the mode that uses a pull request's stream as a hint
+for a run is not built. No subscription is ever deleted.
+
 A process owns its stream connection; an idempotent subscription response does
 not prove exclusive ownership of the server subscription. The prototype must
 establish ownership across separate installation tokens and refresh before

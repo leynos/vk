@@ -42,17 +42,18 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         repo: "widgets".to_owned(),
         number: 7,
     };
+    let tokens = Tokens {
+        clock: &clock,
+        provider: &provider,
+        scope: target.token_scope(),
+        credential: RefCell::new(credential("ghs_first", 3600)),
+    };
     let source = GraphqlSnapshots {
         target: &target,
         api: ApiClient::new(http, &origin, &counts, &budget),
         counts: &counts,
         clock: &clock,
-        tokens: Tokens {
-            clock: &clock,
-            provider: &provider,
-            scope: target.token_scope(),
-            credential: RefCell::new(credential("ghs_first", 3600)),
-        },
+        tokens: &tokens,
     };
     let result = source.fetch().await;
     Fetched {

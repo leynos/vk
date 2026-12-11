@@ -42,16 +42,17 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         run_id: 42,
         attempt: None,
     };
+    let tokens = Tokens {
+        clock: &clock,
+        provider: &provider,
+        scope: target.token_scope(),
+        credential: RefCell::new(credential("ghs_first", 3600)),
+    };
     let source = RunSnapshots {
         target: &target,
         api: ApiClient::new(http, &origin, &counts, &budget),
         clock: &clock,
-        tokens: Tokens {
-            clock: &clock,
-            provider: &provider,
-            scope: target.token_scope(),
-            credential: RefCell::new(credential("ghs_first", 3600)),
-        },
+        tokens: &tokens,
     };
     let result = source.fetch().await;
     Fetched {

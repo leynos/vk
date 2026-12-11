@@ -44,7 +44,7 @@ pub(crate) struct GraphqlSnapshots<'a, H, C, P> {
     /// Time source.
     pub(crate) clock: &'a C,
     /// Installation token, renewed before it expires.
-    pub(crate) tokens: Tokens<'a, C, P>,
+    pub(crate) tokens: &'a Tokens<'a, C, P>,
 }
 
 impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {

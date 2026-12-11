@@ -12,12 +12,12 @@ use std::pin::Pin;
 
 use super::api::{ApiClient, RequestCounts};
 use super::auth::{AuthError, InstallationCredential, TokenProvider};
-use super::budget::{Budget, DeferralReason};
+use super::budget::{Budget, DeferralReason, StreamCapability};
 use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::host_config::HostConfig;
-use super::http::HttpPort;
-use super::observe::{Limits, observe};
+use super::http::{HttpPort, StreamPort};
+use super::observe::{Hints, Limits, NoHints, Observation, observe};
 use super::outcome::stop_diagnostic;
 use super::output::human::{
     HumanProgress, NoProgress, Style, Summary, write_header, write_summary,
@@ -25,9 +25,11 @@ use super::output::human::{
 use super::output::result::{Provenance, ResultDocument};
 use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
-use super::reducer::{Blocking, Outcome, Stop, Verdict};
+use super::reducer::{Blocking, Outcome, Stop, StreamPolicy, Transport, Verdict};
 use super::snapshot::{GraphqlSnapshots, RunSnapshots, Snapshot, SnapshotSource, Tokens};
+use super::stream::{self, Listener};
 use super::target::Target;
+use crate::cli_args::TransportPolicy;
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {
@@ -45,13 +47,15 @@ pub(crate) struct Session<'a, H, C, P> {
     pub(crate) counts: &'a RequestCounts,
     /// Request allowance shared with other processes on this host.
     pub(crate) budget: &'a dyn Budget,
+    /// What this host knows about event streams.
+    pub(crate) capability: &'a dyn StreamCapability,
     /// Output framing.
     pub(crate) mode: OutputMode,
     /// Decoration of the human transcript.
     pub(crate) style: Style,
 }
 
-impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
+impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
     /// Observe the target and write the result to `stdout`.
     ///
     /// Returns the exit code of a completed observation.
@@ -73,14 +77,16 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         }
         let credential = self.authenticate(cancel.as_mut()).await?;
         let installation_id = credential.installation_id;
-        let (outcome, sequence) = self.observe_target(credential, cancel, stdout).await;
-        match outcome {
+        let (observation, sequence) = self.observe_target(credential, cancel, stdout).await;
+        match observation.outcome {
             Outcome::Completed { verdict, snapshot } => {
                 let completed = Completed {
                     verdict,
                     snapshot: &snapshot,
                     installation_id,
                     sequence,
+                    transport: observation.transport,
+                    reconnects: observation.reconnects,
                 };
                 self.write_result(&completed, stdout)
                     .map_err(|error| undelivered(&error))?;
@@ -96,11 +102,12 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         credential: InstallationCredential,
         cancel: Pin<&mut F>,
         stdout: &mut dyn Write,
-    ) -> (Outcome, Option<u64>)
+    ) -> (Observation, Option<u64>)
     where
         F: Future<Output = ()>,
     {
         let api = ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget);
+        let installation_id = credential.installation_id;
         let tokens = Tokens {
             clock: self.clock,
             provider: self.provider,
@@ -114,19 +121,47 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
                     api,
                     counts: self.counts,
                     clock: self.clock,
-                    tokens,
+                    tokens: &tokens,
                 };
-                self.observe_reporting(&source, cancel, stdout).await
+                if self.stream_policy() == StreamPolicy::Off {
+                    return self
+                        .observe_reporting(&source, &mut NoHints, cancel, stdout)
+                        .await;
+                }
+                let listener = Listener {
+                    api: ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget),
+                    tokens: &tokens,
+                    clock: self.clock,
+                    capability: self.capability,
+                    installation_id,
+                    resource_url: self.plan.target.url(),
+                };
+                let (signals, mut hints) = stream::connection();
+                let observing = self.observe_reporting(&source, &mut hints, cancel, stdout);
+                stream::beside(observing, listener.run(signals)).await
             }
             Target::Run(target) => {
                 let source = RunSnapshots {
                     target,
                     api,
                     clock: self.clock,
-                    tokens,
+                    tokens: &tokens,
                 };
-                self.observe_reporting(&source, cancel, stdout).await
+                self.observe_reporting(&source, &mut NoHints, cancel, stdout)
+                    .await
             }
+        }
+    }
+
+    /// Whether this observation uses an event stream.
+    ///
+    /// Only a pull request has one. A run is always polled, and asking for
+    /// a stream on one is refused before the session starts.
+    fn stream_policy(&self) -> StreamPolicy {
+        match (&self.plan.target, self.plan.transport) {
+            (Target::Run(_), _) | (_, TransportPolicy::Poll) => StreamPolicy::Off,
+            (Target::PullRequest(_), TransportPolicy::Auto) => StreamPolicy::Preferred,
+            (Target::PullRequest(_), TransportPolicy::Sse) => StreamPolicy::Required,
         }
     }
 
@@ -135,6 +170,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
         Limits {
             head_policy: self.plan.head_policy.clone(),
             expected_attempt: self.plan.expected_attempt(),
+            stream: self.stream_policy(),
             deadline: self.plan.timeout,
             poll_min: self.host.poll_min,
             poll_max: self.host.poll_max,
@@ -145,24 +181,26 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
     ///
     /// Returns the outcome and, for a progress stream, the sequence number
     /// its terminal result record must carry.
-    async fn observe_reporting<S, F>(
+    async fn observe_reporting<S, G, F>(
         &self,
         source: &S,
+        hints: &mut G,
         cancel: Pin<&mut F>,
         stdout: &mut dyn Write,
-    ) -> (Outcome, Option<u64>)
+    ) -> (Observation, Option<u64>)
     where
         S: SnapshotSource,
+        G: Hints,
         F: Future<Output = ()>,
     {
         let limits = self.limits();
         if self.mode == OutputMode::Human {
             let mut sink = HumanProgress::new(stdout);
-            let outcome = observe(limits, source, self.clock, cancel, &mut sink).await;
+            let outcome = observe(limits, source, hints, self.clock, cancel, &mut sink).await;
             return (outcome, None);
         }
         if !self.plan.is_stream {
-            let outcome = observe(limits, source, self.clock, cancel, &mut NoProgress).await;
+            let outcome = observe(limits, source, hints, self.clock, cancel, &mut NoProgress).await;
             return (outcome, None);
         }
         let target_url = self.plan.target.url();
@@ -173,7 +211,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             now: || self.clock.now(),
         };
         let mut sink = StreamProgress::new(stdout, context);
-        let outcome = observe(limits, source, self.clock, cancel, &mut sink).await;
+        let outcome = observe(limits, source, hints, self.clock, cancel, &mut sink).await;
         (outcome, Some(sink.next_sequence()))
     }
 
@@ -257,6 +295,8 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             snapshot,
             installation_id,
             sequence,
+            transport,
+            reconnects,
         } = *completed;
         match self.mode {
             OutputMode::Json => {
@@ -266,6 +306,8 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
                     installation_id,
                     requests: self.counts,
                     limit,
+                    transport,
+                    reconnects,
                 };
                 let document = ResultDocument::new(verdict, snapshot, &provenance);
                 let document = match sequence {
@@ -301,6 +343,10 @@ struct Completed<'a> {
     installation_id: u64,
     /// Sequence number of the result in a progress stream, if there is one.
     sequence: Option<u64>,
+    /// Transport in use when the verdict was reached.
+    transport: Transport,
+    /// Times the event stream was attached again.
+    reconnects: u32,
 }
 
 /// The diagnostic for a deadline that expired before anything was read.

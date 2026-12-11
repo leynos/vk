@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::watch::diagnostic::SCHEMA_VERSION;
 use crate::watch::observe::ProgressSink;
-use crate::watch::reducer::{Blocking, Progress};
+use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport};
 use crate::watch::snapshot::{CheckChange, CheckState, Counts};
 
 /// Document discriminator of every record but the final result.
@@ -51,6 +51,17 @@ enum Event<'a> {
         attempt: Option<u64>,
         /// Transport in use.
         transport: &'static str,
+        /// Why no event stream is attached, when polling for that reason.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        transport_reason: Option<&'static str>,
+    },
+    /// The way the watch learns of changes changed.
+    TransportChanged {
+        /// Transport in use from now on.
+        transport: &'static str,
+        /// Why no event stream is attached, when polling for that reason.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'static str>,
     },
     /// The head moved and observation started again.
     HeadChanged {
@@ -134,8 +145,10 @@ pub(crate) struct StreamProgress<'a, N> {
     context: StreamContext<'a, N>,
     /// Sequence number of the next record.
     sequence: u64,
-    /// Head most recently reported.
+    /// Head most recently reported; empty until the stream has started.
     head_sha: String,
+    /// Transport most recently reported, with the reason for polling.
+    transport: (Transport, Option<StreamLoss>),
 }
 
 impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
@@ -146,6 +159,7 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
             context,
             sequence: 0,
             head_sha: String::new(),
+            transport: (Transport::Poll, None),
         }
     }
 
@@ -219,11 +233,13 @@ impl<N: Fn() -> DateTime<Utc>> ProgressSink for StreamProgress<'_, N> {
                     kind: self.context.target_kind,
                     url: self.context.target_url,
                 };
+                let (transport, reason) = self.transport;
                 self.write(Event::Started {
                     target,
                     head_sha,
                     attempt: *attempt,
-                    transport: "poll",
+                    transport: transport.as_str(),
+                    transport_reason: reason.map(StreamLoss::as_str),
                 })
             }
             Progress::HeadChanged { from, to } => {
@@ -235,6 +251,17 @@ impl<N: Fn() -> DateTime<Utc>> ProgressSink for StreamProgress<'_, N> {
                 Some(reason) => self.write(Event::Deferred { reason }),
                 None => return Ok(()),
             },
+            Progress::Transport { mode, reason } => {
+                self.transport = (*mode, *reason);
+                // Before the first record, `started` carries the transport.
+                if self.head_sha.is_empty() {
+                    return Ok(());
+                }
+                self.write(Event::TransportChanged {
+                    transport: mode.as_str(),
+                    reason: reason.map(StreamLoss::as_str),
+                })
+            }
         }?;
         self.out.flush()
     }

@@ -3,6 +3,7 @@ source: tests/watch_observe.rs
 expression: transcript
 ---
 Watching https://github.com/leynos/example/pull/7
+Polling: event streams are not enabled for this account
 Revision 111111111111
 Checks: 0 satisfied, 0 failed, 1 pending
 Waiting: checks are still running

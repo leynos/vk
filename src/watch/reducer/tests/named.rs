@@ -5,8 +5,8 @@ use rstest::rstest;
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_with};
 use crate::watch::budget::DeferralReason;
 use crate::watch::reducer::{
-    Blocking, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Verdict,
-    WatchState,
+    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop,
+    Verdict, WatchState,
 };
 use crate::watch::snapshot::{CheckState, Completeness, IncompleteReason, PrState, Snapshot};
 
@@ -46,7 +46,7 @@ fn a_verification_that_disagrees_is_not_published() {
         snapshot: snapshot(HEAD, &[CheckState::Success, CheckState::Pending]),
     });
     assert!(
-        finished(&effects).is_none() && effects.contains(&Effect::Wait),
+        finished(&effects).is_none() && effects.contains(&Effect::Wait(Cadence::Routine)),
         "a new pending check returns the observation to waiting: {effects:?}"
     );
 }
@@ -63,7 +63,11 @@ fn pending_evidence_waits_and_names_the_reason(
         effects.contains(&Effect::Report(Progress::Blocked(blocking))),
         "the blocking reason is reported: {effects:?}"
     );
-    assert_eq!(effects.last(), Some(&Effect::Wait), "observation paces");
+    assert_eq!(
+        effects.last(),
+        Some(&Effect::Wait(Cadence::Routine)),
+        "observation paces"
+    );
 }
 
 #[test]
@@ -82,7 +86,11 @@ fn an_unexpected_head_is_superseded() {
 #[test]
 fn a_head_change_after_pinning_is_superseded() {
     let (mut state, effects) = started_with(None, snapshot(HEAD, &[CheckState::Pending]));
-    assert_eq!(effects.last(), Some(&Effect::Wait), "observation paces");
+    assert_eq!(
+        effects.last(),
+        Some(&Effect::Wait(Cadence::Routine)),
+        "observation paces"
+    );
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
     let effects = state.step(Input::Snapshot {
         ticket,
@@ -175,7 +183,7 @@ fn a_deferred_read_is_waited_out_and_named_if_the_deadline_comes() {
         effects,
         [
             Effect::Report(Progress::Blocked(Blocking::Deferred(reason))),
-            Effect::Wait
+            Effect::Wait(Cadence::Routine)
         ],
         "a deferral is reported and waited out; it is not a failure of the target"
     );
@@ -186,7 +194,7 @@ fn a_deferred_read_is_waited_out_and_named_if_the_deadline_comes() {
     });
     assert_eq!(
         effects,
-        [Effect::Wait],
+        [Effect::Wait(Cadence::Routine)],
         "an unchanged reason is not reported again"
     );
     assert_eq!(

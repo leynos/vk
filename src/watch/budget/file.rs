@@ -69,6 +69,21 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         }
     }
 
+    /// Where the ledger lives.
+    pub(super) const fn store(&self) -> &LedgerStore {
+        &self.store
+    }
+
+    /// Current wall-clock time.
+    pub(super) fn now(&self) -> DateTime<Utc> {
+        self.clock.now()
+    }
+
+    /// Ledger key of an installation of this App on this host.
+    pub(super) fn installation_key(&self, installation_id: u64) -> String {
+        format!("{}|{installation_id}", self.owner)
+    }
+
     /// Ledger key of `bucket`.
     fn key(&self, bucket: Bucket) -> String {
         let account = match bucket.account {

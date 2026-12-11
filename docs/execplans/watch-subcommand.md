@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (`EP-M1` to `EP-M3` complete; `EP-M4` next)
+Status: IN PROGRESS (`EP-M1` to `EP-M4` complete; `EP-M5` next)
 
 Branch: `watch-subcommand`
 
@@ -74,6 +74,31 @@ authentication rules, and exit codes.
 - Gates (`make check-fmt`, `make lint`, `make test`, `make markdownlint`) run
   sequentially, never in parallel, and are run by scrutineer agents.
 - Implementation begins only after the user approves this plan.
+- Observation: `EP-M4` could not be committed in the three steps D23 planned.
+  Evidence: the parser and the reducer inputs are dead code until the listener
+  and the session use them, and unused code fails `make lint`. Impact: one
+  commit.
+- Observation: recreating an expired subscription silently would lose events.
+  Evidence: the reducer ignores a stream status that repeats the last one, so a
+  second "attached" without a "detached" between caused no read. Impact: the
+  listener reports `subscription_ended` as a detachment before it subscribes
+  again (D24); `an_expired_subscription_is_made_again_and_the_gap_is_announced`
+  guards it.
+- Observation: twelve seeded faults in the stream code were each rejected.
+  Evidence: trusting an overtaken read, reading any `403` as "not enrolled",
+  accepting any subscription identifier, polling when a stream was required,
+  dropping events, forgetting the finding, reading before attaching, a tenfold
+  idle timeout, a pause that never grows, an unannounced resubscription, and a
+  result that always says `poll` failed between one and 27 tests. Reading a
+  successful JSON reply as a stream was first not rejected; the process test
+  `a_reply_that_is_not_a_stream_is_never_read_as_one` and a scenario were added
+  and now reject it. The driver is `scratchpad/m4/faults.py`; it restores each
+  file after its fault.
+- Observation: every pull request watch now makes one extra REST request the
+  first time an installation is seen, and prints a "Polling: …" line when the
+  account is not enrolled. Evidence: three process snapshots changed by exactly
+  that (`rest` 2 to 3, the transcript line, and `transport_reason` on
+  `started`). Impact: reviewed and accepted as the intended contract change.
 
 ## Tolerances (exception triggers)
 
@@ -178,7 +203,17 @@ test lines.
   tick, and is named in the timeout diagnostic. `watch-host.toml` gained
   `rest_reserve` and `graphql_reserve`. Process tests cover four concurrent
   watchers, a shared pause, and a damaged ledger.
-- [ ] `EP-M4` native event-stream adapter and hybrid mode.
+- [x] (2026-12-12) `EP-M4` native event-stream adapter and hybrid mode, in
+  one commit. `src/watch/stream/` holds the frame parser, the subscription
+  client, and the listener; `reducer/stream.rs` holds what stream signals mean
+  (`INV-dirty`, the cadence, the transport reported); `observe` keeps the read
+  and the pause alive while it listens to a `Hints` port; `http` gained
+  `StreamPort`; `budget/capability.rs` keeps the one-hour "not enrolled"
+  finding in the ledger file. `transport` in the result and the `started`
+  record is now real, `transport_changed` is written, and `requests.reconnects`
+  counts attachments after the first. The stub server answers subscriptions and
+  serves scripted streams. Budgets after the milestone: 150 of 175 files,
+  20,950 of 30,000 code lines, 1,179 of 1,500 documentation lines.
 - [ ] `EP-M5` `--required` policy discovery.
 - [ ] `EP-M6` agent context, documentation, ADR, and delivery closure.
 
@@ -508,6 +543,22 @@ test lines.
   client: create returns `201` (new) or `200` (existing); heartbeats are
   comment lines; the limit reply is `422` "Subscription limit exceeded"; events
   are not replayed. Date/Author: 2026-12-12, implementing agent.
+- D24. Decisions made while building `EP-M4`. (1) A lost or expired
+  stream never ends a `--transport sse` watch by itself: the watch polls and
+  says so while the listener attaches again; only a refusal that retrying
+  cannot repair is `transport_unavailable`. (2) Before recreating an expired
+  subscription the listener reports a detachment, so that the new attachment is
+  followed by a read; a subscription that expires again without having
+  delivered anything is given up as `event_stream_not_found`. (3) Reconnects
+  are counted by the driver, as attachments after the first, not by the
+  listener. (4) The listener and the snapshot source share one `Tokens` by
+  reference, so both use the renewed token. (5) `tokio`'s `sync` feature is
+  enabled for the bounded channel between listener and driver; it adds no
+  dependency. (6) The listener runs in the session's task through
+  `stream::beside` and is dropped when the observation ends; nothing is
+  spawned. (7) A watch that begins while the ledger is unusable polls with the
+  reason `event_stream_deferred`, and still sends nothing. Date/Author:
+  2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -905,3 +956,6 @@ the reducer, verdict, and output modules are pure.
   user's direction.
 - 2026-12-12: D22 resolved; limits raised to 175 files and 1,500
   documentation lines. Work resumes at `EP-M4`.
+- 2026-12-12: `EP-M4` complete in one commit. Recorded D24 and the
+  discoveries above. `EP-M5` and `EP-M6` remain; about 320 documentation lines
+  and 25 files are left for them.

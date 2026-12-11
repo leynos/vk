@@ -3,24 +3,29 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::future::{pending, poll_fn};
+use std::future::pending;
 use std::io;
 use std::pin::pin;
-use std::task::Poll;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use rstest::rstest;
 
-use super::{Limits, ProgressSink, observe};
+use super::{Limits, NoHints, ProgressSink, observe};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
-use crate::watch::reducer::{Blocking, FetchFailure, HeadPolicy, Outcome, Progress, Stop, Verdict};
+use crate::watch::reducer::{
+    Blocking, FetchFailure, HeadPolicy, Outcome, Progress, Stop, StreamPolicy, Verdict,
+};
 use crate::watch::snapshot::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
     SnapshotSource,
 };
 
+#[path = "observe_tests/cancel.rs"]
+mod cancel;
+#[path = "observe_tests/hints.rs"]
+mod hints;
 #[path = "observe_tests/revision.rs"]
 mod revision;
 
@@ -54,6 +59,8 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
 enum Answer {
     /// Return this result.
     Now(Result<Snapshot, FetchFailure>),
+    /// Return this result after letting everything else run once.
+    Slow(Result<Snapshot, FetchFailure>),
     /// Never return.
     Hang,
 }
@@ -85,6 +92,10 @@ impl SnapshotSource for ScriptedSource {
         let answer = self.script.borrow_mut().pop_front();
         match answer {
             Some(Answer::Now(result)) => result,
+            Some(Answer::Slow(result)) => {
+                tokio::task::yield_now().await;
+                result
+            }
             Some(Answer::Hang) => pending().await,
             None => self.fallback.clone(),
         }
@@ -115,6 +126,7 @@ fn limits(deadline: Duration) -> Limits {
     Limits {
         head_policy: HeadPolicy::Pin(None),
         expected_attempt: None,
+        stream: StreamPolicy::Off,
         deadline,
         poll_min: Duration::from_secs(60),
         poll_max: Duration::from_secs(120),
@@ -135,7 +147,16 @@ struct Observed {
 async fn observe_uncancelled(source: &ScriptedSource, deadline: Duration) -> Observed {
     let clock = FakeClock::new();
     let mut sink = RecordingSink::default();
-    let outcome = observe(limits(deadline), source, &clock, pin!(pending()), &mut sink).await;
+    let outcome = observe(
+        limits(deadline),
+        source,
+        &mut NoHints,
+        &clock,
+        pin!(pending()),
+        &mut sink,
+    )
+    .await
+    .outcome;
     Observed {
         outcome,
         elapsed: clock.elapsed(),
@@ -298,91 +319,5 @@ async fn a_permanent_failure_stops_without_retrying(
         source.fetches.get(),
         1,
         "a permanent failure is not retried"
-    );
-}
-
-#[tokio::test]
-async fn cancellation_stops_before_any_request() {
-    let source = ScriptedSource::new(Vec::new(), Ok(snapshot(&[CheckState::Success])));
-    let clock = FakeClock::new();
-    let mut sink = RecordingSink::default();
-
-    let outcome = observe(
-        limits(Duration::from_secs(3600)),
-        &source,
-        &clock,
-        pin!(std::future::ready(())),
-        &mut sink,
-    )
-    .await;
-
-    assert_eq!(outcome, Outcome::Stopped(Stop::Interrupted), "cancelled");
-    assert_eq!(
-        source.fetches.get(),
-        0,
-        "a cancelled observation issues no request"
-    );
-}
-
-#[tokio::test]
-async fn cancellation_during_a_pause_stops_without_another_read() {
-    let source = ScriptedSource::new(Vec::new(), Ok(snapshot(&[CheckState::Pending])));
-    let clock = FakeClock::new();
-    let mut sink = RecordingSink::default();
-    // Becomes ready once the first read has started, so it is first seen
-    // while the driver is pacing.
-    let cancel = poll_fn(|_| {
-        if source.fetches.get() >= 1 {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    });
-
-    let outcome = observe(
-        limits(Duration::from_secs(3600)),
-        &source,
-        &clock,
-        pin!(cancel),
-        &mut sink,
-    )
-    .await;
-
-    assert_eq!(outcome, Outcome::Stopped(Stop::Interrupted), "cancelled");
-    assert_eq!(source.fetches.get(), 1, "no read follows cancellation");
-    assert_eq!(
-        clock.elapsed(),
-        Duration::ZERO,
-        "the pause is abandoned at once"
-    );
-}
-
-#[tokio::test]
-async fn a_closed_output_stream_cancels_the_observation() {
-    let source = ScriptedSource::new(Vec::new(), Ok(snapshot(&[CheckState::Pending])));
-    let clock = FakeClock::new();
-    let mut sink = RecordingSink {
-        is_broken: true,
-        ..RecordingSink::default()
-    };
-
-    let outcome = observe(
-        limits(Duration::from_secs(3600)),
-        &source,
-        &clock,
-        pin!(pending()),
-        &mut sink,
-    )
-    .await;
-
-    assert_eq!(
-        outcome,
-        Outcome::Stopped(Stop::Interrupted),
-        "nobody is reading, so no further requests are spent"
-    );
-    assert_eq!(
-        source.fetches.get(),
-        1,
-        "observation stops at the first failed write"
     );
 }

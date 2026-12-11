@@ -12,8 +12,8 @@ use hyper::body::Bytes;
 use thiserror::Error;
 use url::{Host, Url};
 
-use super::budget::{Account, Bucket, Budget, Deferral, Family, rate_report};
-use super::http::{HttpError, HttpPort};
+use super::budget::{Account, Bucket, Budget, Deferral, Family, Reservation, rate_report};
+use super::http::{HttpError, HttpPort, Opened, StreamPort};
 
 /// The production API origin.
 const GITHUB_API_ORIGIN: &str = "https://api.github.com";
@@ -237,7 +237,15 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         account: Account,
         family: Family,
     ) -> Result<Response<Bytes>, ApiError> {
-        let bucket = Bucket { account, family };
+        let reservation = self.admit(Bucket { account, family }).await?;
+        let outcome = self.http.send(request).await;
+        let report = outcome.as_ref().ok().map(rate_report);
+        self.budget.settle(reservation, report.as_ref());
+        Ok(outcome?)
+    }
+
+    /// Reserve one request against `bucket` and count it as sent.
+    async fn admit(&self, bucket: Bucket) -> Result<Reservation, ApiError> {
         let reservation = self.budget.reserve(bucket).await.map_err(|deferral| {
             tracing::debug!(
                 reason = deferral.reason.as_str(),
@@ -246,15 +254,12 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             );
             ApiError::Deferred(deferral)
         })?;
-        let counter = match family {
+        let counter = match bucket.family {
             Family::Rest => &self.counts.rest,
             Family::Graphql => &self.counts.graphql,
         };
         counter.set(counter.get().saturating_add(1));
-        let outcome = self.http.send(request).await;
-        let report = outcome.as_ref().ok().map(rate_report);
-        self.budget.settle(reservation, report.as_ref());
-        Ok(outcome?)
+        Ok(reservation)
     }
 
     /// Build one authenticated request to the validated origin.
@@ -283,6 +288,36 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         builder
             .body(Bytes::from(payload.unwrap_or_default()))
             .map_err(|_| ApiError::InvalidRequest)
+    }
+}
+
+impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
+    /// Ask for the event stream at `path`.
+    ///
+    /// Opening a stream is one REST request: it is admitted and counted
+    /// like any other. The events that follow cost nothing.
+    pub(crate) async fn open_stream(
+        &self,
+        path: &str,
+        credential: &Secret,
+    ) -> Result<Opened<H::Body>, ApiError> {
+        let mut request = self.build(Method::GET, path, credential, None)?;
+        request
+            .headers_mut()
+            .insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
+        let bucket = Bucket {
+            account: credential.account,
+            family: Family::Rest,
+        };
+        let reservation = self.admit(bucket).await?;
+        let outcome = self.http.open(request).await;
+        // Only a refusal is a whole response whose headers can be read.
+        let report = match &outcome {
+            Ok(Opened::Refused(response)) => Some(rate_report(response)),
+            Ok(Opened::Stream(_)) | Err(_) => None,
+        };
+        self.budget.settle(reservation, report.as_ref());
+        Ok(outcome?)
     }
 }
 

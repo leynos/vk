@@ -205,10 +205,10 @@ between the read that proposes a verdict and the read that confirms it, the
 watch confirms again instead of reporting. The result records the base it was
 read against as `target.base_ref` and `target.base_sha`.
 
-This release polls and evaluates every check and commit status that GitHub
-reports for the revision. `--required` and `--transport sse` are accepted on
-the command line but are refused with exit code 5 until those capabilities are
-implemented; the watch never silently substitutes a weaker observation.
+This release evaluates every check and commit status that GitHub reports for
+the revision. `--required` is accepted on the command line but is refused with
+exit code 5 until that capability is implemented; the watch never silently
+substitutes a weaker observation.
 
 ### Watch a workflow run
 
@@ -289,6 +289,33 @@ window resets), `rate_limit_cooldown`, `quota_busy`, or
 requests instead of allowing unmetered polling; delete the file to start again
 from GitHub's next reply.
 
+### Event streams
+
+A watch of a pull request asks GitHub for an event stream, so that it reads the
+pull request when something changes instead of on a timer. GitHub Event Streams
+is a preview that an account must be enrolled in. The watch tells a person
+which case applies on the second line of its transcript, and a program through
+`transport` in the result and in the `started` record:
+
+- `sse`: events are being heard, and the watch otherwise reads only every four
+  to six minutes as a safety net.
+- `hybrid`: events are being heard, but the revision has commit statuses,
+  which no event announces, so the watch also reads at the polling interval.
+- `poll`: there is no stream. The transcript says why, for example
+  `Polling: event streams are not enabled for this account`.
+
+An event is only a reason to read: no verdict is taken from what an event says.
+A stream that drops is attached again with growing pauses of up to a minute,
+and the watch polls meanwhile. A finding that the account is not enrolled is
+kept for one hour beside the request ledger, so later watches do not ask again.
+Subscriptions are shared by every watch of the same pull request and are left
+to expire; the watch never deletes one.
+
+`--transport poll` never asks for a stream. `--transport sse` requires one: if
+GitHub refuses the subscription, the watch reads nothing and exits with code 5
+and `transport_unavailable`, whose message names the reason. A workflow run is
+always polled, and `--transport sse` is refused for one.
+
 ### Options
 
 Table: Options of `vk watch`.
@@ -301,7 +328,7 @@ Table: Options of `vk watch`.
 | `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
 | `--stream`           | With `--json`, write progress records as JSON Lines before the result.                |
 | `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
-| `--transport POLICY` | `auto` or `poll`. `sse` is refused in this release.                                   |
+| `--transport POLICY` | `auto` (default), `poll`, or `sse`; see [event streams](#event-streams).              |
 | `--plain`            | Do not decorate the human transcript.                                                 |
 | `--color WHEN`       | `auto`, `always`, or `never`. `NO_COLOR` disables automatic colour.                   |
 | `--no-input`         | Accepted for scripts; `vk watch` never prompts.                                       |
@@ -413,13 +440,14 @@ error.
 
 Table: Records of the progress stream.
 
-| `event`         | Written when                                                              | Fields                                |
-| --------------- | ------------------------------------------------------------------------- | ------------------------------------- |
-| `started`       | The watch is bound to a head.                                             | `target`, `head_sha`, `transport`     |
-| `snapshot`      | A read is the first of its head, or found a check in a different state.   | `head_sha`, `counts`, `check_changes` |
-| `check_changed` | One check changed state between two reads; written before its `snapshot`. | `check`, `from`, `to`                 |
-| `head_changed`  | `--follow-head` started again on a new head.                              | `from`, `to`                          |
-| `deferred`      | A read failed or was incomplete and will be repeated.                     | `reason`                              |
+| `event`             | Written when                                                              | Fields                                                                                      |
+| ------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `started`           | The watch is bound to a head.                                             | `target`, `head_sha`, `transport`, and `transport_reason` when polling for want of a stream |
+| `transport_changed` | The stream was attached or lost after the watch started.                  | `transport`, and `reason` when polling for want of a stream                                 |
+| `snapshot`          | A read is the first of its head, or found a check in a different state.   | `head_sha`, `counts`, `check_changes`                                                       |
+| `check_changed`     | One check changed state between two reads; written before its `snapshot`. | `check`, `from`, `to`                                                                       |
+| `head_changed`      | `--follow-head` started again on a new head.                              | `from`, `to`                                                                                |
+| `deferred`          | A read failed or was incomplete and will be repeated.                     | `reason`                                                                                    |
 
 Rules a consumer can rely on:
 
@@ -434,8 +462,12 @@ Rules a consumer can rely on:
 - `from` is `null` for a check that is new, and `to` is `null` for one that
   is gone. At most `--limit` `check_changed` records are written per read;
   `check_changes` on the following `snapshot` says how many there were.
+- `transport_reason` and `reason` are stable codes: `event_streams_not_enabled`,
+  `subscription_limit`, `event_stream_forbidden`, `event_stream_not_found`,
+  `subscription_ended`, `event_stream_protocol`, `event_stream_deferred`, and
+  `event_stream_disconnected`.
 - Ignore `event` values and fields that are not listed here; later releases
-  add `transport_changed` and further `deferred` reasons.
+  add further records and `deferred` reasons.
 
 This holds for failures before the watch starts too, such as an invalid option
 or an unreadable configuration file. Without `--json`, progress and the final

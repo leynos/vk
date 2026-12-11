@@ -237,6 +237,7 @@ Table: Ownership within `src/watch/`.
 | `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
 | `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
+| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
 | `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
 | `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
 | `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
@@ -273,11 +274,35 @@ Rules that hold across these modules:
   owns the lock and the file; `FileBudget` only joins them. A request that is
   not admitted surfaces as `ApiError::Deferred`, and the reducer waits it out as
   `Blocking::Deferred`. Tests use `budget::fake`.
+- An event is a reason to read and nothing else. `stream::Listener` sends the
+  driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
+  parses a payload; `reducer/stream.rs` owns what they mean, including
+  `INV-dirty`: a read overtaken by a hint or a change of stream status never
+  decides and is repeated. `an_overtaken_read_never_decides` checks it, and
+  `generated_sequences_overtake_verifications_and_reach_verdicts` checks that
+  the property is not vacuous. The Event Streams protocol is a preview: keep
+  every fact about it inside `stream`.
+- Ports added for the stream, each with one production implementation and one
+  fake, and no other permitted use: `http::StreamPort` and `http::Chunks` (a
+  response body read as it arrives; reached only through
+  `ApiClient::open_stream`, so a stream request is admitted and counted like
+  any other), `observe::Hints` (what the driver listens to beside its read;
+  `NoHints` when polling), and `budget::StreamCapability` (the one-hour "not
+  enrolled" finding, kept in the ledger file by `FileBudget`). `stream::beside`
+  runs the listener in the session's task and drops it when the observation
+  ends; it is not a general task spawner.
+- A subscription identifier is validated by `SubscriptionId` before it is
+  placed in a path, and the stream address is built from it. `events_url` in a
+  reply is never used.
 - Options whose capability is not implemented are refused in
   `entry::refuse_unavailable_capabilities` before any credential is used.
 
 Process tests run the real binary against `tests/support/watch/stub_github.rs`,
-a loopback stand-in for the requests a polling watch makes. The sandbox in
+a loopback stand-in for the requests a watch makes. Unscripted, it answers as
+an account outside the Event Streams preview does; `stream_events` enrols it
+and scripts when the first stream sends an event or hangs up, counted in checks
+reads so that no test sleeps. A listening watch polls only every few minutes,
+so stream tests set a deadline far shorter than that. The sandbox in
 `tests/support/watch/mod.rs` clears the environment and uses a temporary home,
 so a developer's token or host configuration cannot leak into a test. The key
 pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it
