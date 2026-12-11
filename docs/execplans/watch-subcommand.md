@@ -5,8 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: BLOCKED (`EP-M1` complete; code tolerance escalation D16 awaits
-direction)
+Status: IN PROGRESS (`EP-M1` complete; `EP-M2` under way)
 
 Branch: `watch-subcommand`
 
@@ -92,7 +91,8 @@ is about 3,800 production lines across roughly 30 small modules and about 4,500
 test lines.
 
 - Files: stop if more than 110 non-ExecPlan files change.
-- Code: stop if code exceeds 10,000 net lines.
+- Code: stop if code exceeds 30,000 net lines (raised from 10,000 by the user
+  on 2026-12-11; see D16).
 - Configuration: stop if `Cargo.toml` changes exceed 40 net lines or fixture
   and snapshot data exceed 2,500 net lines.
 - Documentation: stop if documentation exceeds 1,200 net lines.
@@ -308,7 +308,7 @@ test lines.
   classes configuration under usage. Date/Author: 2026-12-11, implementing
   agent.
 
-- D16. Escalation (open): the code tolerance will be breached by the next
+- D16. Escalation (resolved): the code tolerance will be breached by the next
   milestone. After `EP-M1` the branch holds 9,082 net code lines against a
   10,000-line limit, with `EP-M2` to `EP-M6` still to come. The estimate of
   about 8,300 lines for the whole plan was wrong: `EP-M1` alone needed about
@@ -320,7 +320,10 @@ test lines.
   agent recommends (b): `EP-M1` is a coherent, gated plateau that already
   refuses the unimplemented options, and smaller pull requests are reviewable.
   Work is paused at the `EP-M1` plateau pending the user's direction.
-  Date/Author: 2026-12-11, implementing agent.
+  Resolution: the user raised the code limit to 30,000 net lines on 2026-12-11
+  and asked for work to continue in this branch. The user also confirmed the
+  App is installed on all their repositories. Date/Author: 2026-12-11,
+  implementing agent.
 
 ## Outcomes & retrospective
 
@@ -706,3 +709,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-11: `EP-M1` committed. Status set to BLOCKED on D16: the code
   budget cannot cover `EP-M2` to `EP-M6`, so the remaining milestones wait for
   a decision on budget or on splitting the delivery.
+- 2026-12-11: D16 resolved; code limit raised to 30,000 net lines. Work
+  resumes at `EP-M2` in this branch.
