@@ -51,6 +51,9 @@ pub(crate) struct ResultDocument {
     schema_version: &'static str,
     /// Document discriminator.
     kind: &'static str,
+    /// Position in the progress stream, when the result ends one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<u64>,
     /// What was observed.
     target: TargetSection,
     /// Selection policy; `all_observed` makes no claim about required checks
@@ -182,6 +185,12 @@ pub(crate) fn display_order(checks: &[CheckRecord]) -> impl Iterator<Item = &Che
 }
 
 impl ResultDocument {
+    /// Mark the document as record `sequence` of a progress stream.
+    pub(crate) const fn in_stream(mut self, sequence: u64) -> Self {
+        self.sequence = Some(sequence);
+        self
+    }
+
     /// Build the document for a verified verdict.
     pub(crate) fn new(verdict: Verdict, snapshot: &Snapshot, provenance: &Provenance<'_>) -> Self {
         let items: Vec<CheckItem> = display_order(&snapshot.checks)
@@ -197,6 +206,7 @@ impl ResultDocument {
         Self {
             schema_version: SCHEMA_VERSION,
             kind: "vk.watch.result",
+            sequence: None,
             target: TargetSection {
                 kind: "pull_request",
                 url: provenance.target_url.clone(),

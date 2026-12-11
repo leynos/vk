@@ -78,12 +78,17 @@ pub(crate) fn write_header(out: &mut dyn Write, target_url: &str) -> io::Result<
 pub(crate) struct HumanProgress<'a> {
     /// Destination stream.
     out: &'a mut dyn Write,
+    /// Tally most recently written for the head being observed.
+    last_tally: Option<Counts>,
 }
 
 impl<'a> HumanProgress<'a> {
     /// Report progress to `out`.
     pub(crate) fn new(out: &'a mut dyn Write) -> Self {
-        Self { out }
+        Self {
+            out,
+            last_tally: None,
+        }
     }
 }
 
@@ -93,13 +98,23 @@ impl ProgressSink for HumanProgress<'_> {
             Progress::Pinned { head_sha } => {
                 writeln!(self.out, "Revision {}", for_display(&short_sha(head_sha)))
             }
-            Progress::HeadChanged { from, to } => writeln!(
-                self.out,
-                "Head moved from {} to {}; starting again",
-                for_display(&short_sha(from)),
-                for_display(&short_sha(to))
-            ),
-            Progress::Counts(counts) => writeln!(self.out, "Checks: {}", describe_counts(*counts)),
+            Progress::HeadChanged { from, to } => {
+                self.last_tally = None;
+                writeln!(
+                    self.out,
+                    "Head moved from {} to {}; starting again",
+                    for_display(&short_sha(from)),
+                    for_display(&short_sha(to))
+                )
+            }
+            Progress::Checks { counts, .. } => {
+                // Two checks can swap states and leave the tally as it was;
+                // a line that repeats the last one tells a reader nothing.
+                if self.last_tally.replace(*counts) == Some(*counts) {
+                    return Ok(());
+                }
+                writeln!(self.out, "Checks: {}", describe_counts(*counts))
+            }
             Progress::Blocked(blocking) => {
                 writeln!(self.out, "Waiting: {}", describe_blocking(*blocking))
             }

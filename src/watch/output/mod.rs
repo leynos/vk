@@ -5,6 +5,7 @@
 
 pub(crate) mod human;
 pub(crate) mod result;
+pub(crate) mod stream;
 
 use std::io::{self, Write};
 

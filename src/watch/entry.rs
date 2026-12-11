@@ -195,6 +195,7 @@ fn with_command_line_only_fields(merged: WatchArgs, cli: &WatchArgs) -> WatchArg
         expect_head: cli.expect_head.clone(),
         follow_head: cli.follow_head,
         json: cli.json,
+        stream: cli.stream,
         no_input: cli.no_input,
         ..merged
     }

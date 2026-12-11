@@ -20,7 +20,7 @@ pub(crate) use types::{
     Verdict,
 };
 
-use super::snapshot::{Completeness, Counts, PrState, Snapshot};
+use super::snapshot::{Completeness, Counts, PrState, Snapshot, check_changes};
 use super::verdict::{Evaluation, evaluate};
 
 /// Where the observation stands.
@@ -140,13 +140,15 @@ impl WatchState {
             }
             Binding::Unchanged => candidate,
         };
-        let counts = Counts::of(&snapshot.checks);
-        let has_new_counts = self
+        let changes = self
             .last
             .as_ref()
-            .is_none_or(|last| Counts::of(&last.checks) != counts);
-        if has_new_counts {
-            effects.push(Effect::Report(Progress::Counts(counts)));
+            .map(|last| check_changes(&last.checks, &snapshot.checks));
+        if changes.as_ref().is_none_or(|changes| !changes.is_empty()) {
+            effects.push(Effect::Report(Progress::Checks {
+                counts: Counts::of(&snapshot.checks),
+                changes: changes.unwrap_or_default(),
+            }));
         }
         let snapshot = Box::new(snapshot);
         self.last = Some(snapshot.clone());

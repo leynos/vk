@@ -22,9 +22,10 @@ use super::output::human::{
     HumanProgress, NoProgress, Style, Summary, write_header, write_summary,
 };
 use super::output::result::{Provenance, ResultDocument};
+use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
 use super::reducer::{Blocking, Outcome, Stop, Verdict};
-use super::snapshot::{GraphqlSnapshots, Snapshot};
+use super::snapshot::{GraphqlSnapshots, Snapshot, SnapshotSource};
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {
@@ -77,26 +78,68 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             credential: RefCell::new(credential),
         };
         let limits = Limits {
-            head_policy: self.plan.head_policy(),
+            head_policy: self.plan.head_policy.clone(),
             deadline: self.plan.timeout,
             poll_min: self.host.poll_min,
             poll_max: self.host.poll_max,
         };
-        let outcome = match self.mode {
-            OutputMode::Human => {
-                let mut sink = HumanProgress::new(&mut *stdout);
-                observe(limits, &source, self.clock, cancel, &mut sink).await
-            }
-            OutputMode::Json => observe(limits, &source, self.clock, cancel, &mut NoProgress).await,
-        };
+        let (outcome, sequence) = self
+            .observe_reporting(limits, &source, cancel, stdout)
+            .await;
         match outcome {
             Outcome::Completed { verdict, snapshot } => {
-                self.write_result(verdict, &snapshot, installation_id, stdout)
+                let completed = Completed {
+                    verdict,
+                    snapshot: &snapshot,
+                    installation_id,
+                    sequence,
+                };
+                self.write_result(&completed, stdout)
                     .map_err(|error| undelivered(&error))?;
                 Ok(verdict.exit_code())
             }
             Outcome::Stopped(stop) => Err(stop_diagnostic(stop)),
         }
+    }
+
+    /// Observe, reporting progress in the session's framing.
+    ///
+    /// Returns the outcome and, for a progress stream, the sequence number
+    /// its terminal result record must carry.
+    async fn observe_reporting<S, F>(
+        &self,
+        limits: Limits,
+        source: &S,
+        cancel: Pin<&mut F>,
+        stdout: &mut dyn Write,
+    ) -> (Outcome, Option<u64>)
+    where
+        S: SnapshotSource,
+        F: Future<Output = ()>,
+    {
+        if self.mode == OutputMode::Human {
+            let mut sink = HumanProgress::new(stdout);
+            let outcome = observe(limits, source, self.clock, cancel, &mut sink).await;
+            return (outcome, None);
+        }
+        if !self.plan.is_stream {
+            let outcome = observe(limits, source, self.clock, cancel, &mut NoProgress).await;
+            return (outcome, None);
+        }
+        let target_url = self.plan.target.url();
+        let context = StreamContext {
+            target_url: &target_url,
+            limit: self.display_limit(),
+            now: || self.clock.now(),
+        };
+        let mut sink = StreamProgress::new(stdout, context);
+        let outcome = observe(limits, source, self.clock, cancel, &mut sink).await;
+        (outcome, Some(sink.next_sequence()))
+    }
+
+    /// Most check records shown in any one place.
+    fn display_limit(&self) -> usize {
+        usize::try_from(self.plan.limit).unwrap_or(usize::MAX)
     }
 
     /// Obtain the first installation token within the deadline.
@@ -122,14 +165,14 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
     }
 
     /// Write the result of a completed observation in the session's framing.
-    fn write_result(
-        &self,
-        verdict: Verdict,
-        snapshot: &Snapshot,
-        installation_id: u64,
-        stdout: &mut dyn Write,
-    ) -> io::Result<()> {
-        let limit = usize::try_from(self.plan.limit).unwrap_or(usize::MAX);
+    fn write_result(&self, completed: &Completed<'_>, stdout: &mut dyn Write) -> io::Result<()> {
+        let limit = self.display_limit();
+        let Completed {
+            verdict,
+            snapshot,
+            installation_id,
+            sequence,
+        } = *completed;
         match self.mode {
             OutputMode::Json => {
                 let provenance = Provenance {
@@ -140,6 +183,10 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
                     limit,
                 };
                 let document = ResultDocument::new(verdict, snapshot, &provenance);
+                let document = match sequence {
+                    Some(sequence) => document.in_stream(sequence),
+                    None => document,
+                };
                 serde_json::to_writer(&mut *stdout, &document)?;
                 stdout.write_all(b"\n")?;
                 stdout.flush()
@@ -156,6 +203,19 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             }
         }
     }
+}
+
+/// A verified verdict and what is needed to write it.
+#[derive(Clone, Copy)]
+struct Completed<'a> {
+    /// The verdict.
+    verdict: Verdict,
+    /// Snapshot the verdict rests on.
+    snapshot: &'a Snapshot,
+    /// Installation that issued the token.
+    installation_id: u64,
+    /// Sequence number of the result in a progress stream, if there is one.
+    sequence: Option<u64>,
 }
 
 /// The diagnostic for a verdict that could not be written to stdout.

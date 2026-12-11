@@ -35,8 +35,8 @@ impl CommitSha {
     }
 
     /// The SHA as lower-case hexadecimal text.
-    pub(crate) fn as_str(&self) -> &str {
-        &self.0
+    pub(crate) fn into_inner(self) -> String {
+        self.0
     }
 }
 
@@ -61,10 +61,8 @@ impl OutputMode {
 pub(crate) struct WatchPlan {
     /// Pull request to observe.
     pub(crate) target: PullRequestTarget,
-    /// Head commit the caller expects, when pinned explicitly.
-    pub(crate) expected_head: Option<CommitSha>,
-    /// Whether a moved head restarts observation instead of ending it.
-    pub(crate) follows_head: bool,
+    /// What the observation does when the pull request head moves.
+    pub(crate) head_policy: HeadPolicy,
     /// Whether the required-check set, rather than all observed checks, is
     /// evaluated.
     pub(crate) is_required_selection: bool,
@@ -74,6 +72,9 @@ pub(crate) struct WatchPlan {
     pub(crate) timeout: Duration,
     /// Maximum check records to display.
     pub(crate) limit: u32,
+    /// Whether machine output is a stream of progress records ending in the
+    /// result, instead of the result alone.
+    pub(crate) is_stream: bool,
     /// Requested colour policy for the human transcript.
     pub(crate) color: ColorPolicy,
     /// Whether the human transcript must be undecorated.
@@ -98,6 +99,9 @@ pub(crate) enum UsageError {
     /// `--expect-head` and `--follow-head` were both given.
     #[error("--expect-head and --follow-head cannot be used together")]
     HeadPolicyConflict,
+    /// `--stream` was given without `--json`.
+    #[error("--stream requires --json")]
+    StreamWithoutJson,
     /// `--timeout` is invalid.
     #[error("--timeout: {0}")]
     Timeout(#[from] DurationError),
@@ -115,6 +119,7 @@ impl UsageError {
             Self::Target(_) => "invalid_target",
             Self::InvalidExpectHead => "invalid_expect_head",
             Self::HeadPolicyConflict => "argument_conflict",
+            Self::StreamWithoutJson => "stream_requires_json",
             Self::Timeout(_) => "invalid_timeout",
             Self::InvalidLimit => "invalid_limit",
         }
@@ -136,15 +141,6 @@ impl From<UsageError> for Diagnostic {
 }
 
 impl WatchPlan {
-    /// What the observation does when the pull request head moves.
-    pub(crate) fn head_policy(&self) -> HeadPolicy {
-        if self.follows_head {
-            return HeadPolicy::Follow;
-        }
-        let expected = self.expected_head.as_ref();
-        HeadPolicy::Pin(expected.map(|sha| sha.as_str().to_owned()))
-    }
-
     /// Validate merged arguments.
     ///
     /// # Errors
@@ -163,8 +159,13 @@ impl WatchPlan {
             .as_deref()
             .map(|sha| CommitSha::parse(sha).ok_or(UsageError::InvalidExpectHead))
             .transpose()?;
-        if args.follow_head && expected_head.is_some() {
-            return Err(UsageError::HeadPolicyConflict);
+        let head_policy = match (args.follow_head, expected_head) {
+            (true, Some(_)) => return Err(UsageError::HeadPolicyConflict),
+            (true, None) => HeadPolicy::Follow,
+            (false, expected) => HeadPolicy::Pin(expected.map(CommitSha::into_inner)),
+        };
+        if args.stream && !args.json {
+            return Err(UsageError::StreamWithoutJson);
         }
         let timeout = args
             .timeout
@@ -176,12 +177,12 @@ impl WatchPlan {
         }
         Ok(Self {
             target,
-            expected_head,
-            follows_head: args.follow_head,
+            head_policy,
             is_required_selection: args.required,
             transport: args.transport.unwrap_or(TransportPolicy::Auto),
             timeout,
             limit,
+            is_stream: args.stream,
             color: args.color.unwrap_or(ColorPolicy::Auto),
             is_plain: args.plain,
         })
@@ -192,7 +193,7 @@ impl WatchPlan {
 mod tests {
     //! Tests for invocation validation.
 
-    use super::{CommitSha, DEFAULT_LIMIT, UsageError, WatchPlan};
+    use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
     use crate::cli_args::{TransportPolicy, WatchArgs};
     use crate::watch::diagnostic::Diagnostic;
     use crate::watch::duration::DEFAULT_TIMEOUT;
@@ -220,7 +221,11 @@ mod tests {
             TransportPolicy::Auto,
             "default transport is auto"
         );
-        assert!(plan.expected_head.is_none(), "no head is pinned by default");
+        assert_eq!(
+            plan.head_policy,
+            HeadPolicy::Pin(None),
+            "the first head read is pinned by default"
+        );
         assert!(
             !plan.is_required_selection,
             "all observed checks are selected by default"
@@ -235,8 +240,8 @@ mod tests {
         };
         let plan = WatchPlan::from_args(&args, false).expect("valid arguments");
         assert_eq!(
-            plan.expected_head,
-            CommitSha::parse(SHA),
+            plan.head_policy,
+            HeadPolicy::Pin(Some(SHA.to_owned())),
             "the expected head is compared in lower case"
         );
     }
@@ -263,6 +268,11 @@ mod tests {
         WatchArgs { expect_head: Some(SHA.to_owned()), follow_head: true, ..valid_args() },
         false,
         "argument_conflict"
+    )]
+    #[case::stream_alone(
+        WatchArgs { stream: true, ..valid_args() },
+        false,
+        "stream_requires_json"
     )]
     #[case::timeout(
         WatchArgs { timeout: Some("0s".to_owned()), ..valid_args() },
@@ -292,7 +302,7 @@ mod tests {
         #[case] policy: HeadPolicy,
     ) {
         let plan = WatchPlan::from_args(&args, false).expect("valid arguments");
-        assert_eq!(plan.head_policy(), policy, "unexpected head policy");
+        assert_eq!(plan.head_policy, policy, "unexpected head policy");
     }
 
     #[test]

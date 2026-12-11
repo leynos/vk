@@ -12,55 +12,16 @@ use rstest_bdd_macros::{given, scenario, then, when};
 mod stub_github;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
-use stub_github::{StubGitHub, stdout_document};
-use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
+use stub_github::stdout_document;
+use watch_support::{PR_URL, field};
 
-/// Mutable state shared by the steps of one scenario.
-struct World {
-    /// Sandbox the binary runs in.
-    sandbox: WatchSandbox,
-    /// Result of the most recent invocation.
-    run: Option<WatchRun>,
-    /// Stand-in for the GitHub API, started by the first step that needs it.
-    github: Option<StubGitHub>,
-}
-
-impl World {
-    /// Run `vk` with whitespace-separated `arguments`.
-    fn invoke(&mut self, arguments: &[&str]) {
-        self.run = Some(self.sandbox.run(arguments));
-    }
-
-    /// The GitHub stand-in, started and configured on first use.
-    fn github(&mut self) -> &StubGitHub {
-        let sandbox = &self.sandbox;
-        self.github.get_or_insert_with(|| {
-            let github = StubGitHub::start();
-            github.configure(sandbox);
-            github
-        })
-    }
-
-    /// The GitHub stand-in a Given step started.
-    fn started_github(&self) -> &StubGitHub {
-        self.github
-            .as_ref()
-            .expect("a Given step started the GitHub stand-in first")
-    }
-
-    /// The most recent invocation.
-    fn last_run(&self) -> &WatchRun {
-        self.run.as_ref().expect("a When step ran vk first")
-    }
-}
+#[path = "watch_bdd/state.rs"]
+mod state;
+use state::World;
 
 #[fixture]
 fn world() -> RefCell<World> {
-    RefCell::new(World {
-        sandbox: WatchSandbox::new(),
-        run: None,
-        github: None,
-    })
+    RefCell::new(World::new())
 }
 
 #[given("the environment variable {name:string} is {value:string}")]
@@ -170,6 +131,43 @@ fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
         field(&document, "verdict"),
         verdict,
         "unexpected verdict: {document}"
+    );
+}
+
+#[then("stdout is a stream of records ending with verdict {verdict:string}")]
+fn stdout_is_stream_ending_with(world: &RefCell<World>, verdict: &str) {
+    let world = world.borrow();
+    let records = world.stdout_records();
+    let results: Vec<_> = records
+        .iter()
+        .filter(|record| field(record, "kind") == "vk.watch.result")
+        .collect();
+    assert_eq!(results.len(), 1, "exactly one result record: {records:?}");
+    assert!(
+        records.len() > 1,
+        "progress precedes the result: {records:?}"
+    );
+    let last = records.last().expect("the stream is not empty");
+    assert_eq!(
+        (field(last, "kind"), field(last, "verdict")),
+        (
+            &serde_json::json!("vk.watch.result"),
+            &serde_json::json!(verdict)
+        ),
+        "the result is the last record: {last}"
+    );
+}
+
+#[then("stdout is a stream of records with no result")]
+fn stdout_is_stream_without_result(world: &RefCell<World>) {
+    let world = world.borrow();
+    let records = world.stdout_records();
+    assert!(
+        !records.is_empty()
+            && records
+                .iter()
+                .all(|record| field(record, "kind") == "vk.watch.event"),
+        "progress is present and nothing claims a verdict: {records:?}"
     );
 }
 
@@ -328,6 +326,22 @@ fn a_push_ends_a_pinned_watch(world: RefCell<World>) {
     name = "A followed push is reported for the new revision"
 )]
 fn a_followed_push_is_reported(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A progress stream ends with the result"
+)]
+fn a_progress_stream_ends_with_the_result(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A progress stream that cannot conclude carries no result"
+)]
+fn an_inconclusive_stream_has_no_result(world: RefCell<World>) {
     drop(world);
 }
 

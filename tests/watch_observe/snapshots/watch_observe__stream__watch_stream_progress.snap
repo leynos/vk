@@ -1,0 +1,8 @@
+---
+source: tests/watch_observe/stream.rs
+expression: without_timestamps(progress)
+---
+{"event":"started","head_sha":"1111111111111111111111111111111111111111","kind":"vk.watch.event","observed_at":"[observed_at]","schema_version":"1","sequence":0,"target":{"type":"pull_request","url":"https://github.com/leynos/example/pull/7"},"transport":"poll"}
+{"check_changes":{"returned":0,"total":0,"truncated":false},"counts":{"failed":0,"pending":1,"satisfied":0,"unknown":0},"event":"snapshot","head_sha":"1111111111111111111111111111111111111111","kind":"vk.watch.event","observed_at":"[observed_at]","schema_version":"1","sequence":1}
+{"check":{"kind":"check_run","name":"build"},"event":"check_changed","from":"pending","kind":"vk.watch.event","observed_at":"[observed_at]","schema_version":"1","sequence":2,"to":"success"}
+{"check_changes":{"returned":1,"total":1,"truncated":false},"counts":{"failed":0,"pending":0,"satisfied":1,"unknown":0},"event":"snapshot","head_sha":"1111111111111111111111111111111111111111","kind":"vk.watch.event","observed_at":"[observed_at]","schema_version":"1","sequence":3}

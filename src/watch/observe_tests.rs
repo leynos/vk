@@ -185,7 +185,10 @@ async fn polls_until_checks_finish_then_verifies(
                 Progress::Pinned {
                     head_sha: HEAD.to_owned()
                 },
-                Progress::Counts(pending_counts),
+                Progress::Checks {
+                    counts: pending_counts,
+                    changes: Vec::new()
+                },
                 Progress::Blocked(Blocking::ChecksPending),
             ]
             .as_slice()

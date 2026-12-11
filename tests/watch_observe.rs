@@ -19,6 +19,8 @@ use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
 #[path = "watch_observe/revision.rs"]
 mod revision;
+#[path = "watch_observe/stream.rs"]
+mod stream;
 
 /// Head commit the stub reports unless a test says otherwise.
 const HEAD: &str = "1111111111111111111111111111111111111111";

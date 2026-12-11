@@ -115,8 +115,56 @@ fn a_followed_head_reports_its_counts_afresh() {
     assert!(
         effects
             .iter()
-            .any(|effect| matches!(effect, Effect::Report(Progress::Counts(_)))),
+            .any(|effect| matches!(effect, Effect::Report(Progress::Checks { .. }))),
         "a tally for a new head is news even when the numbers match: {effects:?}"
+    );
+}
+
+#[test]
+fn a_later_read_reports_which_checks_changed() {
+    let before = snapshot(HEAD, &[CheckState::Pending, CheckState::Pending]);
+    let (mut state, effects) = started_under(HeadPolicy::Pin(None), before);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Report(Progress::Checks { changes, .. }) if changes.is_empty()
+        )),
+        "the first read has nothing to compare with: {effects:?}"
+    );
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(HEAD, &[CheckState::Pending, CheckState::Failure]),
+    });
+
+    let changed: Vec<&str> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Report(Progress::Checks { changes, .. }) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .map(|change| change.name.as_str())
+        .collect();
+    assert_eq!(changed, ["check-1"], "only the check that moved is named");
+}
+
+#[test]
+fn a_read_that_finds_nothing_new_reports_no_tally() {
+    let pending = || snapshot(HEAD, &[CheckState::Pending]);
+    let (mut state, _) = started_under(HeadPolicy::Pin(None), pending());
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: pending(),
+    });
+
+    assert_eq!(
+        effects,
+        [Effect::Wait],
+        "a quiet read produces no progress at all"
     );
 }
 

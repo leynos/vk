@@ -1,6 +1,6 @@
 //! Inputs, effects, and outcomes of the observation state machine.
 
-use super::super::snapshot::{Base, Counts, IncompleteReason, PrState, Snapshot};
+use super::super::snapshot::{Base, CheckChange, Counts, IncompleteReason, PrState, Snapshot};
 
 /// Identifies one snapshot request, so a late response can be recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,8 +172,15 @@ pub(crate) enum Progress {
         /// Head now being observed.
         to: String,
     },
-    /// The tally of check states changed.
-    Counts(Counts),
+    /// A read found checks in a different state from the read before, or
+    /// was the first read of its head.
+    Checks {
+        /// Tally over the complete collection.
+        counts: Counts,
+        /// Checks whose state changed; empty for the first read of a head,
+        /// which has nothing to compare with.
+        changes: Vec<CheckChange>,
+    },
     /// The reason no verdict is available changed.
     Blocked(Blocking),
 }

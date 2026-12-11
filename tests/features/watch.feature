@@ -60,6 +60,20 @@ Feature: Watch CI for a pull request revision
     And stdout is one result document with verdict "satisfied"
     And the result is for head "2222222222222222222222222222222222222222"
 
+  Scenario: A progress stream ends with the result
+    Given GitHub reports a check that is pending and then succeeds
+    When I run vk watch with "--json --stream --timeout 30s"
+    Then the exit code is 0
+    And stderr is empty
+    And stdout is a stream of records ending with verdict "satisfied"
+
+  Scenario: A progress stream that cannot conclude carries no result
+    Given GitHub reports a check that never finishes
+    When I run vk watch with "--json --stream --timeout 1s"
+    Then the exit code is 8
+    And stdout is a stream of records with no result
+    And stderr is one diagnostic document with code "timeout"
+
   Scenario: A personal token is never used
     Given the environment variable "GITHUB_TOKEN" is "ghp_personalTokenExample"
     And the GitHub App is not installed on the repository

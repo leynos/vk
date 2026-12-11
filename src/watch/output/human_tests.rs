@@ -55,19 +55,25 @@ fn progress_reads_as_an_append_only_transcript() {
         Progress::Pinned {
             head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         },
-        Progress::Counts(Counts {
-            satisfied: 2,
-            failed: 0,
-            pending: 3,
-            unknown: 0,
-        }),
+        Progress::Checks {
+            counts: Counts {
+                satisfied: 2,
+                failed: 0,
+                pending: 3,
+                unknown: 0,
+            },
+            changes: Vec::new(),
+        },
         Progress::Blocked(Blocking::ChecksPending),
-        Progress::Counts(Counts {
-            satisfied: 4,
-            failed: 0,
-            pending: 0,
-            unknown: 1,
-        }),
+        Progress::Checks {
+            counts: Counts {
+                satisfied: 4,
+                failed: 0,
+                pending: 0,
+                unknown: 1,
+            },
+            changes: Vec::new(),
+        },
         Progress::Blocked(Blocking::Verifying),
     ];
     for event in &events {
@@ -80,6 +86,33 @@ fn progress_reads_as_an_append_only_transcript() {
     Waiting: checks are still running
     Checks: 4 satisfied, 0 failed, 0 pending, 1 unknown
     Waiting: checks finished; confirming with a final read
+    ");
+}
+
+#[test]
+fn a_tally_is_not_repeated_until_it_changes_or_the_head_moves() {
+    let tally = || Progress::Checks {
+        counts: Counts {
+            satisfied: 1,
+            failed: 0,
+            pending: 1,
+            unknown: 0,
+        },
+        changes: Vec::new(),
+    };
+    let moved = Progress::HeadChanged {
+        from: "1".repeat(40),
+        to: "2".repeat(40),
+    };
+    let mut buffer = Vec::new();
+    let mut sink = HumanProgress::new(&mut buffer);
+    for event in [tally(), tally(), moved, tally()] {
+        sink.report(&event).expect("writing to memory succeeds");
+    }
+    insta::assert_snapshot!(String::from_utf8(buffer).expect("output is UTF-8"), @"
+    Checks: 1 satisfied, 0 failed, 1 pending
+    Head moved from 111111111111 to 222222222222; starting again
+    Checks: 1 satisfied, 0 failed, 1 pending
     ");
 }
 

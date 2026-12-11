@@ -1,0 +1,245 @@
+//! Tests for the JSON Lines progress stream.
+
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+
+use super::{StreamContext, StreamProgress};
+use crate::watch::observe::ProgressSink;
+use crate::watch::reducer::{Blocking, Progress};
+use crate::watch::snapshot::{CheckChange, CheckKind, CheckState, Counts, IncompleteReason};
+
+/// Head most cases report.
+const HEAD: &str = "1111111111111111111111111111111111111111";
+
+/// What a stream wrote: its parsed lines and the next sequence number.
+struct Written {
+    /// One JSON value per line.
+    records: Vec<Value>,
+    /// Sequence the terminal result must carry.
+    next_sequence: u64,
+}
+
+/// Stream `events` with at most `limit` change records per read.
+fn stream(limit: usize, events: &[Progress]) -> Written {
+    let mut buffer = Vec::new();
+    let context = StreamContext {
+        target_url: "https://github.com/octo/widgets/pull/7",
+        limit,
+        now: || DateTime::<Utc>::UNIX_EPOCH,
+    };
+    let mut sink = StreamProgress::new(&mut buffer, context);
+    for event in events {
+        sink.report(event).expect("writing to memory succeeds");
+    }
+    let next_sequence = sink.next_sequence();
+    let text = String::from_utf8(buffer).expect("output is UTF-8");
+    assert!(
+        text.is_empty() || text.ends_with('\n'),
+        "every record is newline-terminated: {text:?}"
+    );
+    Written {
+        records: text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line is one JSON document"))
+            .collect(),
+        next_sequence,
+    }
+}
+
+/// A change of the check run `name`.
+fn change(name: &str, from: Option<CheckState>, to: Option<CheckState>) -> CheckChange {
+    CheckChange {
+        name: name.to_owned(),
+        kind: CheckKind::CheckRun,
+        from,
+        to,
+    }
+}
+
+/// A tally with `pending` running checks and `satisfied` passing ones.
+fn tally(satisfied: usize, pending: usize) -> Counts {
+    Counts {
+        satisfied,
+        pending,
+        ..Counts::default()
+    }
+}
+
+/// The first read of `HEAD`: pinned, then a tally with nothing to compare.
+fn first_read() -> Vec<Progress> {
+    vec![
+        Progress::Pinned {
+            head_sha: HEAD.to_owned(),
+        },
+        Progress::Checks {
+            counts: tally(0, 1),
+            changes: Vec::new(),
+        },
+        Progress::Blocked(Blocking::ChecksPending),
+    ]
+}
+
+#[test]
+fn a_watch_streams_what_changed_in_sequence() {
+    let mut events = first_read();
+    events.push(Progress::Checks {
+        counts: tally(1, 0),
+        changes: vec![change(
+            "build",
+            Some(CheckState::Pending),
+            Some(CheckState::Success),
+        )],
+    });
+    events.push(Progress::Blocked(Blocking::Verifying));
+
+    let written = stream(50, &events);
+
+    let rendered: Vec<String> = written.records.iter().map(Value::to_string).collect();
+    insta::assert_snapshot!("stream_records", rendered.join("\n"));
+    assert_eq!(
+        written.next_sequence, 4,
+        "the result record continues the sequence"
+    );
+}
+
+#[test]
+fn sequence_numbers_are_contiguous_from_zero() {
+    let mut events = first_read();
+    events.push(Progress::HeadChanged {
+        from: HEAD.to_owned(),
+        to: "2".repeat(40),
+    });
+    events.push(Progress::Blocked(Blocking::UpstreamUnavailable));
+
+    let written = stream(50, &events);
+
+    let sequences: Vec<Option<u64>> = written
+        .records
+        .iter()
+        .map(|record| record.get("sequence").and_then(Value::as_u64))
+        .collect();
+    let expected: Vec<Option<u64>> = (0..written.next_sequence).map(Some).collect();
+    assert_eq!(sequences, expected, "a consumer can detect a missing line");
+}
+
+#[test]
+fn a_tally_after_a_move_names_the_new_head() {
+    let moved = "2".repeat(40);
+    let written = stream(
+        50,
+        &[
+            Progress::Pinned {
+                head_sha: HEAD.to_owned(),
+            },
+            Progress::HeadChanged {
+                from: HEAD.to_owned(),
+                to: moved.clone(),
+            },
+            Progress::Checks {
+                counts: tally(1, 0),
+                changes: Vec::new(),
+            },
+        ],
+    );
+
+    let last = written.records.last().expect("a tally was written");
+    assert_eq!(
+        (last.get("event"), last.get("head_sha")),
+        (Some(&json!("snapshot")), Some(&json!(moved))),
+        "evidence is always labelled with the head it belongs to: {last}"
+    );
+}
+
+#[test]
+fn change_records_are_bounded_and_the_tally_says_so() {
+    let changes: Vec<CheckChange> = (0..5)
+        .map(|index| change(&format!("job-{index}"), None, Some(CheckState::Pending)))
+        .collect();
+    let written = stream(
+        2,
+        &[Progress::Checks {
+            counts: tally(0, 5),
+            changes,
+        }],
+    );
+
+    let events: Vec<&Value> = written
+        .records
+        .iter()
+        .filter_map(|record| record.get("event"))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            &json!("check_changed"),
+            &json!("check_changed"),
+            &json!("snapshot")
+        ],
+        "at most the limit of change records precede the tally"
+    );
+    assert_eq!(
+        written
+            .records
+            .last()
+            .and_then(|tally| tally.get("check_changes")),
+        Some(&json!({ "total": 5, "returned": 2, "truncated": true })),
+        "the tally reports what was left out"
+    );
+}
+
+#[rstest::rstest]
+#[case::upstream(Blocking::UpstreamUnavailable, Some("upstream_unavailable"))]
+#[case::partial(
+    Blocking::EvidenceIncomplete(IncompleteReason::InconsistentRead),
+    Some("evidence_incomplete")
+)]
+#[case::running(Blocking::ChecksPending, None)]
+#[case::no_checks(Blocking::NoChecks, None)]
+#[case::verifying(Blocking::Verifying, None)]
+fn only_a_read_that_must_be_repeated_is_deferred(
+    #[case] blocking: Blocking,
+    #[case] reason: Option<&str>,
+) {
+    let written = stream(50, &[Progress::Blocked(blocking)]);
+
+    let reasons: Vec<Option<&str>> = written
+        .records
+        .iter()
+        .map(|record| record.get("reason").and_then(Value::as_str))
+        .collect();
+    let expected: Vec<Option<&str>> = reason.into_iter().map(Some).collect();
+    assert_eq!(
+        reasons, expected,
+        "ordinary waiting is not news; a repeated read is: {:?}",
+        written.records
+    );
+}
+
+#[test]
+fn hostile_names_stay_inside_one_json_string() {
+    let written = stream(
+        50,
+        &[Progress::Checks {
+            counts: tally(0, 1),
+            changes: vec![change(
+                "evil\n{\"event\":\"result\"}",
+                None,
+                Some(CheckState::Pending),
+            )],
+        }],
+    );
+
+    assert_eq!(
+        written.records.len(),
+        2,
+        "a newline in a check name cannot forge a record"
+    );
+    assert_eq!(
+        written
+            .records
+            .first()
+            .and_then(|record| record.pointer("/check/name")),
+        Some(&json!("evil\n{\"event\":\"result\"}")),
+        "the name survives intact as data"
+    );
+}

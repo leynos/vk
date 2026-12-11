@@ -121,6 +121,10 @@ pub struct WatchArgs {
     #[arg(long)]
     #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
     pub json: bool,
+    /// With `--json`, write progress records as JSON Lines before the result.
+    #[arg(long, requires = "json")]
+    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    pub stream: bool,
     /// Never prompt. Watch is always non-interactive; the flag is accepted.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]

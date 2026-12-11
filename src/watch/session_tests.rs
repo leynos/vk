@@ -29,6 +29,8 @@ use crate::watch::snapshot::fixtures::{HEAD, OTHER, check_run, page};
 
 #[path = "session_tests/delivery.rs"]
 mod delivery;
+#[path = "session_tests/stream.rs"]
+mod stream;
 
 /// Pull request every session observes.
 const PR_URL: &str = "https://github.com/octo/widgets/pull/7";

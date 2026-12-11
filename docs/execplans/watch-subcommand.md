@@ -156,7 +156,10 @@ test lines.
   identity carried in every snapshot so that a verdict cannot straddle a base
   change. Red observed first: the three follow cases and the property failed
   with `INV-revision` while following was stubbed.
-- [ ] `EP-M2`, second commit: `--json --stream` records.
+- [x] (2026-12-11 22:15Z) `EP-M2`, second commit: `--json --stream` writes
+  `started`, `snapshot`, `check_changed`, `head_changed`, and `deferred`
+  records with contiguous sequence numbers, ending in the result. The reducer
+  now reports which checks changed between reads.
 - [ ] `EP-M2`, third commit: Actions run targets pinned to run and attempt.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
 - [ ] `EP-M4` native event-stream adapter and hybrid mode.
@@ -352,6 +355,19 @@ test lines.
   like the target. Rationale: they describe one invocation's revision policy; a
   configuration file that silently made every watch follow pushes would change
   what a verdict means. Date/Author: 2026-12-11, implementing agent.
+
+- D19. Decision: progress records have `kind: "vk.watch.event"` and an
+  `event` name; the terminal record is the ordinary result document with a
+  `sequence` field. `transport_changed` is not emitted until `EP-M4` gives the
+  transport something to change to, and `deferred` so far reports only a read
+  that must be repeated (`upstream_unavailable`, `evidence_incomplete`); quota
+  pauses join it in `EP-M3`. Ordinary waiting writes nothing, as design §8
+  asks. Checks are matched between reads by mechanism, name, and position among
+  namesakes, and `check_changed` records are bounded by `--limit` per read.
+  Rationale: one discriminator for "is this the end" keeps consumers simple,
+  and an unbounded burst of records for a thousand-check revision would defeat
+  the bound the design sets on output. Date/Author: 2026-12-11, implementing
+  agent.
 
 ## Outcomes & retrospective
 

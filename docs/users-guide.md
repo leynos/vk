@@ -254,6 +254,7 @@ Table: Options of `vk watch`.
 | `--expect-head SHA`  | Stop with exit code 4 unless the pull request head is this full 40-character SHA.     |
 | `--follow-head`      | Start again on each new head instead of stopping when the head moves.                 |
 | `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
+| `--stream`           | With `--json`, write progress records as JSON Lines before the result.                |
 | `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
 | `--transport POLICY` | `auto` or `poll`. `sse` is refused in this release.                                   |
 | `--plain`            | Do not decorate the human transcript.                                                 |
@@ -262,8 +263,8 @@ Table: Options of `vk watch`.
 
 `timeout`, `transport`, `limit`, `plain`, and `color` may be set under
 `[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
-variables. The target, `--expect-head`, `--follow-head`, `--json`, and
-`--no-input` are read from the command line only.
+variables. The target, `--expect-head`, `--follow-head`, `--json`, `--stream`,
+and `--no-input` are read from the command line only.
 
 ### Exit codes
 
@@ -352,6 +353,44 @@ stderr:
   "message": "the pull request head is 2222222222222222222222222222222222222222, not the pinned revision 1111111111111111111111111111111111111111"
 }
 ```
+
+### Progress stream
+
+`--json --stream` writes one JSON record per line to stdout while the watch
+runs, and ends with the result document. `--stream` without `--json` is a usage
+error.
+
+```json
+{"schema_version":"1","kind":"vk.watch.event","sequence":0,"observed_at":"2026-12-11T01:00:00Z","event":"started","target":{"type":"pull_request","url":"https://github.com/leynos/vk/pull/191"},"head_sha":"1111111111111111111111111111111111111111","transport":"poll"}
+{"schema_version":"1","kind":"vk.watch.event","sequence":1,"observed_at":"2026-12-11T01:00:00Z","event":"snapshot","head_sha":"1111111111111111111111111111111111111111","counts":{"satisfied":6,"failed":0,"pending":1,"unknown":0},"check_changes":{"total":0,"returned":0,"truncated":false}}
+{"schema_version":"1","kind":"vk.watch.event","sequence":2,"observed_at":"2026-12-11T01:02:03Z","event":"check_changed","check":{"name":"build","kind":"check_run"},"from":"pending","to":"success"}
+```
+
+Table: Records of the progress stream.
+
+| `event`         | Written when                                                              | Fields                                |
+| --------------- | ------------------------------------------------------------------------- | ------------------------------------- |
+| `started`       | The watch is bound to a head.                                             | `target`, `head_sha`, `transport`     |
+| `snapshot`      | A read is the first of its head, or found a check in a different state.   | `head_sha`, `counts`, `check_changes` |
+| `check_changed` | One check changed state between two reads; written before its `snapshot`. | `check`, `from`, `to`                 |
+| `head_changed`  | `--follow-head` started again on a new head.                              | `from`, `to`                          |
+| `deferred`      | A read failed or was incomplete and will be repeated.                     | `reason`                              |
+
+Rules a consumer can rely on:
+
+- Every record has `schema_version`, `kind`, `sequence`, and `observed_at`.
+  `sequence` counts from zero without gaps, and the result document carries the
+  next number.
+- The watch is complete only when a record whose `kind` is `vk.watch.result`
+  arrives; it is always the last line. If the watch ends any other way, the
+  records already written remain valid, no result is written, and stderr
+  carries one diagnostic document.
+- A quiet watch writes nothing: there are no keepalive records.
+- `from` is `null` for a check that is new, and `to` is `null` for one that
+  is gone. At most `--limit` `check_changed` records are written per read;
+  `check_changes` on the following `snapshot` says how many there were.
+- Ignore `event` values and fields that are not listed here; later releases
+  add `transport_changed` and further `deferred` reasons.
 
 This holds for failures before the watch starts too, such as an invalid option
 or an unreadable configuration file. Without `--json`, progress and the final
