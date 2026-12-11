@@ -1,0 +1,581 @@
+# Implement `vk watch` for stand-alone CI observation
+
+This ExecPlan (execution plan) is a living document. The sections `Constraints`,
+`Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
+be kept up to date as work proceeds.
+
+Status: DRAFT (awaiting user approval; three decisions in `Decision log` need
+an explicit answer)
+
+Branch: `watch-subcommand`
+
+Roadmap item: none. The work is authorized by the user's request of
+11 December 2026 and specified by `docs/vk-watch-design.md`.
+
+## Purpose / big picture
+
+`vk` is a Rust command-line tool that shows GitHub pull request (PR) review
+comments. Its commands today are `pr`, `issue`, and `resolve`. Agents that push
+a commit currently have no supported way to wait for continuous integration
+(CI) on that commit; they poll with ad hoc scripts that spend a personal
+token's rate limit.
+
+After this change a user or agent can run:
+
+```plaintext
+vk watch https://github.com/OWNER/REPO/pull/123 --expect-head "$SHA" \
+  --timeout 45m --json --no-input
+```
+
+The process authenticates as a GitHub App installation using the private key at
+`~/.config/vk/github-app.pem`, observes the checks for that exact commit,
+prints one JSON result document on stdout, and exits `0` when the checks are
+satisfied or `1` when they failed. Every other outcome (bad arguments, missing
+credentials, a superseded commit, incomplete evidence, a timeout, an interrupt)
+prints exactly one JSON diagnostic document on stderr and uses a distinct
+documented exit code. Without `--json` the same observation is rendered as an
+append-only human transcript.
+
+The existing `pr`, `issue`, and `resolve` commands keep their behaviour,
+authentication rules, and exit codes.
+
+## Constraints
+
+- `docs/vk-watch-design.md` (untracked at plan time; committed with this plan)
+  is the governing design. Its design invariants in §1 are hard constraints: no
+  verdict without identity, snapshots decide verdicts, incomplete evidence
+  never becomes success, no fall-through to a personal token, every network
+  request is admitted and accounted, and machine framing never depends on a
+  terminal.
+- `vk watch` must never read `VK_GITHUB_TOKEN`, `GITHUB_TOKEN`, or the
+  `github_token` configuration value. Supplying `--github-token` with `watch`
+  is a usage error.
+- The private key is read only from the path in trusted host configuration
+  (default `~/.config/vk/github-app.pem`). Project configuration (`.vk.toml`,
+  `[cmds.watch]`, `VK_CMDS_WATCH_*`) must not be able to select the key, the
+  App identity, the API origin, or the admission budget.
+- The key, the JSON Web Token (JWT) signed with it, and installation tokens
+  must not appear in logs, diagnostics, transcripts, snapshots, or `Debug`
+  output.
+- Repository rules in `AGENTS.md` apply in full: no file over 400 lines, a
+  `//!` comment on every module, `cap_std` instead of `std::fs`, injected
+  environment (`ortho_config::EnvSource`) instead of `std::env::var`, no
+  `expect` in production code, semantic `thiserror` enums, en-GB-oxendict
+  spelling, and every assertion carrying a diagnostic message.
+- ADR 001 stands: no `reqwest`, and no automatically retrying client beneath
+  the watch admission policy.
+- Authorized dependency changes are exactly: dev-dependencies `rstest-bdd` and
+  `rstest-bdd-macros` at `0.6.0`; additional `tokio` features `signal` and
+  `sync`; promotion of the already-locked `fastrand` to a direct dependency for
+  jitter. App authentication uses `octocrab` (already present with
+  `jwt-rust-crypto`) and its re-exported `jsonwebtoken::EncodingKey`.
+- Completed ExecPlans under `docs/execplans/` and the vendored OrthoConfig
+  documents are not edited.
+- Gates (`make check-fmt`, `make lint`, `make test`, `make markdownlint`) run
+  sequentially, never in parallel, and are run by scrutineer agents.
+- Implementation begins only after the user approves this plan.
+
+## Tolerances (exception triggers)
+
+Budgets compare the branch with `38e2328` and measure net lines. This ExecPlan
+and `Cargo.lock` (generated) are excluded. Code is `src/`, `tests/**/*.rs`,
+`tests/features/`, and `graphql/*.graphql`; configuration is `Cargo.toml` and
+test fixture data (`tests/fixtures/`, `tests/snapshots/`); documentation is
+`docs/` and `README.md`. Count with `git diff --numstat 38e2328 -- <paths>`.
+
+The only comparable history is the OrthoConfig v0.12.0 migration plan, which
+budgeted 300 code lines for a dependency bump whose merged change was 6,918
+insertions across 33 files (most of it vendored documents and tests). That plan
+under-counted tests. This plan therefore budgets tests explicitly: the estimate
+is about 3,800 production lines across roughly 30 small modules and about 4,500
+test lines.
+
+- Files: stop if more than 110 non-ExecPlan files change.
+- Code: stop if code exceeds 10,000 net lines.
+- Configuration: stop if `Cargo.toml` changes exceed 40 net lines or fixture
+  and snapshot data exceed 2,500 net lines.
+- Documentation: stop if documentation exceeds 1,200 net lines.
+- Interface: stop if any existing command's flags, output, or exit codes must
+  change, or if `src/lib.rs` must export more than the watch argument types.
+- Dependencies: stop if a dependency outside `Constraints` is needed.
+- Architecture: stop if a daemon, listener, shared observer, or token cache
+  appears necessary, or if any §1 design invariant cannot be met.
+- Iterations: stop if one gate still fails after three attempted fixes.
+- Time: stop if one milestone exceeds eight hours of active work.
+- Ambiguity: stop if live GitHub behaviour contradicts the design in a way
+  that changes the public contract (§3, §6, §8 of the design).
+
+## Risks
+
+- Risk: Event Streams is a waitlisted preview and may not be enabled for the
+  account where the App is installed. Severity: medium. Likelihood: high.
+  Mitigation: the polling path ships first (`EP-M1`) and is complete on its own;
+  `--transport auto` degrades to polling with a stated reason; the stream
+  adapter is verified against a scripted server-sent events (SSE) stub.
+- Risk: the App's permissions do not expose the planned GraphQL projection or
+  branch policy. Severity: medium. Likelihood: medium. Mitigation: `EP-M0`
+  probes it; a permission failure sets evidence incomplete and yields
+  `requirements_unavailable` or `observation_unavailable`, never success.
+- Risk: the private key is currently mode `0006` (world-readable and
+  world-writable, unreadable by its owner). Severity: high. Likelihood:
+  certain. Mitigation: the user sets `0600`; the key loader refuses a key
+  readable or writable by group or other, as `ssh` does, with an
+  `authentication` diagnostic naming the fix.
+- Risk: OrthoConfig 0.12.0 cannot derive positional-argument metadata, so
+  `vk context --json` cannot be fully generated. Severity: low. Likelihood:
+  certain. Mitigation: D5; `AgentInput` already represents a positional
+  honestly as an input with `long: null`.
+- Risk: subscription ownership across separately minted tokens is unproven.
+  Severity: medium. Likelihood: medium. Mitigation: automatic deletion stays
+  disabled (design §5); the subscription ID is reported and left to expire.
+- Risk: the scale of the change strains review.
+  Severity: medium. Likelihood: high. Mitigation: seven plateaus, each a
+  working command with its own gates; small commits within each.
+
+## Progress
+
+- [x] (2026-12-11 16:10Z) Reconnaissance and initial draft completed.
+- [ ] Plan approved by the user; D1–D3 answered.
+- [ ] `EP-M0` live provider probe (needs the App ID and a test PR).
+- [ ] `EP-M1` polling PR watch with App authentication and machine framing.
+- [ ] `EP-M2` revision identity, run targets, and the JSON Lines stream.
+- [ ] `EP-M3` host quota ledger and watch-owned retries.
+- [ ] `EP-M4` native event-stream adapter and hybrid mode.
+- [ ] `EP-M5` `--required` policy discovery.
+- [ ] `EP-M6` agent context, documentation, ADR, and delivery closure.
+
+## Surprises & discoveries
+
+- Observation: `rstest-bdd` is named by `AGENTS.md` but is not a dependency.
+  Evidence: `Cargo.toml` at `38e2328`. Impact: the plan adds it (authorized by
+  the user's request for behavioural tests using it).
+- Observation: the GitHub CLI reference client documents the preview-disabled
+  response as HTTP 403 with an error item of resource `EventSubscription` and
+  code `not_enabled`, and creation as idempotent (201 new, 200 existing).
+  Evidence: `cli/cli` `pkg/cmd/event/client/client.go` on trunk, read
+  2026-12-11. Impact: the capability cache keys on that exact shape, not on a
+  generic 403.
+- Observation: the public documentation says the server heartbeat is a comment
+  within 15 seconds and the terminal event is `github.stream.end` with an
+  `outcome` of `subscription_ended` or `reconnect`. Evidence: GitHub Event
+  Streams documentation, read 2026-12-11. Impact: the 45-second idle watchdog
+  in the design holds; the adapter acts on `outcome`.
+
+## Decision log
+
+- D1. Decision (proposed; needs approval): mint installation tokens
+  in-process from the key at `~/.config/vk/github-app.pem`, behind a
+  `TokenProvider` trait, instead of the separate-account credential helper in
+  design §4. Rationale: the user's request names this key path, and the host
+  has a single human user. The design's own caveat stands and will be
+  documented: a same-user key file is not isolated from agents running as that
+  user. The trait keeps the helper a later adapter rather than a rewrite.
+  Design §4 is amended and the decision recorded in a new ADR 003. Date/Author:
+  2026-12-11, drafting agent.
+- D2. Decision (proposed; needs approval): trusted host settings live in
+  `~/.config/vk/watch-host.toml` (override: `VK_WATCH_HOST_CONFIG`), separate
+  from `config.toml`. Keys: `app_id` (required), `private_key_path` (default
+  `~/.config/vk/github-app.pem`), `api_origin` (default
+  `https://api.github.com`; `http://` accepted only for loopback addresses, for
+  tests), `rest_reserve` (default 1,500), `graphql_reserve` (default 1,000
+  points), and optional `rest_allocation` and `graphql_allocation`. The
+  installation is discovered with `GET /repos/{owner}/{repo}/installation`
+  using the App JWT; tokens are narrowed to the target repository and the read
+  permissions in design §4. Rationale: a PEM file does not contain the App ID,
+  and the design forbids taking identity or origin from project configuration.
+  The user must supply the App ID once. Date/Author: 2026-12-11, drafting agent.
+- D3. Decision (proposed; needs approval): `EP-M0` sends live requests to
+  GitHub with the user's key (mint a token, read one PR, attempt one event
+  subscription). It runs only if the user supplies the App ID and a test PR
+  URL; otherwise it is skipped and recorded as an open provider question.
+  Rationale: design §12 step 1 and §13 require live evidence, but outward
+  requests with a credential need explicit consent. Date/Author: 2026-12-11,
+  drafting agent.
+- D4. Decision: no Kani or Verus proofs. Rationale in `Verification plan`.
+  Date/Author: 2026-12-11, drafting agent.
+- D5. Decision: `vk context --json` is assembled at runtime from OrthoConfig
+  derive metadata (`behaviour`, `renderer`, `output`) plus `clap` introspection
+  of each command's real arguments, using `ortho_config::agent_context` types.
+  The positional target is emitted as an input with `long: null`, never as an
+  invented `--target` flag. This is the explicitly scoped interim adapter
+  design §9 allows; it shadows OrthoConfig roadmap items 7.2.4–7.2.7 and the
+  12.2 positional work, and is replaced when a release containing them is
+  adopted. Date/Author: 2026-12-11, drafting agent.
+- D6. Decision: subscriptions are never deleted automatically in this plan.
+  Rationale: design §5 makes ownership proof a gate; passive expiry (24 hours)
+  is safe. Date/Author: 2026-12-11, drafting agent.
+
+## Outcomes & retrospective
+
+Not yet started.
+
+## Context and orientation
+
+Base revision: `38e2328`. Toolchain: `nightly-2026-12-01`.
+
+`src/main.rs` defines `enum Commands { Pr, Issue, Resolve }`, parses with
+`Cli::parse()`, loads global options through
+`config_loader::load_global_args_without_cli_overrides`, merges each
+subcommand's arguments with `config_loader::load_subcommand_args` (which reads
+`[cmds.<name>]`), dispatches to `commands::run_*`, and maps `VkError` to exit
+codes 1, 2, or 3. `Cli::parse()` exits the process itself on a usage error,
+which is why the watch contract needs a non-exiting path.
+
+`src/cli_args.rs` holds the `clap` and `OrthoConfig` argument structs.
+`src/config_loader/subcommand.rs` implements `MergeLayers` for each struct
+through the `impl_merge_layers!` macro. `src/auth.rs` resolves personal tokens;
+watch must not call it. `src/api/client/transport.rs` is the Hyper and rustls
+GraphQL transport: it collects whole bodies under one timeout and returns no
+headers, so watch needs its own header-preserving request path and a streaming
+path. `src/fs_access.rs` is the single production module allowed to call
+`cap_std::ambient_authority`. `graphql/` holds the vendored schema and
+operation documents for `graphql_client` code generation.
+
+Tests: unit tests sit beside the code and use `rstest`; integration tests in
+`tests/` run the binary with `assert_cmd` against loopback Hyper stubs
+(`tests/utils/mod.rs`, `vk_cmd`); snapshots use `insta` under
+`tests/snapshots/`; `proptest` is available. No behaviour-driven development
+(BDD) runner exists yet.
+
+Terms: an *installation token* is a one-hour credential GitHub issues to an App
+for one installation. A *snapshot* is one complete read of a target's identity
+and checks. A *generation* is a counter that increases when the observed
+revision changes, so late responses for an old revision can be discarded.
+*Admission* is the local decision to let a request proceed within the shared
+rate-limit budget. A *ledger* is the JSON file that records that budget for all
+`vk` processes of one user on one host.
+
+Event Streams protocol facts used by `EP-M4`: `POST /event-subscriptions` with
+`resource_url` and `event_types` (201 created, 200 existing, 422 invalid or
+limit, 403 not enabled, 404 inaccessible); the response carries `id`,
+`expires_at`, and `events_url`; `GET .../events` with
+`Accept: text/event-stream` yields frames with `id`, `event`, and one-line JSON
+`data`; comments beginning `:` are heartbeats; `github.stream.end` carries
+`outcome`; there is no replay.
+
+## Conformance basis
+
+The governing design is `docs/vk-watch-design.md` as committed with this plan.
+Supporting contracts are
+`docs/adrs/adr-0001-github-api-client-modernisation.md` and the OrthoConfig
+agent-native design at `1acf94fe99d2d6d0cff783b7c247ed256dd20cd9` (§6.1, §6.2,
+§6.3, §6.5). No Terms of Reference or roadmap exists.
+
+- `REQ-contract`: the command grammar, option conflicts, and defaults of
+  design §3. `EP-M1`, `EP-M2` → `tests/watch_cli.rs`, `watch::args` tests.
+- `REQ-framing`: stdout and stderr framing and exit mapping of design §8.
+  `EP-M1`, `EP-M2` → `tests/watch_output.rs` snapshots, BDD scenarios.
+- `REQ-auth`: App-only authentication, redaction, and no personal fallback
+  (§4, as amended by D1 and D2). `EP-M1` → `watch::auth` tests,
+  `tests/watch_auth.rs`.
+- `REQ-evidence`: completeness and generation rules of §5 and §6.
+  `EP-M1`, `EP-M2` → reducer properties `INV-*`.
+- `REQ-quota`: shared admission without a daemon (§7). `EP-M3` →
+  `watch::budget` tests and a multi-process test.
+- `REQ-stream`: attach-then-observe, reconnect, and lifecycle (§5). `EP-M4` →
+  SSE parser properties and scripted-stream tests.
+- `REQ-required`: required-check semantics (§6). `EP-M5` → policy fixtures.
+- `REQ-context`: honest command metadata (§9). `EP-M6` → drift test.
+- `GAP-helper`: design §4's credential helper is replaced by D1.
+- `GAP-live`: acceptance rows that need real GitHub at 30–60 watchers
+  (design §11 "Distinct-PR concurrency", "Subscription ownership") are not
+  discharged here; `EP-M0` covers only the narrow capability probe.
+
+## Verification plan
+
+### Abstract model
+
+The observation core is a pure function
+`reduce(state, input) -> (state, effects)`. `state` holds the target identity,
+a generation number, the latest snapshot with a completeness flag, a dirty
+flag, and the deadline. `input` is one of: snapshot response (tagged with the
+generation that requested it), stream hint, timer tick, token refresh,
+admission decision, or cancellation. `effects` are requests for the adapters
+(fetch snapshot, emit record, finish with outcome). Network and rendering code
+never decide a verdict.
+
+### Invariants and lemmas
+
+- `INV-complete`: a `satisfied` outcome is emitted only from a snapshot whose
+  evidence is complete, whose generation equals the current generation, and
+  which was taken as a final verification after the last invalidation.
+- `INV-generation`: a snapshot response tagged with an older generation never
+  changes the snapshot held in state.
+- `INV-dirty`: a hint that arrives while a snapshot is in flight leaves the
+  state dirty after that snapshot lands.
+- `INV-terminal`: after a terminal effect no further effect is produced.
+- `INV-verdict`: verdict evaluation is total over GitHub's conclusion values;
+  an unknown conclusion yields `observation_unavailable`, an empty check set
+  yields pending, and any failing terminal check with all checks terminal yields
+  `failed`.
+- `INV-frame`: the SSE parser yields the same events for any chunking of the
+  same byte stream, and never buffers more than 64 KiB for one frame.
+- `INV-budget`: for any interleaving of reserve, settle, and crash, the
+  ledger's reserved plus spent cost never exceeds the allocation minus the
+  reserve, and a crashed reservation stays charged.
+- `INV-json-mode`: early output-mode detection agrees with `clap`'s own parse
+  of `--json` for every argument vector, including option values that spell
+  `--json` and arguments after `--`.
+- `L-exit`: every outcome maps to exactly one exit code and one framing row.
+
+### Axioms (trusted, not verified here)
+
+- `AXIOM-octocrab`: `octocrab` signs a valid App JWT and exchanges it for an
+  installation token as documented. Boundary: `watch::auth`, exercised against
+  a loopback stub that checks the request shape.
+- `AXIOM-github-conclusions`: GitHub treats `success`, `neutral`, and
+  `skipped` as satisfying required checks. Boundary: `watch::verdict`.
+- `AXIOM-event-streams`: the preview protocol behaves as recorded in
+  `Context and orientation`. Boundary: `watch::stream`, exercised against a
+  scripted stub; re-checked live in `EP-M0` when authorized.
+- `AXIOM-flock`: advisory file locks exclude cooperating processes on the
+  host's filesystem. Boundary: `watch::budget::store`.
+
+### Methods per obligation
+
+- `INV-complete`, `INV-generation`, `INV-dirty`, `INV-terminal`: `proptest`
+  over generated input sequences (`src/watch/reducer/tests.rs`), with an
+  independent oracle that replays the sequence and tracks only "latest complete
+  snapshot for the current generation since the last invalidation".
+  Non-vacuity: the generator is biased so that at least a fixed share of cases
+  contain a stale response, a mid-flight hint, and a terminal candidate,
+  asserted with `prop_assume`-free classification counters; a seeded fault
+  (accepting stale generations) must fail, then is reverted. Named `rstest`
+  cases keep the design §6 table readable alongside.
+- `INV-verdict`, `L-exit`: `rstest` tables over the finite conclusion and
+  outcome sets (`src/watch/verdict.rs`, `src/watch/outcome.rs`), written so a
+  new enum variant fails to compile until classified.
+- `INV-frame`: `proptest` splitting fixed event corpora at arbitrary byte
+  offsets (`src/watch/stream/parser_tests.rs`); a named case for an oversized
+  frame.
+- `INV-budget`: `proptest` operation sequences against an in-memory ledger
+  model, plus one integration test that spawns several real processes on one
+  state directory and asserts the total admitted cost.
+- `INV-json-mode`: `proptest` generating argument vectors from the real
+  option grammar and comparing with `clap`'s `try_get_matches_from`.
+- `REQ-framing`: `insta` snapshots of every result and diagnostic document
+  and of the human transcript, with timestamps and durations normalized.
+
+### Formal verification decision
+
+Model checking and proof are not selected (D4). The reducer is a small
+finite-state function whose risk is sequencing, which generated operation
+sequences with an independent oracle exercise directly. Kani would add
+exhaustive coverage only within short sequence bounds that the property tests
+already reach, and neither tool would cover the adapters where the remaining
+risk lies.
+
+### BDD features
+
+Adopted in `tests/features/watch.feature`, run by `tests/watch_bdd.rs` with
+`rstest-bdd` 0.6.0 (`cargo test --test watch_bdd`). Steps run the real binary
+with `assert_cmd` against a loopback stub that serves the App, GraphQL, REST,
+and event endpoints, using a temporary host configuration and a throwaway test
+key.
+
+```gherkin
+Feature: Watch CI for a pull request revision
+
+  Scenario: Checks pass for the expected head
+    Given a pull request whose head is "1111111" with all checks successful
+    When I run vk watch with --expect-head "1111111" and --json
+    Then the exit code is 0
+    And stdout is one result document with verdict "satisfied"
+    And stderr is empty
+
+  Scenario: A check fails
+    Given a pull request with one failed check
+    When I run vk watch with --json
+    Then the exit code is 1
+    And stdout is one result document with verdict "failed"
+
+  Scenario: The head moves while watching
+    Given a pull request whose head changes during observation
+    When I run vk watch with --json
+    Then the exit code is 4
+    And stdout is empty
+    And stderr is one diagnostic document with code "superseded"
+
+  Scenario: A failing check on a later page is not missed
+    Given a pull request whose second page of checks contains a failure
+    When I run vk watch with --json
+    Then the exit code is 1
+
+  Scenario: A personal token is never used
+    Given no watch host configuration
+    And GITHUB_TOKEN is set
+    When I run vk watch with --json
+    Then the exit code is 3
+    And no request carried the personal token
+
+  Scenario: Invalid options are reported in machine framing
+    When I run vk watch with --stream but without --json
+    Then the exit code is 2
+
+  Scenario: The deadline expires while checks are pending
+    Given a pull request whose checks never complete
+    When I run vk watch with --timeout "2s" and --json
+    Then the exit code is 8
+    And stderr is one diagnostic document with code "timeout"
+```
+
+Later milestones add scenarios for `--follow-head`, run reruns, the JSON Lines
+stream, stream fallback, a quota pause, and `--required`.
+
+## Plan of work
+
+All new production code lives in `src/watch/`, one concern per file.
+
+### `EP-M0` live provider probe (prototype, gated by D3)
+
+Question: do the App's permissions support token minting, the PR projection,
+policy reads, and an event subscription? A scratch script outside the
+repository mints a token and issues one request of each kind against the user's
+test PR. Observations go to `Artefacts and notes`. Go: continue as planned.
+No-go on streams: `EP-M4` still ships, verified against the stub, and `auto`
+falls back. The script is deleted afterwards.
+
+### `EP-M1` polling PR watch with App authentication and machine framing
+
+Requirements: `REQ-contract`, `REQ-framing`, `REQ-auth`, `REQ-evidence`.
+
+Commits are ordered so that each leaves a working command and no dead code.
+
+1. Contract and framing. Add `WatchArgs` to `src/cli_args.rs` with
+   `behaviour`, `renderer`, and `output` metadata; add `Commands::Watch`;
+   register it in `impl_merge_layers!`. Add `src/watch/target.rs` (canonical PR
+   and run URL parsing), `src/watch/duration.rs` (`45m`, `2h`, bounds),
+   `src/watch/outcome.rs` (outcome → class, code, exit code),
+   `src/watch/output/` (result and diagnostic documents, human renderer,
+   sanitization of external names), and `src/watch/early_mode.rs` (grammar-aware
+   `--json` detection). Change `main.rs` to `Cli::try_parse()` so a usage
+   error under `--json` is a diagnostic document with exit 2; other commands
+   keep `clap`'s own error output and exit code. With no host configuration the
+   command reports `authentication` (exit 3), which is its permanent behaviour.
+2. Authentication. Add `src/watch/host_config.rs` (D2),
+   `src/watch/auth/` with `trait TokenProvider`, the `LocalKeyProvider`
+   (permission check, `octocrab` App client, installation lookup, narrowed
+   token, redacted `Debug`), and a key-reading helper in `src/fs_access.rs`.
+3. Observation. Add `graphql/watch_pr_checks.graphql` and
+   `src/watch/snapshot/` (typed projection, pagination to 1,000 records,
+   completeness), `src/watch/http.rs` (header-preserving Hyper requests on the
+   validated origin), `src/watch/verdict.rs`, `src/watch/reducer/`,
+   `src/watch/clock.rs` (injected clock and jitter), and `src/watch/run.rs`
+   (`run_watch`: poll every 60–120 seconds, final verification, deadline,
+   Ctrl-C → 130, broken pipe → cancel).
+
+Red first for each commit: the unit tables, the reducer properties, the
+snapshots, and the first seven BDD scenarios above are written and seen to fail
+before the code that satisfies them.
+
+### `EP-M2` revision identity, run targets, and the JSON Lines stream
+
+`--expect-head`, `--follow-head`, base-only changes, closed or merged PRs, run
+targets pinned to run ID and attempt (REST), and `--json --stream` records
+(`started`, `snapshot`, `check_changed`, `head_changed`, `transport_changed`,
+`deferred`, `result`) with sequence numbers.
+
+### `EP-M3` host quota ledger and watch-owned retries
+
+`src/watch/budget/`: ledger model, admission (reserve, settle, low-water mark,
+cooldowns, leases), and a `cap_std` store under the user's state directory with
+an advisory lock file and atomic replace. All watch requests, including token
+minting bookkeeping and final verification, pass through admission. Unreadable
+ledger → deferred reads with a reason, never unrestricted polling. Retries with
+jittered backoff and `Retry-After` live above admission.
+
+### `EP-M4` native event-stream adapter and hybrid mode
+
+`src/watch/stream/`: subscription client, incremental SSE parser, 45-second
+idle watchdog, reconnect with backoff, `github.stream.end` handling, token
+refresh before expiry, preview-disabled capability cache (one hour, exact
+`not_enabled` shape only), `--transport auto|sse|poll`, and the `hybrid`
+refresh cadence for uncovered commit statuses.
+
+### `EP-M5` `--required` policy discovery
+
+`src/watch/policy/`: branch rules (`GET /repos/{o}/{r}/rules/branches/{b}`) and
+classic protection, matched by context, kind, and App binding;
+`requirements_unavailable` and `no_required_checks` outcomes; fixtures for
+missing, skipped, neutral, colliding, and re-run checks. If `EP-M0` shows
+policy is unreadable, `--required` ships as an explicit refusal (design §12
+step 4).
+
+### `EP-M6` agent context, documentation, and delivery closure
+
+`vk context --json` (D5) with a drift test comparing it to `clap`. Update
+`docs/users-guide.md`, `README.md`, `docs/developers-guide.md`,
+`docs/vk-design.md`, `docs/repository-layout.md`, `docs/contents.md`, and
+`docs/vk-watch-design.md` (§4 amendment, status); add
+`docs/adrs/adr-0003-watch-app-authentication.md`. Run all gates and reconcile
+this plan.
+
+## Milestones and plateaus
+
+Each milestone ends with `make check-fmt`, `make lint`, `make test`, and
+`make markdownlint` passing, a conformance check against its requirements, and
+an update to this plan. Recovery for every milestone is `git revert` of its
+commits; no persisted format exists before `EP-M3`, whose ledger carries a
+`schema_version` and is safe to delete. No compatibility layer is introduced
+anywhere: the command is new and unreleased.
+
+- `EP-M1`: `vk watch <PR-URL>` works in polling mode. Remaining: everything
+  below.
+- `EP-M2`: all revision policies, run targets, and stream output work.
+- `EP-M3`: concurrent watchers share one budget.
+- `EP-M4`: eligible PRs are event-driven with safe fallback.
+- `EP-M5`: `--required` is either correct or an explicit refusal.
+- `EP-M6`: documented, discoverable, and closed.
+
+## Concrete steps
+
+```plaintext
+Working directory: repository root
+Red:      cargo test --test watch_bdd   -> scenarios fail: unknown subcommand 'watch'
+Green:    cargo test --test watch_bdd   -> all scenarios pass
+Focused:  cargo test --bin vk watch::   -> unit and property tests pass
+Gates (sequential, by scrutineer): make check-fmt; make lint; make test;
+          make markdownlint
+```
+
+## Validation and acceptance
+
+Done means: the BDD feature passes; every invariant in `Verification plan` has
+its artefact passing and its seeded fault recorded as rejected; snapshots cover
+each result and diagnostic kind; all gates pass; and, when D3 is approved, a
+live `vk watch` on the user's test PR returns the same verdict as the GitHub
+checks page.
+
+## Idempotence and recovery
+
+Every step is re-runnable. The only state written outside the repository is the
+ledger and capability cache under the user's state directory, both disposable.
+
+## Artefacts and notes
+
+None yet.
+
+## Interfaces and dependencies
+
+```rust
+/// src/watch/auth/mod.rs
+pub(crate) trait TokenProvider {
+    async fn installation_token(&self, repo: &RepoId)
+        -> Result<InstallationCredential, AuthError>;
+}
+
+/// src/watch/reducer/mod.rs
+pub(crate) fn reduce(state: WatchState, input: Input) -> (WatchState, Vec<Effect>);
+
+/// src/watch/run.rs
+pub(crate) async fn run_watch(args: WatchArgs, deps: WatchDeps) -> Outcome;
+```
+
+`WatchDeps` carries the injected clock, jitter source, environment, token
+provider, HTTP transport, and state directory. Only `run_watch` composes them;
+the reducer, verdict, and output modules are pure.
+
+## Revision note
+
+- 2026-12-11: initial draft.

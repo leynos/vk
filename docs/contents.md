@@ -22,6 +22,9 @@
 
 - [VK design](vk-design.md): Use this for the application architecture,
   component responsibilities, and design rationale.
+- [VK watch design](vk-watch-design.md): Use this for the proposed
+  `vk watch` command: stand-alone CI observation, GitHub App credentials, quota
+  admission, and the machine output contract.
 - [Repository layout](repository-layout.md): Use this to understand where source
   code, tests, documentation, fixtures, and build tooling live.
 - [Documentation style guide](documentation-style-guide.md): Use this for
@@ -70,6 +73,8 @@
     this for the recorded plan behind the v0.8.0 configuration adoption work.
   - [Migrate to Ortho Config v0.12.0](execplans/issue-446-migrate-from-ortho-config-v0-11-0-to-v0-12-0.md):
     Records the living plan for the v0.11.0 to v0.12.0 migration.
+  - [Implement `vk watch`](execplans/watch-subcommand.md):
+    Records the living plan for the stand-alone CI observation command.
 
 ## Vendored OrthoConfig documents
 
