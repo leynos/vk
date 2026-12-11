@@ -135,11 +135,26 @@ pub(crate) enum Completeness {
     Incomplete(IncompleteReason),
 }
 
+/// The branch a pull request targets, and the commit that branch pointed at.
+///
+/// A pull request can be retargeted, and its base branch can move, without
+/// the head changing. Either is a change of what the pull request would
+/// merge into, so a verdict must not straddle it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Base {
+    /// Name of the base branch.
+    pub(crate) ref_name: String,
+    /// Full SHA the base branch pointed at.
+    pub(crate) sha: String,
+}
+
 /// One complete or explicitly partial read of a pull request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     /// Full SHA of the pull request head when the read began.
     pub(crate) head_sha: String,
+    /// What the pull request would merge into when the read began.
+    pub(crate) base: Base,
     /// Lifecycle state of the pull request.
     pub(crate) pr_state: PrState,
     /// Checks and statuses collected for the head commit.

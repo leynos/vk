@@ -93,6 +93,12 @@ impl ProgressSink for HumanProgress<'_> {
             Progress::Pinned { head_sha } => {
                 writeln!(self.out, "Revision {}", for_display(&short_sha(head_sha)))
             }
+            Progress::HeadChanged { from, to } => writeln!(
+                self.out,
+                "Head moved from {} to {}; starting again",
+                for_display(&short_sha(from)),
+                for_display(&short_sha(to))
+            ),
             Progress::Counts(counts) => writeln!(self.out, "Checks: {}", describe_counts(*counts)),
             Progress::Blocked(blocking) => {
                 writeln!(self.out, "Waiting: {}", describe_blocking(*blocking))

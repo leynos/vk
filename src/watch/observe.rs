@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use super::clock::Clock;
-use super::reducer::{Effect, Input, Outcome, Progress, Stop, WatchState};
+use super::reducer::{Effect, HeadPolicy, Input, Outcome, Progress, Stop, WatchState};
 use super::snapshot::SnapshotSource;
 
 /// Receives progress worth showing while observation continues.
@@ -28,8 +28,8 @@ pub(crate) trait ProgressSink {
 /// Bounds of one observation.
 #[derive(Debug, Clone)]
 pub(crate) struct Limits {
-    /// Head the caller expects, when pinned explicitly.
-    pub(crate) expected_head: Option<String>,
+    /// What to do when the pull request head moves.
+    pub(crate) head_policy: HeadPolicy,
     /// Monotonic clock reading at which the deadline expires.
     pub(crate) deadline: Duration,
     /// Shortest pause between routine snapshots.
@@ -51,7 +51,7 @@ where
     C: Clock,
     F: Future<Output = ()>,
 {
-    let mut state = WatchState::new(limits.expected_head.clone());
+    let mut state = WatchState::new(limits.head_policy.clone());
     let mut queue: VecDeque<Effect> = state.step(Input::Start).into();
     while let Some(effect) = queue.pop_front() {
         let input = match effect {

@@ -13,7 +13,9 @@ use http::{Response, StatusCode};
 use hyper::body::Bytes;
 
 use super::classify::{check_run_state, pr_state, status_state};
-use super::model::{CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot};
+use super::model::{
+    Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
+};
 use super::wire::{Data, Envelope, PullRequest, RollupNode, WatchPrChecks, watch_pr_checks};
 use crate::watch::api::{ApiClient, ApiError, RequestCounts};
 use crate::watch::auth::{InstallationCredential, TokenProvider};
@@ -196,6 +198,10 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         self.renew_if_due().await?;
         let first = self.page(None).await?;
         let head_sha = first.head_ref_oid.clone();
+        let base = Base {
+            ref_name: first.base_ref_name.clone(),
+            sha: first.base_ref_oid.clone(),
+        };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
         let mut checks = Vec::new();
         let mut completeness = Completeness::Complete;
@@ -236,6 +242,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         }
         Ok(Snapshot {
             head_sha,
+            base,
             pr_state,
             checks,
             completeness,

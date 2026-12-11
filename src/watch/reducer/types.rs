@@ -1,10 +1,29 @@
 //! Inputs, effects, and outcomes of the observation state machine.
 
-use super::super::snapshot::{Counts, IncompleteReason, PrState, Snapshot};
+use super::super::snapshot::{Base, Counts, IncompleteReason, PrState, Snapshot};
 
 /// Identifies one snapshot request, so a late response can be recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Ticket(pub(crate) u64);
+
+/// What the observation does when the pull request head moves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeadPolicy {
+    /// Observe one head and stop if it moves. `Some` requires that exact
+    /// head from the first read; `None` pins whichever head is read first.
+    Pin(Option<String>),
+    /// Discard the evidence and start again on each new head.
+    Follow,
+}
+
+/// A verdict awaiting confirmation, with the base it was proposed against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    /// Verdict the next read must reproduce.
+    pub(super) verdict: Verdict,
+    /// Base the confirming read must still report.
+    pub(super) base: Base,
+}
 
 /// Why a snapshot is being fetched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +164,13 @@ pub(crate) enum Progress {
     Pinned {
         /// Full head SHA.
         head_sha: String,
+    },
+    /// The head moved and observation started again on the new one.
+    HeadChanged {
+        /// Head that was being observed.
+        from: String,
+        /// Head now being observed.
+        to: String,
     },
     /// The tally of check states changed.
     Counts(Counts),

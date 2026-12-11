@@ -102,6 +102,14 @@ fn github_reports_pass_at_head(world: &RefCell<World>, head: &str) {
         .enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
 }
 
+#[given("GitHub reports a pending check and then a passing check at head {head:string}")]
+fn github_reports_push_while_running(world: &RefCell<World>, head: &str) {
+    let mut world = world.borrow_mut();
+    let github = world.github();
+    github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    github.enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
+}
+
 #[given("GitHub reports a check that never finishes")]
 fn github_reports_endless_check(world: &RefCell<World>) {
     let mut world = world.borrow_mut();
@@ -162,6 +170,17 @@ fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
         field(&document, "verdict"),
         verdict,
         "unexpected verdict: {document}"
+    );
+}
+
+#[then("the result is for head {head:string}")]
+fn result_is_for_head(world: &RefCell<World>, head: &str) {
+    let world = world.borrow();
+    let document = stdout_document(world.last_run());
+    assert_eq!(
+        document.pointer("/target/head_sha"),
+        Some(&serde_json::json!(head)),
+        "the verdict must name the head it is for: {document}"
     );
 }
 
@@ -293,6 +312,22 @@ fn late_page_failure_fails_the_verdict(world: RefCell<World>) {
     name = "A passing check on another revision is not a pass"
 )]
 fn passing_check_on_another_revision_is_superseded(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A push ends a watch unless it was asked to follow"
+)]
+fn a_push_ends_a_pinned_watch(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch.feature",
+    name = "A followed push is reported for the new revision"
+)]
+fn a_followed_push_is_reported(world: RefCell<World>) {
     drop(world);
 }
 

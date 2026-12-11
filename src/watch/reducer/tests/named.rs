@@ -4,7 +4,8 @@ use rstest::rstest;
 
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_with};
 use crate::watch::reducer::{
-    Blocking, Effect, FetchFailure, Input, Outcome, Progress, Purpose, Stop, Verdict, WatchState,
+    Blocking, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Verdict,
+    WatchState,
 };
 use crate::watch::snapshot::{CheckState, Completeness, IncompleteReason, PrState, Snapshot};
 
@@ -148,7 +149,7 @@ fn an_unclassifiable_conclusion_stops() {
 #[case::denied(FetchFailure::AccessDenied, Some(Stop::AccessDenied))]
 #[case::protocol(FetchFailure::Protocol, Some(Stop::Protocol))]
 fn fetch_failures_are_classified(#[case] failure: FetchFailure, #[case] stop: Option<Stop>) {
-    let mut state = WatchState::new(None);
+    let mut state = WatchState::new(HeadPolicy::Pin(None));
     let (ticket, _) = fetched(&state.step(Input::Start));
     let effects = state.step(Input::FetchFailed { ticket, failure });
     assert_eq!(

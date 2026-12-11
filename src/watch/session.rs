@@ -77,11 +77,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
             credential: RefCell::new(credential),
         };
         let limits = Limits {
-            expected_head: self
-                .plan
-                .expected_head
-                .as_ref()
-                .map(|sha| sha.as_str().to_owned()),
+            head_policy: self.plan.head_policy(),
             deadline: self.plan.timeout,
             poll_min: self.host.poll_min,
             poll_max: self.host.poll_max,

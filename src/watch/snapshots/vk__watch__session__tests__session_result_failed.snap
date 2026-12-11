@@ -48,6 +48,8 @@ expression: pretty(&document)
   "schema_version": "1",
   "selection": "all_observed",
   "target": {
+    "base_ref": "main",
+    "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "evaluated_sha": "1111111111111111111111111111111111111111",
     "head_sha": "1111111111111111111111111111111111111111",
     "type": "pull_request",

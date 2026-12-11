@@ -1,16 +1,20 @@
 //! Tests for the observation state machine.
 //!
-//! `named` documents the design's terminal-verdict table case by case.
+//! `named` documents the design's terminal-verdict table case by case, and
+//! `revision` the rows about a moved head or base.
 //! `property` drives generated input sequences and checks each effect against
 //! a model that tracks only what the driver could know from earlier effects.
 
 mod named;
 mod property;
+mod revision;
 
 use chrono::{DateTime, Utc};
 
-use super::{Effect, Input, Outcome, Purpose, Ticket, WatchState};
-use crate::watch::snapshot::{CheckKind, CheckRecord, CheckState, Completeness, PrState, Snapshot};
+use super::{Effect, HeadPolicy, Input, Outcome, Purpose, Ticket, WatchState};
+use crate::watch::snapshot::{
+    Base, CheckKind, CheckRecord, CheckState, Completeness, PrState, Snapshot,
+};
 /// Head used by most cases.
 pub(super) const HEAD: &str = "1111111111111111111111111111111111111111";
 /// A different head.
@@ -21,6 +25,7 @@ pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
     Snapshot {
         head_sha: head.to_owned(),
         pr_state: PrState::Open,
+        base: Base::default(),
         checks: states
             .iter()
             .enumerate()
@@ -56,9 +61,15 @@ pub(super) fn finished(effects: &[Effect]) -> Option<&Outcome> {
     })
 }
 
-/// Start an observation and answer its first request with `first`.
+/// Start an observation pinned to `expected`, if any, and answer its first
+/// request with `first`.
 pub(super) fn started_with(expected: Option<&str>, first: Snapshot) -> (WatchState, Vec<Effect>) {
-    let mut state = WatchState::new(expected.map(str::to_owned));
+    started_under(HeadPolicy::Pin(expected.map(str::to_owned)), first)
+}
+
+/// Start an observation under `policy` and answer its first request.
+pub(super) fn started_under(policy: HeadPolicy, first: Snapshot) -> (WatchState, Vec<Effect>) {
+    let mut state = WatchState::new(policy);
     let (ticket, purpose) = fetched(&state.step(Input::Start));
     assert_eq!(purpose, Purpose::Routine, "the first read is routine");
     let effects = state.step(Input::Snapshot {

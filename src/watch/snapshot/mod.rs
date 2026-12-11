@@ -13,5 +13,5 @@ pub(crate) use fetch::{GraphqlSnapshots, SnapshotSource};
 #[cfg(test)]
 pub(crate) use model::CheckKind;
 pub(crate) use model::{
-    CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState, Snapshot,
+    Base, CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState, Snapshot,
 };

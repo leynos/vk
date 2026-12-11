@@ -15,12 +15,16 @@ use rstest::rstest;
 use super::{Limits, ProgressSink, observe};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
-use crate::watch::reducer::{Blocking, FetchFailure, Outcome, Progress, Stop, Verdict};
+use crate::watch::reducer::{Blocking, FetchFailure, HeadPolicy, Outcome, Progress, Stop, Verdict};
 use crate::watch::snapshot::{
-    CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot, SnapshotSource,
+    Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
+    SnapshotSource,
 };
 
-/// Head commit used by every case.
+#[path = "observe_tests/revision.rs"]
+mod revision;
+
+/// Head commit used by most cases.
 const HEAD: &str = "1111111111111111111111111111111111111111";
 
 /// A complete, open snapshot of `HEAD` with one check per state.
@@ -28,6 +32,7 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
     Snapshot {
         head_sha: HEAD.to_owned(),
         pr_state: PrState::Open,
+        base: Base::default(),
         checks: states
             .iter()
             .map(|state| CheckRecord {
@@ -106,7 +111,7 @@ impl ProgressSink for RecordingSink {
 /// Limits with a one-minute poll interval and the given deadline.
 fn limits(deadline: Duration) -> Limits {
     Limits {
-        expected_head: None,
+        head_policy: HeadPolicy::Pin(None),
         deadline,
         poll_min: Duration::from_secs(60),
         poll_max: Duration::from_secs(120),
@@ -372,28 +377,5 @@ async fn a_closed_output_stream_cancels_the_observation() {
         source.fetches.get(),
         1,
         "observation stops at the first failed write"
-    );
-}
-
-#[tokio::test]
-async fn an_expected_head_that_does_not_match_is_superseded() {
-    let source = ScriptedSource::new(Vec::new(), Ok(snapshot(&[CheckState::Success])));
-    let clock = FakeClock::new();
-    let mut sink = RecordingSink::default();
-    let pinned = "2".repeat(40);
-    let limits = Limits {
-        expected_head: Some(pinned.clone()),
-        ..limits(Duration::from_secs(3600))
-    };
-
-    let outcome = observe(limits, &source, &clock, pin!(pending()), &mut sink).await;
-
-    assert_eq!(
-        outcome,
-        Outcome::Stopped(Stop::Superseded {
-            pinned,
-            found: HEAD.to_owned()
-        }),
-        "a passing head that is not the expected one is never a pass"
     );
 }

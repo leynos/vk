@@ -6,7 +6,7 @@ use super::{HumanProgress, Style, Summary, write_header, write_summary};
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, Verdict};
 use crate::watch::snapshot::{
-    CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
+    Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, PrState, Snapshot,
 };
 
 /// A check with a details link.
@@ -25,6 +25,7 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
     Snapshot {
         head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         pr_state: PrState::Open,
+        base: Base::default(),
         checks,
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -80,6 +81,21 @@ fn progress_reads_as_an_append_only_transcript() {
     Checks: 4 satisfied, 0 failed, 0 pending, 1 unknown
     Waiting: checks finished; confirming with a final read
     ");
+}
+
+#[test]
+fn a_moved_head_is_announced_with_both_revisions() {
+    let mut buffer = Vec::new();
+    HumanProgress::new(&mut buffer)
+        .report(&Progress::HeadChanged {
+            from: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+            to: "fedcba0987654321fedcba0987654321fedcba09".to_owned(),
+        })
+        .expect("writing to memory succeeds");
+    insta::assert_snapshot!(
+        String::from_utf8(buffer).expect("output is UTF-8"),
+        @"Head moved from 1234567890ab to fedcba098765; starting again"
+    );
 }
 
 #[test]

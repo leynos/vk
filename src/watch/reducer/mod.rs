@@ -5,15 +5,19 @@
 //! sequencing rules that protect a verdict are tested without a network:
 //!
 //! - a verdict is published only from a complete snapshot fetched as a
-//!   verification, after an earlier complete snapshot proposed the same
-//!   verdict, for the pinned head;
+//!   verification, after an earlier complete snapshot of the same head and
+//!   base proposed the same verdict;
+//! - a head that moves ends a pinned observation, and starts a following
+//!   one again with no evidence carried over;
 //! - a response to a request that is no longer awaited changes nothing;
 //! - nothing happens after the observation has finished.
 
 mod types;
 
+use types::Candidate;
 pub(crate) use types::{
-    Blocking, Effect, FetchFailure, Input, Outcome, Progress, Purpose, Stop, Ticket, Verdict,
+    Blocking, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, Ticket,
+    Verdict,
 };
 
 use super::snapshot::{Completeness, Counts, PrState, Snapshot};
@@ -28,8 +32,8 @@ enum Phase {
     Fetching {
         /// Ticket of the outstanding request.
         ticket: Ticket,
-        /// Verdict the request is confirming, for a verification.
-        candidate: Option<Verdict>,
+        /// What the request is confirming, for a verification.
+        candidate: Option<Candidate>,
     },
     /// Pacing before the next routine snapshot.
     Waiting,
@@ -37,11 +41,25 @@ enum Phase {
     Done,
 }
 
+/// How a snapshot's head relates to the head being observed.
+enum Binding {
+    /// The first read; report the head now observed.
+    First(Progress),
+    /// The same head as before.
+    Unchanged,
+    /// A new head that the observation follows; report the move.
+    Moved(Progress),
+    /// A new head that ends a pinned observation.
+    Superseded(Stop),
+}
+
 /// State of one observation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchState {
-    /// Head the observation is pinned to, once known.
+    /// Head the observation is bound to, once known.
     pinned_head: Option<String>,
+    /// Whether a moved head restarts the observation instead of ending it.
+    follows_head: bool,
     /// Ticket number for the next request.
     next_ticket: u64,
     /// Current phase.
@@ -53,10 +71,15 @@ pub(crate) struct WatchState {
 }
 
 impl WatchState {
-    /// Create the state for an observation, optionally pinned to a head.
-    pub(crate) const fn new(expected_head: Option<String>) -> Self {
+    /// Create the state for an observation under `policy`.
+    pub(crate) fn new(policy: HeadPolicy) -> Self {
+        let (pinned_head, follows_head) = match policy {
+            HeadPolicy::Pin(expected) => (expected, false),
+            HeadPolicy::Follow => (None, true),
+        };
         Self {
-            pinned_head: expected_head,
+            pinned_head,
+            follows_head,
             next_ticket: 0,
             phase: Phase::Idle,
             last: None,
@@ -86,7 +109,7 @@ impl WatchState {
                     snapshot,
                 },
             ) if *ticket == answered => {
-                let candidate = *candidate;
+                let candidate = candidate.clone();
                 self.accept(snapshot, candidate)
             }
             (
@@ -103,24 +126,20 @@ impl WatchState {
     }
 
     /// Handle the snapshot that answers the outstanding request.
-    fn accept(&mut self, snapshot: Snapshot, candidate: Option<Verdict>) -> Vec<Effect> {
+    fn accept(&mut self, snapshot: Snapshot, candidate: Option<Candidate>) -> Vec<Effect> {
         let mut effects = Vec::new();
-        match &self.pinned_head {
-            Some(pinned) if *pinned != snapshot.head_sha => {
-                let stop = Stop::Superseded {
-                    pinned: pinned.clone(),
-                    found: snapshot.head_sha,
-                };
-                return self.finish(Outcome::Stopped(stop));
+        let candidate = match self.bind(&snapshot.head_sha) {
+            Binding::Superseded(stop) => return self.finish(Outcome::Stopped(stop)),
+            Binding::Moved(progress) => {
+                effects.push(Effect::Report(progress));
+                None
             }
-            Some(_) => {}
-            None => self.pinned_head = Some(snapshot.head_sha.clone()),
-        }
-        if self.last.is_none() {
-            effects.push(Effect::Report(Progress::Pinned {
-                head_sha: snapshot.head_sha.clone(),
-            }));
-        }
+            Binding::First(progress) => {
+                effects.push(Effect::Report(progress));
+                candidate
+            }
+            Binding::Unchanged => candidate,
+        };
         let counts = Counts::of(&snapshot.checks);
         let has_new_counts = self
             .last
@@ -131,12 +150,43 @@ impl WatchState {
         }
         let snapshot = Box::new(snapshot);
         self.last = Some(snapshot.clone());
-        effects.extend(self.decide(snapshot, candidate));
+        effects.extend(self.decide(snapshot, candidate.as_ref()));
         effects
     }
 
+    /// Bind the observation to the head a snapshot reports.
+    fn bind(&mut self, found: &str) -> Binding {
+        let is_first_read = self.last.is_none();
+        let Some(pinned) = self.pinned_head.replace(found.to_owned()) else {
+            return Binding::First(Progress::Pinned {
+                head_sha: found.to_owned(),
+            });
+        };
+        if pinned == found {
+            return if is_first_read {
+                Binding::First(Progress::Pinned { head_sha: pinned })
+            } else {
+                Binding::Unchanged
+            };
+        }
+        if !self.follows_head {
+            // Keep the original pin, so a later input cannot adopt the new head.
+            self.pinned_head = Some(pinned.clone());
+            return Binding::Superseded(Stop::Superseded {
+                pinned,
+                found: found.to_owned(),
+            });
+        }
+        // Nothing read for the old head says anything about the new one.
+        self.last = None;
+        Binding::Moved(Progress::HeadChanged {
+            from: pinned,
+            to: found.to_owned(),
+        })
+    }
+
     /// Decide what an accepted snapshot means for the observation.
-    fn decide(&mut self, snapshot: Box<Snapshot>, candidate: Option<Verdict>) -> Vec<Effect> {
+    fn decide(&mut self, snapshot: Box<Snapshot>, candidate: Option<&Candidate>) -> Vec<Effect> {
         if let Completeness::Incomplete(reason) = snapshot.completeness {
             if reason.is_transient() {
                 return self.wait(Blocking::EvidenceIncomplete(reason));
@@ -151,11 +201,15 @@ impl WatchState {
             }
             Evaluation::Pending => return self.still_pending(&snapshot),
         };
-        if candidate == Some(verdict) {
+        let proposal = Candidate {
+            verdict,
+            base: snapshot.base.clone(),
+        };
+        if candidate == Some(&proposal) {
             return self.finish(Outcome::Completed { verdict, snapshot });
         }
         let mut effects = self.block(Blocking::Verifying);
-        effects.push(self.fetch(Some(verdict)));
+        effects.push(self.fetch(Some(proposal)));
         effects
     }
 
@@ -182,15 +236,15 @@ impl WatchState {
     }
 
     /// Issue a snapshot request, as a verification when `candidate` is set.
-    fn fetch(&mut self, candidate: Option<Verdict>) -> Effect {
+    fn fetch(&mut self, candidate: Option<Candidate>) -> Effect {
         let ticket = Ticket(self.next_ticket);
         self.next_ticket += 1;
-        self.phase = Phase::Fetching { ticket, candidate };
         let purpose = if candidate.is_some() {
             Purpose::Verification
         } else {
             Purpose::Routine
         };
+        self.phase = Phase::Fetching { ticket, candidate };
         Effect::Fetch { ticket, purpose }
     }
 

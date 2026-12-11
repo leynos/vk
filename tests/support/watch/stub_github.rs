@@ -21,6 +21,8 @@ use crate::watch_support::{WatchRun, WatchSandbox};
 
 /// Installation token the stub issues.
 pub const STUB_TOKEN: &str = "ghs_stubInstallationToken";
+/// Commit the stub reports for the base branch.
+pub const STUB_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// Installation the stub reports for every repository.
 pub const STUB_INSTALLATION_ID: u64 = 99;
 
@@ -197,6 +199,8 @@ impl StubGitHub {
             "repository": { "pullRequest": {
                 "state": "OPEN",
                 "headRefOid": head,
+                "baseRefName": "main",
+                "baseRefOid": STUB_BASE,
                 "commits": { "nodes": [ { "commit": {
                     "oid": head,
                     "statusCheckRollup": { "contexts": {

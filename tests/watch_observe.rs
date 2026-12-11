@@ -17,6 +17,9 @@ mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub, stdout_document};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
+#[path = "watch_observe/revision.rs"]
+mod revision;
+
 /// Head commit the stub reports unless a test says otherwise.
 const HEAD: &str = "1111111111111111111111111111111111111111";
 /// A different commit.

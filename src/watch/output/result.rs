@@ -88,6 +88,10 @@ struct TargetSection {
     head_sha: String,
     /// Commit whose checks were evaluated.
     evaluated_sha: String,
+    /// Branch the pull request targets.
+    base_ref: String,
+    /// Commit the base branch pointed at when the evidence was read.
+    base_sha: String,
 }
 
 /// Tally of check states.
@@ -198,6 +202,8 @@ impl ResultDocument {
                 url: provenance.target_url.clone(),
                 head_sha: snapshot.head_sha.clone(),
                 evaluated_sha: snapshot.head_sha.clone(),
+                base_ref: snapshot.base.ref_name.clone(),
+                base_sha: snapshot.base.sha.clone(),
             },
             selection: "all_observed",
             verdict: verdict.as_str(),

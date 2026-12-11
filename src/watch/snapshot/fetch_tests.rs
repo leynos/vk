@@ -13,8 +13,10 @@ use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
-use crate::watch::snapshot::fixtures::{HEAD, OTHER, check_run, page};
-use crate::watch::snapshot::{CheckKind, CheckState, Completeness, IncompleteReason, Snapshot};
+use crate::watch::snapshot::fixtures::{BASE, HEAD, OTHER, check_run, page};
+use crate::watch::snapshot::{
+    Base, CheckKind, CheckState, Completeness, IncompleteReason, Snapshot,
+};
 use crate::watch::target::PullRequestTarget;
 
 /// What one fetch produced, with what it cost.
@@ -77,6 +79,14 @@ async fn reads_checks_and_statuses_from_one_page() {
     let snapshot = fetched.result.expect("snapshot is read");
 
     assert_eq!(snapshot.head_sha, HEAD, "the snapshot is bound to the head");
+    assert_eq!(
+        snapshot.base,
+        Base {
+            ref_name: "main".to_owned(),
+            sha: BASE.to_owned(),
+        },
+        "the snapshot records what the head would merge into"
+    );
     assert_eq!(
         snapshot.completeness,
         Completeness::Complete,

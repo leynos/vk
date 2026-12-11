@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 pub(crate) const HEAD: &str = "1111111111111111111111111111111111111111";
 /// A different commit.
 pub(crate) const OTHER: &str = "2222222222222222222222222222222222222222";
+/// Commit the base branch points at.
+pub(crate) const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 /// A check-run node.
 pub(crate) fn check_run(name: &str, status: &str, conclusion: Option<&str>) -> Value {
@@ -26,6 +28,8 @@ pub(crate) fn page(head: &str, commit: &str, nodes: &Value, next: Option<&str>) 
         "repository": { "pullRequest": {
             "state": "OPEN",
             "headRefOid": head,
+            "baseRefName": "main",
+            "baseRefOid": BASE,
             "commits": { "nodes": [ { "commit": {
                 "oid": commit,
                 "statusCheckRollup": { "contexts": {

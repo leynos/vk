@@ -78,6 +78,10 @@ pub(super) struct PullRequest {
     pub(super) state: String,
     /// Full SHA of the head.
     pub(super) head_ref_oid: String,
+    /// Name of the base branch.
+    pub(super) base_ref_name: String,
+    /// Full SHA of the base branch.
+    pub(super) base_ref_oid: String,
     /// The last commit, which carries the rollup.
     pub(super) commits: Commits,
 }

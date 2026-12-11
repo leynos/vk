@@ -186,13 +186,14 @@ fn prepare(invocation: &Invocation<'_>) -> Result<WatchPlan, Diagnostic> {
 
 /// Restore the fields that only the command line may set.
 ///
-/// The target, the framing flags, and the expected head describe this
+/// The target, the framing flags, and the revision policy describe this
 /// invocation; a configuration file or environment variable must not change
 /// them, least of all the framing that was already decided from `argv`.
 fn with_command_line_only_fields(merged: WatchArgs, cli: &WatchArgs) -> WatchArgs {
     WatchArgs {
         target: cli.target.clone(),
         expect_head: cli.expect_head.clone(),
+        follow_head: cli.follow_head,
         json: cli.json,
         no_input: cli.no_input,
         ..merged

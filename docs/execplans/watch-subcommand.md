@@ -152,7 +152,12 @@ test lines.
   Gates green: 263 `watch::` unit tests, 16 + 11 process tests, 9 behavioural
   scenarios, 600 unit tests in all. The live check against GitHub remains for
   the user (D7).
-- [ ] `EP-M2` revision identity, run targets, and the JSON Lines stream.
+- [x] (2026-12-11 21:00Z) `EP-M2`, first commit: `--follow-head`, and base
+  identity carried in every snapshot so that a verdict cannot straddle a base
+  change. Red observed first: the three follow cases and the property failed
+  with `INV-revision` while following was stubbed.
+- [ ] `EP-M2`, second commit: `--json --stream` records.
+- [ ] `EP-M2`, third commit: Actions run targets pinned to run and attempt.
 - [ ] `EP-M3` host quota ledger and watch-owned retries.
 - [ ] `EP-M4` native event-stream adapter and hybrid mode.
 - [ ] `EP-M5` `--required` policy discovery.
@@ -195,6 +200,13 @@ test lines.
   `generated_sequences_reach_every_material_class` failed with
   `Coverage { satisfied: 52, failed: 12, .. }`. Impact: check collections are
   now generated from a chosen meaning, with arbitrary mixes kept alongside.
+- Observation: seeded faults for revision identity are rejected. Evidence:
+  keeping the candidate across a followed head move failed the property with
+  `INV-complete: wrong head`; comparing candidates by verdict alone failed it
+  with `INV-complete: this head and base did not propose the candidate first`
+  and failed both `a_base_change_during_verification_is_not_published` cases.
+  The coverage test now runs each policy separately and requires more than 20
+  verdicts after a followed move and more than 20 rebased verifications.
 - Observation: the seeded-fault controls reject for the intended reasons.
   Evidence: publishing a satisfied verdict without verification failed the
   property with `INV-complete: not a verification`; accepting a response for a
@@ -324,6 +336,22 @@ test lines.
   and asked for work to continue in this branch. The user also confirmed the
   App is installed on all their repositories. Date/Author: 2026-12-11,
   implementing agent.
+
+- D17. Decision: under the `all_observed` selection a base change alone does
+  not discard evidence, because checks are read from the head commit and
+  `evaluated_sha` equals `head_sha`. What a base change does is invalidate a
+  verification in flight: the candidate records the base branch name and commit
+  it was proposed against, and a confirming read that reports another base
+  proposes again instead of publishing. The result records `base_ref` and
+  `base_sha`. Rationale: design §6 asks for the evaluation commit and policy to
+  be refreshed on a base-only change and for a relevant change during
+  verification to invalidate it; with no policy discovery before `EP-M5`, the
+  refresh has nothing else to recompute. `EP-M5` must re-read branch rules when
+  the base name changes. Date/Author: 2026-12-11, implementing agent.
+- D18. Decision: `--follow-head` and `--expect-head` are command-line only,
+  like the target. Rationale: they describe one invocation's revision policy; a
+  configuration file that silently made every watch follow pushes would change
+  what a verdict means. Date/Author: 2026-12-11, implementing agent.
 
 ## Outcomes & retrospective
 

@@ -47,6 +47,19 @@ Feature: Watch CI for a pull request revision
     And stdout is empty
     And stderr is one diagnostic document with code "head_superseded"
 
+  Scenario: A push ends a watch unless it was asked to follow
+    Given GitHub reports a pending check and then a passing check at head "2222222222222222222222222222222222222222"
+    When I run vk watch with "--json --timeout 30s"
+    Then the exit code is 4
+    And stderr is one diagnostic document with code "head_superseded"
+
+  Scenario: A followed push is reported for the new revision
+    Given GitHub reports a pending check and then a passing check at head "2222222222222222222222222222222222222222"
+    When I run vk watch with "--json --follow-head --timeout 30s"
+    Then the exit code is 0
+    And stdout is one result document with verdict "satisfied"
+    And the result is for head "2222222222222222222222222222222222222222"
+
   Scenario: A personal token is never used
     Given the environment variable "GITHUB_TOKEN" is "ghp_personalTokenExample"
     And the GitHub App is not installed on the repository

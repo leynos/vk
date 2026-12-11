@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use super::diagnostic::Diagnostic;
 use super::duration::{DEFAULT_TIMEOUT, DurationError, parse_timeout};
+use super::reducer::HeadPolicy;
 use super::target::{PullRequestTarget, SUPPORTED_RESOURCES, TargetError, parse_target};
 use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
@@ -62,6 +63,8 @@ pub(crate) struct WatchPlan {
     pub(crate) target: PullRequestTarget,
     /// Head commit the caller expects, when pinned explicitly.
     pub(crate) expected_head: Option<CommitSha>,
+    /// Whether a moved head restarts observation instead of ending it.
+    pub(crate) follows_head: bool,
     /// Whether the required-check set, rather than all observed checks, is
     /// evaluated.
     pub(crate) is_required_selection: bool,
@@ -92,6 +95,9 @@ pub(crate) enum UsageError {
     /// `--expect-head` is not a full SHA.
     #[error("--expect-head requires a full 40-character hexadecimal commit SHA")]
     InvalidExpectHead,
+    /// `--expect-head` and `--follow-head` were both given.
+    #[error("--expect-head and --follow-head cannot be used together")]
+    HeadPolicyConflict,
     /// `--timeout` is invalid.
     #[error("--timeout: {0}")]
     Timeout(#[from] DurationError),
@@ -108,6 +114,7 @@ impl UsageError {
             Self::Target(TargetError::UnsupportedResource { .. }) => "unsupported_resource",
             Self::Target(_) => "invalid_target",
             Self::InvalidExpectHead => "invalid_expect_head",
+            Self::HeadPolicyConflict => "argument_conflict",
             Self::Timeout(_) => "invalid_timeout",
             Self::InvalidLimit => "invalid_limit",
         }
@@ -129,6 +136,15 @@ impl From<UsageError> for Diagnostic {
 }
 
 impl WatchPlan {
+    /// What the observation does when the pull request head moves.
+    pub(crate) fn head_policy(&self) -> HeadPolicy {
+        if self.follows_head {
+            return HeadPolicy::Follow;
+        }
+        let expected = self.expected_head.as_ref();
+        HeadPolicy::Pin(expected.map(|sha| sha.as_str().to_owned()))
+    }
+
     /// Validate merged arguments.
     ///
     /// # Errors
@@ -147,6 +163,9 @@ impl WatchPlan {
             .as_deref()
             .map(|sha| CommitSha::parse(sha).ok_or(UsageError::InvalidExpectHead))
             .transpose()?;
+        if args.follow_head && expected_head.is_some() {
+            return Err(UsageError::HeadPolicyConflict);
+        }
         let timeout = args
             .timeout
             .as_deref()
@@ -158,6 +177,7 @@ impl WatchPlan {
         Ok(Self {
             target,
             expected_head,
+            follows_head: args.follow_head,
             is_required_selection: args.required,
             transport: args.transport.unwrap_or(TransportPolicy::Auto),
             timeout,
@@ -176,6 +196,7 @@ mod tests {
     use crate::cli_args::{TransportPolicy, WatchArgs};
     use crate::watch::diagnostic::Diagnostic;
     use crate::watch::duration::DEFAULT_TIMEOUT;
+    use crate::watch::reducer::HeadPolicy;
     use rstest::rstest;
 
     /// A full SHA used by the tests.
@@ -238,6 +259,11 @@ mod tests {
         false,
         "invalid_expect_head"
     )]
+    #[case::both_head_policies(
+        WatchArgs { expect_head: Some(SHA.to_owned()), follow_head: true, ..valid_args() },
+        false,
+        "argument_conflict"
+    )]
     #[case::timeout(
         WatchArgs { timeout: Some("0s".to_owned()), ..valid_args() },
         false,
@@ -252,6 +278,21 @@ mod tests {
     ) {
         let error = WatchPlan::from_args(&args, has_token).expect_err("invocation is invalid");
         assert_eq!(error.code(), code, "unexpected rejection: {error}");
+    }
+
+    #[rstest]
+    #[case::default(valid_args(), HeadPolicy::Pin(None))]
+    #[case::expected(
+        WatchArgs { expect_head: Some(SHA.to_owned()), ..valid_args() },
+        HeadPolicy::Pin(Some(SHA.to_owned()))
+    )]
+    #[case::follow(WatchArgs { follow_head: true, ..valid_args() }, HeadPolicy::Follow)]
+    fn the_head_policy_follows_the_revision_flags(
+        #[case] args: WatchArgs,
+        #[case] policy: HeadPolicy,
+    ) {
+        let plan = WatchPlan::from_args(&args, false).expect("valid arguments");
+        assert_eq!(plan.head_policy(), policy, "unexpected head policy");
     }
 
     #[test]

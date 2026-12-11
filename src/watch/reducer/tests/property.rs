@@ -1,114 +1,20 @@
 //! Property: a verdict rests only on verified, complete evidence.
 
+mod generate;
+mod model;
+
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 
-use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot};
+use super::finished;
 use crate::watch::reducer::{
-    Effect, FetchFailure, Input, Outcome, Purpose, Stop, Ticket, Verdict, WatchState,
+    Effect, HeadPolicy, Outcome, Progress, Purpose, Stop, Verdict, WatchState,
 };
-use crate::watch::snapshot::{CheckState, Completeness, IncompleteReason, PrState, Snapshot};
+use crate::watch::snapshot::Completeness;
 use crate::watch::verdict::{Evaluation, evaluate};
-
-/// How a generated response is addressed.
-#[derive(Debug, Clone, Copy)]
-enum Addressee {
-    /// The request the driver is waiting for.
-    Awaited,
-    /// A ticket that is not outstanding.
-    Stale,
-}
-
-/// One generated driver action.
-#[derive(Debug, Clone)]
-enum Action {
-    Start,
-    Tick,
-    Deadline,
-    Cancel,
-    Respond(Addressee, Snapshot),
-    Fail(Addressee, FetchFailure),
-}
-
-/// Generate any check state.
-fn check_state() -> impl Strategy<Value = CheckState> {
-    prop_oneof![
-        6 => Just(CheckState::Success),
-        1 => Just(CheckState::Neutral),
-        1 => Just(CheckState::Skipped),
-        2 => Just(CheckState::Pending),
-        2 => Just(CheckState::Failure),
-        1 => Just(CheckState::Unknown),
-    ]
-}
-
-/// Generate the checks of one snapshot.
-///
-/// A verdict needs two consecutive reads that mean the same thing, which
-/// independent states rarely produce. Most collections are therefore built
-/// from a chosen meaning (all satisfying, or satisfying plus one decisive
-/// state), with arbitrary mixes kept for the combinations nobody listed.
-fn check_states() -> impl Strategy<Value = Vec<CheckState>> {
-    let satisfying = || {
-        prop_oneof![
-            Just(CheckState::Success),
-            Just(CheckState::Neutral),
-            Just(CheckState::Skipped),
-        ]
-    };
-    let satisfying_plus = |decisive: CheckState| {
-        proptest::collection::vec(satisfying(), 0..3).prop_map(move |mut states| {
-            states.push(decisive.clone());
-            states
-        })
-    };
-    prop_oneof![
-        5 => proptest::collection::vec(satisfying(), 1..4),
-        4 => satisfying_plus(CheckState::Failure),
-        2 => satisfying_plus(CheckState::Pending),
-        1 => satisfying_plus(CheckState::Unknown),
-        1 => Just(Vec::new()),
-        3 => proptest::collection::vec(check_state(), 0..4),
-    ]
-}
-
-/// Generate a snapshot: usually of `HEAD`, usually complete and open.
-fn any_snapshot() -> impl Strategy<Value = Snapshot> {
-    (
-        prop_oneof![9 => Just(HEAD), 1 => Just(OTHER_HEAD)],
-        check_states(),
-        prop_oneof![
-            12 => Just(Completeness::Complete),
-            1 => Just(Completeness::Incomplete(IncompleteReason::InconsistentRead)),
-            1 => Just(Completeness::Incomplete(IncompleteReason::CollectionLimit)),
-        ],
-        prop_oneof![12 => Just(PrState::Open), 1 => Just(PrState::Merged)],
-    )
-        .prop_map(|(head, states, completeness, pr_state)| Snapshot {
-            pr_state,
-            completeness,
-            ..snapshot(head, &states)
-        })
-}
-
-/// Generate one action; responses dominate so sequences make progress.
-fn action() -> impl Strategy<Value = Action> {
-    let addressee = prop_oneof![5 => Just(Addressee::Awaited), 1 => Just(Addressee::Stale)];
-    let failure = prop_oneof![
-        3 => Just(FetchFailure::Transient),
-        1 => Just(FetchFailure::AccessDenied),
-        1 => Just(FetchFailure::Protocol),
-    ];
-    prop_oneof![
-        2 => Just(Action::Start),
-        6 => Just(Action::Tick),
-        1 => Just(Action::Deadline),
-        1 => Just(Action::Cancel),
-        24 => (addressee.clone(), any_snapshot()).prop_map(|(to, snap)| Action::Respond(to, snap)),
-        2 => (addressee, failure).prop_map(|(to, failure)| Action::Fail(to, failure)),
-    ]
-}
+use generate::{Action, action};
+use model::{DriverModel, Step, resolve};
 
 /// Which material classes one sequence exercised.
 #[derive(Debug, Default, Clone, Copy)]
@@ -117,65 +23,25 @@ struct Coverage {
     failed: u32,
     stale_discarded: u32,
     superseded: u32,
+    /// Verdicts published after the observation followed a moved head.
+    followed: u32,
+    /// Verifications that found a different base and were not published.
+    rebased: u32,
 }
 
-/// What the driver knows from effects alone.
-#[derive(Debug, Default)]
-struct DriverModel {
-    /// Outstanding request, from the most recent `Fetch` effect.
-    awaited: Option<(Ticket, Purpose)>,
-    /// Head of the first snapshot delivered to an awaited request.
-    pinned: Option<String>,
-    /// Evaluation of the previous snapshot delivered to an awaited request,
-    /// when it was complete.
-    previous: Option<Evaluation>,
-    /// Whether a `Finish` effect has been seen.
-    is_finished: bool,
-}
-
-/// A ticket that can never be outstanding.
-const NEVER_ISSUED: Ticket = Ticket(u64::MAX);
-
-/// One step of a generated sequence, as the checks see it.
-struct Step<'a> {
-    /// Action the driver took.
-    action: &'a Action,
-    /// State before the step.
-    before: &'a WatchState,
-    /// State after the step.
-    after: &'a WatchState,
-    /// Effects the step produced.
-    effects: &'a [Effect],
-    /// Snapshot delivered to the awaited request, if any.
-    delivered: Option<&'a Snapshot>,
-}
-
-impl Step<'_> {
-    /// Whether the action answered a request that was not outstanding.
-    const fn is_stale(&self) -> bool {
-        matches!(
-            self.action,
-            Action::Respond(Addressee::Stale, _) | Action::Fail(Addressee::Stale, _)
-        )
-    }
-
-    /// Whether the action answered the outstanding request.
-    const fn answers_awaited(&self) -> bool {
-        self.delivered.is_some() || matches!(self.action, Action::Fail(Addressee::Awaited, _))
-    }
-
-    /// Whether the step issued a request.
-    fn issues_request(&self) -> bool {
-        self.effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Fetch { .. }))
-    }
-}
-
-/// Run `actions` and check every invariant, returning what was covered.
-fn check_sequence(actions: Vec<Action>) -> Result<Coverage, TestCaseError> {
-    let mut state = WatchState::new(None);
-    let mut model = DriverModel::default();
+/// Run `actions` under one head policy and check every invariant, returning
+/// what was covered.
+fn check_sequence(follows_head: bool, actions: Vec<Action>) -> Result<Coverage, TestCaseError> {
+    let policy = if follows_head {
+        HeadPolicy::Follow
+    } else {
+        HeadPolicy::Pin(None)
+    };
+    let mut state = WatchState::new(policy);
+    let mut model = DriverModel {
+        follows_head,
+        ..DriverModel::default()
+    };
     let mut coverage = Coverage::default();
     for action in actions {
         let before = state.clone();
@@ -190,6 +56,7 @@ fn check_sequence(actions: Vec<Action>) -> Result<Coverage, TestCaseError> {
         };
         check_quiescence(&step, &model, &mut coverage)?;
         check_verdict(&step, &model, &mut coverage)?;
+        check_revision(&step, &model, &mut coverage)?;
         model.advance(&step)?;
     }
     Ok(coverage)
@@ -278,72 +145,66 @@ fn check_verdict(
         "INV-complete: evidence disagrees"
     );
     prop_assert_eq!(
-        model.previous,
-        Some(expected),
-        "INV-complete: candidate was not proposed first"
+        model.previous.clone(),
+        Some((snapshot.head_sha.clone(), snapshot.base.clone(), expected)),
+        "INV-complete: this head and base did not propose the candidate first"
     );
     match verdict {
         Verdict::Satisfied => coverage.satisfied += 1,
         Verdict::Failed => coverage.failed += 1,
     }
+    if model.head_moves > 0 {
+        coverage.followed += 1;
+    }
     Ok(())
 }
 
-impl DriverModel {
-    /// Record what the driver learns from one step.
-    fn advance(&mut self, step: &Step<'_>) -> Result<(), TestCaseError> {
-        if step.answers_awaited() {
-            self.awaited = None;
-        }
-        if let Some(delivered) = step.delivered {
-            self.pinned
-                .get_or_insert_with(|| delivered.head_sha.clone());
-            self.previous = (delivered.completeness == Completeness::Complete)
-                .then(|| evaluate(&delivered.checks));
-        }
-        if step.issues_request() {
-            prop_assert!(
-                self.awaited.is_none(),
-                "a request was issued while one was outstanding"
-            );
-            self.awaited = Some(fetched(step.effects));
-        }
-        self.is_finished |= finished(step.effects).is_some();
-        Ok(())
-    }
-}
-
-/// Turn an action into an input, and report the snapshot it delivers to the
-/// awaited request, if any.
-fn resolve(action: &Action, model: &DriverModel) -> (Input, Option<Snapshot>) {
-    let ticket_for = |addressee: Addressee| match (addressee, model.awaited) {
-        (Addressee::Awaited, Some((ticket, _))) => ticket,
-        _ => NEVER_ISSUED,
+/// INV-revision: a moved head ends a pinned observation and is reported by
+/// a following one, and a verification that finds another base publishes
+/// nothing.
+fn check_revision(
+    step: &Step<'_>,
+    model: &DriverModel,
+    coverage: &mut Coverage,
+) -> Result<(), TestCaseError> {
+    let Some(delivered) = step.delivered else {
+        return Ok(());
     };
-    match action {
-        Action::Start => (Input::Start, None),
-        Action::Tick => (Input::TickElapsed, None),
-        Action::Deadline => (Input::DeadlineExpired, None),
-        Action::Cancel => (Input::Cancelled, None),
-        Action::Respond(addressee, snapshot) => {
-            let ticket = ticket_for(*addressee);
-            let is_delivered = ticket != NEVER_ISSUED && !model.is_finished;
-            (
-                Input::Snapshot {
-                    ticket,
-                    snapshot: snapshot.clone(),
-                },
-                is_delivered.then(|| snapshot.clone()),
-            )
-        }
-        Action::Fail(addressee, failure) => (
-            Input::FetchFailed {
-                ticket: ticket_for(*addressee),
-                failure: *failure,
-            },
-            None,
-        ),
+    let is_moved = model
+        .pinned
+        .as_ref()
+        .is_some_and(|pinned| *pinned != delivered.head_sha);
+    let reports_move = step
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, Effect::Report(Progress::HeadChanged { .. })));
+    prop_assert_eq!(
+        reports_move,
+        is_moved && model.follows_head,
+        "INV-revision: a move is reported exactly when it is followed"
+    );
+    if is_moved && !model.follows_head {
+        prop_assert!(
+            matches!(
+                finished(step.effects),
+                Some(Outcome::Stopped(Stop::Superseded { .. }))
+            ),
+            "INV-revision: a pinned observation ends when the head moves"
+        );
     }
+    let is_verification = model.awaited.map(|(_, purpose)| purpose) == Some(Purpose::Verification);
+    let has_other_base = model
+        .previous
+        .as_ref()
+        .is_some_and(|(head, base, _)| *head == delivered.head_sha && *base != delivered.base);
+    if is_verification && has_other_base {
+        prop_assert!(
+            !matches!(finished(step.effects), Some(Outcome::Completed { .. })),
+            "INV-revision: a verdict straddled a base change"
+        );
+        coverage.rebased += 1;
+    }
+    Ok(())
 }
 
 proptest! {
@@ -353,16 +214,35 @@ proptest! {
     /// sequences of driver actions.
     #[test]
     fn verdicts_rest_only_on_verified_complete_evidence(
+        follows_head in any::<bool>(),
         actions in proptest::collection::vec(action(), 1..40)
     ) {
-        check_sequence(actions)?;
+        check_sequence(follows_head, actions)?;
     }
 }
 
-/// The property's assertions are conditional on reaching a verdict, a stale
-/// response, or a superseded head. This shows the generator reaches each.
-#[test]
-fn generated_sequences_reach_every_material_class() {
+impl Coverage {
+    /// Add what another sequence covered.
+    const fn add(&mut self, other: Self) {
+        self.satisfied += other.satisfied;
+        self.failed += other.failed;
+        self.stale_discarded += other.stale_discarded;
+        self.superseded += other.superseded;
+        self.followed += other.followed;
+        self.rebased += other.rebased;
+    }
+
+    /// The smallest count among the classes every policy can reach.
+    fn rarest(self) -> u32 {
+        [self.satisfied, self.failed, self.stale_discarded]
+            .into_iter()
+            .min()
+            .unwrap_or(0)
+    }
+}
+
+/// Run 2,000 deterministic sequences under one policy and total the cover.
+fn cover(follows_head: bool) -> Coverage {
     let mut runner = TestRunner::deterministic();
     let strategy = proptest::collection::vec(action(), 1..40);
     let mut total = Coverage::default();
@@ -371,17 +251,29 @@ fn generated_sequences_reach_every_material_class() {
             .new_tree(&mut runner)
             .expect("strategy generates a sequence")
             .current();
-        let coverage = check_sequence(actions).expect("invariants hold");
-        total.satisfied += coverage.satisfied;
-        total.failed += coverage.failed;
-        total.stale_discarded += coverage.stale_discarded;
-        total.superseded += coverage.superseded;
+        total.add(check_sequence(follows_head, actions).expect("invariants hold"));
     }
+    total
+}
+
+/// The property's assertions are conditional on reaching a verdict, a stale
+/// response, a moved head, or a changed base. This shows the generator
+/// reaches each under the policy where it matters.
+#[test]
+fn generated_sequences_reach_every_material_class() {
+    let pinned = cover(false);
+    let following = cover(true);
     assert!(
-        total.satisfied > 20
-            && total.failed > 20
-            && total.stale_discarded > 20
-            && total.superseded > 20,
-        "generator must reach each class often enough to be meaningful: {total:?}"
+        pinned.rarest() > 20 && pinned.superseded > 20 && pinned.rebased > 20,
+        "pinned sequences must reach each class often enough: {pinned:?} {following:?}"
+    );
+    assert_eq!(pinned.followed, 0, "a pinned observation never follows");
+    assert!(
+        following.rarest() > 20 && following.followed > 20 && following.rebased > 20,
+        "following sequences must reach each class often enough: {following:?}"
+    );
+    assert_eq!(
+        following.superseded, 0,
+        "a following observation is never superseded"
     );
 }

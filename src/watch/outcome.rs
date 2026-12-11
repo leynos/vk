@@ -97,7 +97,7 @@ mod tests {
     use super::stop_diagnostic;
     use crate::watch::reducer::{Blocking, Stop};
     use crate::watch::snapshot::{
-        CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, PrState, Snapshot,
+        Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, PrState, Snapshot,
     };
 
     /// A snapshot with one pending check.
@@ -105,6 +105,7 @@ mod tests {
         Snapshot {
             head_sha: "1".repeat(40),
             pr_state: PrState::Open,
+            base: Base::default(),
             checks: vec![CheckRecord {
                 name: "build".to_owned(),
                 kind: CheckKind::CheckRun,

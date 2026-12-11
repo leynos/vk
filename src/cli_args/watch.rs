@@ -107,6 +107,10 @@ pub struct WatchArgs {
     /// Require this exact full head commit at startup and final verification.
     #[arg(long, value_name = "FULL-SHA")]
     pub expect_head: Option<String>,
+    /// Start again on each new head instead of stopping when it moves.
+    #[arg(long, conflicts_with = "expect_head")]
+    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    pub follow_head: bool,
     /// How state changes are discovered (default: auto).
     #[arg(long, value_enum, value_name = "POLICY")]
     pub transport: Option<TransportPolicy>,

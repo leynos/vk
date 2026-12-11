@@ -194,6 +194,17 @@ more before reporting, so a verdict is never based on a single read. If the
 head moves, the watch stops with exit code 4 instead of following the new
 commit; start a new watch for the new head.
 
+`--follow-head` asks for the opposite: after a push, the watch discards what it
+read for the old commit and starts again on the new one, and the verdict names
+the head it is for. The deadline is not extended. `--follow-head` and
+`--expect-head` cannot be combined.
+
+A pull request can also change what it would merge into without its head
+moving: it can be retargeted, or its base branch can move. If that happens
+between the read that proposes a verdict and the read that confirms it, the
+watch confirms again instead of reporting. The result records the base it was
+read against as `target.base_ref` and `target.base_sha`.
+
 This release polls and evaluates every check and commit status that GitHub
 reports for the revision. `--required` and `--transport sse` are accepted on
 the command line but are refused with exit code 5 until those capabilities are
@@ -241,6 +252,7 @@ Table: Options of `vk watch`.
 | -------------------- | ------------------------------------------------------------------------------------- |
 | `--timeout DURATION` | Overall deadline, such as `90s`, `45m`, or `1h30m`; default `45m`, maximum `24h`.     |
 | `--expect-head SHA`  | Stop with exit code 4 unless the pull request head is this full 40-character SHA.     |
+| `--follow-head`      | Start again on each new head instead of stopping when the head moves.                 |
 | `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
 | `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
 | `--transport POLICY` | `auto` or `poll`. `sse` is refused in this release.                                   |
@@ -250,8 +262,8 @@ Table: Options of `vk watch`.
 
 `timeout`, `transport`, `limit`, `plain`, and `color` may be set under
 `[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
-variables. The target, `--expect-head`, `--json`, and `--no-input` are read
-from the command line only.
+variables. The target, `--expect-head`, `--follow-head`, `--json`, and
+`--no-input` are read from the command line only.
 
 ### Exit codes
 
@@ -285,7 +297,9 @@ nothing to stderr. The document is shown here across several lines for reading:
     "type": "pull_request",
     "url": "https://github.com/leynos/vk/pull/191",
     "head_sha": "1111111111111111111111111111111111111111",
-    "evaluated_sha": "1111111111111111111111111111111111111111"
+    "evaluated_sha": "1111111111111111111111111111111111111111",
+    "base_ref": "main",
+    "base_sha": "2222222222222222222222222222222222222222"
   },
   "selection": "all_observed",
   "verdict": "satisfied",
