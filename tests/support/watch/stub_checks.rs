@@ -19,7 +19,7 @@ pub fn page(head: &str, checks: &[Check<'_>], next_cursor: Option<&str>) -> Stri
                 "status": status,
                 "conclusion": conclusion,
                 "detailsUrl": format!("https://ci.example/{name}"),
-                "checkSuite": { "app": { "slug": "actions" } }
+                "checkSuite": { "app": { "slug": "actions", "databaseId": 15368 } }
             })
         })
         .collect();

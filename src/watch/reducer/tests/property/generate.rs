@@ -55,7 +55,7 @@ fn check_states() -> impl Strategy<Value = Vec<CheckState>> {
     };
     let satisfying_plus = |decisive: CheckState| {
         proptest::collection::vec(satisfying(), 0..3).prop_map(move |mut states| {
-            states.push(decisive.clone());
+            states.push(decisive);
             states
         })
     };

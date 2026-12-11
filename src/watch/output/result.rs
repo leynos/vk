@@ -29,6 +29,8 @@ pub(crate) struct Provenance<'a> {
     pub(crate) transport: Transport,
     /// Times the event stream was attached again after its first attachment.
     pub(crate) reconnects: u32,
+    /// Whether the verdict is over the required checks only.
+    pub(crate) is_required: bool,
 }
 
 impl Verdict {
@@ -61,11 +63,17 @@ pub(crate) struct ResultDocument {
     sequence: Option<u64>,
     /// What was observed.
     target: TargetSection,
-    /// Selection policy of a pull request watch; `all_observed` makes no
-    /// claim about required checks that never reported. A workflow run has
+    /// Selection policy of a pull request watch: `required`, or
+    /// `all_observed`, which makes no claim about required checks that
+    /// never reported. A workflow run has
     /// no selection: its verdict is the run's own conclusion.
     #[serde(skip_serializing_if = "Option::is_none")]
     selection: Option<&'static str>,
+    /// Present, and true, when the required checks were all established:
+    /// from rulesets and from classic branch protection, read again for
+    /// the verifying snapshot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requirements_complete: Option<bool>,
     /// `satisfied` or `failed`.
     verdict: &'static str,
     /// Whether the internal collection was complete; always true here.
@@ -257,10 +265,12 @@ impl ResultDocument {
             kind: "vk.watch.result",
             sequence: None,
             target: TargetSection::new(provenance.target, snapshot),
-            selection: match provenance.target {
-                Target::PullRequest(_) => Some("all_observed"),
-                Target::Run(_) => None,
+            selection: match (provenance.target, provenance.is_required) {
+                (Target::PullRequest(_), true) => Some("required"),
+                (Target::PullRequest(_), false) => Some("all_observed"),
+                (Target::Run(_), _) => None,
             },
+            requirements_complete: provenance.is_required.then_some(true),
             verdict: verdict.as_str(),
             evidence_complete: true,
             observed_at: snapshot

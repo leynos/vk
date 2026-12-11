@@ -8,9 +8,11 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::auth::{AuthError, REQUIRED_CHECKS_PERMISSIONS, TokenScope};
 use super::diagnostic::Diagnostic;
 use super::duration::{DEFAULT_TIMEOUT, DurationError, parse_timeout};
-use super::reducer::HeadPolicy;
+use super::outcome::requirements_unavailable;
+use super::reducer::{HeadPolicy, PolicyLoss};
 use super::target::{SUPPORTED_RESOURCES, Target, TargetError, parse_target};
 use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
@@ -160,6 +162,39 @@ fn pull_request_only_flag(args: &WatchArgs) -> Option<&'static str> {
     ]
     .into_iter()
     .find_map(|(flag, is_given)| is_given.then_some(flag))
+}
+
+impl WatchPlan {
+    /// What a token must be able to read for this watch.
+    ///
+    /// Required checks add the one permission that reads classic branch
+    /// protection; no other watch asks for it.
+    pub(crate) fn token_scope(&self) -> TokenScope<'_> {
+        let scope = self.target.token_scope();
+        if self.is_required_selection {
+            TokenScope {
+                permissions: REQUIRED_CHECKS_PERMISSIONS,
+                ..scope
+            }
+        } else {
+            scope
+        }
+    }
+
+    /// Why the first token could not be had.
+    ///
+    /// For required checks, an installation without the permissions is a
+    /// policy that cannot be read rather than a target that cannot be: the
+    /// same pull request can still be watched without `--required`.
+    pub(crate) fn authentication_diagnostic(&self, error: AuthError) -> Diagnostic {
+        match error {
+            AuthError::PermissionsUnavailable { .. } if self.is_required_selection => {
+                requirements_unavailable(PolicyLoss::ProtectionInaccessible)
+                    .with_human_detail(error.to_string())
+            }
+            error => Diagnostic::from(error),
+        }
+    }
 }
 
 impl WatchPlan {

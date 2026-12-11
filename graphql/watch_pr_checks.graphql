@@ -29,6 +29,7 @@ query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: Str
                     checkSuite {
                       app {
                         slug
+                        databaseId
                       }
                     }
                   }

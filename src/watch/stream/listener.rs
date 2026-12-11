@@ -165,7 +165,12 @@ fn without_token(failure: FetchFailure) -> Ended {
     match failure {
         FetchFailure::Deferred(_) => Refusal::retry(StreamLoss::Deferred).into(),
         FetchFailure::Transient => Refusal::retry(StreamLoss::Disconnected).into(),
-        FetchFailure::AccessDenied | FetchFailure::Protocol => Ended::Final(StreamLoss::Forbidden),
+        // Reading a token never fails for want of a policy; the last two are
+        // named only so that a new failure cannot be forgotten here.
+        FetchFailure::AccessDenied
+        | FetchFailure::Protocol
+        | FetchFailure::Requirements(_)
+        | FetchFailure::NoRequiredChecks => Ended::Final(StreamLoss::Forbidden),
     }
 }
 

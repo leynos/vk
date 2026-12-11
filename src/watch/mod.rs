@@ -20,6 +20,7 @@ mod observe;
 mod outcome;
 pub(crate) mod output;
 pub(crate) mod plan;
+mod policy;
 mod reducer;
 pub(crate) mod sanitize;
 mod session;

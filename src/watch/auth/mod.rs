@@ -94,6 +94,17 @@ pub(crate) enum AuthError {
 pub(crate) const PULL_REQUEST_PERMISSIONS: &[&str] =
     &["metadata", "pull_requests", "checks", "statuses"];
 
+/// Repository permissions requested to watch a pull request's required
+/// checks, all read-only. Classic branch protection can be read only with
+/// the Administration permission.
+pub(crate) const REQUIRED_CHECKS_PERMISSIONS: &[&str] = &[
+    "metadata",
+    "pull_requests",
+    "checks",
+    "statuses",
+    "administration",
+];
+
 /// Repository permissions requested for a workflow run watch, all read-only.
 pub(crate) const RUN_PERMISSIONS: &[&str] = &["metadata", "actions"];
 

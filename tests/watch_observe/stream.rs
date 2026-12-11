@@ -82,7 +82,7 @@ fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness)
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
 
-    let run = harness.watch(&["--json", "--stream", "--timeout", "1s"]);
+    let run = harness.watch(&["--json", "--stream", "--timeout", "3s"]);
 
     assert_eq!(run.code, 8, "the deadline expired: {run:?}");
     let records = records(&run);

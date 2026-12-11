@@ -121,7 +121,7 @@ async fn reads_the_run_and_the_jobs_of_its_current_attempt() {
     let evidence: Vec<_> = snapshot
         .checks
         .iter()
-        .map(|check| (check.name.as_str(), check.kind, check.state.clone()))
+        .map(|check| (check.name.as_str(), check.kind, check.state))
         .collect();
     assert_eq!(
         evidence,
@@ -131,7 +131,7 @@ async fn reads_the_run_and_the_jobs_of_its_current_attempt() {
     let listed: Vec<_> = snapshot
         .jobs
         .iter()
-        .map(|job| (job.name.as_str(), job.kind, job.state.clone()))
+        .map(|job| (job.name.as_str(), job.kind, job.state))
         .collect();
     assert_eq!(
         listed,
@@ -206,7 +206,7 @@ async fn the_run_conclusion_is_classified(
     let snapshot = fetch(&http).await.result.expect("the run is read");
 
     assert_eq!(
-        snapshot.checks.first().map(|check| check.state.clone()),
+        snapshot.checks.first().map(|check| check.state),
         Some(expected),
         "unexpected state for {status}/{conclusion:?}"
     );

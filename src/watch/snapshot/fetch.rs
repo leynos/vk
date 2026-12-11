@@ -25,7 +25,7 @@ use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
 /// Name shown for a context the credential cannot read.
-const INACCESSIBLE_CHECK: &str = "(inaccessible check)";
+pub(crate) const INACCESSIBLE_CHECK: &str = "(inaccessible check)";
 
 /// Supplies snapshots of the watch target.
 pub(crate) trait SnapshotSource {
@@ -107,13 +107,17 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             conclusion,
             details_url,
             check_suite,
-        }) => CheckRecord {
-            name,
-            kind: CheckKind::CheckRun,
-            state: check_run_state(&status, conclusion.as_deref()),
-            url: details_url,
-            app: check_suite.and_then(|suite| suite.app).map(|app| app.slug),
-        },
+        }) => {
+            let app = check_suite.and_then(|suite| suite.app);
+            CheckRecord {
+                name,
+                kind: CheckKind::CheckRun,
+                state: check_run_state(&status, conclusion.as_deref()),
+                url: details_url,
+                app_id: app.as_ref().and_then(|app| app.database_id),
+                app: app.map(|app| app.slug),
+            }
+        }
         Some(RollupNode::StatusContext {
             context,
             state,
@@ -124,6 +128,7 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             state: status_state(&state),
             url: target_url,
             app: None,
+            app_id: None,
         },
         // A context that cannot be read or recognized is evidence of unknown
         // meaning; it must block a passing verdict rather than vanish.
@@ -133,6 +138,7 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             state: CheckState::Unknown,
             url: None,
             app: None,
+            app_id: None,
         },
     }
 }

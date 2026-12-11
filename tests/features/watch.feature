@@ -70,7 +70,7 @@ Feature: Watch CI for a pull request revision
 
   Scenario: A progress stream that cannot conclude carries no result
     Given GitHub reports a check that never finishes
-    When I run vk watch with "--json --stream --timeout 1s"
+    When I run vk watch with "--json --stream --timeout 3s"
     Then the exit code is 8
     And stdout is a stream of records with no result
     And stderr is one diagnostic document with code "timeout"
@@ -86,7 +86,7 @@ Feature: Watch CI for a pull request revision
 
   Scenario: The deadline ends a watch that cannot conclude
     Given GitHub reports a check that never finishes
-    When I run vk watch with "--json --timeout 1s"
+    When I run vk watch with "--json --timeout 3s"
     Then the exit code is 8
     And stdout is empty
     And stderr is one diagnostic document with code "timeout"

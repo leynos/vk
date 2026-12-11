@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (`EP-M1` to `EP-M4` complete; `EP-M5` next)
+Status: IN PROGRESS (`EP-M1` to `EP-M5` complete; `EP-M6` next)
 
 Branch: `watch-subcommand`
 
@@ -99,6 +99,26 @@ authentication rules, and exit codes.
   account is not enrolled. Evidence: three process snapshots changed by exactly
   that (`rest` 2 to 3, the transcript line, and `transport_reason` on
   `started`). Impact: reviewed and accepted as the intended contract change.
+- Observation: nineteen seeded faults in the required-checks code were each
+  rejected. Evidence: treating an unreadable or hidden protection as empty,
+  ignoring a workflows rule, not reading classic protection, reading one page
+  of rules, allowing dot segments in a branch name, dropping a missing
+  requirement, selecting every observed check, ignoring or trusting an app
+  binding, never refreshing the policy, keeping it across bases or for ever,
+  reading an empty policy as nothing to wait for, not wiring the selection,
+  always asking for the administration permission, reporting a missing
+  permission as an authentication failure, and mislabelling the selection or
+  the stop each failed between one and 13 tests. The driver is
+  `scratchpad/m5/faults.py`.
+- Observation: a fault that made a `--required` watch wait for ever held its
+  process test for the default 45 minutes. Evidence: the fault driver timed out
+  after 25 minutes and left a `vk watch` process behind, which was stopped by
+  hand. Impact: every `--required` process test and scenario that should end at
+  once now passes `--timeout 10s`.
+- Observation: tests that wait out a one-second deadline can miss their
+  first read on a loaded machine. Evidence: two such tests failed once while
+  another build shared the machine, and passed when run again. Impact: those
+  deadlines are now three seconds.
 
 ## Tolerances (exception triggers)
 
@@ -214,7 +234,17 @@ test lines.
   counts attachments after the first. The stub server answers subscriptions and
   serves scripted streams. Budgets after the milestone: 150 of 175 files,
   20,950 of 30,000 code lines, 1,179 of 1,500 documentation lines.
-- [ ] `EP-M5` `--required` policy discovery.
+- [x] (2026-12-12) `EP-M5` `--required`, in one commit. `src/watch/policy/`
+  reads the rules that apply to the base branch and its classic required status
+  checks, selects the observed records that answer them, and wraps the pull
+  request's snapshot source so that a snapshot holds the required checks and a
+  pending `expected` record for each one nothing reported. The result says
+  `"selection": "required"` and `"requirements_complete": true`; an unreadable
+  policy is `requirements_unavailable` and an empty one `no_required_checks`,
+  both exit 5. The stub server answers rulesets and branch protection.
+  Red-first was not observed: the tests were written beside the code, and 19
+  seeded faults stand in for it. Budgets after the milestone: 161 of 175 files,
+  23,321 of 30,000 code lines, 1,248 of 1,500 documentation lines.
 - [ ] `EP-M6` agent context, documentation, ADR, and delivery closure.
 
 ## Surprises & discoveries
@@ -559,6 +589,28 @@ test lines.
   spawned. (7) A watch that begins while the ledger is unusable polls with the
   reason `event_stream_deferred`, and still sends nothing. Date/Author:
   2026-12-12, implementing agent.
+- D25. Decisions made while building `EP-M5`. (1) `EP-M0` never ran, so
+  policy readability was not proven against GitHub; the resolver is built to
+  fail closed instead of being withheld: any refusal of the rules or of classic
+  protection is `requirements_unavailable`. (2) `--required` asks for
+  `Administration: read` in its token, and only then; an installation without
+  it is reported as `requirements_unavailable` (exit 5) rather than as an
+  authentication failure, as design §4 and §8 require. (3) Classic protection
+  is read from `GET …/branches/{b}/protection/required_status_checks`; a `404`
+  means "nothing required" only with one of GitHub's two exact messages. (4)
+  The selection is applied to the snapshot by a wrapping source
+  (`policy::RequiredSnapshots`), so the reducer, the verdict table, the diff,
+  and the output need no second path; a missing requirement is a pending record
+  of kind `expected`. (5) The policy is read again for any snapshot that could
+  decide, on a base change, and after five minutes; while checks are pending it
+  is remembered, which keeps a polling watch from spending two REST requests on
+  every read. (6) All records of a required name count: a check run and a
+  status of one name are both required, as GitHub documents. (7) A requirement
+  bound to an app is answered only by that app's check runs; a status of that
+  name cannot be attributed and blocks a verdict as unknown. (8) A ruleset
+  `workflows` rule is `unsupported_rule`; `isRequired` and the "strict" setting
+  are not used. (9) `CheckState` became `Copy` and `CheckRecord` gained
+  `app_id`. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -959,3 +1011,6 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: `EP-M4` complete in one commit. Recorded D24 and the
   discoveries above. `EP-M5` and `EP-M6` remain; about 320 documentation lines
   and 25 files are left for them.
+- 2026-12-12: `EP-M5` complete in one commit. Recorded D25 and the
+  discoveries above. `EP-M6` remains, with 14 files and 252 documentation lines
+  left for it.

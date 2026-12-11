@@ -238,6 +238,7 @@ Table: Ownership within `src/watch/`.
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
 | `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
 | `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
+| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
 | `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
 | `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
 | `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
@@ -294,6 +295,23 @@ Rules that hold across these modules:
 - A subscription identifier is validated by `SubscriptionId` before it is
   placed in a path, and the stream address is built from it. `events_url` in a
   reply is never used.
+- `--required` changes what a snapshot holds, not how a verdict is reached.
+  `policy::RequiredSnapshots` wraps the pull request's snapshot source and
+  replaces each snapshot's checks with `policy::select` of them: the records a
+  requirement asks for, plus one pending `expected` record for each requirement
+  nothing answers. The reducer and `verdict::evaluate` are unchanged.
+  `policy::read` establishes the requirements from rulesets and from classic
+  branch protection; a refusal of either is `FetchFailure::Requirements`, never
+  an empty policy, and only the two exact messages in `NOT_REQUIRED` let a
+  `404` mean "nothing required". The wrapper reads the policy again whenever a
+  snapshot could decide, when the base changes, and after five minutes, so no
+  verdict rests on a remembered policy. The wrapper is for pull request targets
+  only and is composed in `session`. `snapshot::answered` is the shared first
+  step of classifying a reply, for callers that read a refusal differently from
+  `snapshot::response::usable`.
+- A name taken from a reply is checked before it is placed in a request path:
+  `policy::read::branch_path` refuses dot and empty segments and
+  percent-encodes the rest.
 - Options whose capability is not implemented are refused in
   `entry::refuse_unavailable_capabilities` before any credential is used.
 
@@ -302,7 +320,9 @@ a loopback stand-in for the requests a watch makes. Unscripted, it answers as
 an account outside the Event Streams preview does; `stream_events` enrols it
 and scripts when the first stream sends an event or hangs up, counted in checks
 reads so that no test sleeps. A listening watch polls only every few minutes,
-so stream tests set a deadline far shorter than that. The sandbox in
+so stream tests set a deadline far shorter than that. Its base branch requires
+nothing until `with_policy` gives it a ruleset or branch protection, or
+withholds the permission to read them. The sandbox in
 `tests/support/watch/mod.rs` clears the environment and uses a temporary home,
 so a developer's token or host configuration cannot leak into a test. The key
 pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it

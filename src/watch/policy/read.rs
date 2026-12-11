@@ -1,0 +1,275 @@
+//! Read which checks a branch requires.
+//!
+//! Two mechanisms can require checks, and a repository may use both:
+//! rulesets, read with the Metadata permission, and classic branch
+//! protection, read with the Administration permission. The set is whole
+//! only when both were read, so a refusal of either is a failure, never an
+//! empty policy.
+
+use http::{Method, Response, StatusCode};
+use hyper::body::Bytes;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use super::Requirement;
+use crate::watch::api::{ApiClient, Secret};
+use crate::watch::http::HttpPort;
+use crate::watch::reducer::{FetchFailure, PolicyLoss};
+use crate::watch::snapshot::answered;
+use crate::watch::target::PullRequestTarget;
+
+/// Rules asked for in one request, the most GitHub returns.
+const RULES_PER_PAGE: usize = 100;
+/// Most pages of rules read for one branch.
+const MAX_RULE_PAGES: usize = 10;
+/// The rule type that names required checks.
+const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
+/// A rule type that requires whole workflows rather than named checks.
+const REQUIRED_WORKFLOWS: &str = "workflows";
+/// What GitHub says, with `404`, when classic protection requires no checks.
+/// Any other `404` means the answer was withheld.
+const NOT_REQUIRED: [&str; 2] = ["Branch not protected", "Required status checks not enabled"];
+
+/// One rule that applies to a branch.
+#[derive(Debug, Deserialize)]
+struct Rule {
+    /// What the rule governs.
+    #[serde(rename = "type")]
+    kind: String,
+    /// Its settings, whose shape depends on the type.
+    #[serde(default)]
+    parameters: Option<RuleParameters>,
+}
+
+/// Settings of a rule, as far as required checks need them.
+#[derive(Debug, Deserialize)]
+struct RuleParameters {
+    /// Checks a `required_status_checks` rule names.
+    #[serde(default)]
+    required_status_checks: Vec<RuleCheck>,
+}
+
+/// One check a ruleset requires.
+#[derive(Debug, Deserialize)]
+struct RuleCheck {
+    /// Check-run name or status context.
+    context: String,
+    /// App that must report it.
+    #[serde(default)]
+    integration_id: Option<i64>,
+}
+
+/// Required checks of classic branch protection.
+#[derive(Debug, Deserialize)]
+struct Protection {
+    /// Required names, without bindings; the older form of `checks`.
+    #[serde(default)]
+    contexts: Vec<String>,
+    /// Required names with the app each is bound to.
+    #[serde(default)]
+    checks: Option<Vec<ProtectionCheck>>,
+}
+
+/// One check classic branch protection requires.
+#[derive(Debug, Deserialize)]
+struct ProtectionCheck {
+    /// Check-run name or status context.
+    context: String,
+    /// App that must report it; absent or `-1` for any.
+    #[serde(default)]
+    app_id: Option<i64>,
+}
+
+/// An error reply.
+#[derive(Debug, Deserialize)]
+struct Refusal {
+    /// What GitHub says went wrong.
+    #[serde(default)]
+    message: String,
+}
+
+/// The app a requirement is bound to, when the policy names a real one.
+fn binding(id: Option<i64>) -> Option<u64> {
+    id.and_then(|id| u64::try_from(id).ok())
+        .filter(|id| *id > 0)
+}
+
+impl Rule {
+    /// The requirements this rule adds.
+    fn requirements(self) -> Result<Vec<Requirement>, FetchFailure> {
+        match self.kind.as_str() {
+            REQUIRED_STATUS_CHECKS => {
+                let parameters = self.parameters.ok_or(FetchFailure::Protocol)?;
+                let checks = parameters.required_status_checks.into_iter();
+                Ok(checks
+                    .map(|check| Requirement {
+                        context: check.context,
+                        app_id: binding(check.integration_id),
+                    })
+                    .collect())
+            }
+            REQUIRED_WORKFLOWS => Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule)),
+            _ => Ok(Vec::new()),
+        }
+    }
+}
+
+impl Protection {
+    /// The requirements classic protection adds.
+    fn requirements(self) -> Vec<Requirement> {
+        let unbound = |context| Requirement {
+            context,
+            app_id: None,
+        };
+        match self.checks {
+            Some(checks) => checks
+                .into_iter()
+                .map(|check| Requirement {
+                    context: check.context,
+                    app_id: binding(check.app_id),
+                })
+                .collect(),
+            None => self.contexts.into_iter().map(unbound).collect(),
+        }
+    }
+}
+
+/// The path segments naming `branch`, or `None` when the name could not be
+/// a branch.
+///
+/// The name comes from a reply, and a reply must not be able to aim a
+/// request with a credential at another resource: a name with an empty or
+/// dot segment is refused, and every other character is percent-encoded.
+fn branch_path(branch: &str) -> Option<String> {
+    let is_plain = |segment: &&str| !matches!(*segment, "" | "." | "..");
+    let segments: Vec<&str> = branch.split('/').collect();
+    if !segments.iter().all(is_plain) {
+        return None;
+    }
+    let encoded: Vec<String> = segments
+        .iter()
+        .map(|segment| url::form_urlencoded::byte_serialize(segment.as_bytes()).collect())
+        .collect();
+    Some(encoded.join("/"))
+}
+
+/// Decode the body of `response`.
+fn decode<T: DeserializeOwned>(response: &Response<Bytes>) -> Result<T, FetchFailure> {
+    serde_json::from_slice(response.body()).map_err(|_| FetchFailure::Protocol)
+}
+
+/// How a reply that is not a success fails a policy read.
+fn refused(status: StatusCode, loss: PolicyLoss) -> FetchFailure {
+    match status {
+        StatusCode::UNAUTHORIZED => FetchFailure::AccessDenied,
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => FetchFailure::Requirements(loss),
+        _ => FetchFailure::Protocol,
+    }
+}
+
+/// Whether a `404` says that classic protection requires no checks.
+fn says_nothing_is_required(response: &Response<Bytes>) -> bool {
+    response.status() == StatusCode::NOT_FOUND
+        && decode::<Refusal>(response)
+            .is_ok_and(|refusal| NOT_REQUIRED.contains(&refusal.message.as_str()))
+}
+
+/// Reads the policy of one branch.
+struct Reader<'a, H> {
+    /// Authenticated request builder.
+    api: &'a ApiClient<'a, H>,
+    /// Installation token.
+    token: &'a Secret,
+    /// `/repos/{owner}/{repo}`.
+    repository: String,
+    /// The branch, as path segments.
+    branch: String,
+}
+
+impl<H: HttpPort> Reader<'_, H> {
+    /// Read one page of the rules that apply to the branch.
+    async fn rules_page(&self, page: usize) -> Result<Vec<Rule>, FetchFailure> {
+        let path = format!(
+            "{}/rules/branches/{}?per_page={RULES_PER_PAGE}&page={page}",
+            self.repository, self.branch
+        );
+        let reply = self.api.rest(Method::GET, &path, self.token, None).await;
+        let response = answered(reply)?;
+        match response.status() {
+            StatusCode::OK => decode(&response),
+            status => Err(refused(status, PolicyLoss::RulesInaccessible)),
+        }
+    }
+
+    /// Read what rulesets require.
+    async fn rules(&self) -> Result<Vec<Requirement>, FetchFailure> {
+        let mut requirements = Vec::new();
+        for page in 1..=MAX_RULE_PAGES {
+            let rules = self.rules_page(page).await?;
+            let is_last_page = rules.len() < RULES_PER_PAGE;
+            for rule in rules {
+                requirements.extend(rule.requirements()?);
+            }
+            if is_last_page {
+                return Ok(requirements);
+            }
+        }
+        Err(FetchFailure::Requirements(PolicyLoss::TooManyRules))
+    }
+
+    /// Read what classic branch protection requires.
+    async fn protection(&self) -> Result<Vec<Requirement>, FetchFailure> {
+        let path = format!(
+            "{}/branches/{}/protection/required_status_checks",
+            self.repository, self.branch
+        );
+        let reply = self.api.rest(Method::GET, &path, self.token, None).await;
+        let response = answered(reply)?;
+        if says_nothing_is_required(&response) {
+            return Ok(Vec::new());
+        }
+        match response.status() {
+            StatusCode::OK => Ok(decode::<Protection>(&response)?.requirements()),
+            status => Err(refused(status, PolicyLoss::ProtectionInaccessible)),
+        }
+    }
+}
+
+/// Read every check `branch` of the target's repository requires.
+///
+/// The result is sorted and holds each requirement once. An empty result
+/// means that both mechanisms were read and neither requires a check.
+///
+/// # Errors
+///
+/// Returns [`FetchFailure::Requirements`] when either mechanism cannot be
+/// read or holds a rule that cannot be mapped to check names, and the
+/// failure of the request otherwise.
+///
+/// # Examples
+///
+/// ```ignore
+/// let requirements = read(&api, &token, &target, "main").await?;
+/// ```
+pub(crate) async fn read<H: HttpPort>(
+    api: &ApiClient<'_, H>,
+    token: &Secret,
+    target: &PullRequestTarget,
+    branch: &str,
+) -> Result<Vec<Requirement>, FetchFailure> {
+    let reader = Reader {
+        api,
+        token,
+        repository: format!("/repos/{}/{}", target.owner, target.repo),
+        branch: branch_path(branch).ok_or(FetchFailure::Protocol)?,
+    };
+    let mut requirements = reader.rules().await?;
+    requirements.extend(reader.protection().await?);
+    requirements.sort();
+    requirements.dedup();
+    Ok(requirements)
+}
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod tests;

@@ -2,6 +2,7 @@
 
 use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
 use crate::cli_args::{TransportPolicy, WatchArgs};
+use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, REQUIRED_CHECKS_PERMISSIONS};
 use crate::watch::diagnostic::Diagnostic;
 use crate::watch::duration::DEFAULT_TIMEOUT;
 use crate::watch::reducer::HeadPolicy;
@@ -192,5 +193,73 @@ fn pull_request_options_are_refused_for_a_run(#[case] args: WatchArgs, #[case] f
             format!("{flag} applies only to pull request targets")
         ),
         "the rejection names the option"
+    );
+}
+
+/// A plan for the standard pull request, for required checks or not.
+fn plan(is_required: bool) -> WatchPlan {
+    let args = WatchArgs {
+        required: is_required,
+        ..valid_args()
+    };
+    WatchPlan::from_args(&args, false).expect("valid arguments")
+}
+
+#[test]
+fn only_required_checks_ask_to_read_branch_protection() {
+    assert_eq!(
+        plan(false).token_scope().permissions,
+        PULL_REQUEST_PERMISSIONS,
+        "an ordinary watch asks for nothing more than it reads"
+    );
+    let required = plan(true);
+    let scope = required.token_scope();
+    assert_eq!(
+        scope.permissions, REQUIRED_CHECKS_PERMISSIONS,
+        "required checks need classic branch protection"
+    );
+    assert_eq!(
+        (scope.owner, scope.repo),
+        ("leynos", "vk"),
+        "the token is still for the one repository"
+    );
+    let extra: Vec<&&str> = REQUIRED_CHECKS_PERMISSIONS
+        .iter()
+        .filter(|permission| !PULL_REQUEST_PERMISSIONS.contains(permission))
+        .collect();
+    assert_eq!(
+        extra,
+        vec![&"administration"],
+        "exactly one permission is added"
+    );
+}
+
+#[rstest]
+#[case::required(true, 5, "requirements_unavailable")]
+#[case::all_observed(false, 3, "permissions_unavailable")]
+fn missing_permissions_are_a_policy_loss_only_for_required_checks(
+    #[case] is_required: bool,
+    #[case] exit_code: u8,
+    #[case] code: &str,
+) {
+    let error = AuthError::PermissionsUnavailable {
+        permissions: REQUIRED_CHECKS_PERMISSIONS,
+    };
+    let diagnostic = plan(is_required).authentication_diagnostic(error);
+    assert_eq!(
+        (diagnostic.class.exit_code(), diagnostic.code),
+        (exit_code, code),
+        "unexpected diagnostic: {}",
+        diagnostic.message
+    );
+}
+
+#[test]
+fn other_authentication_failures_keep_their_meaning_for_required_checks() {
+    let diagnostic = plan(true).authentication_diagnostic(AuthError::AppRejected);
+    assert_eq!(
+        (diagnostic.class.exit_code(), diagnostic.code),
+        (3, "app_rejected"),
+        "only a missing permission is a policy that cannot be read"
     );
 }

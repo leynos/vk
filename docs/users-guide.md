@@ -205,10 +205,47 @@ between the read that proposes a verdict and the read that confirms it, the
 watch confirms again instead of reporting. The result records the base it was
 read against as `target.base_ref` and `target.base_sha`.
 
-This release evaluates every check and commit status that GitHub reports for
-the revision. `--required` is accepted on the command line but is refused with
-exit code 5 until that capability is implemented; the watch never silently
-substitutes a weaker observation.
+By default the watch evaluates every check and commit status that GitHub
+reports for the revision, and the result says `"selection": "all_observed"`.
+That makes no claim about a required check that never reported.
+
+### Watch only the required checks
+
+```sh
+vk watch --required https://github.com/OWNER/REPO/pull/123
+```
+
+With `--required` the watch decides on the checks the base branch requires and
+on nothing else. It reads the requirements from the rulesets that apply to the
+branch and from classic branch protection, and reads them again before it
+reports a verdict.
+
+- A check that is not required cannot fail the watch, and is not listed.
+- A required check that has not reported is pending, and is listed with
+  `"kind": "expected"`. The watch waits for it until the deadline.
+- When a check run and a commit status share a required name, both must pass.
+- When the policy names the app that must report a check, a check run from
+  another app is not counted. A commit status does not say which app set it, so
+  a status with that name gives exit code 5 instead of a verdict.
+
+The result says `"selection": "required"` and `"requirements_complete": true`.
+
+`--required` needs the App to hold the `Administration: read` permission,
+because GitHub shows classic branch protection to nothing less. The watch asks
+for that permission only when `--required` is given. It never reports on all
+observed checks instead: a policy that cannot be established whole ends the
+watch with exit code 5 and one of two codes.
+
+Table: Diagnostics of `--required`.
+
+| Code                       | Meaning                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| `requirements_unavailable` | The rules or the branch protection could not be read; the message names the reason.    |
+| `no_required_checks`       | Both were read and the base branch requires no checks. Omit `--required` to watch all. |
+
+The reasons are `branch_protection_inaccessible`, `rules_inaccessible`,
+`unsupported_rule` (a ruleset that requires whole workflows rather than named
+checks), and `too_many_rules`.
 
 ### Watch a workflow run
 
@@ -242,7 +279,9 @@ to metadata and Actions, and asks for no other permission.
 token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
 key are ignored, and `--github-token` is refused. The App must be installed on
 the repository with read access to metadata, pull requests, checks, and commit
-statuses, and to Actions when workflow runs are watched.
+statuses, to Actions when workflow runs are watched, and to administration when
+[required checks](#watch-only-the-required-checks)
+are watched.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):
@@ -325,6 +364,7 @@ Table: Options of `vk watch`.
 | `--timeout DURATION` | Overall deadline, such as `90s`, `45m`, or `1h30m`; default `45m`, maximum `24h`.     |
 | `--expect-head SHA`  | Stop with exit code 4 unless the pull request head is this full 40-character SHA.     |
 | `--follow-head`      | Start again on each new head instead of stopping when the head moves.                 |
+| `--required`         | Decide on the checks the base branch requires; pull requests only.                    |
 | `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
 | `--stream`           | With `--json`, write progress records as JSON Lines before the result.                |
 | `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
@@ -335,23 +375,23 @@ Table: Options of `vk watch`.
 
 `timeout`, `transport`, `limit`, `plain`, and `color` may be set under
 `[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
-variables. The target, `--expect-head`, `--follow-head`, `--json`, `--stream`,
-and `--no-input` are read from the command line only.
+variables. The target, `--expect-head`, `--follow-head`, `--required`, `--json`,
+`--stream`, and `--no-input` are read from the command line only.
 
 ### Exit codes
 
 Table: Exit codes of `vk watch`.
 
-| Code | Class                     | Meaning                                                                     |
-| ---- | ------------------------- | --------------------------------------------------------------------------- |
-| 0    | `satisfied`               | Every observed check finished with success, neutral, or skipped.            |
-| 1    | `checks_failed`           | The observation completed and at least one check failed.                    |
-| 2    | `usage`                   | Invalid target, options, or configuration, including host configuration.    |
-| 3    | `authentication`          | The key, the App, or the installation cannot read the target.               |
-| 4    | `superseded`              | The pull request head or the run attempt is not the pinned one.             |
-| 5    | `observation_unavailable` | An unsupported capability, incomplete evidence, or an unclassifiable check. |
-| 8    | `timeout`                 | The deadline expired; the diagnostic carries the last state seen.           |
-| 130  | `interrupted`             | The watch was cancelled with Ctrl-C or `SIGTERM`.                           |
+| Code | Class                     | Meaning                                                                      |
+| ---- | ------------------------- | ---------------------------------------------------------------------------- |
+| 0    | `satisfied`               | Every selected check finished with success, neutral, or skipped.             |
+| 1    | `checks_failed`           | The observation completed and at least one check failed.                     |
+| 2    | `usage`                   | Invalid target, options, or configuration, including host configuration.     |
+| 3    | `authentication`          | The key, the App, or the installation cannot read the target.                |
+| 4    | `superseded`              | The pull request head or the run attempt is not the pinned one.              |
+| 5    | `observation_unavailable` | An unsupported capability, an unreadable policy, or an unclassifiable check. |
+| 8    | `timeout`                 | The deadline expired; the diagnostic carries the last state seen.            |
+| 130  | `interrupted`             | The watch was cancelled with Ctrl-C or `SIGTERM`.                            |
 
 Exit code 1 is the only non-zero code that comes with a result. A pull request
 with no checks is not treated as passing: the watch waits for checks to appear

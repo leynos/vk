@@ -94,7 +94,7 @@ async fn reads_checks_and_statuses_from_one_page() {
     let summary: Vec<_> = snapshot
         .checks
         .iter()
-        .map(|check| (check.name.as_str(), check.kind, check.state.clone()))
+        .map(|check| (check.name.as_str(), check.kind, check.state))
         .collect();
     assert_eq!(
         summary,
@@ -161,7 +161,7 @@ async fn follows_pagination_so_a_late_failure_is_seen() {
     let snapshot = fetched.result.expect("snapshot is read");
 
     assert_eq!(
-        snapshot.checks.last().map(|check| check.state.clone()),
+        snapshot.checks.last().map(|check| check.state),
         Some(CheckState::Failure),
         "a failure on the second page is part of the evidence"
     );
@@ -264,7 +264,7 @@ async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
     assert_eq!(
-        snapshot.checks.first().map(|check| check.state.clone()),
+        snapshot.checks.first().map(|check| check.state),
         Some(CheckState::Unknown),
         "an unreadable context must block a passing verdict, not vanish"
     );

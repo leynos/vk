@@ -18,6 +18,7 @@ fn job(name: &str, state: CheckState) -> CheckRecord {
         state,
         url: None,
         app: None,
+        app_id: None,
     }
 }
 
@@ -154,7 +155,7 @@ fn the_verdict_follows_the_run_not_its_jobs(
     #[case] jobs: Vec<CheckRecord>,
     #[case] expected: Verdict,
 ) {
-    let read = || run_on(1, run_state.clone(), jobs.clone());
+    let read = || run_on(1, run_state, jobs.clone());
     let (mut state, effects) = started(None, read());
     let (ticket, _) = fetched(&effects);
 

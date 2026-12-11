@@ -118,17 +118,9 @@ async fn observe_target(
 
 /// Refuse options whose capability a later milestone delivers.
 ///
-/// Refusing is the safe answer: silently observing all checks when the
-/// caller asked for required ones, or polling when they required a stream,
+/// Refusing is the safe answer: polling when the caller required a stream
 /// would report a verdict for a question they did not ask.
 fn refuse_unavailable_capabilities(plan: &WatchPlan) -> Result<(), Diagnostic> {
-    if plan.is_required_selection {
-        return Err(Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
-            "requirements_unavailable",
-            "this build cannot discover required checks; omit --required to observe all checks",
-        ));
-    }
     if plan.transport == TransportPolicy::Sse && matches!(plan.target, Target::Run(_)) {
         return Err(Diagnostic::new(
             DiagnosticClass::ObservationUnavailable,

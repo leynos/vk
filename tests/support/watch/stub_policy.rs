@@ -1,0 +1,112 @@
+//! Branch policy the GitHub stand-in reports: rulesets and classic branch
+//! protection, and whether the installation may read the latter.
+
+use serde_json::{Value, json};
+
+/// What GitHub says of a resource an installation may not read.
+const NOT_ACCESSIBLE: &str = "Resource not accessible by integration";
+
+/// The policy of the base branch. Unscripted, the branch requires nothing.
+#[derive(Default)]
+pub struct PolicyScript {
+    /// Checks a ruleset requires.
+    ruleset: Vec<String>,
+    /// Checks classic branch protection requires.
+    protection: Vec<String>,
+    /// Whether the installation lacks the Administration permission.
+    is_administration_withheld: bool,
+    /// Whether the protection endpoint hides its answer from any token.
+    is_protection_refused: bool,
+}
+
+/// Whether `path` reads the rules of a branch.
+fn is_rules_path(path: &str) -> bool {
+    path.contains("/rules/branches/")
+}
+
+/// Whether `path` reads classic required checks of a branch.
+fn is_protection_path(path: &str) -> bool {
+    path.ends_with("/protection/required_status_checks")
+}
+
+/// Whether `path` reads either part of a branch's policy.
+pub fn is_policy_path(path: &str) -> bool {
+    is_rules_path(path) || is_protection_path(path)
+}
+
+impl PolicyScript {
+    /// Require `context` through a ruleset.
+    pub fn require_by_ruleset(&mut self, context: &str) {
+        self.ruleset.push(context.to_owned());
+    }
+
+    /// Require `context` through classic branch protection.
+    pub fn require_by_protection(&mut self, context: &str) {
+        self.protection.push(context.to_owned());
+    }
+
+    /// Install the App without the Administration permission.
+    pub const fn withhold_administration(&mut self) {
+        self.is_administration_withheld = true;
+    }
+
+    /// Hide classic protection behind a `404`, whatever the token holds.
+    pub const fn refuse_protection(&mut self) {
+        self.is_protection_refused = true;
+    }
+
+    /// Whether a token with the permissions in `body` can be issued.
+    pub fn grants(&self, body: &str) -> bool {
+        let asks_for_administration = serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|request| request.pointer("/permissions/administration").cloned())
+            .is_some();
+        !(self.is_administration_withheld && asks_for_administration)
+    }
+
+    /// Answer a read of `path`, which [`is_policy_path`] accepted.
+    pub fn answer(&self, path: &str) -> (u16, String) {
+        if is_rules_path(path) {
+            return (200, self.rules().to_string());
+        }
+        if self.is_administration_withheld {
+            return (403, json!({ "message": NOT_ACCESSIBLE }).to_string());
+        }
+        if self.is_protection_refused {
+            // GitHub also hides what a token may not see behind a plain 404.
+            return (404, json!({ "message": "Not Found" }).to_string());
+        }
+        if self.protection.is_empty() {
+            return (
+                404,
+                json!({ "message": "Branch not protected" }).to_string(),
+            );
+        }
+        let checks: Vec<Value> = self
+            .protection
+            .iter()
+            .map(|context| json!({ "context": context, "app_id": null }))
+            .collect();
+        let reply = json!({ "strict": false, "contexts": self.protection, "checks": checks });
+        (200, reply.to_string())
+    }
+
+    /// The rules that apply to the branch.
+    fn rules(&self) -> Value {
+        if self.ruleset.is_empty() {
+            return json!([{ "type": "deletion", "ruleset_id": 1 }]);
+        }
+        let checks: Vec<Value> = self
+            .ruleset
+            .iter()
+            .map(|context| json!({ "context": context }))
+            .collect();
+        json!([
+            { "type": "deletion", "ruleset_id": 1 },
+            { "type": "required_status_checks", "ruleset_id": 2, "parameters": {
+                "strict_required_status_checks_policy": false,
+                "required_status_checks": checks
+            } }
+        ])
+    }
+}

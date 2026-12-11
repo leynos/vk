@@ -45,9 +45,10 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
             .map(|state| CheckRecord {
                 name: "check".to_owned(),
                 kind: CheckKind::CheckRun,
-                state: state.clone(),
+                state: *state,
                 url: None,
                 app: None,
+                app_id: None,
             })
             .collect(),
         completeness: Completeness::Complete,

@@ -39,6 +39,8 @@ pub(crate) enum CheckKind {
     WorkflowRun,
     /// A job of a workflow run, shown beside the run.
     Job,
+    /// A required check that nothing has reported yet.
+    Expected,
 }
 
 impl CheckKind {
@@ -49,6 +51,7 @@ impl CheckKind {
             Self::Status => "status",
             Self::WorkflowRun => "workflow_run",
             Self::Job => "job",
+            Self::Expected => "expected",
         }
     }
 }
@@ -57,7 +60,7 @@ impl CheckKind {
 ///
 /// `Neutral` and `Skipped` are kept apart from `Success` because GitHub
 /// reports them separately, although all three satisfy a check.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckState {
     /// Not yet terminal.
     Pending,
@@ -75,7 +78,7 @@ pub(crate) enum CheckState {
 
 impl CheckState {
     /// Stable name used in documents.
-    pub(crate) const fn as_str(&self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Success => "success",
@@ -100,6 +103,8 @@ pub(crate) struct CheckRecord {
     pub(crate) url: Option<String>,
     /// Slug of the app that owns a check run.
     pub(crate) app: Option<String>,
+    /// Identifier of that app, which a required check can be bound to.
+    pub(crate) app_id: Option<u64>,
 }
 
 /// Why a collection cannot be trusted as the whole evidence.

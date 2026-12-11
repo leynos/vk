@@ -192,8 +192,8 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
                     name: &change.name,
                     kind: change.kind.as_str(),
                 },
-                from: change.from.as_ref().map(CheckState::as_str),
-                to: change.to.as_ref().map(CheckState::as_str),
+                from: change.from.map(CheckState::as_str),
+                to: change.to.map(CheckState::as_str),
             })?;
         }
         let head_sha = self.head_sha.clone();

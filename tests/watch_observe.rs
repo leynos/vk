@@ -21,6 +21,8 @@ use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 mod events;
 #[path = "watch_observe/quota.rs"]
 mod quota;
+#[path = "watch_observe/required.rs"]
+mod required;
 #[path = "watch_observe/revision.rs"]
 mod revision;
 #[path = "watch_observe/run.rs"]
@@ -234,7 +236,7 @@ fn the_deadline_exits_with_the_last_observation(harness: Harness) {
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
 
-    let run = harness.watch(&["--json", "--timeout", "1s"]);
+    let run = harness.watch(&["--json", "--timeout", "3s"]);
 
     assert_eq!(run.code, 8, "an expired deadline exits with 8: {run:?}");
     assert_eq!(run.stdout, "", "a timeout is not a result");
@@ -279,37 +281,6 @@ fn the_human_transcript_goes_to_stdout(harness: Harness) {
         .expect("valid pattern")
         .replace_all(&run.stdout, "read [age] ago");
     assert_snapshot!("watch_human_failed", transcript);
-}
-
-#[rstest]
-#[case::required(&["--required"], "requirements_unavailable")]
-fn an_unavailable_capability_is_refused_before_any_request(
-    harness: Harness,
-    #[case] options: &[&str],
-    #[case] code: &str,
-) {
-    let arguments: Vec<&str> = ["--json"]
-        .into_iter()
-        .chain(options.iter().copied())
-        .collect();
-
-    let run = harness.watch(&arguments);
-
-    assert_eq!(
-        run.code, 5,
-        "an unavailable capability exits with 5: {run:?}"
-    );
-    assert_eq!(run.stdout, "", "a refusal is never a verdict");
-    let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "code"),
-        code,
-        "unexpected diagnostic: {document}"
-    );
-    assert!(
-        harness.github.requests().is_empty(),
-        "the refusal happens before any credential is used"
-    );
 }
 
 #[test]

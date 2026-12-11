@@ -21,8 +21,8 @@ mod types;
 use stream::StreamState;
 use types::Candidate;
 pub(crate) use types::{
-    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop,
-    StreamLoss, StreamPolicy, StreamSignal, Ticket, Transport, Verdict,
+    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, PolicyLoss, Progress,
+    Purpose, Stop, StreamLoss, StreamPolicy, StreamSignal, Ticket, Transport, Verdict,
 };
 
 use super::snapshot::{Completeness, Counts, PrState, Snapshot, check_changes};
@@ -288,6 +288,10 @@ impl WatchState {
             FetchFailure::Deferred(reason) => self.wait(Blocking::Deferred(reason)),
             FetchFailure::AccessDenied => self.finish(Outcome::Stopped(Stop::AccessDenied)),
             FetchFailure::Protocol => self.finish(Outcome::Stopped(Stop::Protocol)),
+            FetchFailure::Requirements(loss) => {
+                self.finish(Outcome::Stopped(Stop::RequirementsUnavailable(loss)))
+            }
+            FetchFailure::NoRequiredChecks => self.finish(Outcome::Stopped(Stop::NoRequiredChecks)),
         }
     }
 

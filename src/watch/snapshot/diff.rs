@@ -70,7 +70,7 @@ pub(crate) fn check_changes(before: &[CheckRecord], after: &[CheckRecord]) -> Ve
         grouped
             .get(&(check.kind.as_str(), check.name.as_str()))
             .and_then(|states| states.get(position))
-            .map(|state| (*state).clone())
+            .map(|state| *(*state))
     };
     let changed = with_ordinals(after).filter_map(|(check, position)| {
         let from = state_at(&earlier, check, position);
@@ -78,7 +78,7 @@ pub(crate) fn check_changes(before: &[CheckRecord], after: &[CheckRecord]) -> Ve
             name: check.name.clone(),
             kind: check.kind,
             from,
-            to: Some(check.state.clone()),
+            to: Some(check.state),
         })
     });
     let gone = with_ordinals(before)
@@ -86,7 +86,7 @@ pub(crate) fn check_changes(before: &[CheckRecord], after: &[CheckRecord]) -> Ve
         .map(|(check, _)| CheckChange {
             name: check.name.clone(),
             kind: check.kind,
-            from: Some(check.state.clone()),
+            from: Some(check.state),
             to: None,
         });
     changed.chain(gone).collect()
@@ -112,6 +112,7 @@ mod tests {
             state,
             url: None,
             app: None,
+            app_id: None,
         }
     }
 

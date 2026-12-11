@@ -20,6 +20,8 @@ use watch_support::{PR_URL, field};
 mod events;
 #[path = "watch_bdd/quota.rs"]
 mod quota;
+#[path = "watch_bdd/required.rs"]
+mod required;
 #[path = "watch_bdd/runs.rs"]
 mod runs;
 #[path = "watch_bdd/state.rs"]

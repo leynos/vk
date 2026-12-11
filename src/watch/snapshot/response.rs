@@ -8,14 +8,18 @@ use crate::watch::budget::is_rate_limited;
 use crate::watch::http::HttpError;
 use crate::watch::reducer::FetchFailure;
 
-/// Return the response when GitHub answered successfully.
+/// Return what GitHub answered, whatever its status, once a later request
+/// could not do better.
+///
+/// A caller that reads a refusal differently from [`usable`], as the policy
+/// reader does, classifies the status itself.
 ///
 /// # Errors
 ///
-/// Returns how the read fails otherwise: transiently for a timeout, a server
-/// error, or a rate limit; as access denied when the credential cannot read
-/// the resource; and as a protocol failure for anything unexpected.
-pub(super) fn usable(
+/// Returns a transient failure for a timeout, a server error, or a rate
+/// limit; a deferral when the request was not admitted; and a protocol
+/// failure when the request or its reply was malformed.
+pub(crate) fn answered(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<Response<Bytes>, FetchFailure> {
     let response = response.map_err(|error| match error {
@@ -25,11 +29,25 @@ pub(super) fn usable(
         }
         ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
     })?;
+    if is_rate_limited(&response) || response.status().is_server_error() {
+        return Err(FetchFailure::Transient);
+    }
+    Ok(response)
+}
+
+/// Return the response when GitHub answered successfully.
+///
+/// # Errors
+///
+/// Returns how the read fails otherwise: as [`answered`] does, as access
+/// denied when the credential cannot read the resource, and as a protocol
+/// failure for anything unexpected.
+pub(super) fn usable(
+    response: Result<Response<Bytes>, ApiError>,
+) -> Result<Response<Bytes>, FetchFailure> {
+    let response = answered(response)?;
     match response.status() {
         StatusCode::OK => Ok(response),
-        status if is_rate_limited(&response) || status.is_server_error() => {
-            Err(FetchFailure::Transient)
-        }
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
             Err(FetchFailure::AccessDenied)
         }

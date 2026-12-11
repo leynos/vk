@@ -16,10 +16,11 @@ mod wire;
 const MAX_RECORDS: usize = 1000;
 
 pub(crate) use diff::{CheckChange, check_changes};
-pub(crate) use fetch::{GraphqlSnapshots, SnapshotSource};
+pub(crate) use fetch::{GraphqlSnapshots, INACCESSIBLE_CHECK, SnapshotSource};
 pub(crate) use model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState,
     Snapshot,
 };
+pub(crate) use response::answered;
 pub(crate) use run::RunSnapshots;
 pub(crate) use tokens::Tokens;

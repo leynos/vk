@@ -152,6 +152,7 @@ fn job_record(job: JobReply) -> CheckRecord {
         kind: CheckKind::Job,
         url: job.html_url,
         app: None,
+        app_id: None,
     }
 }
 
@@ -166,6 +167,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
             kind: CheckKind::WorkflowRun,
             url: run.html_url,
             app: None,
+            app_id: None,
         };
         Ok(Snapshot {
             head_sha: run.head_sha,

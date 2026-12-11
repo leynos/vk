@@ -11,8 +11,8 @@ use std::io::{self, Write};
 use std::pin::Pin;
 
 use super::api::{ApiClient, RequestCounts};
-use super::auth::{AuthError, InstallationCredential, TokenProvider};
-use super::budget::{Budget, DeferralReason, StreamCapability};
+use super::auth::{InstallationCredential, TokenProvider};
+use super::budget::{Budget, StreamCapability};
 use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::host_config::HostConfig;
@@ -25,7 +25,8 @@ use super::output::human::{
 use super::output::result::{Provenance, ResultDocument};
 use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
-use super::reducer::{Blocking, Outcome, Stop, StreamPolicy, Transport, Verdict};
+use super::policy::RequiredSnapshots;
+use super::reducer::{Outcome, StreamPolicy, Transport, Verdict};
 use super::snapshot::{GraphqlSnapshots, RunSnapshots, Snapshot, SnapshotSource, Tokens};
 use super::stream::{self, Listener};
 use super::target::Target;
@@ -106,44 +107,34 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     where
         F: Future<Output = ()>,
     {
-        let api = ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget);
-        let installation_id = credential.installation_id;
         let tokens = Tokens {
             clock: self.clock,
             provider: self.provider,
-            scope: self.plan.target.token_scope(),
+            scope: self.plan.token_scope(),
             credential: RefCell::new(credential),
         };
         match &self.plan.target {
             Target::PullRequest(target) => {
-                let source = GraphqlSnapshots {
+                let observed = GraphqlSnapshots {
                     target,
-                    api,
+                    api: self.api(),
                     counts: self.counts,
                     clock: self.clock,
                     tokens: &tokens,
                 };
-                if self.stream_policy() == StreamPolicy::Off {
+                if !self.plan.is_required_selection {
                     return self
-                        .observe_reporting(&source, &mut NoHints, cancel, stdout)
+                        .watch_pull_request(&observed, &tokens, cancel, stdout)
                         .await;
                 }
-                let listener = Listener {
-                    api: ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget),
-                    tokens: &tokens,
-                    clock: self.clock,
-                    capability: self.capability,
-                    installation_id,
-                    resource_url: self.plan.target.url(),
-                };
-                let (signals, mut hints) = stream::connection();
-                let observing = self.observe_reporting(&source, &mut hints, cancel, stdout);
-                stream::beside(observing, listener.run(signals)).await
+                let required = RequiredSnapshots::new(observed, target, self.api(), &tokens);
+                self.watch_pull_request(&required, &tokens, cancel, stdout)
+                    .await
             }
             Target::Run(target) => {
                 let source = RunSnapshots {
                     target,
-                    api,
+                    api: self.api(),
                     clock: self.clock,
                     tokens: &tokens,
                 };
@@ -151,6 +142,42 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     .await
             }
         }
+    }
+
+    /// A request builder for this invocation's host, counters and budget.
+    fn api(&self) -> ApiClient<'_, H> {
+        ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget)
+    }
+
+    /// Observe a pull request through `source`, listening for events beside
+    /// it unless the plan polls.
+    async fn watch_pull_request<S, F>(
+        &self,
+        source: &S,
+        tokens: &Tokens<'_, C, P>,
+        cancel: Pin<&mut F>,
+        stdout: &mut dyn Write,
+    ) -> (Observation, Option<u64>)
+    where
+        S: SnapshotSource,
+        F: Future<Output = ()>,
+    {
+        if self.stream_policy() == StreamPolicy::Off {
+            return self
+                .observe_reporting(source, &mut NoHints, cancel, stdout)
+                .await;
+        }
+        let listener = Listener {
+            api: self.api(),
+            tokens,
+            clock: self.clock,
+            capability: self.capability,
+            installation_id: tokens.credential.borrow().installation_id,
+            resource_url: self.plan.target.url(),
+        };
+        let (signals, mut hints) = stream::connection();
+        let observing = self.observe_reporting(source, &mut hints, cancel, stdout);
+        stream::beside(observing, listener.run(signals)).await
     }
 
     /// Whether this observation uses an event stream.
@@ -220,73 +247,6 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         usize::try_from(self.plan.limit).unwrap_or(usize::MAX)
     }
 
-    /// Obtain the first installation token within the deadline.
-    ///
-    /// A request the shared budget defers is asked for again after a polling
-    /// pause, as a deferred read would be.
-    async fn authenticate<F>(
-        &self,
-        mut cancel: Pin<&mut F>,
-    ) -> Result<InstallationCredential, Diagnostic>
-    where
-        F: Future<Output = ()>,
-    {
-        let mut blocking = Blocking::Starting;
-        loop {
-            match self.request_token(cancel.as_mut(), blocking).await? {
-                Ok(credential) => return Ok(credential),
-                Err(reason) => blocking = Blocking::Deferred(reason),
-            }
-            self.pause_before_retry(cancel.as_mut()).await?;
-        }
-    }
-
-    /// Ask for a token once; the inner error is a deferral to wait out.
-    async fn request_token<F>(
-        &self,
-        cancel: Pin<&mut F>,
-        blocking: Blocking,
-    ) -> Result<Result<InstallationCredential, DeferralReason>, Diagnostic>
-    where
-        F: Future<Output = ()>,
-    {
-        let remaining = self.plan.timeout.saturating_sub(self.clock.elapsed());
-        if remaining.is_zero() {
-            // Nothing is requested once the deadline has passed.
-            return Err(starting_timeout(blocking));
-        }
-        tokio::select! {
-            biased;
-            () = cancel => Err(stop_diagnostic(Stop::Interrupted)),
-            result = self.provider.installation_token(self.plan.target.token_scope()) => {
-                match result {
-                    Ok(credential) => Ok(Ok(credential)),
-                    Err(AuthError::Deferred(reason)) => Ok(Err(reason)),
-                    Err(error) => Err(Diagnostic::from(error)),
-                }
-            }
-            () = self.clock.sleep(remaining) => Err(starting_timeout(blocking)),
-        }
-    }
-
-    /// Wait one polling pause before asking again, without outliving the
-    /// deadline.
-    async fn pause_before_retry<F>(&self, cancel: Pin<&mut F>) -> Result<(), Diagnostic>
-    where
-        F: Future<Output = ()>,
-    {
-        let remaining = self.plan.timeout.saturating_sub(self.clock.elapsed());
-        let pause = self
-            .clock
-            .jitter(self.host.poll_min, self.host.poll_max)
-            .min(remaining);
-        tokio::select! {
-            biased;
-            () = cancel => Err(stop_diagnostic(Stop::Interrupted)),
-            () = self.clock.sleep(pause) => Ok(()),
-        }
-    }
-
     /// Write the result of a completed observation in the session's framing.
     fn write_result(&self, completed: &Completed<'_>, stdout: &mut dyn Write) -> io::Result<()> {
         let limit = self.display_limit();
@@ -308,6 +268,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     limit,
                     transport,
                     reconnects,
+                    is_required: self.plan.is_required_selection,
                 };
                 let document = ResultDocument::new(verdict, snapshot, &provenance);
                 let document = match sequence {
@@ -325,6 +286,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     limit,
                     now: self.clock.now(),
                     style: self.style,
+                    is_required: self.plan.is_required_selection,
                 };
                 write_summary(stdout, &summary)
             }
@@ -349,14 +311,6 @@ struct Completed<'a> {
     reconnects: u32,
 }
 
-/// The diagnostic for a deadline that expired before anything was read.
-fn starting_timeout(blocking: Blocking) -> Diagnostic {
-    stop_diagnostic(Stop::Timeout {
-        last: None,
-        blocking,
-    })
-}
-
 /// The diagnostic for a verdict that could not be written to stdout.
 ///
 /// A caller that cannot read the result must not see a success exit code.
@@ -368,6 +322,8 @@ fn undelivered(error: &io::Error) -> Diagnostic {
         "the result could not be written to standard output",
     )
 }
+
+mod starting;
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

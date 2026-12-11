@@ -1,0 +1,54 @@
+---
+source: tests/watch_observe/required.rs
+expression: without_timestamp(document)
+---
+{
+  "auth": {
+    "app_id": "6169914",
+    "installation_id": "99",
+    "kind": "app_installation"
+  },
+  "check_items": {
+    "items": [
+      {
+        "app": "actions",
+        "kind": "check_run",
+        "name": "build",
+        "state": "success",
+        "url": "https://ci.example/build"
+      }
+    ],
+    "returned": 1,
+    "total": 1,
+    "truncated": false
+  },
+  "counts": {
+    "failed": 0,
+    "pending": 0,
+    "satisfied": 1,
+    "unknown": 0
+  },
+  "evidence_complete": true,
+  "exit_code": 0,
+  "kind": "vk.watch.result",
+  "observed_at": "[observed_at]",
+  "requests": {
+    "graphql": 2,
+    "graphql_points": 2,
+    "reconnects": 0,
+    "rest": 7
+  },
+  "requirements_complete": true,
+  "schema_version": "1",
+  "selection": "required",
+  "target": {
+    "base_ref": "main",
+    "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "evaluated_sha": "1111111111111111111111111111111111111111",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "type": "pull_request",
+    "url": "https://github.com/leynos/example/pull/7"
+  },
+  "transport": "poll",
+  "verdict": "satisfied"
+}

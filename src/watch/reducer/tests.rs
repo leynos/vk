@@ -38,9 +38,10 @@ pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
             .map(|(index, state)| CheckRecord {
                 name: format!("check-{index}"),
                 kind: CheckKind::CheckRun,
-                state: state.clone(),
+                state: *state,
                 url: None,
                 app: None,
+                app_id: None,
             })
             .collect(),
         completeness: Completeness::Complete,

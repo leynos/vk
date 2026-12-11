@@ -24,12 +24,15 @@ mod checks;
 mod config;
 #[path = "stub_events.rs"]
 mod events;
+#[path = "stub_policy.rs"]
+mod policy;
 #[path = "stub_quota.rs"]
 mod quota;
 #[path = "stub_runs.rs"]
 mod runs;
 pub use checks::Check;
 pub use events::StreamStep;
+pub use policy::PolicyScript;
 pub use runs::{Job, RunState};
 
 /// Installation token the stub issues.
@@ -81,6 +84,8 @@ struct State {
     quota: quota::Quota,
     /// Scripted event subscriptions and streams.
     events: events::EventScript,
+    /// Policy of the base branch.
+    policy: policy::PolicyScript,
     /// Requests received.
     requests: Vec<Recorded>,
 }
@@ -189,6 +194,12 @@ impl StubGitHub {
         lock(&self.state).events.enable_without_streams();
     }
 
+    /// Change the policy of the base branch, which requires nothing until
+    /// a test says otherwise.
+    pub fn with_policy(&self, change: impl FnOnce(&mut PolicyScript)) {
+        change(&mut lock(&self.state).policy);
+    }
+
     /// Every request received so far.
     #[must_use]
     pub fn requests(&self) -> Vec<Recorded> {
@@ -277,7 +288,8 @@ fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
     let token_path = format!("/app/installations/{STUB_INSTALLATION_ID}/access_tokens");
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", path) if is_installation_lookup(path) => answer_lookup(request, &state),
-        ("POST", path) if path == token_path => answer_token_exchange(request),
+        ("POST", path) if path == token_path => answer_token_exchange(request, &state),
+        ("GET", path) if policy::is_policy_path(path) => answer_policy(request, &state),
         ("POST", "/graphql") => answer_graphql(request, &mut state),
         ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut state),
         (_, path) if path.starts_with(events::SUBSCRIPTIONS) => {
@@ -321,9 +333,13 @@ fn answer_lookup(request: &Recorded, state: &State) -> (u16, String) {
 }
 
 /// Answer the token exchange.
-fn answer_token_exchange(request: &Recorded) -> (u16, String) {
+fn answer_token_exchange(request: &Recorded, state: &State) -> (u16, String) {
     if !presents_app_jwt(request) {
         return unauthorized();
+    }
+    if !state.policy.grants(&request.body) {
+        let message = "The permissions requested are not granted to this installation.";
+        return (422, json!({ "message": message }).to_string());
     }
     let reply = json!({ "token": STUB_TOKEN, "expires_at": "2099-01-01T00:00:00Z" });
     (201, reply.to_string())
@@ -332,6 +348,14 @@ fn answer_token_exchange(request: &Recorded) -> (u16, String) {
 /// Whether `request` presents the installation token the stub issued.
 fn presents_installation_token(request: &Recorded) -> bool {
     request.authorization == format!("Bearer {STUB_TOKEN}")
+}
+
+/// Answer a read of the base branch's rules or protection.
+fn answer_policy(request: &Recorded, state: &State) -> (u16, String) {
+    if !presents_installation_token(request) {
+        return unauthorized();
+    }
+    state.policy.answer(&request.path)
 }
 
 /// Answer a read of a workflow run or of its jobs.

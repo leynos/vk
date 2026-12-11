@@ -18,6 +18,7 @@ fn check(name: &str, state: CheckState) -> CheckRecord {
         state,
         url: Some(format!("https://ci.example/{name}")),
         app: None,
+        app_id: None,
     }
 }
 
@@ -39,6 +40,7 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
 fn render(verdict: Verdict, snapshot: &Snapshot, limit: usize, is_coloured: bool) -> String {
     let mut buffer = Vec::new();
     let summary = Summary {
+        is_required: false,
         verdict,
         snapshot,
         limit,

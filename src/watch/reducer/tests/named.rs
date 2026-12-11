@@ -5,8 +5,8 @@ use rstest::rstest;
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_with};
 use crate::watch::budget::DeferralReason;
 use crate::watch::reducer::{
-    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop,
-    Verdict, WatchState,
+    Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, PolicyLoss, Progress,
+    Purpose, Stop, Verdict, WatchState,
 };
 use crate::watch::snapshot::{CheckState, Completeness, IncompleteReason, PrState, Snapshot};
 
@@ -157,6 +157,11 @@ fn an_unclassifiable_conclusion_stops() {
 #[case::transient(FetchFailure::Transient, None)]
 #[case::denied(FetchFailure::AccessDenied, Some(Stop::AccessDenied))]
 #[case::protocol(FetchFailure::Protocol, Some(Stop::Protocol))]
+#[case::policy(
+    FetchFailure::Requirements(PolicyLoss::ProtectionInaccessible),
+    Some(Stop::RequirementsUnavailable(PolicyLoss::ProtectionInaccessible))
+)]
+#[case::no_policy(FetchFailure::NoRequiredChecks, Some(Stop::NoRequiredChecks))]
 fn fetch_failures_are_classified(#[case] failure: FetchFailure, #[case] stop: Option<Stop>) {
     let mut state = WatchState::new(HeadPolicy::Pin(None));
     let (ticket, _) = fetched(&state.step(Input::Start));

@@ -46,6 +46,10 @@ pub(crate) enum FetchFailure {
     Protocol,
     /// The shared request budget did not admit the read; nothing was sent.
     Deferred(DeferralReason),
+    /// The checks the base branch requires cannot be established.
+    Requirements(PolicyLoss),
+    /// The base branch requires no checks.
+    NoRequiredChecks,
 }
 
 /// Something that happened outside the state machine.
@@ -86,6 +90,44 @@ pub(crate) enum StreamPolicy {
     Preferred,
     /// End the observation when no stream can be had.
     Required,
+}
+
+/// Why the checks a branch requires cannot be established.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PolicyLoss {
+    /// The rules that apply to the branch cannot be read.
+    RulesInaccessible,
+    /// Branch protection cannot be read, so it cannot be ruled out.
+    ProtectionInaccessible,
+    /// A rule requires checks in a way that cannot be mapped to check names.
+    UnsupportedRule,
+    /// More rules apply than are read.
+    TooManyRules,
+}
+
+impl PolicyLoss {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::RulesInaccessible => "rules_inaccessible",
+            Self::ProtectionInaccessible => "branch_protection_inaccessible",
+            Self::UnsupportedRule => "unsupported_rule",
+            Self::TooManyRules => "too_many_rules",
+        }
+    }
+
+    /// One clause saying why, for a person.
+    pub(crate) const fn describe(self) -> &'static str {
+        match self {
+            Self::RulesInaccessible => "the rules for the base branch cannot be read",
+            Self::ProtectionInaccessible => concat!(
+                "branch protection for the base branch cannot be read; ",
+                "the App needs the Administration: read permission",
+            ),
+            Self::UnsupportedRule => "a rule requires workflows, which vk cannot map to checks",
+            Self::TooManyRules => "more rules apply to the base branch than vk reads",
+        }
+    }
 }
 
 /// Why no event stream is attached.
@@ -255,6 +297,10 @@ pub(crate) enum Stop {
     Protocol,
     /// An event stream was required and cannot be had.
     StreamUnavailable(StreamLoss),
+    /// Required checks were asked for and cannot be established.
+    RequirementsUnavailable(PolicyLoss),
+    /// Required checks were asked for and the base branch requires none.
+    NoRequiredChecks,
     /// The deadline expired.
     Timeout {
         /// Last snapshot read, if any.

@@ -184,4 +184,7 @@ pub(super) struct CheckSuite {
 pub(super) struct App {
     /// URL-safe app name.
     pub(super) slug: String,
+    /// Identifier a required check can be bound to.
+    #[serde(default, rename = "databaseId")]
+    pub(super) database_id: Option<u64>,
 }

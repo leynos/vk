@@ -7,7 +7,7 @@
 use chrono::SecondsFormat;
 
 use super::diagnostic::{Diagnostic, DiagnosticClass, LastObservation};
-use super::reducer::{Blocking, Stop};
+use super::reducer::{Blocking, PolicyLoss, Stop};
 use super::sanitize::for_display;
 use super::snapshot::{Counts, Snapshot};
 
@@ -68,6 +68,15 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
                 loss.as_str()
             ),
         ),
+        Stop::RequirementsUnavailable(loss) => requirements_unavailable(loss),
+        Stop::NoRequiredChecks => Diagnostic::new(
+            DiagnosticClass::ObservationUnavailable,
+            "no_required_checks",
+            concat!(
+                "the base branch requires no checks, so --required has nothing to decide; ",
+                "omit --required to observe all checks",
+            ),
+        ),
         Stop::Timeout { last, blocking } => timeout_diagnostic(last.as_deref(), blocking),
         Stop::Interrupted => Diagnostic::new(
             DiagnosticClass::Interrupted,
@@ -75,6 +84,22 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
             "observation was cancelled before a verdict",
         ),
     }
+}
+
+/// Build the diagnostic for required checks that cannot be established.
+///
+/// Observing all checks instead would answer a question the caller did not
+/// ask, so the watch ends without a verdict.
+pub(crate) fn requirements_unavailable(loss: PolicyLoss) -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticClass::ObservationUnavailable,
+        "requirements_unavailable",
+        format!(
+            "the required checks cannot be established: {} ({})",
+            loss.describe(),
+            loss.as_str()
+        ),
+    )
 }
 
 /// Build the timeout diagnostic with the last state and blocking reason.
@@ -109,7 +134,7 @@ mod tests {
     use rstest::rstest;
 
     use super::stop_diagnostic;
-    use crate::watch::reducer::{Blocking, Stop};
+    use crate::watch::reducer::{Blocking, PolicyLoss, Stop};
     use crate::watch::snapshot::{
         Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, PrState, Snapshot,
     };
@@ -128,6 +153,7 @@ mod tests {
                 state: CheckState::Pending,
                 url: None,
                 app: None,
+                app_id: None,
             }],
             completeness: Completeness::Complete,
             observed_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -151,6 +177,12 @@ mod tests {
     )]
     #[case::access(Stop::AccessDenied, 3, "access_denied")]
     #[case::protocol(Stop::Protocol, 5, "unexpected_response")]
+    #[case::policy(
+        Stop::RequirementsUnavailable(PolicyLoss::ProtectionInaccessible),
+        5,
+        "requirements_unavailable"
+    )]
+    #[case::no_policy(Stop::NoRequiredChecks, 5, "no_required_checks")]
     #[case::timeout(Stop::Timeout { last: None, blocking: Blocking::Starting }, 8, "timeout")]
     #[case::interrupted(Stop::Interrupted, 130, "interrupted")]
     fn stops_map_to_documented_exit_codes(
@@ -180,6 +212,7 @@ mod tests {
             state,
             url: None,
             app: None,
+            app_id: None,
         };
         let last = Snapshot {
             attempt: Some(1),

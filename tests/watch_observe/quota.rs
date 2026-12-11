@@ -116,8 +116,8 @@ fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: Harness) {
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     harness.github.limit_next_graphql(60);
 
-    let first = harness.watch(&["--json", "--timeout", "1s"]);
-    let second = harness.watch(&["--json", "--timeout", "1s"]);
+    let first = harness.watch(&["--json", "--timeout", "3s"]);
+    let second = harness.watch(&["--json", "--timeout", "3s"]);
 
     assert_eq!(
         (first.code, second.code),

@@ -208,6 +208,8 @@ pub(crate) struct Summary<'a> {
     pub(crate) now: DateTime<Utc>,
     /// Decoration policy.
     pub(crate) style: Style,
+    /// Whether the verdict is over the required checks only.
+    pub(crate) is_required: bool,
 }
 
 /// Write the final summary of a completed observation.
@@ -224,16 +226,15 @@ pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::R
     let age = (summary.now - snapshot.observed_at).num_seconds().max(0);
     let revision = for_display(&short_sha(&snapshot.head_sha));
     let tally = describe_counts(Counts::of(snapshot.reported()));
-    match snapshot.attempt {
-        Some(attempt) => writeln!(
-            out,
-            "{headline} for {revision}, attempt {attempt}: {tally} (jobs of the run; read {age}s ago)",
-        ),
-        None => writeln!(
-            out,
-            "{headline} for {revision}: {tally} (all observed checks; read {age}s ago)",
-        ),
-    }?;
+    let (attempt, selection) = match (snapshot.attempt, summary.is_required) {
+        (Some(attempt), _) => (format!(", attempt {attempt}"), "jobs of the run"),
+        (None, true) => (String::new(), "required checks"),
+        (None, false) => (String::new(), "all observed checks"),
+    };
+    writeln!(
+        out,
+        "{headline} for {revision}{attempt}: {tally} ({selection}; read {age}s ago)",
+    )?;
     if summary.verdict == Verdict::Failed {
         write_failures(out, failure_listing(snapshot), summary.limit)?;
     }
