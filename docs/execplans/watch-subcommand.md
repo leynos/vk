@@ -5,7 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (approved 2026-12-11; `EP-M1` under way)
+Status: BLOCKED (`EP-M1` complete; code tolerance escalation D16 awaits
+direction)
 
 Branch: `watch-subcommand`
 
@@ -306,6 +307,20 @@ test lines.
   caller that could not read the result must not see exit 0, and design §9
   classes configuration under usage. Date/Author: 2026-12-11, implementing
   agent.
+
+- D16. Escalation (open): the code tolerance will be breached by the next
+  milestone. After `EP-M1` the branch holds 9,082 net code lines against a
+  10,000-line limit, with `EP-M2` to `EP-M6` still to come. The estimate of
+  about 8,300 lines for the whole plan was wrong: `EP-M1` alone needed about
+  3,900 production and 5,200 test lines, because the ports, fakes, process
+  stub, and both output framings all had to exist before the first verdict.
+  Options: (a) raise the code limit to about 22,000 and continue in this
+  branch; (b) merge `EP-M1` as a first pull request and give each later
+  milestone its own branch and budget; (c) stop at `EP-M1`. The implementing
+  agent recommends (b): `EP-M1` is a coherent, gated plateau that already
+  refuses the unimplemented options, and smaller pull requests are reviewable.
+  Work is paused at the `EP-M1` plateau pending the user's direction.
+  Date/Author: 2026-12-11, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -688,3 +703,6 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-11: `EP-M1` implementation. Recorded D10–D15 and the discoveries
   made while building the polling observer. No milestone or obligation changed;
   `EP-M3` inherits the polling-interval keys in `watch-host.toml`.
+- 2026-12-11: `EP-M1` committed. Status set to BLOCKED on D16: the code
+  budget cannot cover `EP-M2` to `EP-M6`, so the remaining milestones wait for
+  a decision on budget or on splitting the delivery.
