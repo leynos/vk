@@ -10,6 +10,7 @@ mod boxed;
 mod cli_args;
 mod commands;
 // configuration helpers have been folded into `ortho_config`
+mod agent_context;
 mod auth;
 mod branch_pr;
 mod config_loader;
@@ -37,7 +38,7 @@ pub use review_threads::{
     filter_threads_by_files,
 };
 
-use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
+use crate::cli_args::{ContextArgs, GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
 use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,11 @@ enum Commands {
     /// 3 authentication, 4 superseded, 5 observation unavailable, 8 timeout,
     /// 130 interrupted.
     Watch(WatchArgs),
+    /// Describe every command for an agent, as JSON.
+    ///
+    /// The document lists each command's inputs, output modes, and exit
+    /// classes. It is assembled from the same grammar the parser uses.
+    Context(ContextArgs),
 }
 
 /// Parsed command-line arguments for the `vk` binary.
@@ -274,6 +280,11 @@ async fn dispatch(
     global_cli: GlobalArgs,
     config_path: Option<&std::path::Path>,
 ) -> Result<(), VkError> {
+    if let Commands::Context(arguments) = &command {
+        // Describing the commands needs no configuration, and must work
+        // when the configuration is broken.
+        return write_context(arguments, &mut std::io::stdout().lock());
+    }
     let mut global = config_loader::load_global_args_without_cli_overrides()?;
     let cli_token = global_cli.github_token.clone();
     global.merge(global_cli);
@@ -312,7 +323,22 @@ async fn dispatch(
             exit_unless_success(exit_code);
             Ok(())
         }
+        // Answered above, before any configuration is read.
+        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
     }
+}
+
+/// Write the agent context of this binary's command tree to `out`.
+fn write_context(arguments: &ContextArgs, out: &mut dyn std::io::Write) -> Result<(), VkError> {
+    let context = agent_context::agent_context(Cli::command(), &agent_context::declarations())
+        .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    let document = if arguments.json {
+        serde_json::to_string(&context)
+    } else {
+        serde_json::to_string_pretty(&context)
+    }
+    .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    writeln!(out, "{document}").map_err(|error| VkError::Io(Box::new(error)))
 }
 
 /// Report a failed sub-command and exit with the code that classifies it.

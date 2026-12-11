@@ -514,6 +514,27 @@ or an unreadable configuration file. Without `--json`, progress and the final
 summary are written to stdout as plain lines, and diagnostics to stderr. Log
 events are kept off stderr under `--json` unless `RUST_LOG` is set.
 
+## Describe the commands to an agent
+
+`vk context --json` writes one JSON document that describes every command: its
+operands and options, the output modes it supports, whether it prompts or
+changes anything, and the exit classes it reports. Without `--json` the same
+document is indented for reading. The command reads no configuration and makes
+no request, so it works on a host that is not set up yet.
+
+```bash
+vk context --json
+```
+
+The document follows the OrthoConfig agent-context schema: `schema_version` is
+`"1"` and `kind` is `vk.agent_context`. Each entry in `commands` has a `path`
+such as `["vk", "watch"]`; the entry whose path is `["vk"]` lists the options
+given before a subcommand. An input whose `long` is `null` is a positional
+operand, such as the `target` of `watch`. Only `watch` and `context` declare
+JSON output; `pr`, `issue`, and `resolve` write for people and say so. Ignore
+fields that are not described here, and use `schema_version`, not `kind`, to
+detect a change of format.
+
 ## Troubleshoot terminal output
 
 `vk` renders comments with terminal Markdown and uses emoji to make output

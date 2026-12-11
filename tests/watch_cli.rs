@@ -1,4 +1,5 @@
-//! Process-level tests for the `vk watch` command contract.
+//! Process-level tests for the `vk watch` command contract, and for the
+//! `vk context` document that describes it.
 //!
 //! These exercise the boundary that owns the promise: the executable's exit
 //! code and the bytes on each stream, for invocations that are rejected
@@ -10,6 +11,9 @@ use rstest::{fixture, rstest};
 #[path = "support/watch/mod.rs"]
 mod watch_support;
 use watch_support::{PR_URL, WatchSandbox, field};
+
+#[path = "watch_cli/context.rs"]
+mod context;
 
 #[fixture]
 fn sandbox() -> WatchSandbox {

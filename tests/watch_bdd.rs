@@ -16,6 +16,8 @@ mod watch_support;
 use stub_github::stdout_document;
 use watch_support::{PR_URL, field};
 
+#[path = "watch_bdd/context.rs"]
+mod context;
 #[path = "watch_bdd/events.rs"]
 mod events;
 #[path = "watch_bdd/quota.rs"]

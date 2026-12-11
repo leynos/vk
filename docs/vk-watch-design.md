@@ -1,6 +1,7 @@
 # VK watch: stand-alone CI observation
 
-**Status:** proposal for review  
+**Status:** implemented in part; paragraphs headed "As delivered" record where
+the implementation differs, and §12 lists what remains  
 **Date:** 11 December 2026  
 **Audience:** VK implementors, reviewers, and host operators  
 **Inspected VK revision:** `38e2328d556823c5d49b186205eae7fe892c060a`  
@@ -159,6 +160,16 @@ inaccessible classic policy as an empty policy. Register the additional read
 permission when that capability is required; otherwise return
 `requirements_unavailable` for a policy the application cannot establish. [R7,
 R8]
+
+As delivered: the App is identified by `app_id` in
+`~/.config/vk/watch-host.toml` and by a private key at
+`~/.config/vk/github-app.pem` unless that file names another path. A pull
+request token is requested with Metadata, Pull requests, Checks, and Commit
+statuses, all read, and Administration: read only under `--required`; a
+workflow run target requests Metadata and Actions alone. A personal token is
+refused. [ADR 003](adrs/adr-0003-watch-app-authentication.md) records the
+decision. The projection has been exercised against a local stand-in for GitHub
+only, so the probe below is still owed.
 
 Prove the exact GraphQL projection with the proposed permissions before fixing
 the registration contract. GitHub explicitly directs app developers to test
@@ -638,6 +649,13 @@ cannot acquire a machine-output claim by inheritance from watch. Use compiled
 metadata checks and runtime contract tests; the current bridge-free policy
 check alone cannot prove the command's behaviour. [R15]
 
+As delivered: `vk context` is the interim adapter. It takes each command's
+inputs from the built `clap` grammar, so the target is an input with no flag
+name, and its claims from the metadata declared on the argument struct. A
+command with no declaration cannot be described, and one that declares no
+output is given none. Tests compare the document with the parser, with the exit
+classes the runtime uses, and with the executable's own help.
+
 ## 10. Implementation fit
 
 Add `Commands::Watch(WatchArgs)` and a small `run_watch` composition entry
@@ -706,6 +724,13 @@ claimed by this proposal.
    for `--required`, rather than weakening the flag's meaning.
 5. **Roll out through agent-helper-scripts.** Replace fallback snippets and
    measure the estate's actual request volume before widening the rollout.
+
+As delivered: steps 2 to 4 are implemented and tested against a local stand-in
+for GitHub. Step 1 is still owed, because the implementing agent may not read
+the App's key: the first run against GitHub is the operator's. Also not built
+are a pacing slot beyond the jittered poll interval, static allocation between
+hosts (§7), event streams for workflow run targets, which always poll, and
+deletion of subscriptions, which are left to expire. Step 5 has not started.
 
 Issue #339 currently requires shared per-PR observers and strict cross-host
 reserve admission as well as bounded fallback. This proposal preserves the

@@ -22,9 +22,9 @@
 
 - [VK design](vk-design.md): Use this for the application architecture,
   component responsibilities, and design rationale.
-- [VK watch design](vk-watch-design.md): Use this for the proposed
-  `vk watch` command: stand-alone CI observation, GitHub App credentials, quota
-  admission, and the machine output contract.
+- [VK watch design](vk-watch-design.md): Use this for the `vk watch`
+  command: stand-alone CI observation, GitHub App credentials, quota admission,
+  and the machine output contract, with notes on what was delivered.
 - [Repository layout](repository-layout.md): Use this to understand where source
   code, tests, documentation, fixtures, and build tooling live.
 - [Documentation style guide](documentation-style-guide.md): Use this for
@@ -40,6 +40,9 @@
   Records why only the push-to-`main` workflow contacts CodeScene, why pull
   requests ratchet coverage instead, and why the token lives on the upload step
   alone.
+- [ADR 003: `vk watch` authenticates as a GitHub App](adrs/adr-0003-watch-app-authentication.md):
+  Records why `vk watch` uses a short-lived, read-only installation token and
+  refuses a personal token.
 
 ## Migration guides
 

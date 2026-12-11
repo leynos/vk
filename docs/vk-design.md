@@ -143,6 +143,16 @@ banner reading `end of code review` confirms completion. Review threads missing
 the GraphQL `isOutdated` field are treated as current (client-side default) to
 preserve legacy fixture compatibility.
 
+### Watching CI and describing commands
+
+`vk watch` is a separate observer with its own authentication, state machine,
+and output contract; [VK watch design](vk-watch-design.md) describes it and
+[ADR 003](adrs/adr-0003-watch-app-authentication.md) records why it
+authenticates as a GitHub App. It shares the configuration loader and the
+argument module with the other commands and nothing else. `vk context` writes a
+machine-readable description of every command, assembled in
+[src/agent_context.rs](../src/agent_context.rs) from the parser's own grammar.
+
 ### CLI arguments
 
 Runtime flags and subcommand options live in

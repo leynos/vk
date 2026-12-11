@@ -135,6 +135,15 @@ impl Default for ResolveArgs {
     }
 }
 
+/// Parameters accepted by the `context` sub-command.
+#[derive(clap::Args, Deserialize, Serialize, Debug, Clone, Default)]
+pub struct ContextArgs {
+    /// Write the document on one line instead of indenting it.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    pub json: bool,
+}
+
 #[cfg(test)]
 mod tests {
     //! Unit tests for merging command-line and configuration arguments.

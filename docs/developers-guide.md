@@ -330,6 +330,25 @@ authenticates nothing and must never be replaced by a real key. Git does not
 preserve owner-only permissions, so tests copy the private half to a temporary
 file with mode `0600` before loading it.
 
+### Agent context
+
+`src/agent_context.rs` assembles the document `vk context` writes. Inputs come
+from the built `clap` command, and behaviour, renderer, and output claims from
+the `OrthoConfigDocs` metadata of each argument struct, carried into
+`ortho_config::agent_context` types through their shared serialized form.
+`declarations()` pairs each command with its metadata and examples.
+
+- A new subcommand needs an entry in `declarations()`; without one the context
+  cannot be assembled and `every_command_is_declared` fails.
+- Declare a claim on the argument struct with `#[ortho_config(...)]`, never in
+  the adapter, and only when a test shows the command honours it. A command
+  that declares no output gets none.
+- Add an exit class to `WatchArgs` when adding a `DiagnosticClass`; a test
+  compares the two.
+- The module is an interim adapter owned by `main`: nothing else may call it.
+  Replace it when an OrthoConfig release generates the document, including
+  positional operands, from the derive alone.
+
 ### REST resolve client
 
 REST review-comment replies use octocrab through its raw `_post` route. The

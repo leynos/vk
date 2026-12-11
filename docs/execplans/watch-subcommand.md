@@ -5,7 +5,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (`EP-M1` to `EP-M5` complete; `EP-M6` next)
+Status: COMPLETE (`EP-M1` to `EP-M6`; `EP-M0`, the run against GitHub, is the
+operator's and is still owed, see `Outcomes & retrospective`)
 
 Branch: `watch-subcommand`
 
@@ -74,51 +75,6 @@ authentication rules, and exit codes.
 - Gates (`make check-fmt`, `make lint`, `make test`, `make markdownlint`) run
   sequentially, never in parallel, and are run by scrutineer agents.
 - Implementation begins only after the user approves this plan.
-- Observation: `EP-M4` could not be committed in the three steps D23 planned.
-  Evidence: the parser and the reducer inputs are dead code until the listener
-  and the session use them, and unused code fails `make lint`. Impact: one
-  commit.
-- Observation: recreating an expired subscription silently would lose events.
-  Evidence: the reducer ignores a stream status that repeats the last one, so a
-  second "attached" without a "detached" between caused no read. Impact: the
-  listener reports `subscription_ended` as a detachment before it subscribes
-  again (D24); `an_expired_subscription_is_made_again_and_the_gap_is_announced`
-  guards it.
-- Observation: twelve seeded faults in the stream code were each rejected.
-  Evidence: trusting an overtaken read, reading any `403` as "not enrolled",
-  accepting any subscription identifier, polling when a stream was required,
-  dropping events, forgetting the finding, reading before attaching, a tenfold
-  idle timeout, a pause that never grows, an unannounced resubscription, and a
-  result that always says `poll` failed between one and 27 tests. Reading a
-  successful JSON reply as a stream was first not rejected; the process test
-  `a_reply_that_is_not_a_stream_is_never_read_as_one` and a scenario were added
-  and now reject it. The driver is `scratchpad/m4/faults.py`; it restores each
-  file after its fault.
-- Observation: every pull request watch now makes one extra REST request the
-  first time an installation is seen, and prints a "Polling: …" line when the
-  account is not enrolled. Evidence: three process snapshots changed by exactly
-  that (`rest` 2 to 3, the transcript line, and `transport_reason` on
-  `started`). Impact: reviewed and accepted as the intended contract change.
-- Observation: nineteen seeded faults in the required-checks code were each
-  rejected. Evidence: treating an unreadable or hidden protection as empty,
-  ignoring a workflows rule, not reading classic protection, reading one page
-  of rules, allowing dot segments in a branch name, dropping a missing
-  requirement, selecting every observed check, ignoring or trusting an app
-  binding, never refreshing the policy, keeping it across bases or for ever,
-  reading an empty policy as nothing to wait for, not wiring the selection,
-  always asking for the administration permission, reporting a missing
-  permission as an authentication failure, and mislabelling the selection or
-  the stop each failed between one and 13 tests. The driver is
-  `scratchpad/m5/faults.py`.
-- Observation: a fault that made a `--required` watch wait for ever held its
-  process test for the default 45 minutes. Evidence: the fault driver timed out
-  after 25 minutes and left a `vk watch` process behind, which was stopped by
-  hand. Impact: every `--required` process test and scenario that should end at
-  once now passes `--timeout 10s`.
-- Observation: tests that wait out a one-second deadline can miss their
-  first read on a loaded machine. Evidence: two such tests failed once while
-  another build shared the machine, and passed when run again. Impact: those
-  deadlines are now three seconds.
 
 ## Tolerances (exception triggers)
 
@@ -245,7 +201,15 @@ test lines.
   Red-first was not observed: the tests were written beside the code, and 19
   seeded faults stand in for it. Budgets after the milestone: 161 of 175 files,
   23,321 of 30,000 code lines, 1,248 of 1,500 documentation lines.
-- [ ] `EP-M6` agent context, documentation, ADR, and delivery closure.
+- [x] (2026-12-12) `EP-M6` agent context, documentation, ADR, and closure.
+  `vk context` writes the OrthoConfig agent-context document, indented, or on
+  one line with `--json`. `src/agent_context.rs` takes inputs from the built
+  `clap` command and claims from each argument struct's `OrthoConfigDocs`
+  metadata (D26). The users' guide, README, developers' guide, `vk-design.md`,
+  repository layout, contents, and the watch design (status, §4, §9, §12) are
+  updated, and ADR 003 is added. Red-first was not observed; six seeded faults
+  stand in for it. Final budgets: 170 of 175 files, 24,270 of 30,000 code
+  lines, 1,431 of 1,500 documentation lines.
 
 ## Surprises & discoveries
 
@@ -333,6 +297,64 @@ test lines.
   locking even on a handle opened through `cap_std`, cannot be suppressed in
   source, and `cap_std` has no locks. Evidence: the first `make lint` of
   `EP-M3`. Impact: the lock is a file created exclusively (D21).
+- Observation: `EP-M4` could not be committed in the three steps D23 planned.
+  Evidence: the parser and the reducer inputs are dead code until the listener
+  and the session use them, and unused code fails `make lint`. Impact: one
+  commit.
+- Observation: recreating an expired subscription silently would lose events.
+  Evidence: the reducer ignores a stream status that repeats the last one, so a
+  second "attached" without a "detached" between caused no read. Impact: the
+  listener reports `subscription_ended` as a detachment before it subscribes
+  again (D24); `an_expired_subscription_is_made_again_and_the_gap_is_announced`
+  guards it.
+- Observation: twelve seeded faults in the stream code were each rejected.
+  Evidence: trusting an overtaken read, reading any `403` as "not enrolled",
+  accepting any subscription identifier, polling when a stream was required,
+  dropping events, forgetting the finding, reading before attaching, a tenfold
+  idle timeout, a pause that never grows, an unannounced resubscription, and a
+  result that always says `poll` failed between one and 27 tests. Reading a
+  successful JSON reply as a stream was first not rejected; the process test
+  `a_reply_that_is_not_a_stream_is_never_read_as_one` and a scenario were added
+  and now reject it. The driver is `scratchpad/m4/faults.py`; it restores each
+  file after its fault.
+- Observation: every pull request watch now makes one extra REST request the
+  first time an installation is seen, and prints a "Polling: …" line when the
+  account is not enrolled. Evidence: three process snapshots changed by exactly
+  that (`rest` 2 to 3, the transcript line, and `transport_reason` on
+  `started`). Impact: reviewed and accepted as the intended contract change.
+- Observation: nineteen seeded faults in the required-checks code were each
+  rejected. Evidence: treating an unreadable or hidden protection as empty,
+  ignoring a workflows rule, not reading classic protection, reading one page
+  of rules, allowing dot segments in a branch name, dropping a missing
+  requirement, selecting every observed check, ignoring or trusting an app
+  binding, never refreshing the policy, keeping it across bases or for ever,
+  reading an empty policy as nothing to wait for, not wiring the selection,
+  always asking for the administration permission, reporting a missing
+  permission as an authentication failure, and mislabelling the selection or
+  the stop each failed between one and 13 tests. The driver is
+  `scratchpad/m5/faults.py`.
+- Observation: a fault that made a `--required` watch wait for ever held its
+  process test for the default 45 minutes. Evidence: the fault driver timed out
+  after 25 minutes and left a `vk watch` process behind, which was stopped by
+  hand. Impact: every `--required` process test and scenario that should end at
+  once now passes `--timeout 10s`.
+- Observation: tests that wait out a one-second deadline can miss their
+  first read on a loaded machine. Evidence: two such tests failed once while
+  another build shared the machine, and passed when run again. Impact: those
+  deadlines are now three seconds.
+- Observation: six seeded faults in the agent context were each rejected.
+  Evidence: giving the operand a flag, treating an absent output claim as JSON,
+  skipping an undeclared command, listing hidden arguments, reading the
+  configuration before describing, and dropping an exit class failed between
+  one and four unit or process tests each; the tree was then restored.
+- Observation: `clap` does not propagate `vk`'s root options into its
+  subcommands, because they are not marked global: `vk pr --github-token x` is
+  refused. Evidence: a first draft listed them under every command and its test
+  failed. Impact: the context has an entry for the root command, path `["vk"]`,
+  that carries them (D26).
+- Observation: Whitaker rejects `unwrap_or_else(|| panic!(…))` in test
+  helpers. Evidence: the first `make lint` of `EP-M6`. Impact: the helpers use
+  `let … else`.
 
 ## Decision log
 
@@ -611,10 +633,65 @@ test lines.
   `workflows` rule is `unsupported_rule`; `isRequired` and the "strict" setting
   are not used. (9) `CheckState` became `Copy` and `CheckRecord` gained
   `app_id`. Date/Author: 2026-12-12, implementing agent.
+- D26. Decision: the agent context as built. (1) `Commands::Context` takes
+  only `--json`, which selects one line over indentation; the document is JSON
+  either way. (2) It is answered before any configuration is read, so it works
+  on a host that is not set up. (3) The document has one entry per subcommand
+  and one for the root command, since root options are accepted only before a
+  subcommand. (4) Declared metadata reaches the `agent_context` types through
+  their shared serialized form with nulls removed, because the two type
+  families in OrthoConfig 0.12 have no conversion. (5) A subcommand with no
+  declaration, or a declaration with no subcommand, is an error, not an
+  omission. (6) Output modes are `human`, plus `json` only where the command
+  declares `supports_json`. (7) Hidden arguments (`--config-path`) and `clap`'s
+  help and version are not inputs. (8) Process tests live in the existing
+  `watch_cli` and `watch_bdd` crates, to stay inside the file tolerance.
+  Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
-Not yet started.
+`vk watch <URL>` exists for pull requests and workflow runs. It authenticates
+as a GitHub App installation with the key at `~/.config/vk/github-app.pem`,
+never with a personal token; verifies a candidate verdict by a second read;
+shares one request allowance between the watches on a host; listens to event
+streams where the account has them and polls otherwise; decides on required
+checks under `--required`; and frames its result, progress, and diagnostics for
+machines under `--json`. `vk context --json` describes every command. The last
+`make test` reported 1,446 passed, none failed, and one ignored that needs a
+recorded transcript; `make check-fmt`, `make lint`, and `make markdownlint`
+pass. Every fault seeded during the milestones was rejected by a test.
+
+Not achieved, and to be done by the operator or in later work:
+
+- `EP-M0`, and with it `GAP-live`: nothing here has run against GitHub, because
+  the agent may not read the key. The first live run needs
+  `~/.config/vk/watch-host.toml` with the App's `app_id`. Unproven until then:
+  the GraphQL projection under the requested permissions, the Event Streams
+  preview endpoints, and that `--required` works with Administration: read.
+- A pacing slot beyond the jittered poll interval, static allocation between
+  hosts, event streams for run targets, and deletion of subscriptions.
+- Rollout through agent-helper-scripts (design §12 step 5).
+
+Reconciliation: the design document's status, §4, §5, §6, §9, and §12 carry "As
+delivered" paragraphs for every difference recorded in D1 to D26, and ADR 003
+records the authentication decision. No upstream change is left unrecorded.
+
+Lessons:
+
+- The first estimate (10,000 code lines, 120 files, 400 documentation lines)
+  was a third of what the design needed, and the budgets had to be raised (D16,
+  D22). A design with a state machine, a provider adapter, a ledger, and a
+  machine contract should be estimated per milestone with its tests, which were
+  more than half of every milestone.
+- Red-first was observed for no milestone. Seeded faults after the fact found
+  real gaps (a process test that hung, a `404` that was not told apart), so
+  they were worth their cost, but they are not a substitute for the order.
+- Process tests with real deadlines are sensitive to machine load; deadlines
+  of one second were widened to three, and every test that should end at once
+  now carries a short `--timeout` so that a fault cannot hang the suite.
+- A stand-in for the provider establishes the reducer and the framing, not the
+  provider. The live probe should have been arranged before `EP-M4` and
+  `EP-M5`, whose endpoints are the least certain.
 
 ## Context and orientation
 
@@ -1014,3 +1091,6 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: `EP-M5` complete in one commit. Recorded D25 and the
   discoveries above. `EP-M6` remains, with 14 files and 252 documentation lines
   left for it.
+- 2026-12-12: `EP-M6` complete. Recorded D26, the discoveries above, and the
+  outcomes. The plan is complete; the run against GitHub remains with the
+  operator.

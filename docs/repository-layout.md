@@ -50,6 +50,8 @@ _Figure 1: Compact repository tree for contributor orientation._
   `graphql_client` codegen validates against it at compile time. See
   [graphql/README.md](../graphql/README.md).
 - `src/`: Rust source code for the `vk` library and command-line application.
+- `src/agent_context.rs`: The `vk context` document, assembled from the
+  `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
