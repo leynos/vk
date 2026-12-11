@@ -474,6 +474,40 @@ test lines.
   useful by itself, and the remaining milestones are separable. Resolution: on
   2026-12-12 the user chose (a): 175 files and 1,500 documentation lines, and
   work continues in this branch. Date/Author: 2026-12-12, implementing agent.
+- D23. `EP-M4` shape, fixed before coding and delivered in three commits.
+  (1) `src/watch/stream/parser.rs`: an incremental server-sent events parser
+  with a 64 KiB frame bound (`INV-frame`). (2) The reducer gains
+  `Input::Stream` (attached, detached with a reason, unavailable with a reason,
+  hint) and a dirty flag: with a stream wanted, `Start` waits for the first
+  stream status before the first read (attach, then observe); a hint while
+  waiting reads at once; a hint or an attachment while a read is in flight
+  makes that read unusable for a verdict and is followed by another
+  (`INV-dirty`); `Effect::Wait` carries the cadence (routine 60–120 s when
+  polling or when commit statuses are present, which no event covers; a
+  jittered five-minute safety refresh otherwise). The driver keeps the read and
+  the pause alive while it listens to a `Hints` port. (3) `src/watch/stream/`:
+  a streaming HTTP port; the subscription client (`POST /event-subscriptions`
+  with the web URL of the pull request and the three event types, through
+  `ApiClient` so it is admitted and counted); a listener run beside the driver
+  in the same task, connected by a bounded channel that coalesces hints; a
+  45-second idle watchdog; reconnect backoff from 1 s doubling to 60 s with
+  jitter, honouring `Retry-After`, reset only after a heartbeat or event;
+  `github.stream.end` handling (`reconnect` reattaches; `subscription_ended`
+  with `expired` creates the subscription again once; anything else is final). A
+  `403` whose error item is `EventSubscription`/`not_enabled`, or whose
+  message says event subscriptions are not enabled, is cached per installation
+  for one hour in the ledger file; no other `403` is. `--transport poll` never
+  subscribes; `auto` (default) falls back to polling and says why; `sse` ends
+  with `transport_unavailable` (exit 5) when the stream cannot be had. Runs
+  always poll, and `--transport sse` is refused for them. Event payloads are
+  never parsed for a verdict; every event is only a reason to read.
+  Subscriptions are never deleted: ownership across tokens is unproven (design
+  §5), and they expire after 24 hours. The stream URL is built from the
+  validated subscription ID, never taken from `events_url`. Facts checked on
+  2026-12-12 against GitHub's Event Streams documentation and the GitHub CLI
+  client: create returns `201` (new) or `200` (existing); heartbeats are
+  comment lines; the limit reply is `422` "Subscription limit exceeded"; events
+  are not replayed. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
