@@ -97,6 +97,42 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
         "without --required every check counts: {run:?}"
     );
     assert_eq!(policy_reads(&harness), 0, "and no policy is read");
+    let document = stdout_document(&run);
+    assert_eq!(
+        (
+            document.pointer("/counts/failed_required"),
+            document.pointer("/check_items/items/0/name"),
+            document.pointer("/check_items/items/0/required"),
+            document.pointer("/check_items/items/1/required"),
+            document.pointer("/target/state"),
+        ),
+        (
+            Some(&json!(0)),
+            Some(&json!("optional")),
+            Some(&json!(false)),
+            Some(&json!(true)),
+            Some(&json!("open")),
+        ),
+        "the result says the failure is not a required one: {document}"
+    );
+}
+
+#[rstest]
+fn a_human_reader_is_told_when_only_optional_checks_failed(harness: Harness) {
+    harness
+        .github
+        .with_policy(|policy| policy.require_by_ruleset("build"));
+    build_passes_and_an_optional_check_fails(&harness);
+
+    let run = harness.watch(&[]);
+
+    assert_eq!(run.code, 1, "the verdict is unchanged: {run:?}");
+    assert!(
+        run.stdout
+            .contains("None of the failed checks is required to merge"),
+        "the summary points at --required: {}",
+        run.stdout
+    );
 }
 
 #[rstest]

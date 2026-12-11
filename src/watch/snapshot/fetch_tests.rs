@@ -353,3 +353,34 @@ async fn a_further_page_without_a_cursor_is_a_protocol_error() {
         "a page that cannot be followed must not be treated as the last"
     );
 }
+
+#[tokio::test]
+async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
+    let http = FakeHttp::default();
+    let required = json!({
+        "__typename": "CheckRun", "name": "build", "status": "COMPLETED",
+        "conclusion": "SUCCESS", "isRequired": true, "detailsUrl": null, "checkSuite": null
+    });
+    let optional = json!({
+        "__typename": "StatusContext", "context": "preview", "state": "FAILURE",
+        "isRequired": false, "targetUrl": null
+    });
+    let unmarked = check_run("lint", "COMPLETED", Some("SUCCESS"));
+    http.reply(
+        200,
+        &page(HEAD, HEAD, &json!([required, optional, unmarked]), None),
+    );
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    let markings: Vec<Option<bool>> = snapshot
+        .checks
+        .iter()
+        .map(|check| check.is_required)
+        .collect();
+    assert_eq!(
+        markings,
+        [Some(true), Some(false), None],
+        "a marking is carried as given, and a missing one stays unknown"
+    );
+}

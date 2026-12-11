@@ -25,6 +25,7 @@ query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: Str
                     name
                     status
                     conclusion
+                    isRequired(pullRequestNumber: $number)
                     detailsUrl
                     checkSuite {
                       app {
@@ -36,6 +37,7 @@ query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: Str
                   ... on StatusContext {
                     context
                     state
+                    isRequired(pullRequestNumber: $number)
                     targetUrl
                   }
                 }

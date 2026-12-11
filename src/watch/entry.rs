@@ -243,6 +243,17 @@ pub(crate) fn parse_failure_exit(
     is_machine_failure.then(|| report(OutputMode::Json, &parse_diagnostic(error), stderr))
 }
 
+/// Name the arguments the rejected one conflicts with, when `clap` says.
+/// These are usage forms such as `--expect-head <SHA>`, never values.
+fn conflicting_with(error: &clap::Error) -> String {
+    let others = match error.get(ContextKind::PriorArg) {
+        Some(ContextValue::String(argument)) => argument.clone(),
+        Some(ContextValue::Strings(arguments)) => arguments.join(", "),
+        _ => return String::new(),
+    };
+    format!(" cannot be used with {}", for_display(&others))
+}
+
 /// Translate a `clap` error without echoing the rejected value.
 fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
     let (code, summary) = match error.kind() {
@@ -258,7 +269,13 @@ fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
         _ => ("invalid_usage", "invalid command line"),
     };
     let message = match error.get(ContextKind::InvalidArg) {
-        Some(ContextValue::String(argument)) => format!("{summary}: {}", for_display(argument)),
+        Some(ContextValue::String(argument)) => {
+            format!(
+                "{summary}: {}{}",
+                for_display(argument),
+                conflicting_with(error)
+            )
+        }
         Some(ContextValue::Strings(arguments)) => {
             format!("{summary}: {}", for_display(&arguments.join(", ")))
         }

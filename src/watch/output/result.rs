@@ -110,6 +110,9 @@ enum TargetSection {
         base_ref: String,
         /// Commit the base branch pointed at when the evidence was read.
         base_sha: String,
+        /// `open`, `closed`, or `merged`. A verdict describes the checks
+        /// of the revision, whatever became of the pull request.
+        state: &'static str,
     },
     /// One attempt of a workflow run.
     WorkflowRun {
@@ -141,6 +144,7 @@ impl TargetSection {
                 head_sha,
                 base_ref: snapshot.base.ref_name.clone(),
                 base_sha: snapshot.base.sha.clone(),
+                state: snapshot.pr_state.as_str(),
             },
             Target::Run(run) => Self::WorkflowRun {
                 url,
@@ -164,6 +168,11 @@ struct CountsSection {
     pending: usize,
     /// Checks with an unclassifiable conclusion.
     unknown: usize,
+    /// How many of the failed checks the pull request needs to merge, by
+    /// GitHub's marking. Absent for a workflow run, and when a failed check
+    /// carries no marking.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failed_required: Option<usize>,
 }
 
 impl From<Counts> for CountsSection {
@@ -173,6 +182,7 @@ impl From<Counts> for CountsSection {
             failed: counts.failed,
             pending: counts.pending,
             unknown: counts.unknown,
+            failed_required: None,
         }
     }
 }
@@ -205,6 +215,9 @@ struct CheckItem {
     /// Owning app.
     #[serde(skip_serializing_if = "Option::is_none")]
     app: Option<String>,
+    /// Whether the pull request needs this check to merge, where known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    required: Option<bool>,
 }
 
 /// The identity that read the evidence.
@@ -229,6 +242,28 @@ struct RequestsSection {
     graphql_points: u32,
     /// Event-stream reconnects.
     reconnects: u32,
+}
+
+/// How many failed `checks` the pull request needs to merge, or `None` when
+/// a failed check does not say.
+///
+/// The count is of checks that reported. It says nothing of a required check
+/// that never did, which only `--required` can establish.
+///
+/// # Examples
+///
+/// ```ignore
+/// assert_eq!(failed_required(&[]), Some(0));
+/// ```
+pub(crate) fn failed_required(checks: &[CheckRecord]) -> Option<usize> {
+    checks
+        .iter()
+        .filter(|check| check.state == CheckState::Failure)
+        .try_fold(0, |count, check| {
+            check
+                .is_required
+                .map(|is_required| count + usize::from(is_required))
+        })
 }
 
 /// Order checks for display: failures first, otherwise GitHub's order.
@@ -258,6 +293,7 @@ impl ResultDocument {
                 state: check.state.as_str(),
                 url: check.url.clone(),
                 app: check.app.clone(),
+                required: check.is_required,
             })
             .collect();
         Self {
@@ -276,7 +312,13 @@ impl ResultDocument {
             observed_at: snapshot
                 .observed_at
                 .to_rfc3339_opts(SecondsFormat::Secs, true),
-            counts: Counts::of(reported).into(),
+            counts: CountsSection {
+                failed_required: match provenance.target {
+                    Target::PullRequest(_) => failed_required(reported),
+                    Target::Run(_) => None,
+                },
+                ..Counts::of(reported).into()
+            },
             check_items: CheckItems {
                 total: reported.len(),
                 returned: items.len(),

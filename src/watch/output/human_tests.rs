@@ -19,6 +19,7 @@ fn check(name: &str, state: CheckState) -> CheckRecord {
         url: Some(format!("https://ci.example/{name}")),
         app: None,
         app_id: None,
+        is_required: None,
     }
 }
 
@@ -317,5 +318,52 @@ fn the_transport_is_said_in_one_line(
         String::from_utf8(buffer).expect("output is UTF-8"),
         expected,
         "a reader is told how changes are learned of, and why when it is by polling"
+    );
+}
+
+/// A failed check carrying GitHub's marking.
+fn failed(name: &str, is_required: bool) -> CheckRecord {
+    CheckRecord {
+        is_required: Some(is_required),
+        ..check(name, CheckState::Failure)
+    }
+}
+
+#[test]
+fn a_failure_through_optional_checks_alone_is_said_to_be_so() {
+    let snapshot = snapshot(vec![
+        check("build", CheckState::Success),
+        failed("preview", false),
+    ]);
+    insta::assert_snapshot!(render(Verdict::Failed, &snapshot, 5, false), @"
+    ✖ CI failed for 1234567890ab: 1 satisfied, 1 failed, 0 pending (all observed checks; read 4s ago)
+      ✖ preview  https://ci.example/preview
+      None of the failed checks is required to merge; --required decides on those alone.
+    ");
+}
+
+#[rstest]
+#[case::a_required_failure(vec![failed("build", true), failed("preview", false)], true)]
+#[case::an_unmarked_failure(
+    vec![check("build", CheckState::Failure), failed("preview", false)],
+    false
+)]
+fn no_such_claim_is_made_when_a_failure_is_or_may_be_required(
+    #[case] checks: Vec<CheckRecord>,
+    #[case] is_build_labelled: bool,
+) {
+    let text = render(Verdict::Failed, &snapshot(checks), 5, false);
+    assert!(
+        !text.contains("None of the failed checks"),
+        "the note would mislead here: {text}"
+    );
+    assert_eq!(
+        text.contains("build (required)"),
+        is_build_labelled,
+        "only a check marked required is labelled so: {text}"
+    );
+    assert!(
+        text.contains("preview  https"),
+        "an optional failure carries no label: {text}"
     );
 }

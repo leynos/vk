@@ -48,6 +48,7 @@ impl SnapshotSource for &Observed {
             url: None,
             app: None,
             app_id: None,
+            is_required: None,
         };
         ready(Ok(Snapshot {
             head_sha: "a".repeat(40),

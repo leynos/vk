@@ -647,6 +647,30 @@ test lines.
   help and version are not inputs. (8) Process tests live in the existing
   `watch_cli` and `watch_bdd` crates, to stay inside the file tolerance.
   Date/Author: 2026-12-12, implementing agent.
+- D27. Decision (after completion, from the first field trial, 2026-12-12).
+  Scrutineers of another session ran the installed binary against
+  `leynos/shared-actions`: authentication, verdicts on pull requests and runs,
+  `--expect-head`, the transports, and the usage errors behaved as documented.
+  Their findings were reconciled with the design as follows. (1) `--required`
+  returned `requirements_unavailable`, because the App lacks Administration:
+  read. That is the design's answer (§4, §6: an inaccessible classic policy is
+  never read as an empty one), and rulesets are already read; the remedy is the
+  permission, which is the operator's to grant. No weaker read was added:
+  nothing available to the token shows that a branch has no classic protection.
+  (2) Accepted: the checks query now asks `isRequired` for the pull request, at
+  no extra request. Each item carries `required`, `counts.failed_required`
+  counts failed required checks, the human summary labels them and says when
+  only optional checks failed, and under `--required` a check GitHub marks
+  required is kept as evidence even if no requirement read names it, which is
+  the corroboration §6 asks for. The `all_observed` verdict is unchanged. (3)
+  Accepted: `target.state`. (4) Declined: a failing-log excerpt is the job and
+  annotation fan-out §11 ("Fallback cost") rules out; the item's `url` points
+  at the log. (5) No change: the human summary lists failures only and already
+  counts the ones it omits; `truncated` concerns the machine list. (6)
+  Accepted: a `clap` conflict names both options, as usage forms without
+  values. Still untested against GitHub: a live wait, a head change, event
+  streams, commit statuses, and `--required` with the permission. Date/Author:
+  2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1094,3 +1118,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: `EP-M6` complete. Recorded D26, the discoveries above, and the
   outcomes. The plan is complete; the run against GitHub remains with the
   operator.
+- 2026-12-12: after completion, recorded D27: the first field trial and the
+  changes made from it. The live gaps it lists remain.

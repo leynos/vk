@@ -153,6 +153,7 @@ fn job_record(job: JobReply) -> CheckRecord {
         url: job.html_url,
         app: None,
         app_id: None,
+        is_required: None,
     }
 }
 
@@ -168,6 +169,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
             url: run.html_url,
             app: None,
             app_id: None,
+            is_required: None,
         };
         Ok(Snapshot {
             head_sha: run.head_sha,

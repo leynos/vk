@@ -45,6 +45,14 @@ impl PolicyScript {
         self.protection.push(context.to_owned());
     }
 
+    /// Whether either part of the policy requires `context`.
+    pub fn requires(&self, context: &str) -> bool {
+        self.ruleset
+            .iter()
+            .chain(&self.protection)
+            .any(|required| required == context)
+    }
+
     /// Install the App without the Administration permission.
     pub const fn withhold_administration(&mut self) {
         self.is_administration_withheld = true;

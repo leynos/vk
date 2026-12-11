@@ -24,6 +24,7 @@ expression: pretty(&document)
   },
   "counts": {
     "failed": 0,
+    "failed_required": 0,
     "pending": 0,
     "satisfied": 1,
     "unknown": 0
@@ -45,6 +46,7 @@ expression: pretty(&document)
     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "evaluated_sha": "1111111111111111111111111111111111111111",
     "head_sha": "1111111111111111111111111111111111111111",
+    "state": "open",
     "type": "pull_request",
     "url": "https://github.com/octo/widgets/pull/7"
   },

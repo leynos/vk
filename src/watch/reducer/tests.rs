@@ -42,6 +42,7 @@ pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
                 url: None,
                 app: None,
                 app_id: None,
+                is_required: None,
             })
             .collect(),
         completeness: Completeness::Complete,

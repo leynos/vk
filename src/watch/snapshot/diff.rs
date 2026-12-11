@@ -113,6 +113,7 @@ mod tests {
             url: None,
             app: None,
             app_id: None,
+            is_required: None,
         }
     }
 

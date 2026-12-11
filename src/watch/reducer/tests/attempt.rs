@@ -19,6 +19,7 @@ fn job(name: &str, state: CheckState) -> CheckRecord {
         url: None,
         app: None,
         app_id: None,
+        is_required: None,
     }
 }
 

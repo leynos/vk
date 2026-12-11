@@ -66,6 +66,36 @@ fn usage_errors_are_machine_framed(
 }
 
 #[rstest]
+fn a_conflict_names_both_options_and_no_value(sandbox: WatchSandbox) {
+    let sha = "1234567890abcdef1234567890abcdef12345678";
+    let run = sandbox.run(&[
+        "watch",
+        PR_URL,
+        "--json",
+        "--follow-head",
+        "--expect-head",
+        sha,
+    ]);
+    assert_eq!(run.code, 2, "a conflict is a usage error: {run:?}");
+    let document = run.stderr_document();
+    let message = field(&document, "message").as_str().unwrap_or_default();
+    assert_eq!(
+        field(&document, "code"),
+        "argument_conflict",
+        "unexpected code: {document}"
+    );
+    assert!(
+        message.contains("--follow-head") && message.contains("--expect-head"),
+        "both options are named: {message}"
+    );
+    assert!(
+        !run.stderr.contains(sha),
+        "the value is not echoed: {}",
+        run.stderr
+    );
+}
+
+#[rstest]
 fn human_usage_errors_keep_exit_code_two(sandbox: WatchSandbox) {
     let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
     assert_eq!(run.code, 2, "usage errors exit 2 without --json: {run:?}");

@@ -11,3 +11,4 @@ Checks: 0 satisfied, 1 failed, 0 pending
 Waiting: checks finished; confirming with a final read
 ✖ CI failed for 111111111111: 0 satisfied, 1 failed, 0 pending (all observed checks; read [age] ago)
   ✖ build  https://ci.example/build
+  None of the failed checks is required to merge; --required decides on those alone.

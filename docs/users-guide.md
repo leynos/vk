@@ -207,7 +207,17 @@ read against as `target.base_ref` and `target.base_sha`.
 
 By default the watch evaluates every check and commit status that GitHub
 reports for the revision, and the result says `"selection": "all_observed"`.
-That makes no claim about a required check that never reported.
+That makes no claim about a required check that never reported. A check that
+the pull request does not need in order to merge still fails this verdict. To
+tell the two apart, each item carries GitHub's `required` marking, and
+`counts.failed_required` says how many failed checks are required: `0` beside a
+`failed` verdict means only optional checks failed, and the human summary says
+so. The marking covers checks that reported; use `--required` for a verdict on
+the required checks alone.
+
+A verdict describes the checks of a revision, so a merged or closed pull
+request whose checks have finished still gets one; `target.state` is `open`,
+`closed`, or `merged`.
 
 ### Watch only the required checks
 
@@ -231,10 +241,12 @@ reports a verdict.
 The result says `"selection": "required"` and `"requirements_complete": true`.
 
 `--required` needs the App to hold the `Administration: read` permission,
-because GitHub shows classic branch protection to nothing less. The watch asks
-for that permission only when `--required` is given. It never reports on all
-observed checks instead: a policy that cannot be established whole ends the
-watch with exit code 5 and one of two codes.
+because GitHub shows classic branch protection to nothing less, and a branch
+governed by rulesets alone cannot be told from one that also has it. A check
+GitHub marks as required is counted even if no rule that was read names it. The
+watch asks for that permission only when `--required` is given. It never
+reports on all observed checks instead: a policy that cannot be established
+whole ends the watch with exit code 5 and one of two codes.
 
 Table: Diagnostics of `--required`.
 
@@ -412,7 +424,8 @@ nothing to stderr. The document is shown here across several lines for reading:
     "head_sha": "1111111111111111111111111111111111111111",
     "evaluated_sha": "1111111111111111111111111111111111111111",
     "base_ref": "main",
-    "base_sha": "2222222222222222222222222222222222222222"
+    "base_sha": "2222222222222222222222222222222222222222",
+    "state": "open"
   },
   "selection": "all_observed",
   "verdict": "satisfied",
@@ -422,7 +435,8 @@ nothing to stderr. The document is shown here across several lines for reading:
     "satisfied": 7,
     "failed": 0,
     "pending": 0,
-    "unknown": 0
+    "unknown": 0,
+    "failed_required": 0
   },
   "check_items": {
     "total": 7,
@@ -447,9 +461,9 @@ nothing to stderr. The document is shown here across several lines for reading:
 ```
 
 The `items` array is shortened here; each item has `name`, `kind`, `state`,
-and, when GitHub supplies them, `url` and `app`. Failed checks are listed
-first. A valid result document is not a passing verdict: read `verdict` or the
-exit code.
+and, when GitHub supplies them, `url`, `app`, and `required`. Failed checks are
+listed first. A valid result document is not a passing verdict: read `verdict`
+or the exit code.
 
 Every other outcome writes nothing to stdout and exactly one diagnostic line to
 stderr:

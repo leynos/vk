@@ -8,7 +8,7 @@ use std::io::{self, Write};
 
 use chrono::{DateTime, Utc};
 
-use super::result::display_order;
+use super::result::{display_order, failed_required};
 use crate::watch::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport, Verdict};
@@ -237,8 +237,26 @@ pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::R
     )?;
     if summary.verdict == Verdict::Failed {
         write_failures(out, failure_listing(snapshot), summary.limit)?;
+        if has_only_optional_failures(summary) {
+            writeln!(
+                out,
+                "  None of the failed checks is required to merge; --required decides on those alone."
+            )?;
+        }
     }
     out.flush()
+}
+
+/// Whether a pull request failed under the all-observed selection through
+/// checks GitHub does not require, which a reader would otherwise take for a
+/// revision that cannot merge.
+fn has_only_optional_failures(summary: &Summary<'_>) -> bool {
+    let reported = summary.snapshot.reported();
+    let has_failure = reported
+        .iter()
+        .any(|check| check.state == CheckState::Failure);
+    let is_all_observed_pull_request = summary.snapshot.attempt.is_none() && !summary.is_required;
+    is_all_observed_pull_request && has_failure && failed_required(reported) == Some(0)
 }
 
 /// The records whose failures explain a failed verdict.
@@ -261,14 +279,19 @@ fn failure_listing(snapshot: &Snapshot) -> &[CheckRecord] {
 fn write_failures(out: &mut dyn Write, checks: &[CheckRecord], limit: usize) -> io::Result<()> {
     let failures = || display_order(checks).take_while(|check| check.state == CheckState::Failure);
     for check in failures().take(limit) {
+        let marking = if check.is_required == Some(true) {
+            " (required)"
+        } else {
+            ""
+        };
         match &check.url {
             Some(url) => writeln!(
                 out,
-                "  ✖ {}  {}",
+                "  ✖ {}{marking}  {}",
                 for_display(&check.name),
                 for_display(url)
             ),
-            None => writeln!(out, "  ✖ {}", for_display(&check.name)),
+            None => writeln!(out, "  ✖ {}{marking}", for_display(&check.name)),
         }?;
     }
     let hidden = failures().count().saturating_sub(limit);

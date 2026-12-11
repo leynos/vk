@@ -157,7 +157,9 @@ fn a_failure_on_a_later_page_fails_the_verdict(harness: Harness) {
     );
     assert_eq!(
         document.pointer("/counts"),
-        Some(&json!({ "satisfied": 1, "failed": 1, "pending": 0, "unknown": 0 })),
+        Some(&json!({
+            "satisfied": 1, "failed": 1, "pending": 0, "unknown": 0, "failed_required": 0
+        })),
         "both pages are counted: {document}"
     );
 }

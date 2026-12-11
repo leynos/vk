@@ -58,13 +58,14 @@ fn expected(requirement: &Requirement) -> CheckRecord {
         url: None,
         app: None,
         app_id: requirement.app_id,
+        is_required: Some(true),
     }
 }
 
 /// Select from `observed` the evidence for `requirements`.
 ///
-/// The result holds every observed record a requirement asks for, in the
-/// order observed, then one pending [`CheckKind::Expected`] record for each
+/// The result holds every observed record a requirement asks for or GitHub
+/// itself marks as required, in the order observed, then one pending [`CheckKind::Expected`] record for each
 /// requirement nothing answers. A record whose reporter cannot be told when
 /// the requirement names one is kept with an unknown state, which blocks a
 /// passing verdict.
@@ -80,8 +81,15 @@ pub(crate) fn select(requirements: &[Requirement], observed: &[CheckRecord]) -> 
     let related = observed
         .iter()
         .filter_map(|record| match strongest(requirements, record) {
+            // GitHub's own marking corroborates the policy that was read: a
+            // check it calls required belongs to the evidence even when no
+            // requirement that was found names it.
+            Relation::Unrelated if record.is_required == Some(true) => Some(record.clone()),
             Relation::Unrelated => None,
-            Relation::Required => Some(record.clone()),
+            Relation::Required => Some(CheckRecord {
+                is_required: Some(true),
+                ..record.clone()
+            }),
             Relation::Unverifiable => Some(CheckRecord {
                 state: CheckState::Unknown,
                 ..record.clone()
@@ -128,6 +136,7 @@ mod tests {
             url: None,
             app: None,
             app_id,
+            is_required: None,
         }
     }
 
@@ -298,6 +307,34 @@ mod tests {
             summary(&selected),
             vec![("build", CheckKind::Expected, CheckState::Pending)],
             "only check runs and statuses answer a requirement"
+        );
+    }
+
+    #[test]
+    fn a_check_github_marks_required_is_kept_though_no_requirement_names_it() {
+        let marked = CheckRecord {
+            is_required: Some(true),
+            ..run("deploy-gate", CheckState::Failure)
+        };
+        let all = [
+            run("build", CheckState::Success),
+            run("optional", CheckState::Failure),
+            marked,
+        ];
+        let selected = select(&[requirement("build", None)], &all);
+        assert_eq!(
+            summary(&selected),
+            vec![
+                ("build", CheckKind::CheckRun, CheckState::Success),
+                ("deploy-gate", CheckKind::CheckRun, CheckState::Failure),
+            ],
+            "a policy that was read short cannot hide a check GitHub requires"
+        );
+        assert!(
+            selected
+                .iter()
+                .all(|record| record.is_required == Some(true)),
+            "everything selected is marked required: {selected:?}"
         );
     }
 }

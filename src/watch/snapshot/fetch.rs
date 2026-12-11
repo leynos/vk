@@ -105,6 +105,7 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             name,
             status,
             conclusion,
+            is_required,
             details_url,
             check_suite,
         }) => {
@@ -116,11 +117,13 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
                 url: details_url,
                 app_id: app.as_ref().and_then(|app| app.database_id),
                 app: app.map(|app| app.slug),
+                is_required,
             }
         }
         Some(RollupNode::StatusContext {
             context,
             state,
+            is_required,
             target_url,
         }) => CheckRecord {
             name: context,
@@ -129,6 +132,7 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             url: target_url,
             app: None,
             app_id: None,
+            is_required,
         },
         // A context that cannot be read or recognized is evidence of unknown
         // meaning; it must block a passing verdict rather than vanish.
@@ -139,6 +143,7 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             url: None,
             app: None,
             app_id: None,
+            is_required: None,
         },
     }
 }

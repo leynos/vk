@@ -387,11 +387,14 @@ As delivered: `--required` reads the rules that apply to the base branch and
 its classic required status checks, and needs `Administration: read` for the
 latter. An installation without that permission, a refusal of either read, or a
 ruleset that requires whole workflows gives `requirements_unavailable`.
-`isRequired` is not consulted. A requirement bound to an app is answered only
-by a check run from that app; a commit status of that name cannot be
-attributed, so it is reported as unknown and ends the watch without a verdict.
-The "strict" (up-to-date branch) setting is a merge condition, not a check, and
-is not evaluated.
+`isRequired` corroborates, as above: a check so marked is evidence under
+`--required` whether or not a requirement that was read names it, and under
+`all_observed` it is reported per item and as `counts.failed_required`, without
+changing the verdict. `target.state` reports an open, closed, or merged pull
+request. A requirement bound to an app is answered only by a check run from
+that app; a commit status of that name cannot be attributed, so it is reported
+as unknown and ends the watch without a verdict. The "strict" (up-to-date
+branch) setting is a merge condition, not a check, and is not evaluated.
 
 GitHub does not provide a transaction spanning this observation and a later
 merge. The result therefore means “this selection satisfied its policy for

@@ -152,6 +152,9 @@ pub(super) enum RollupNode {
         status: String,
         /// Conclusion, once completed.
         conclusion: Option<String>,
+        /// Whether GitHub requires it for the pull request to merge.
+        #[serde(default)]
+        is_required: Option<bool>,
         /// Link to details.
         details_url: Option<String>,
         /// Owning suite.
@@ -164,6 +167,9 @@ pub(super) enum RollupNode {
         context: String,
         /// Status state.
         state: String,
+        /// Whether GitHub requires it for the pull request to merge.
+        #[serde(default)]
+        is_required: Option<bool>,
         /// Link to details.
         target_url: Option<String>,
     },

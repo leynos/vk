@@ -14,6 +14,7 @@ expression: without_timestamp(stdout_document(&run))
         "app": "actions",
         "kind": "check_run",
         "name": "build",
+        "required": false,
         "state": "success",
         "url": "https://ci.example/build"
       }
@@ -24,6 +25,7 @@ expression: without_timestamp(stdout_document(&run))
   },
   "counts": {
     "failed": 0,
+    "failed_required": 0,
     "pending": 0,
     "satisfied": 1,
     "unknown": 0
@@ -45,6 +47,7 @@ expression: without_timestamp(stdout_document(&run))
     "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "evaluated_sha": "1111111111111111111111111111111111111111",
     "head_sha": "1111111111111111111111111111111111111111",
+    "state": "open",
     "type": "pull_request",
     "url": "https://github.com/leynos/example/pull/7"
   },

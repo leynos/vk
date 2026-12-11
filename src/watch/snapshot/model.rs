@@ -105,6 +105,11 @@ pub(crate) struct CheckRecord {
     pub(crate) app: Option<String>,
     /// Identifier of that app, which a required check can be bound to.
     pub(crate) app_id: Option<u64>,
+    /// Whether the pull request needs this check to merge: GitHub's own
+    /// marking, or the policy's under `--required`. `None` where nothing
+    /// says, as for the jobs of a workflow run. The marking describes a
+    /// check that reported; it cannot reveal a required one that did not.
+    pub(crate) is_required: Option<bool>,
 }
 
 /// Why a collection cannot be trusted as the whole evidence.

@@ -8,8 +8,13 @@ use super::STUB_BASE;
 pub type Check<'a> = (&'a str, &'a str, Option<&'a str>);
 
 /// One page of checks for a pull request at `head`, with a cursor when more
-/// pages follow.
-pub fn page(head: &str, checks: &[Check<'_>], next_cursor: Option<&str>) -> String {
+/// pages follow. A check is marked required when `is_required` says so.
+pub fn page(
+    head: &str,
+    checks: &[Check<'_>],
+    next_cursor: Option<&str>,
+    is_required: &dyn Fn(&str) -> bool,
+) -> String {
     let nodes: Vec<Value> = checks
         .iter()
         .map(|(name, status, conclusion)| {
@@ -18,6 +23,7 @@ pub fn page(head: &str, checks: &[Check<'_>], next_cursor: Option<&str>) -> Stri
                 "name": name,
                 "status": status,
                 "conclusion": conclusion,
+                "isRequired": is_required(name),
                 "detailsUrl": format!("https://ci.example/{name}"),
                 "checkSuite": { "app": { "slug": "actions", "databaseId": 15368 } }
             })

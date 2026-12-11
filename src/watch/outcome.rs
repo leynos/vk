@@ -154,6 +154,7 @@ mod tests {
                 url: None,
                 app: None,
                 app_id: None,
+                is_required: None,
             }],
             completeness: Completeness::Complete,
             observed_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -213,6 +214,7 @@ mod tests {
             url: None,
             app: None,
             app_id: None,
+            is_required: None,
         };
         let last = Snapshot {
             attempt: Some(1),
