@@ -120,21 +120,18 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
 #[case::only_optional_checks_failed(
     &[],
     1,
-    "None of the failed checks is required to merge",
-    "the summary points at --required"
+    "None of the failed checks is required to merge"
 )]
 #[case::the_verdict_is_over_required_checks(
     &["--required", "--timeout", BOUND],
     0,
-    "1 satisfied, 0 failed, 0 pending (required checks;",
-    "the summary says what was counted"
+    "1 satisfied, 0 failed, 0 pending (required checks;"
 )]
 fn a_human_reader_is_told_what_the_verdict_covers(
     harness: Harness,
     #[case] arguments: &[&str],
     #[case] exit_code: i32,
     #[case] sentence: &str,
-    #[case] why: &str,
 ) {
     harness
         .github
@@ -144,7 +141,11 @@ fn a_human_reader_is_told_what_the_verdict_covers(
     let run = harness.watch(arguments);
 
     assert_eq!(run.code, exit_code, "unexpected exit code: {run:?}");
-    assert!(run.stdout.contains(sentence), "{why}: {}", run.stdout);
+    assert!(
+        run.stdout.contains(sentence),
+        "the summary says what the verdict covers: {}",
+        run.stdout
+    );
 }
 
 #[rstest]
