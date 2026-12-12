@@ -25,6 +25,9 @@
 - [VK watch design](vk-watch-design.md): Use this for the `vk watch`
   command: stand-alone CI observation, GitHub App credentials, quota admission,
   and the machine output contract, with notes on what was delivered.
+- [VK reply design](vk-reply-design.md): Use this for the proposed `vk reply`
+  command: its command contract, message composition, tracking identifier, and
+  token-pool posting identity.
 - [Repository layout](repository-layout.md): Use this to understand where source
   code, tests, documentation, fixtures, and build tooling live.
 - [Documentation style guide](documentation-style-guide.md): Use this for
@@ -43,6 +46,10 @@
 - [ADR 003: `vk watch` authenticates as a GitHub App](adrs/adr-0003-watch-app-authentication.md):
   Records why `vk watch` uses a short-lived, read-only installation token and
   refuses a personal token.
+- [ADR 004: Reply token-pool identity](adrs/adr-0004-reply-token-pool-identity.md):
+  Records the proposed decision that `vk reply` posts through one randomly
+  drawn comment-token pool credential, never the lifecycle account, and never a
+  second token. Number 003 is reserved by the unmerged watch branch.
 
 ## Migration guides
 

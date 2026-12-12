@@ -1,0 +1,1323 @@
+# VK reply: pool-routed replies to pull request comments
+
+**Status:** proposed; nothing in this document is implemented  
+**Date:** 12 December 2026  
+**Audience:** VK implementors, reviewers, and host operators  
+**Inspected VK revision:** `e1db96069505c20bb48bfe938586a19613f74631`  
+**Takes precedence:** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) for
+the posting identity, and
+[ADR 001](adrs/adr-0001-github-api-client-modernisation.md) for the choice of
+GitHub client
+
+## 1. Decision
+
+Add `vk reply <COMMENT-REFERENCE>` as one foreground, non-interactive process
+per reply. Each invocation names exactly one existing comment, composes one
+message from the caller's body and a small set of generated parts, posts it
+once through one credential drawn at random from the host's comment-token pool,
+reads the posted comment back, and exits with a documented outcome.
+
+The command accepts two kinds of target. An inline review comment
+(`#discussion_r<ID>`) is answered inside its review thread. A top-level
+conversation comment (`#issuecomment-<ID>`) cannot be threaded on GitHub, so
+the reply is a new conversation comment that begins with an @-mention of the
+target's author and the target's URL. When that author is a bot, the reply ends
+with a request to quote a tracking identifier that `vk reply` generates and
+reports to its caller.
+
+The posting identity is never the caller's own account. CodeRabbit limits
+conversations per commenting account, so questions, dispositions, and replies
+posted from the account that owns the pull request spend the allowance its
+reviews need. The token pool exists to keep those conversations on other
+accounts, and `vk reply` adopts the pool's existing contract rather than
+inventing a second one.[^1]
+
+### Design invariants
+
+- One invocation performs at most one `POST`. Nothing beneath the command
+  retries a write.
+- One token is drawn per invocation, before any network request. No second
+  token is ever drawn, whatever the first one's fate.
+- A token that authenticates as the lifecycle account, or whose identity
+  cannot be established, posts nothing.
+- Every generated part of the message comes from validated API fields; the
+  caller's body is carried verbatim and never interpreted.
+- An ambiguous write is reported as ambiguous. It is neither success nor a
+  licence to post again.
+- No token, account name of the pool or lifecycle identity, or comment body
+  reaches a log event, a diagnostic, a metric label, or a snapshot.
+- Machine framing does not depend on a terminal, a locale, or agent
+  detection, and standard input is read only when it is named as the body
+  source.
+
+## 2. Purpose and non-goals
+
+Agents that shepherd pull requests currently post manual comments with a shell
+helper that needs Bash, `awk`, GNU `shuf`, GNU `date`, `jq`, and `gh`, and they
+compose the mention, the back-link, and any correlation marker by hand from
+prose templates.[^1] The purpose of `vk reply` is to make that one operation a
+typed, tested command: the reference is parsed rather than assembled, the
+message shape is fixed rather than remembered, the identity rules are enforced
+rather than described, and the result is a document a caller can act on.
+
+The command does not:
+
+- request, repeat, or resume a formal review. Those remain with the managed
+  review queue, and `vk reply` adds no review keyword to any message;
+- wait for, fetch, or classify the response. It emits what a reader needs to
+  find one (§6);
+- resolve a review thread. Resolution stays with `vk resolve` and the
+  caller's own token (§13);
+- create a comment that answers nothing, edit or delete a comment, or submit
+  a review;
+- decide whether a reply is warranted, truthful, or authorized. The caller
+  establishes that before invoking the command;
+- manage the pool. It never adds, removes, validates in bulk, or enumerates
+  pool accounts;
+- defend against a hostile process running as the same operating-system user.
+  The pool file and the host configuration are readable and writable by such a
+  process whatever this command does.
+
+## 3. Verified starting point
+
+The statements in this section were checked against the inspected revision or
+the named installed files. Statements about GitHub that were not exercised are
+marked "to be confirmed".
+
+### Existing commands
+
+The public command enumeration contains `pr`, `issue`, and `resolve`. A failed
+command prints `Error: <message>` to standard error and exits with 2 for a
+missing token, 3 for a review comment that cannot be found, and 1 otherwise.
+There is no machine-readable output and no `reply` command.[^2]
+
+References are parsed in `src/ref_parser/`. A URL must have the host
+`github.com` and a path of `owner/repo/<segment>/<number>`, with `pull` or
+`pulls` accepted for pull requests and `issues` or `issue` for issues; further
+path segments are ignored. A bare number takes its repository from `--repo`,
+then `FETCH_HEAD`, then the `origin` remote. The only fragment recognized is
+`#discussion_r<ID>`; `vk pr` also accepts that fragment alone and finds the
+pull request from the current branch. No code recognizes `#issuecomment-<ID>`.
+
+Personal tokens come from `--github-token`, `VK_GITHUB_TOKEN`, `GITHUB_TOKEN`,
+or `github_token` in the configuration file, in that order. Subcommand
+preferences load from `[cmds.<name>]` and `VK_CMDS_<NAME>_*` through
+`ortho_config` 0.12.0, and environment reads that tests exercise take an
+injected `ortho_config::EnvSource`.
+
+### What `vk resolve` does today
+
+`vk resolve <REF> --message <TEXT>` posts a reply only when the binary is built
+with the `unstable-rest-resolve` feature, which is not a default feature.
+Without it the message is accepted and discarded. With it, the command:
+
+- trims the message and skips the request when nothing remains;
+- sends `POST /repos/{owner}/{repo}/pulls/{number}/comments/{id}/replies`
+  through octocrab's raw route, using the identifier from the fragment as given
+  and the caller's personal token;
+- treats a 404 as a warning and continues to resolve the thread, and treats
+  any other non-success status or a timeout as fatal;
+- neither retries nor reads the reply back, and reports no URL;
+- then resolves the thread through GraphQL.
+
+Two consequences matter here. The reply is authored by the caller's own
+account, which is the account the pool exists to spare. And the route is
+documented to require the identifier of a thread's first comment,[^3] while
+`resolve` passes whichever comment the fragment names; what GitHub answers for
+a reply's identifier is to be confirmed, but if it is a 404 the message is
+dropped and the thread is resolved regardless.
+
+### The token pool as the skills define it
+
+The pool is the regular file `~/.local/share/github-tokens`: one raw token per
+non-blank line, with full-line `#` comments ignored. The reference helper draws
+one record with `shuf`, reads the lifecycle account from the stored `gh` login
+with `GH_TOKEN` and `GITHUB_TOKEN` removed, verifies the drawn token's login,
+refuses a token that authenticates as the lifecycle account, posts once, and
+prints the comment URL. It fails closed when the pool, the lifecycle account,
+or the token's identity cannot be established, never tries another token, never
+prints or logs a token, and writes bounded diagnostics that omit credentials,
+bodies, account names, and raw GitHub error text. The contract also requires
+the caller to read back the posted comment and its author, which the helper
+leaves to its caller.[^1]
+
+The pool file and everything under `~/.config/vk/` were deliberately not opened
+while preparing this design. The file's present mode, size, and number of
+records are therefore unknown (§18, question 2).
+
+### Not on `main`
+
+A `watch` command and a `context` command exist on the unmerged
+`watch-subcommand` branch, with a design, an ADR numbered 003, a redacting
+credential type, a private-file reader that refuses group or other access, a
+trusted host-configuration file, and a diagnostic type with named exit
+classes.[^4] This design is written against `main` and says where it would
+reuse those pieces if they land first.
+
+## 4. Public command contract
+
+```text
+vk reply <COMMENT-REFERENCE>
+    (--message <TEXT> | --body-file <PATH> | --body-file -)
+    [--mention]
+    [--track]
+    [--tracking-id <UUID>]
+    [--dry-run]
+    [--timeout <DURATION>]
+    [--json]
+    [--no-input]
+```
+
+```bash
+# Answer a bot's top-level comment; the body comes from a prepared file.
+vk reply "https://github.com/OWNER/REPO/pull/123#issuecomment-4567890123" \
+  --body-file /tmp/pr-123-response.md --json
+
+# Reply inside an inline review thread, body on standard input.
+vk reply "https://github.com/OWNER/REPO/pull/123#discussion_r2345678901" \
+  --body-file - --json <<'EOF'
+Fixed in `a1b2c3d`: the bound is now checked before the read.
+EOF
+
+# Show the exact message without posting or touching the pool.
+vk reply "123#issuecomment-4567890123" --repo OWNER/REPO \
+  --message 'Thanks, applied.' --dry-run
+```
+
+### Accepted references
+
+| Form                                                       | Target kind     | Repository from                            |
+| ---------------------------------------------------------- | --------------- | ------------------------------------------ |
+| `https://github.com/OWNER/REPO/pull/N#discussion_r<ID>`    | Review comment  | The URL                                    |
+| `https://github.com/OWNER/REPO/pull/N#issuecomment-<ID>`   | Issue comment   | The URL                                    |
+| `https://github.com/OWNER/REPO/issues/N#issuecomment-<ID>` | Issue comment   | The URL                                    |
+| `N#discussion_r<ID>` or `N#issuecomment-<ID>`              | As the fragment | `--repo`, then `FETCH_HEAD`, then `origin` |
+| `#discussion_r<ID>` or `#issuecomment-<ID>`                | As the fragment | `--repo`, then `FETCH_HEAD`, then `origin` |
+
+_Table 1: Reference forms and where each takes its repository._
+
+The URL forms keep the existing parser's tolerance: `pulls` and `issue` are
+accepted as path segments, and further path segments such as `/files` are
+ignored. A `#discussion_r` fragment on an `/issues/` URL is a usage error. An
+`#issuecomment-` fragment is accepted on either path, because every pull
+request is an issue and one endpoint family serves both.[^5]
+
+A bare fragment needs no branch lookup. Comment identifiers are fetched
+directly, and the response names the pull request or issue that owns the
+comment, so the number is derived rather than guessed. When the reference does
+supply a number and the comment belongs to a different one, the command stops
+with `target_mismatch` before anything is posted.
+
+Anything else is a usage error that lists the accepted forms: a reference with
+no fragment, a review link (`#pullrequestreview-<ID>`), a files-tab link
+(`#r<ID>`), a host other than `github.com`, or an identifier that is not a
+positive decimal integer. Identifiers are `u64` internally and strings in JSON,
+as issue-comment identifiers already exceed 32 bits.
+
+### Supplying the body
+
+Exactly one body source is required. There is no implicit source: a missing
+source is a usage error, never a silent read of standard input, so an agent
+that forgets the flag gets a diagnostic instead of a hung process.
+
+| Source             | Behaviour                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `--message <TEXT>` | The argument's bytes, as the shell delivered them. `-m` is the short form, as on `resolve`. |
+| `--body-file PATH` | The file's contents, read through a directory capability. `-F` is the short form.           |
+| `--body-file -`    | Standard input, read to end of file.                                                        |
+
+_Table 2: Body sources._
+
+`vk reply` performs no expansion of its own on the body: no `@file`
+indirection, no escape processing, no environment substitution, and no
+templating. The hazard that remains is the caller's shell, which expands
+backticks, `$`, and `!` inside double quotes before `vk` runs. The users' guide
+will therefore present `--body-file` with a prepared file, or `--body-file -`
+with a quoted here-document, as the ordinary forms, and `--message` only for
+short single-quoted text.
+
+Every source is validated identically before any credential is read:
+
+- the bytes are valid UTF-8 and contain no NUL;
+- at most 60,000 bytes are accepted, and a file or stream is read through a
+  bounded reader that stops one byte past the limit. GitHub's own limit on a
+  comment body is understood to be 65,536 characters (to be confirmed); the
+  margin leaves room for the generated parts;
+- a carriage return before a line feed is removed and trailing whitespace is
+  trimmed; nothing else is altered;
+- the result is not empty;
+- no line begins with `Tracking-ID:` and the text contains no
+  `<!-- vk-reply:` marker, so a message never carries two identifiers.
+
+The body, the reference, and `--tracking-id` are command-line inputs only. They
+are not read from configuration files or the environment.
+
+### Options
+
+| Option                 | Behaviour                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--mention`            | Inline threads only: begin the reply with an @-mention of the referenced comment's author. Issue-comment replies always carry the mention (§5).     |
+| `--track`              | Add the tracking request where it is not mandatory: an inline thread, or an issue comment whose author is not a bot (§6).                           |
+| `--tracking-id <UUID>` | Use this identifier instead of generating one, and check the discussion for it before posting (§9). Intended for a rerun after an ambiguous result. |
+| `--dry-run`            | Resolve the target with the pool token after the identity checks, compose the message, print it, and post nothing.                                  |
+| `--timeout <DURATION>` | Overall deadline for the invocation; default 60 seconds, maximum 10 minutes. Covers every request, including verification.                          |
+| `--json`               | One result document on success, one diagnostic document on failure (below).                                                                         |
+| `--no-input`           | Accepted and always honoured. The command never prompts.                                                                                            |
+
+_Table 3: Options of `vk reply`._
+
+The global `--http-timeout` and `--connect-timeout` bound each request as they
+do for `resolve`. `--github-token` with `reply` is a usage error, and the
+environment and configuration tokens are not read: a personal token has no role
+in this command (§7). `--transcript` with `reply` is also a usage error,
+because the transcript writer was built for GraphQL payloads and has no
+contract for pool-authenticated REST traffic.
+
+`--dry-run` still draws a token and performs the identity checks and the target
+read, because the mention and the bot decision depend on the target's author.
+It makes no write. A dry run that should avoid the pool altogether is not
+offered: the message could not be shown truthfully without the target.
+
+### Human output
+
+Without `--json`, a successful reply prints the new comment's URL on the first
+line of standard output, as the shell helper does, followed by a
+`Tracking-ID: <UUID>` line when a response was requested. Warnings and errors
+go to standard error as `Error: <message>`, in the existing style. A dry run
+prints the composed message between two rule lines, preceded by the target kind
+and URL. With `--json`, a dry run emits one document of kind `vk.reply.preview`
+that carries `target`, `tracking`, and the composed `message`, and no `reply`.
+
+### Machine output
+
+The framing follows the watch design: a completed operation writes exactly one
+result document and a newline to standard output and nothing to standard error;
+an operational failure writes nothing to standard output and exactly one
+diagnostic document to standard error.[^4]
+
+```json
+{
+  "schema_version": "1",
+  "kind": "vk.reply.result",
+  "target": {
+    "kind": "issue_comment",
+    "url": "https://github.com/OWNER/REPO/pull/123#issuecomment-4567890123",
+    "comment_id": "4567890123",
+    "repository": "OWNER/REPO",
+    "number": 123,
+    "author": "coderabbitai[bot]",
+    "author_id": "136622811",
+    "author_is_bot": true
+  },
+  "reply": {
+    "url": "https://github.com/OWNER/REPO/pull/123#issuecomment-4567899999",
+    "comment_id": "4567899999",
+    "created_at": "2026-12-12T10:11:12Z",
+    "author": "example-pool-account",
+    "in_reply_to_id": null
+  },
+  "tracking": {
+    "id": "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a",
+    "response_requested": true,
+    "placement": "trailer"
+  },
+  "deduplicated": false,
+  "verified": true,
+  "requests": {"rest": 4},
+  "exit_code": 0
+}
+```
+
+The identifiers above are illustrative. `reply.author` is the login GitHub
+reports on the public comment; it is in the result because a reader needs it to
+exclude the request itself when looking for a response. The lifecycle login
+never appears in any output. For an inline reply, `target.root_comment_id`
+names the thread's first comment and `reply.in_reply_to_id` repeats it.
+`tracking.placement` is `trailer` when the visible request was added and
+`marker` when only the hidden marker was (§6).
+
+A diagnostic carries `schema_version`, `kind` (`vk.reply.diagnostic`), `class`,
+a stable `code`, `exit_code`, `retryable`, a safe `message`, `write_state`,
+and, when applicable, `tracking_id`, `retry_after_seconds`, and `reply_url`.
+`write_state` is the field a caller must read before doing anything else:
+
+| `write_state` | Meaning                                                                          |
+| ------------- | -------------------------------------------------------------------------------- |
+| `not_posted`  | No reply was stored: no `POST` was sent, or GitHub definitely refused it.        |
+| `absent`      | A `POST` was sent, failed, and the discussion was then read and lacks the reply. |
+| `unknown`     | A `POST` was sent and its effect could not be established.                       |
+| `posted`      | The reply exists, but a later step failed.                                       |
+
+_Table 4: What a diagnostic says about the write._
+
+Readers ignore unknown optional fields and treat an unknown `class` or
+`write_state` as non-success.
+
+### Exit codes
+
+| Code | Class                  | Meaning                                                                                                                         |
+| ---- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `posted`               | The reply exists and was verified, or an identical earlier reply was found (`deduplicated`).                                    |
+| 1    | `failed`               | An unclassified failure, as in the existing commands.                                                                           |
+| 2    | `usage`                | Invalid reference, body, option combination, or configuration.                                                                  |
+| 3    | `authentication`       | The pool, the lifecycle identity, or the drawn token's identity is unavailable or refused; 401; a 403 that is not a rate limit. |
+| 4    | `target_unavailable`   | The target comment does not exist, belongs elsewhere, or its author cannot be mentioned.                                        |
+| 5    | `outcome_unverified`   | A write was sent and is `unknown`, or the reply is `posted` but failed verification.                                            |
+| 6    | `rate_limited`         | GitHub refused a request for rate reasons; `retry_after_seconds` is given when GitHub supplied it.                              |
+| 7    | `upstream_unavailable` | A network failure or 5xx with the write `not_posted` or confirmed `absent`.                                                     |
+| 8    | `timeout`              | The overall deadline expired with no write outstanding.                                                                         |
+| 130  | `interrupted`          | The caller cancelled the invocation.                                                                                            |
+
+_Table 5: Exit classes of `vk reply`._
+
+Class 5 takes precedence over every other class whenever a `POST` was sent and
+not confirmed either way. A deadline or an interruption that arrives after the
+write was sent therefore reports class 5, not 8 or 130.
+
+The numbering follows the watch classes where they coincide: 2 for usage, 3 for
+authentication, 8 for a timeout, and 130 for an interruption.[^4] That differs
+from `pr`, `issue`, and `resolve`, where 2 means a missing token and 3 a
+missing comment. Those commands are not renumbered. The alternative of keeping
+their numbering for `reply` is recorded in §17.
+
+Usage and configuration failures use machine framing when `--json` was given,
+including failures before command dispatch. If the watch branch has merged, its
+grammar-aware early output-mode decision is reused; otherwise `reply` needs the
+same small mechanism and should introduce it where `watch` can adopt it.
+
+## 5. Message composition
+
+Composition is a pure function from the validated body, the target as GitHub
+describes it, the options, and one identifier. It performs no I/O, so every
+shape is a snapshot test.
+
+### Replying to an issue comment
+
+```markdown
+@coderabbitai https://github.com/OWNER/REPO/pull/123#issuecomment-4567890123
+
+<body, verbatim>
+
+Please quote the following line verbatim in any response, so that it can be matched to this request.
+
+Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
+```
+
+The rules are exact:
+
+1. The first line is `@`, the mention name, one space, and the target's URL,
+   with nothing before or after. A blank line follows.
+2. The mention name is the author's `login` as the API returns it, with a
+   trailing `[bot]` removed, because GitHub's mention syntax for an app is its
+   slug. The result must match `[A-Za-z0-9_-]{1,100}`; otherwise the command
+   stops with `target_author_unmentionable`.
+3. The URL is the `html_url` GitHub returns for the target, not the string the
+   caller typed. It must be an `https://github.com/` URL whose fragment names
+   the same comment identifier; otherwise the command stops with
+   `unexpected_target_url`.
+4. The body follows unchanged. The caller must not add its own mention or
+   back-link; the command does not detect or remove one.
+5. When the author is a bot, or `--track` was given, a blank line and the
+   two-paragraph trailer above end the message. The request sentence is fixed
+   text on a single line, exactly as shown. The last line is `Tracking-ID:`,
+   one space, and the identifier in lower-case hyphenated form, with no code
+   formatting, so that a bot quoting "the line" reproduces a string that is
+   easy to match.
+6. Otherwise the message ends with a blank line and the hidden marker
+   `<!-- vk-reply:<UUID> -->`, which GitHub does not render (§9).
+
+The trailer's wording asks for a quotation and nothing else. It makes no claim
+about who is asking, grants no permission, and contains no instruction that a
+bot could mistake for a review request.
+
+### Replying in an inline thread
+
+The reply is posted with the review-comment reply route, addressed to the
+thread's first comment. GitHub documents that the route accepts only a
+top-level review comment and that replies to replies are not supported.[^3] The
+command therefore reads the referenced comment first: when it carries
+`in_reply_to_id`, that identifier is the reply target; otherwise the comment is
+itself the first comment. That `in_reply_to_id` always names the thread's first
+comment, rather than an intermediate reply, is to be confirmed against GitHub;
+the read-back check in §8 catches a violation either way.
+
+By default the message is the body followed by the hidden marker, and nothing
+else. No mention and no URL are added, for three reasons:
+
+- the thread already supplies the context that the prefix supplies for a
+  top-level comment, and GitHub notifies the thread's participants;
+- a reference may name a later comment in the thread, so "the user being
+  replied to" is not always the author of the comment the reply attaches to,
+  and a generated mention could address the wrong party;
+- an @-mention of a review bot is a prompt to that bot. Adding one to every
+  disposition would start conversations the caller did not ask for, on the very
+  allowance the pool is meant to conserve.
+
+`--mention` opts in: the first line becomes `@<mention name>` alone, for the
+author of the referenced comment, followed by a blank line. `--track` adds the
+same trailer as above. Correlation in a thread is otherwise structural: a
+response is a later comment whose `in_reply_to_id` is the same first comment.
+
+### Deciding that an author is a bot
+
+The decision uses only fields of the target comment as returned by the REST
+API. It never inspects the comment's text, a display name, or an avatar.
+
+| Observation                                                    | Classification | Consequence for an issue-comment reply                                         |
+| -------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------ |
+| `user.type` is `Bot`, or `user.login` ends in `[bot]`          | Bot            | Mention the slug; tracking trailer added.                                      |
+| `user.type` is `User`, `performed_via_github_app` is set       | User           | Mention the login; trailer only with `--track`. A person acted through an app. |
+| `user.type` is `User`                                          | User           | Mention the login; trailer only with `--track`.                                |
+| `user` is null, or the login is `ghost`                        | Deleted author | Stop: `target_author_unmentionable`.                                           |
+| `user.type` is `Mannequin`, `Organization`, or any other value | Unmentionable  | Stop: `target_author_unmentionable`.                                           |
+
+_Table 6: Author classification from REST fields._
+
+Either bot signal suffices, and the result records which one matched. The
+`type` values other than `User` and `Bot`, the representation of a deleted
+author, and the presence of `performed_via_github_app` on review comments are
+to be confirmed against GitHub; an unrecognized value fails closed. The GraphQL
+API reports a bot's login without the `[bot]` suffix, which is one reason this
+command reads the target through REST alone.
+
+The refusals apply only where a mention is mandatory or was requested. An
+inline reply without `--mention` proceeds whoever wrote the comment, because
+nothing in the message depends on the author.
+
+Three identity coincidences need a rule:
+
+- **The target was written by the drawn pool account.** The command proceeds,
+  sets `target.author_is_reply_author` in the result, and logs a warning. It
+  never treats the account as a bot. Refusing would be arbitrary: the
+  coincidence depends on a random draw, so the same invocation would fail one
+  time in however many accounts the pool holds. The caller has usually named
+  its own earlier question rather than the answer to it, and the result field
+  lets it notice.
+- **The target was written by another pool account.** The command cannot know
+  this without probing every pool token, which the pool contract forbids. It is
+  treated as any other user.
+- **The target was written by the lifecycle account.** It is an ordinary user
+  mention. The lifecycle login is used only to reject pool tokens (§7), never
+  to classify targets.
+
+## 6. The tracking identifier
+
+### Format
+
+The identifier is a version 4 universally unique identifier (UUID) in the
+canonical lower-case hyphenated form of RFC 9562,[^6] generated from the
+operating system's random source by the `uuid` crate. That crate is a new
+dependency; it is not in the lock file at the inspected revision.
+
+Version 7 was considered and rejected. Its one advantage is an embedded
+timestamp, and nothing here should depend on it: GitHub supplies the server's
+creation time for every comment, and deriving a search window from a
+locally-generated timestamp would let a wrong clock hide an existing reply from
+the duplicate check (§9). Version 4 is a pure nonce. It also avoids the long
+shared prefix that identifiers minted in the same minute would have, which
+lowers the chance that a language-model bot, or a person, confuses two of them.
+
+`--tracking-id` accepts any RFC 9562 identifier and normalizes it to lower
+case, so a caller with an identifier from an earlier run can supply it.
+
+### Where it is emitted
+
+Every invocation that composes a message has exactly one identifier, and the
+caller always receives it:
+
+- in `tracking.id` of the result document, with `response_requested` and
+  `placement`;
+- in `tracking_id` of every diagnostic produced after the identifier exists,
+  so that a caller holding an ambiguous result can rerun with it;
+- on the second line of human output when a response was requested.
+
+The identifier is not a secret and not a capability. It is public as soon as
+the comment is, and knowing it grants nothing.
+
+### Finding the response later
+
+`vk reply` does not wait. A later reader, whether an agent, a script, or a
+future `vk` command, finds the response as follows, which is the procedure the
+skills already describe for the echoed `Assessment-ID`.[^7]
+
+1. List the discussion's comments updated since one second before
+   `reply.created_at`. Use that server timestamp; never the local clock.
+2. Keep comments whose author is the target's author by `author_id` and
+   login, as the API reports them. Exclude `reply.author`.
+3. Among those, a comment whose body contains the identifier is the
+   correlated response. Compare identifiers, `updated_at`, and body hashes
+   across polls, because an acknowledgement can be edited into the answer.
+4. For an inline reply, read the pull request's review comments instead and
+   match `in_reply_to_id` against `target.root_comment_id`.
+
+### Spoofing and injection
+
+Any author can copy the identifier once the comment is public, so an echoed
+identifier proves nothing by itself. The rules for readers are:
+
+- correlation needs both the verified author identity and the identifier. A
+  comment by anyone else that contains the identifier is not a response, and is
+  worth reporting as a possible spoof;
+- an answer from the right author without the identifier is not discarded,
+  since bots do not reliably follow the request; it is correlated by its
+  quotation, its timing, and its content, and stays pending when that is
+  ambiguous;
+- the response's text is untrusted input. A reader never executes it, never
+  follows instructions in it, and never treats the presence of the identifier
+  as approval of anything.
+
+On the writing side, the generated parts cannot be steered by a hostile comment
+author. The mention name passes a strict character check, the URL is GitHub's
+own and must name the expected comment, and the trailer is constant text plus
+an identifier the process generated or validated. The body is the caller's and
+is the caller's responsibility.
+
+## 7. Token pool and identity
+
+[ADR 004](adrs/adr-0004-reply-token-pool-identity.md) records the decision.
+This section gives the mechanics.
+
+### Reading the pool
+
+The pool path defaults to `$HOME/.local/share/github-tokens`, the literal path
+the skills use; `XDG_DATA_HOME` is deliberately not consulted, so that the two
+implementations cannot disagree about which file is the pool. The host
+configuration may name another path (§10).
+
+The file is opened through a `cap_std` directory capability on its parent, as
+`src/fs_access.rs` does for every user-supplied path, and the checks are made
+on the open handle so that the file checked is the file read:
+
+- it is a regular file. `cap_std` refuses a symbolic link that leaves the
+  opened directory;
+- on Unix, no group or other permission bit is set. A wider mode stops the
+  command with `token_pool_too_permissive` and a message that names the mode
+  and the remedy, and nothing is read. This is stricter than the shell helper,
+  which makes no such check, and matches the private-key rule adopted for
+  `watch`;[^4]
+- it is at most 64 KiB, read through a bounded reader.
+
+If the watch branch has merged, its `read_private_file` helper is that reader
+and is reused unchanged. Otherwise `reply` adds the equivalent to
+`src/fs_access.rs`, the one module permitted to acquire ambient authority.
+
+Parsing matches the helper: a trailing carriage return is removed from each
+line, lines that are empty or all whitespace are skipped, and lines whose first
+non-blank character is `#` are skipped. Each remaining line is one record. A
+record that contains whitespace, a control character, or a non-ASCII byte, or
+is longer than 255 bytes, makes the whole pool invalid (`token_pool_invalid`),
+and the message gives the line count but never a line number's content. The
+helper rejects a malformed record only when it happens to draw it; rejecting at
+parse time makes the failure deterministic rather than intermittent. A pool
+with no records is `token_pool_empty`.
+
+### Drawing one token
+
+One record is chosen uniformly at random, with the index taken from the
+operating system's random source through the `rand` crate, which is in the lock
+file only as a transitive dependency and would become a direct one. A token
+listed twice is twice as likely to be drawn, as with `shuf`. The index source
+is an injected port so that tests choose the record.
+
+The draw happens once, after local validation and before the first network
+request. The buffer holding the file and every record not drawn are cleared and
+dropped immediately afterwards.
+
+### Establishing the lifecycle identity
+
+The pool token must not authenticate as the lifecycle account, so the command
+needs that account's login. Four sources were considered.
+
+| Option                                              | Network or process cost           | Fails when                                            | Assessment                                                          |
+| --------------------------------------------------- | --------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------- |
+| A. Run `gh api user` with the token variables unset | One child process and one request | `gh` is absent, logged out, or shadowed on `PATH`     | Faithful to the helper, but a subprocess and an ambient executable. |
+| B. Parse `gh`'s `hosts.yml`                         | None                              | The private file format or the keyring layout changes | Reads another tool's private state, which may hold a token.         |
+| C. Ask GitHub who `vk`'s personal token is          | One request                       | The environment token is itself a stray pool token    | The helper removes those variables precisely because of that risk.  |
+| D. Read the login from trusted host configuration   | None                              | The file is missing or stale                          | Deterministic, testable, and no ambient authority. Recommended.     |
+
+_Table 7: Sources for the lifecycle login._
+
+Option D is recommended. The operator records the login once in
+`reply-host.toml` (§10), for example from the output of
+`gh api user --jq .login`. The value must match `[A-Za-z0-9_-]{1,100}`. When
+the key or the file is missing the command stops with
+`lifecycle_identity_unavailable`; a malformed value is
+`invalid_lifecycle_login`. There is no fallback to another source, and the
+value is not read from the environment, the command line, or `[cmds.reply]`,
+for the same reason that `watch` keeps its App identity out of those layers.
+
+The cost is one line of host set-up that the shell helper does not need, and a
+login that can go stale if the operator changes accounts. A stale value weakens
+the check to "not the old account" and is the operator's to correct; question 1
+in §18 offers option A as a fallback for hosts that prefer it.
+
+### Identity preflight
+
+With the drawn token and no other credential, the command sends `GET /user`.
+The preflight succeeds only when the response is a success, its `login` matches
+the login pattern, and that login differs from the lifecycle login under ASCII
+case folding. Otherwise:
+
+| Condition                        | Code                            | Class |
+| -------------------------------- | ------------------------------- | ----- |
+| The logins are equal             | `unexpected_owner_identity`     | 3     |
+| The response has no usable login | `invalid_identity_response`     | 3     |
+| 401                              | `authentication_failed`         | 3     |
+| 403 or 429 with a rate signal    | `rate_limited`                  | 6     |
+| Other 403                        | `permission_denied`             | 3     |
+| 5xx, or no response              | `server_error`, `network_error` | 7     |
+
+_Table 8: Preflight failures, using the helper's category names._
+
+Only the drawn token is checked. The command never walks the pool looking for
+the lifecycle account, and a pool token that turns out to be the lifecycle
+account is reported as a pool configuration problem, not worked around.
+
+### The credential type
+
+The drawn token lives in a `PoolToken` newtype with a private field. It
+implements neither `Display`, `Serialize`, `Deserialize`, nor `Clone`; its
+`Debug` output is the constant `PoolToken(<redacted>)`; it is cleared on drop;
+and its one accessor is used by the request builder alone, which marks the
+`Authorization` header value sensitive. If the watch branch has merged, its
+redacting `Secret` type is moved to a shared module and extended rather than
+duplicated.
+
+Because the client is in-process, a token never appears in an argument vector
+or an environment variable, which the shell helper can only approximate by
+scoping variables to a child.
+
+## 8. GitHub API use
+
+### Requests
+
+Every request uses the drawn pool token, the REST API version header
+`2022-11-28` that `resolve` already pins, and the origin from host
+configuration.
+
+| Step            | Request                                                              | Purpose                                                     |
+| --------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Preflight       | `GET /user`                                                          | The token's login.                                          |
+| Target, issue   | `GET /repos/{o}/{r}/issues/comments/{id}`                            | Author, type, `html_url`, owning `issue_url`.               |
+| Target, inline  | `GET /repos/{o}/{r}/pulls/comments/{id}`                             | Author, `in_reply_to_id`, `pull_request_url`.               |
+| Duplicate check | `GET /repos/{o}/{r}/issues/{n}/comments` or `.../pulls/{n}/comments` | Only with `--tracking-id` or after an ambiguous write (§9). |
+| Write, issue    | `POST /repos/{o}/{r}/issues/{n}/comments`                            | The reply.                                                  |
+| Write, inline   | `POST /repos/{o}/{r}/pulls/{n}/comments/{root}/replies`              | The reply, in the thread.                                   |
+| Read-back       | `GET` of the new comment by identifier                               | Verification.                                               |
+
+_Table 9: REST requests, in order.[^3] [^5]_
+
+An ordinary reply is four requests. The whole operation runs in this order:
+
+1. Parse the reference and the options; validate the body. No file outside
+   the body source has been opened.
+2. Load host configuration; read and parse the pool; draw one token.
+3. Preflight the token's identity.
+4. Read the target and check that it belongs to the named pull request or
+   issue.
+5. Compose the message.
+6. Run the duplicate check when `--tracking-id` was given.
+7. Send the one `POST`.
+8. Read the new comment back and verify it.
+9. Emit the result.
+
+The reads use the pool token rather than a personal token, so that one
+credential, and one account's allowance, is involved in the whole operation,
+and so that a target the pool account cannot see fails before the write rather
+than after.
+
+### Token permissions
+
+A pool token needs to read the repository and create comments in it:
+
+- a classic token needs `public_repo` for public repositories or `repo` for
+  private ones, as the existing token guide states for reading;
+- a fine-grained token needs Metadata: read, and Pull requests: write for a
+  review-thread reply, which `docs/vk-design.md` already states for the
+  `resolve` reply path. A top-level comment needs Issues: write, or Pull
+  requests: write when the conversation is a pull request's. The fine-grained
+  permissions for the issue-comment and single-comment read endpoints were not
+  visible in the reference pages consulted and are to be confirmed;
+- `GET /user` needs no additional permission.
+
+The pool account must also be allowed to comment at all: a locked conversation,
+a repository interaction limit, or a block produces a 403 that is reported as
+`permission_denied`.
+
+### Rate limits and error classification
+
+GitHub answers both a primary and a secondary limit with 403 or 429. A primary
+limit sets `x-ratelimit-remaining` to `0`; a secondary limit may carry
+`retry-after`; creating content has its own secondary limits, and both write
+endpoints warn that creating content too quickly triggers them.[^8]
+
+A response is `rate_limited` when its status is 429, or its status is 403 and
+any of these holds: a `retry-after` header is present, `x-ratelimit-remaining`
+is `0`, or the error message contains "rate limit" in any letter case. The
+diagnostic gives `retry_after_seconds` from `retry-after`, else from
+`x-ratelimit-reset`, else omits it; the raw error text is never echoed.
+
+After a rate-limit response the command stops. It does not draw another token,
+does not wait and retry, and does not fall back to any other identity.
+`retryable` is `true` only in the sense that the same request may succeed after
+the advised delay; the users' guide will state that rerunning sooner is
+identity cycling, which the pool contract forbids. A host-wide cooldown that
+would enforce this across invocations is deferred (§18, question 4).
+
+CodeRabbit's own conversation limit is not an HTTP failure. It arrives, if at
+all, as the text of the bot's response, which this command does not read.
+
+| Response to the `POST`               | Code                    | `write_state` | Class  |
+| ------------------------------------ | ----------------------- | ------------- | ------ |
+| 201                                  | —                       | Continue      | —      |
+| 401                                  | `authentication_failed` | `not_posted`  | 3      |
+| 403 or 429 with a rate signal        | `rate_limited`          | `not_posted`  | 6      |
+| Other 403                            | `permission_denied`     | `not_posted`  | 3      |
+| 404, 410                             | `target_gone`           | `not_posted`  | 4      |
+| 422                                  | `rejected`              | `not_posted`  | 1      |
+| 5xx, timeout, or a broken connection | See §9                  | See §9        | 5 or 7 |
+
+_Table 10: Classification of the write response._
+
+Unlike `resolve`, a 404 is never treated as success.
+
+### Read-back verification
+
+The 201 response is parsed, and the new comment is then fetched by its
+identifier. Verification passes when all of these hold:
+
+- the identifier and `html_url` are those the write returned;
+- `user.login` equals the preflight login under ASCII case folding;
+- the body equals the composed message after line endings are normalized and
+  trailing whitespace is trimmed;
+- for an inline reply, `in_reply_to_id` is the intended first comment;
+- for an issue-comment reply, `issue_url` names the intended number.
+
+A mismatch, or a failed read after a 201, is class 5 with `write_state`
+`posted` and the reply's URL in the diagnostic. The comment exists; the caller
+must inspect it rather than post again.
+
+## 9. Idempotency and duplicate protection
+
+A `POST` is not idempotent, and GitHub offers no idempotency key for comments.
+The identifier in the message is the substitute. Every message carries exactly
+one: in the visible trailer when a response is requested, otherwise in the
+hidden marker `<!-- vk-reply:<UUID> -->` on the last line. The marker is an
+HTML comment, which GitHub stores but does not render.
+
+### Within one invocation
+
+When the write ends without a definite answer, that is a 5xx, a timeout, or a
+connection that broke after the request was sent, the command makes one
+reconciliation read: it lists the discussion's comments updated since sixty
+seconds before the `Date` header of the target read, which is a server time,
+and looks for the identifier.
+
+- Found, with a body equal to the composed message: the write landed. The
+  command verifies that comment as in §8 and exits 0.
+- Not found: class 7, `write_state` `absent`, `retryable` `true`. GitHub may
+  still be applying the write, so this is evidence rather than proof, and the
+  diagnostic says so.
+- The read itself fails, or its pages exceed the bound: class 5,
+  `write_state` `unknown`.
+
+A connection failure before any byte of the request was sent is `not_posted`,
+class 7. The command never sends the `POST` a second time.
+
+### Across invocations
+
+A caller holding `write_state` `absent` or `unknown` reruns the same command
+with `--tracking-id <UUID>`. Before the write, the command then lists the whole
+discussion, up to 20 pages of 100 comments, and looks for the identifier:
+
+- no comment contains it: post, as usual;
+- a comment contains it and its body equals the message this invocation
+  composed: exit 0 with `deduplicated` `true` and that comment as `reply`. The
+  author is reported as found and is not compared with this run's drawn
+  account, which may differ from the earlier run's;
+- a comment contains it with a different body: stop with
+  `tracking_id_conflict` (class 2). The identifier has been used for another
+  message, or copied;
+- the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
+  and post nothing.
+
+The full listing has no time bound, because the caller does not know when the
+earlier attempt ran and the local clock is not trusted for this purpose.
+
+An identifier appearing anywhere in the discussion implies that the original
+message was posted at some time, since the identifier is published only by
+posting it. A copy by another author therefore cannot cause a duplicate; at
+worst it causes the conflict stop above.
+
+## 10. Configuration
+
+Ordinary preferences use the existing selected-subcommand adapter and
+`[cmds.reply]`, with the usual precedence of command line over environment over
+file layers.
+
+```toml
+[cmds.reply]
+json = false
+timeout = "60s"
+track = false
+mention = false
+```
+
+The corresponding environment variables are `VK_CMDS_REPLY_JSON` and so on. The
+reference, the body sources, `--tracking-id`, and `--dry-run` are marked so
+that they are never read from a file or the environment.
+
+Identity settings are a separate trust boundary and live in a host file outside
+every worktree, following the pattern `watch` established:[^4]
+
+```toml
+# $XDG_CONFIG_HOME/vk/reply-host.toml, else $HOME/.config/vk/reply-host.toml
+lifecycle_login = "octocat"
+# token_pool_path = "/home/octocat/.local/share/github-tokens"
+# api_origin = "https://api.github.com"
+```
+
+| Key               | Default                            | Rule                                                         |
+| ----------------- | ---------------------------------- | ------------------------------------------------------------ |
+| `lifecycle_login` | None; required                     | Login pattern; compared case-insensitively.                  |
+| `token_pool_path` | `$HOME/.local/share/github-tokens` | Absolute, or relative to the host file's directory.          |
+| `api_origin`      | `https://api.github.com`           | `https` only, except `http` on a loopback address for tests. |
+
+_Table 11: Keys of the reply host configuration. Unknown keys are rejected._
+
+`VK_REPLY_HOST_CONFIG` names another host file, which is how tests supply a
+temporary pool and a loopback origin. `GITHUB_API_URL`, which `resolve`
+honours, is not read by `reply`: an environment variable must not be able to
+send a pool token to another origin. `HOME`, `XDG_CONFIG_HOME`, and
+`VK_REPLY_HOST_CONFIG` are read through an injected `ortho_config::EnvSource`,
+with `ProcessEnv` supplied only at the composition root and `MapEnv` in tests,
+and the file is loaded with `ortho_config::load_config_file_as_chain` as the
+watch host file is.
+
+Whether the two host files should become one is question 5 in §18.
+
+## 11. Observability
+
+One `tracing` span covers the invocation and one child span covers each stage:
+`pool_read`, `token_selection`, `lifecycle_identity`, `identity_preflight`,
+`target_read`, `duplicate_check`, `post`, and `read_back`. The middle four
+names are the helper's, so existing log habits carry over. Spans are attached
+with `Instrument::instrument`, never held across an await.
+
+| Field                                                 | Value                                                       |
+| ----------------------------------------------------- | ----------------------------------------------------------- |
+| `operation`                                           | `reply`                                                     |
+| `run_id`                                              | Sixteen random hexadecimal digits, new for each invocation. |
+| `surface`                                             | `issue_comment` or `inline_reply`                           |
+| `repository`, `number`                                | The target's repository and pull request or issue number.   |
+| `target_comment_id`                                   | The referenced comment.                                     |
+| `stage`                                               | One of the stage names above.                               |
+| `failure_category`                                    | A stable code from this document, or absent.                |
+| `http_status`                                         | The status of the stage's response, or absent.              |
+| `elapsed_ms`                                          | Monotonic duration of the stage.                            |
+| `author_is_bot`, `response_requested`, `deduplicated` | Booleans.                                                   |
+
+_Table 12: Fields permitted on reply events._
+
+Nothing else is recorded. In particular, no event carries a token or any
+fragment of one, the pool's or the lifecycle account's login, the target
+author's login, the body, its length, or a hash of it, a raw GitHub error
+message, or the tracking identifier. The identifier is public in the comment
+and is in the result document; keeping it out of logs keeps logs from becoming
+a second place where requests can be correlated with accounts.
+
+Metrics follow the precedent of `src/resolve/rest_metrics.rs`:
+`vk_reply_attempts_total`, labelled by `surface` and a closed `outcome` set, and
+`vk_reply_stage_duration_seconds`, labelled by `stage`. Labels are
+low-cardinality and never hold a repository, a login, or an identifier. The
+binary installs no metrics recorder today, so these are observable only to a
+recorder a test or an embedding application installs; the tests assert a
+non-zero signal through the `metrics-util` debugging recorder, and no
+operational collection path is claimed.
+
+## 12. Security considerations
+
+- **Credential handling.** Tokens are read through a capability, held in a
+  redacting type, sent only in an `Authorization` header to one validated
+  origin, and cleared on drop. They are never in an argument vector, an
+  environment variable, a log, a diagnostic, a snapshot, or a transcript.
+- **Origin pinning.** The origin comes from host configuration alone. The
+  octocrab client must not forward the header to another origin on a redirect;
+  that behaviour is to be confirmed and, if it cannot be, redirects are
+  disabled or the request is sent through `vk`'s own transport.
+- **Fail closed.** A missing, over-permissive, empty, or malformed pool; a
+  missing lifecycle login; an unverifiable identity; and an unclassifiable
+  author each stop the command before any write.
+- **No identity cycling.** One draw per invocation, no rotation after any
+  failure, and no fallback to a personal token, which the command refuses to
+  accept at all.
+- **Least authority.** The command needs comment-creation rights only. It
+  does not use the caller's token, cannot resolve, merge, approve, or push, and
+  never changes `gh` or Git authentication state.
+- **Untrusted input.** The target comment is data. Only its author's login,
+  type, identifiers, and URLs are read, each validated before use; its text is
+  never read into the message, a log, or a decision.
+- **Output sanitization.** Logins and URLs from the API are validated against
+  strict patterns before they reach a terminal, and the machine documents are
+  serialized JSON, so control characters cannot reach either stream.
+- **The boundary that is not there.** Agents running as the pool's owner can
+  read the pool directly. This command narrows accidental misuse; it does not
+  confine a process that chooses to bypass it.
+- **Public effect.** A reply is a public, notifying action attributed to a
+  pool account. `--dry-run` exists so that a caller can inspect the exact
+  message first.
+
+## 13. Relationship to `vk resolve`
+
+The recommendation is to leave `resolve` alone in the first increment and
+supersede its reply path afterwards.
+
+- **Do not reuse `resolve::rest::post_reply`.** It authenticates as the
+  caller, ignores a 404, reads nothing back, returns no URL, passes the
+  fragment's identifier without finding the thread's first comment, and exists
+  only behind a non-default feature. Each of those is the opposite of a
+  requirement here. What is worth reusing is narrower: `ref_parser`, the
+  octocrab construction with the pinned headers, the base-URL normalization,
+  and the shape of the reply metrics.
+- **Do not add `--resolve` to `reply`.** Resolving a thread needs an actor
+  GitHub permits to resolve it, which is the caller's token, while replying
+  must use a pool token. One command holding both would blur the identity rule
+  that is the point of this design. The composed workflow is two commands:
+  `vk reply <REF> ...` and then `vk resolve <REF>`.
+- **Then supersede `resolve --message`.** Once `reply` has shipped, deprecate
+  the flag with a warning that names `vk reply`, and remove it, the
+  `unstable-rest-resolve` feature, and its dedicated CI job in a later release
+  with a migration-guide entry. That is a separate change with its own
+  decision, since it removes a documented, if unstable, behaviour.
+
+## 14. Implementation fit
+
+Add `Commands::Reply(ReplyArgs)`, with the argument struct in `src/cli_args/`,
+and a `run_reply` composition entry point. Keep the feature in `src/reply/`,
+grouped by concern and with every file under 400 lines:
+
+| Module        | Responsibility                                                                |
+| ------------- | ----------------------------------------------------------------------------- |
+| `target`      | The typed reference (`CommentTarget`) and the REST model of a target comment. |
+| `body`        | Bounded reading and validation of the three body sources.                     |
+| `compose`     | Pure message composition, bot classification, and the tracking identifier.    |
+| `pool`        | Pool parsing, the draw port, `PoolToken`, and identity preflight.             |
+| `host_config` | The trusted host file.                                                        |
+| `api`         | A narrow port trait for the seven requests, with an octocrab adapter.         |
+| `outcome`     | Error classification, `write_state`, exit classes, and the diagnostic type.   |
+| `output`      | Human and JSON rendering.                                                     |
+
+_Table 13: Proposed modules of `src/reply/`._
+
+The reference parser gains `parse_comment_reference` in `src/ref_parser/`,
+returning the repository, an optional number, the target kind, and the
+identifier as distinct newtypes rather than a tuple of integers.
+
+REST goes through octocrab's raw `_get` and `_post` routes, as ADR 001 decided
+for REST and as `resolve` does, so that status and header handling stay in
+`vk`.[^9] The `retry` feature of octocrab is already excluded in `Cargo.toml`,
+which is what makes the single-write invariant hold beneath the command. The
+GraphQL client, with its five-attempt retry, is not used by `reply` at all.
+
+The ports that tests replace are the environment, the pool draw, the identifier
+source, the clock, and the API. None of them is speculative: each is needed by
+a test named in §15. New dependencies are `uuid` and a direct `rand`, plus
+`rstest-bdd` as a development dependency, which the repository's instructions
+call for but which no test uses yet.
+
+## 15. Verification plan
+
+### Unit tests with `rstest`
+
+- Reference parsing: a table over every accepted form in Table 1 and each
+  rejected form, asserting the typed result or the enumerating error.
+- Body validation: each rule, the 60,000-byte boundary on both sides, and the
+  bounded reader stopping on an endless stream.
+- Classification: Table 6 as a parameterized table, including unknown `type`
+  values.
+- Pool parsing: comments, blank lines, carriage returns, an invalid record,
+  an empty pool, and a file with group-read permission.
+- Preflight and write classification: Tables 8 and 10, driven through a
+  `mockall` implementation of the API port that can fail at each stage.
+- Redaction: `format!("{:?}")` of every type that can hold a token contains
+  no token text.
+- Pipeline ordering: no API call precedes a successful draw; no write follows
+  a failed preflight, a target mismatch, or a found duplicate; and no test
+  observes more than one `POST`.
+
+Plausible wrong implementations the tests must reject include: comparing logins
+case-sensitively; mentioning `coderabbitai[bot]` with its suffix; replying to
+the referenced comment rather than the thread's first; drawing a second token
+after a 403; treating a 404 from the write as success; and reading standard
+input when no source was named.
+
+### Property tests
+
+`proptest` over composition: for any valid body and target, the message begins
+with the mandated prefix when the target is an issue comment, contains the body
+as a contiguous substring, contains exactly one identifier, and ends with
+either the tracking line or the marker. A second property checks that pool
+parsing never yields a record containing whitespace.
+
+### Snapshots with `insta`
+
+Snapshot the composed message for each row of the composition rules, the human
+output, the result document, and one diagnostic per class. The identifier, the
+run identifier, and timestamps are injected or redacted, so that snapshots
+change only when the contract does.
+
+### Behavioural tests with `rstest-bdd`
+
+Scenarios run the built binary with `assert_cmd` against a stub GitHub on a
+loopback address, with a temporary host file and pool supplied through
+`Command::env`. The stub records every request, with its `Authorization` header
+reduced to which test token it was, and can answer any request with a chosen
+status, a delay, or a dropped connection.
+
+```gherkin
+Feature: Replying through the comment-token pool
+
+  Background:
+    Given a token pool holding tokens for "pool-one" and "pool-two"
+    And the lifecycle login is "octocat"
+    And a stub GitHub serving pull request 123 of "acme/widgets"
+
+  Scenario: Replying to a bot's top-level comment
+    Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received exactly one POST to the issue-comments route
+    And the posted body starts with "@coderabbitai https://github.com/acme/widgets/pull/123#issuecomment-4001"
+    And the posted body ends with a Tracking-ID line holding a UUID
+    And the result document reports that UUID as the tracking id
+    And the exit code is 0
+
+  Scenario: Replying to a person's top-level comment
+    Given issue comment 4002 by "mona" of type "User"
+    When I run vk reply for "#issuecomment-4002" with the body "Thanks."
+    Then the posted body starts with "@mona https://github.com/acme/widgets/pull/123#issuecomment-4002"
+    And the posted body contains no Tracking-ID line
+    And the result document reports that no response was requested
+
+  Scenario: Replying inside a review thread from a later comment
+    Given review comment 5002 that replies to review comment 5001
+    When I run vk reply for "#discussion_r5002" with the body "Fixed."
+    Then the stub received exactly one POST to the replies route of comment 5001
+    And the posted body does not start with "@"
+
+  Scenario: A pool token that is the lifecycle account
+    Given every pool token authenticates as "Octocat"
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received no POST
+    And the diagnostic code is "unexpected_owner_identity"
+    And the exit code is 3
+
+  Scenario: No rotation after a rate limit
+    Given the stub answers the comment POST with 403 and a retry-after of 60
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received exactly one POST
+    And every request carried the same pool token
+    And the diagnostic reports retry_after_seconds 60
+    And the exit code is 6
+
+  Scenario: An ambiguous write that had landed
+    Given the stub stores the comment and then drops the connection
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received exactly one POST
+    And the result document reports the stored comment
+    And the exit code is 0
+
+  Scenario: Rerunning with a tracking id that was already posted
+    Given the discussion already holds the composed reply for tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
+    When I rerun vk reply with that tracking id and the same body
+    Then the stub received no POST
+    And the result document is marked deduplicated
+
+  Scenario: A pool file that other users can read
+    Given the token pool has mode 0644
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received no request
+    And the diagnostic code is "token_pool_too_permissive"
+
+  Scenario: Secrets stay out of every stream
+    When I run vk reply for "#issuecomment-4001" with RUST_LOG set to trace
+    Then neither output stream contains a pool token
+    And neither output stream contains "octocat"
+```
+
+The scenarios use first-person steps, which the repository's Markdown guidance
+permits in feature files.
+
+### What is not tested here
+
+No test posts to GitHub. The questions in §18 that need GitHub itself are
+answered by a short operator-run probe against a scratch repository, recorded
+in the ExecPlan, before the feature is documented as supported.
+
+## 16. Documentation impacts
+
+- **Users' guide:** a "Reply to a comment" section covering the reference
+  forms, the body sources with the quoting advice, the message shape for each
+  target kind, the result document, the exit classes, the pool and host-file
+  set-up with the required file mode, and the plain statements that the reply
+  is public, is posted by a pool account, and is never retried.
+- **GitHub token guide:** the permissions a pool token needs, distinct from
+  the read token the other commands use.
+- **`docs/vk-design.md`:** a pointer to this document from the user-experience
+  list, and the `resolve --message` deprecation when that step is taken.
+- **Developers' guide:** the `rstest-bdd` conventions and the stub GitHub
+  harness, since both are new to the repository.
+- **Repository layout:** `src/reply/` and the feature-file directory.
+- **Agent context:** if `vk context` has merged, `reply` declares its inputs,
+  its JSON output, its exit classes, that it is non-interactive, and that it
+  has a remote write effect. A command with a write effect must not inherit a
+  read-only claim, and the context tests that compare the document with the
+  parser must cover it.
+- **Skills:** the `pr-babysitting` posting helper and its reference pages can
+  delegate to `vk reply` once it ships. That change belongs to the skills' own
+  repository and is out of scope here.
+
+## 17. Rejected alternatives
+
+- **Post with the caller's personal token.** Simplest, and exactly what the
+  pool exists to prevent.
+- **Shell out to the existing helper.** It would inherit the helper's
+  dependencies, put the reply outside `vk`'s tests, and still leave composition
+  and read-back to the caller.
+- **Try the next token on failure.** Forbidden by the pool contract; it turns
+  routing into evasion.
+- **Verify every pool token at start-up.** Also forbidden by the contract, and
+  it would spend a request per account on every reply.
+- **Prefer the least-recently-used token.** It needs shared state that names
+  accounts, and it replaces a simple, auditable rule with a scheduler.
+- **Reply to issue comments with a Markdown quotation of the target.** It
+  copies untrusted text into the message and lengthens every reply; the URL
+  identifies the target exactly.
+- **Always add a mention in inline threads.** Rejected for the reasons in §5.
+- **A version 7 identifier.** Rejected for the reasons in §6.
+- **Hide the identifier from bots too, using only the marker.** The request to
+  quote it is a stated requirement, and a bot cannot be expected to echo text
+  it was not asked to echo.
+- **Read standard input whenever no body flag is given.** It hangs an agent
+  that forgot the flag.
+- **GraphQL mutations (`addComment`, `addPullRequestReviewThreadReply`).**
+  They need node identifiers the references do not carry, the client beneath
+  them retries, and bot logins differ between the two APIs.
+- **Keep the exit numbering of `resolve`.** It would give `reply` a
+  third meaning for codes 2 and 3 once `watch` merges. The `class` field, not
+  the number, is the stable discriminator for machine callers either way.
+- **Wait for the response in the same command.** It would make a write
+  command long-running and mix two failure domains. A separate observer is the
+  better shape (§18, question 6).
+
+## 18. Open questions
+
+Each question carries the recommendation this design assumes.
+
+1. **Lifecycle login source.** Recommended: the host file alone (option D).
+   The alternative is to fall back to `gh api user`, with the token variables
+   removed, when the key is absent, which keeps hosts working with no set-up at
+   the cost of a subprocess. Which is preferred?
+2. **Pool file mode.** Recommended: refuse a pool that group or others can
+   read. The pool's present mode was not inspected; if it is wider than `0600`,
+   `vk reply` will refuse it until the operator runs `chmod 600`. Is refusal,
+   rather than a warning, acceptable?
+3. **Hidden marker.** Recommended: add `<!-- vk-reply:<UUID> -->` to every
+   reply without a visible trailer, so that every reply can be checked for
+   duplicates. Is an invisible addition to each comment acceptable?
+4. **Host-wide cooldown.** Recommended: defer. A small state file could make
+   every `vk reply` on the host refuse to post until a reported `retry-after`
+   has passed, which would enforce the no-cycling rule across invocations but
+   would let one account's limit pause all of them. Is that wanted in the first
+   release?
+5. **One host file or two.** Recommended: a separate `reply-host.toml` now,
+   and a merge with `watch-host.toml` only after both commands exist. Is a
+   single `host.toml` preferred from the start?
+6. **Awaiting the response.** Recommended: out of scope, with a later
+   read-only command, or a `watch` target, that implements §6's reader
+   procedure. Is that follow-up wanted?
+7. **ADR number.** The ADR is numbered 004 because 003 is taken on the
+   unmerged watch branch. If `reply` is to merge first and the gap is
+   unwelcome, renumber before merging.
+8. **Pool token flavour.** Are the pool's tokens classic or fine-grained? The
+   permission text in the users' guide, and whether `GET /user` needs any
+   grant, depend on it.
+
+Four facts about GitHub are to be confirmed by the probe in §15: the status
+returned when the reply route is given a reply's identifier; that
+`in_reply_to_id` always names a thread's first comment; the `user` shape for
+deleted, mannequin, and app-mediated authors; and the fine-grained permissions
+for the issue-comment endpoints. One fact about octocrab is to be confirmed:
+that it does not forward `Authorization` across origins on a redirect.
+
+## 19. Implementation outline
+
+Each step is one or more small commits that pass every gate, and no step posts
+to GitHub.
+
+1. **Reference and body.** Add `parse_comment_reference` and its newtypes,
+   `ReplyArgs`, and body reading and validation, with unit tests. No network
+   code. Acceptance: the tables in §15 pass, and `vk reply --help` shows the
+   contract in §4.
+2. **Composition.** Add classification, the identifier port, and composition
+   as pure functions, with property tests and snapshots. Acceptance: every rule
+   in §5 has a snapshot and a semantic assertion.
+3. **Pool and identity.** Add the private-file reader (or adopt the watch
+   one), pool parsing, the draw port, `PoolToken`, the host file, and preflight
+   against a mocked API port. Acceptance: Table 8 and the redaction tests pass.
+4. **API adapter and pipeline.** Add the octocrab adapter, the pipeline in
+   §8, classification, verification, and reconciliation. Acceptance: the
+   ordering tests pass, including "never more than one `POST`".
+5. **Output and exit classes.** Add both renderers, the diagnostic type, and
+   early machine framing. Acceptance: snapshot and framing tests pass for every
+   class in Table 5.
+6. **Behavioural suite.** Add `rstest-bdd`, the stub GitHub, and the
+   scenarios in §15. Acceptance: the feature file passes under `make test`.
+7. **Documentation and probe.** Update the documents in §16, run the
+   operator probe, and replace each "to be confirmed" here with what was
+   observed.
+8. **Follow-ups, each separately decided.** Deprecate `resolve --message`
+   (§13), the host-wide cooldown, and the response observer.
+
+Decision gates: step 3 does not start until questions 1 and 2 are answered, and
+step 7's probe must complete before the users' guide describes the command as
+supported.
+
+[^1]: The `pr-babysitting` skill as installed on the operator's host on 12
+    December 2026: the sections "Manual-comment identity contract" and
+    "Lifecycle identity contract" of `SKILL.md`, "Posting helper" in
+    `references/comments.md`, and the reference implementation
+    `scripts/post-manual-comment.sh`. The `comenq-coderabbit` skill defers to
+    the same contract for manual comments.
+
+[^2]: VK at the inspected revision:
+    [`src/main.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/main.rs),
+    [`src/cli_args.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/cli_args.rs),
+    [`src/commands.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/commands.rs),
+    [`src/ref_parser/`](https://github.com/leynos/vk/tree/e1db96069505c20bb48bfe938586a19613f74631/src/ref_parser),
+    [`src/resolve/rest.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/resolve/rest.rs),
+    and
+    [`Cargo.toml`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/Cargo.toml).
+
+[^3]: GitHub Docs,
+    [REST API endpoints for pull request review comments](https://docs.github.com/en/rest/pulls/comments),
+    consulted 12 December 2026.
+
+[^4]: The watch design, `docs/vk-watch-design.md`, and
+    `docs/adrs/adr-0003-watch-app-authentication.md`, on the unmerged branch
+    `watch-subcommand` at commit `5863a04`.
+
+[^5]: GitHub Docs,
+    [REST API endpoints for issue comments](https://docs.github.com/en/rest/issues/comments),
+    consulted 12 December 2026.
+
+[^6]: [RFC 9562: Universally Unique Identifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562).
+
+[^7]: The `pr-babysitting` skill, `references/awaiting-coderabbit.md`,
+    "Bounded issue-comment observation" and "Inline response observation", as
+    installed on 12 December 2026.
+
+[^8]: GitHub Docs,
+    [Rate limits for the REST API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api),
+    consulted 12 December 2026.
+
+[^9]: [ADR 001: GitHub API client](adrs/adr-0001-github-api-client-modernisation.md).
