@@ -5,12 +5,11 @@
 //! reader never sees half a write. The lock is taken only for the local
 //! read-modify-write; it is never held across a request or a sleep.
 //!
-//! The lock is the file's existence, created exclusively through `cap_std`,
-//! which offers no kernel file locks. A process that dies inside the few
-//! milliseconds it holds the lock leaves the file behind, so a lock older
-//! than [`LOCK_STALE_AFTER`] is removed by whoever finds it. Two processes
-//! that find the same stale lock at the same instant could both proceed; the
-//! worst outcome is one lost count, which GitHub's next reply corrects.
+//! The lock is a kernel advisory lock on a file that is never removed, so
+//! at most one process holds it however the others arrive, and a process
+//! that dies holding it releases it by dying. `cap_std` opens the file within
+//! the state directory and `fd-lock` locks it, because `cap_std` offers no
+//! locks of its own.
 
 use std::io;
 use std::path::PathBuf;
@@ -18,8 +17,8 @@ use std::thread;
 use std::time::Duration;
 
 use cap_std::ambient_authority;
-use cap_std::fs::{Dir, OpenOptions};
-use cap_std::time::SystemClock;
+use cap_std::fs::{Dir, File, OpenOptions};
+use fd_lock::{RwLock, RwLockWriteGuard};
 use ortho_config::EnvSource;
 use thiserror::Error;
 
@@ -36,10 +35,6 @@ const LOCK_ATTEMPTS: u32 = 50;
 /// Pause between attempts. Holders keep the lock for one small file
 /// rewrite, so the whole wait is bounded at a tenth of a second.
 const LOCK_RETRY_PAUSE: Duration = Duration::from_millis(2);
-/// Age at which a lock is taken to belong to a process that died. It is a
-/// thousand times longer than a healthy holder needs.
-const LOCK_STALE_AFTER: Duration = Duration::from_secs(10);
-
 /// Why the ledger could not be updated.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoreError {
@@ -68,8 +63,6 @@ impl From<io::Error> for StoreError {
 pub(crate) struct LedgerStore {
     /// State directory, when one could be located.
     directory: Option<PathBuf>,
-    /// Age at which another process's lock is presumed abandoned.
-    stale_after: Duration,
 }
 
 impl LedgerStore {
@@ -86,10 +79,7 @@ impl LedgerStore {
                 non_empty("HOME").map(|home| PathBuf::from(home).join(".local").join("state"))
             })
             .map(|state| state.join("vk"));
-        Self {
-            directory,
-            stale_after: LOCK_STALE_AFTER,
-        }
+        Self { directory }
     }
 
     /// Read the ledger, apply `change`, and write it back, all under the
@@ -107,7 +97,8 @@ impl LedgerStore {
             .ok_or(StoreError::NoStateDirectory)?;
         Dir::create_ambient_dir_all(path, ambient_authority())?;
         let directory = Dir::open_ambient_dir(path, ambient_authority())?;
-        let _held = take(&directory, self.stale_after)?;
+        let mut lock = RwLock::new(lock_file(&directory)?);
+        let _held = take(&mut lock)?;
         let mut ledger = read(&directory)?;
         let result = change(&mut ledger);
         write(&directory, &ledger)?;
@@ -115,47 +106,40 @@ impl LedgerStore {
     }
 }
 
-/// The lock, held until dropped.
-struct Held<'a> {
-    /// Directory the lock file lives in.
-    directory: &'a Dir,
+/// Open the file the lock is taken on, creating it on first use.
+fn lock_file(directory: &Dir) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    directory.open_with(LOCK_FILE, &options)
 }
 
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        // If the file cannot be removed it goes stale and the next process
-        // to find it removes it; there is nobody to report the failure to.
-        drop(self.directory.remove_file(LOCK_FILE));
+/// Whether another holder has the lock at this instant.
+fn is_held_elsewhere(lock: &mut RwLock<File>) -> io::Result<bool> {
+    match lock.try_write() {
+        Ok(_released_at_once) => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) => Err(error),
     }
 }
 
-/// Take the lock, waiting briefly for another holder and removing a lock
-/// whose holder is presumed dead.
-fn take(directory: &Dir, stale_after: Duration) -> Result<Held<'_>, StoreError> {
-    let mut exclusive = OpenOptions::new();
-    exclusive.create_new(true).write(true);
-    for _attempt in 0..LOCK_ATTEMPTS {
-        match directory.open_with(LOCK_FILE, &exclusive) {
-            Ok(_file) => return Ok(Held { directory }),
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error.into()),
-            Err(_) if is_stale(directory, stale_after) => {
-                // Losing the race to remove it is fine: the next attempt
-                // contends for the lock like any other.
-                drop(directory.remove_file(LOCK_FILE));
-            }
-            Err(_) => thread::sleep(LOCK_RETRY_PAUSE),
+/// Take the lock, waiting briefly for another holder.
+///
+/// The guard releases the lock when dropped; so does closing the file, and
+/// so does the death of the process. The wait probes and lets go before the
+/// attempt that counts, because a guard cannot be returned from inside the
+/// loop under every borrow checker this crate is built with; a holder that
+/// slips in between costs this caller a `Locked`, never the exclusion.
+fn take(lock: &mut RwLock<File>) -> Result<RwLockWriteGuard<'_, File>, StoreError> {
+    for _attempt in 1..LOCK_ATTEMPTS {
+        if !is_held_elsewhere(lock)? {
+            break;
         }
+        thread::sleep(LOCK_RETRY_PAUSE);
     }
-    Err(StoreError::Locked)
-}
-
-/// Whether the lock file is older than any live holder would leave it.
-fn is_stale(directory: &Dir, stale_after: Duration) -> bool {
-    let clock = SystemClock::new(ambient_authority());
-    directory
-        .metadata(LOCK_FILE)
-        .and_then(|metadata| metadata.modified())
-        .is_ok_and(|modified| clock.elapsed(modified).is_ok_and(|age| age >= stale_after))
+    lock.try_write().map_err(|error| match error.kind() {
+        io::ErrorKind::WouldBlock => StoreError::Locked,
+        kind => StoreError::Io(kind),
+    })
 }
 
 /// Read the ledger, or an empty one when none has been written yet.

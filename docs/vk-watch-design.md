@@ -461,11 +461,11 @@ JWT-authenticated minting necessarily uses the installation's core bucket.
 
 As implemented, `rest_reserve` and `graphql_reserve` in `watch-host.toml` name
 the two reserves, and a deferred request is retried on the next polling tick.
-The lock is a file created exclusively and removed after each rewrite, because
-`cap_std` has no kernel locks; one older than ten seconds is treated as
-abandoned. Two parts of this policy are not built yet: there is no pacing slot
-beyond the jittered polling interval and the single probe, and no division of
-the allowance between hosts that share an App.
+The lock is a kernel advisory lock, taken with `fd-lock` on a file `cap_std`
+opens and never removes, so a process that dies holding it releases it. Two
+parts of this policy are not built yet: there is no pacing slot beyond the
+jittered polling interval and the single probe, and no division of the
+allowance between hosts that share an App.
 
 For 60 watchers, the arithmetic shows why per-request efficiency matters:
 

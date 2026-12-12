@@ -1,7 +1,6 @@
 //! Tests for the shared ledger file.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -147,25 +146,21 @@ fn a_lock_held_elsewhere_makes_the_ledger_unavailable(state_home: TempDir) {
     let store = store_in(state_home.path());
     record(&store, "bucket", 10).expect("write");
     let directory = vk_directory(state_home.path());
-    assert!(
-        !directory.exists(LOCK_FILE),
-        "a finished update releases the lock"
-    );
-    directory
-        .write(LOCK_FILE, "")
+    let file = directory
+        .open(LOCK_FILE)
+        .expect("a finished update leaves the lock file, unlocked");
+    let mut holder = fd_lock::RwLock::new(file);
+    let held = holder
+        .try_write()
         .expect("hold the lock as another process would");
 
     assert_eq!(
         record(&store, "bucket", 99),
         Err(StoreError::Locked),
-        "a live holder defers this process instead of being overridden"
-    );
-    assert!(
-        directory.exists(LOCK_FILE),
-        "a lock that was never taken is not released"
+        "a live holder defers this process, however long it has held the lock"
     );
 
-    directory.remove_file(LOCK_FILE).expect("release the lock");
+    drop(held);
     assert_eq!(
         remaining(&store, "bucket"),
         Some(10),
@@ -174,14 +169,13 @@ fn a_lock_held_elsewhere_makes_the_ledger_unavailable(state_home: TempDir) {
 }
 
 #[rstest]
-fn a_lock_left_by_a_dead_process_is_removed(state_home: TempDir) {
-    let mut store = store_in(state_home.path());
+fn a_lock_file_left_by_a_dead_process_holds_nothing(state_home: TempDir) {
+    let store = store_in(state_home.path());
     let directory = vk_directory(state_home.path());
+    // A process that dies leaves the file, but the kernel drops its lock.
     directory
         .write(LOCK_FILE, "")
-        .expect("leave a lock behind as a crash would");
-    // Any existing lock is old enough, without the test waiting ten seconds.
-    store.stale_after = Duration::ZERO;
+        .expect("leave a lock file behind as a crash would");
 
     assert_eq!(
         record(&store, "bucket", 7),
@@ -189,7 +183,6 @@ fn a_lock_left_by_a_dead_process_is_removed(state_home: TempDir) {
         "a crash does not stop every later watch"
     );
     assert_eq!(remaining(&store, "bucket"), Some(7), "the update was kept");
-    assert!(!directory.exists(LOCK_FILE), "the lock is released again");
 }
 
 #[rstest]

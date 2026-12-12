@@ -7,7 +7,7 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464 and one question that waits for the user)
+for the review of pull request 464, and D33 the ledger lock)
 
 Branch: `watch-subcommand`
 
@@ -69,8 +69,9 @@ authentication rules, and exit codes.
 - Authorized dependency changes are exactly: dev-dependencies `rstest-bdd` and
   `rstest-bdd-macros` at `0.6.0`; additional `tokio` features `signal` and
   `sync`; promotion of the already-locked `fastrand` to a direct dependency for
-  jitter. App authentication uses `octocrab` (already present with
-  `jwt-rust-crypto`) and its re-exported `jsonwebtoken::EncodingKey`.
+  jitter; and `fd-lock` `4.0.4` for the ledger lock, authorized by the user on
+  12 December 2026 (D33). App authentication uses `octocrab` (already present
+  with `jwt-rust-crypto`) and its re-exported `jsonwebtoken::EncodingKey`.
 - Completed ExecPlans under `docs/execplans/` and the vendored OrthoConfig
   documents are not edited.
 - Gates (`make check-fmt`, `make lint`, `make test`, `make markdownlint`) run
@@ -730,16 +731,24 @@ test lines.
   integer and `--timeout` as a duration and states the defaults the command
   applies, which are declared beside the command and held to the command's
   behaviour by a test. (9) The GraphQL reserve defaults to 1,000 points, as D2
-  decided; it had been built as 1,500. Open, finding (3): two processes that
-  find the same stale ledger lock can both take it, which D21 accepted and
-  `INV-budget` does not allow. Only a kernel advisory lock closes it. The
-  standard library has one, but the `no_std_fs_operations` lint forbids it and
-  can be lifted only for the whole crate; a safe wrapper for a `cap_std` file
-  needs a dependency `Constraints` does not authorize. Protocols built from
-  exclusive creation, renaming, and linking were examined and rejected: each
-  leaves a window, as lock-file tools acknowledge. The choice is the user's and
-  is put to them; until it is made D21 stands and `INV-budget` holds only while
-  no process dies holding the lock. Date/Author: 2026-12-12, implementing agent.
+  decided; it had been built as 1,500. Finding (3), the ledger lock, needed the
+  user's decision and is D33. Date/Author: 2026-12-12, implementing agent.
+- D33. Decision (2026-12-12, the user's, on finding (3) of the same review).
+  D21's lock was the existence of a file, and one older than ten seconds was
+  removed as abandoned. Two processes that judged the same lock abandoned could
+  each remove it, the second removing the first's new lock, so both held it:
+  `INV-budget` did not hold in that interleaving. Protocols built from
+  exclusive creation, renaming, and linking were examined and rejected, since
+  each leaves a window; only a kernel advisory lock closes it. The standard
+  library's is forbidden by the `no_std_fs_operations` lint, which can be
+  lifted only for the whole crate. The user chose a dependency instead:
+  `fd-lock` `4.0.4`, which locks a `cap_std` file and builds on `rustix` and
+  `windows-sys`, both already in the lock file. The lock file is now created
+  once and never removed; the lock is tried for a tenth of a second as before;
+  a process that dies holding it releases it, so no lock is ever judged stale.
+  This supersedes the lock of D21 and restores design §7. Red was observed: a
+  live holder whose lock looked old was overridden. Date/Author: 2026-12-12,
+  the user and the implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1200,3 +1209,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: recorded D32, the repairs made for the review of pull request
   464, and reconciled the status and outcomes with the field trials. One
   question, the ledger lock, waits for the user.
+- 2026-12-12: recorded D33, the kernel advisory lock the user authorized for
+  the ledger, which closes the last finding of the review.

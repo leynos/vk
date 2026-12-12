@@ -29,6 +29,7 @@ regex = "1.10.3"
 # File access for user-supplied paths goes through a directory capability
 # (see `src/fs_access.rs`); the crate is already in the lock file.
 cap-std = "4.0"
+fd-lock = "4.0.4"
 diffy = "0.5.1"
 chrono = { version = "0.4.42", features = ["serde", "clock"] }
 graphql_client = "0.16"
