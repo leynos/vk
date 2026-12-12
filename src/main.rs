@@ -10,6 +10,7 @@ mod boxed;
 mod cli_args;
 mod commands;
 // configuration helpers have been folded into `ortho_config`
+mod agent_context;
 mod auth;
 mod branch_pr;
 mod config_loader;
@@ -27,6 +28,7 @@ mod reviews;
 mod summary;
 #[cfg(test)]
 mod test_utils;
+mod watch;
 
 pub use crate::api::GraphQLClient;
 pub use issues::{Issue, fetch_issue};
@@ -36,10 +38,11 @@ pub use review_threads::{
     filter_threads_by_files,
 };
 
-use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs};
-use clap::{Parser, Subcommand};
+use crate::cli_args::{ContextArgs, GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
+use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::LazyLock;
 use thiserror::Error;
@@ -65,6 +68,18 @@ enum Commands {
     ///
     /// The reference must include a fragment of the form `#discussion_r<ID>`
     Resolve(ResolveArgs),
+    /// Watch CI for a pull request revision and report a verdict.
+    ///
+    /// Authenticates only as a GitHub App installation, never with a
+    /// personal token. Exit codes: 0 satisfied, 1 checks failed, 2 usage,
+    /// 3 authentication, 4 superseded, 5 observation unavailable, 8 timeout,
+    /// 130 interrupted.
+    Watch(WatchArgs),
+    /// Describe every command for an agent, as JSON.
+    ///
+    /// The document lists each command's inputs, output modes, and exit
+    /// classes. It is assembled from the same grammar the parser uses.
+    Context(ContextArgs),
 }
 
 /// Parsed command-line arguments for the `vk` binary.
@@ -241,50 +256,133 @@ fn run_on(runtime: std::io::Result<tokio::runtime::Runtime>) -> Result<(), VkErr
 /// Parse the command line, run the selected subcommand and exit with the code
 /// that classifies a failure.
 async fn run() -> Result<(), VkError> {
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
-        .with_writer(std::io::stderr)
-        .init();
+    let raw_arguments: Vec<OsString> = std::env::args_os().collect();
+    let early_mode = watch::early_mode::detect(&Cli::command(), &raw_arguments);
+    init_tracing(early_mode);
     let Cli {
         command,
         global: global_cli,
         config_path,
-    } = Cli::parse();
+    } = match Cli::try_parse_from(&raw_arguments) {
+        Ok(cli) => cli,
+        Err(error) => exit_on_parse_failure(early_mode, &error),
+    };
 
-    let result: Result<(), VkError> = async {
-        let mut global = config_loader::load_global_args_without_cli_overrides()?;
-        let cli_token = global_cli.github_token.clone();
-        global.merge(global_cli);
-        let selected_config = config_loader::selected_config_path(config_path.as_deref())?;
-
-        match command {
-            Commands::Pr(pr_cli) => {
-                let args =
-                    config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-                run_pr(args, &global, cli_token.as_deref()).await
-            }
-            Commands::Issue(issue_cli) => {
-                let args =
-                    config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-                run_issue(args, &global, cli_token.as_deref()).await
-            }
-            Commands::Resolve(resolve_cli) => {
-                let args =
-                    config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-                run_resolve(args, &global, cli_token.as_deref()).await
-            }
-        }
-    }
-    .await;
-
-    if let Err(e) = result {
-        eprintln!("Error: {e}");
-        let code = match &e {
-            VkError::MissingAuth => 2,
-            VkError::CommentNotFound { .. } => 3,
-            _ => 1,
-        };
-        std::process::exit(code);
+    if let Err(error) = dispatch(command, global_cli, config_path.as_deref()).await {
+        exit_on_failure(early_mode, &error);
     }
     Ok(())
+}
+
+/// Load configuration and run the selected sub-command.
+async fn dispatch(
+    command: Commands,
+    global_cli: GlobalArgs,
+    config_path: Option<&std::path::Path>,
+) -> Result<(), VkError> {
+    if let Commands::Context(arguments) = &command {
+        // Describing the commands needs no configuration, and must work
+        // when the configuration is broken.
+        return write_context(arguments, &mut std::io::stdout().lock());
+    }
+    let mut global = config_loader::load_global_args_without_cli_overrides()?;
+    let cli_token = global_cli.github_token.clone();
+    global.merge(global_cli);
+    let selected_config = config_loader::selected_config_path(config_path)?;
+
+    match command {
+        Commands::Pr(pr_cli) => {
+            let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
+            run_pr(args, &global, cli_token.as_deref()).await
+        }
+        Commands::Issue(issue_cli) => {
+            let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
+            run_issue(args, &global, cli_token.as_deref()).await
+        }
+        Commands::Resolve(resolve_cli) => {
+            let args =
+                config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
+            run_resolve(args, &global, cli_token.as_deref()).await
+        }
+        Commands::Watch(cli) => {
+            let invocation = watch::Invocation {
+                cli,
+                selected_config: selected_config.as_deref(),
+                has_cli_personal_token: cli_token.is_some(),
+            };
+            // The handles are left unlocked: an observation spans awaits, and
+            // a held lock would block log events written from other threads.
+            let mut stdout = std::io::stdout();
+            let mut stderr = std::io::stderr();
+            let mut streams = watch::Streams {
+                is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
+                stdout: &mut stdout,
+                stderr: &mut stderr,
+            };
+            let exit_code = watch::run(&invocation, &ortho_config::ProcessEnv, &mut streams).await;
+            exit_unless_success(exit_code);
+            Ok(())
+        }
+        // Answered above, before any configuration is read.
+        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
+    }
+}
+
+/// Write the agent context of this binary's command tree to `out`.
+fn write_context(arguments: &ContextArgs, out: &mut dyn std::io::Write) -> Result<(), VkError> {
+    let context = agent_context::agent_context(Cli::command(), &agent_context::declarations())
+        .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    let document = if arguments.json {
+        serde_json::to_string(&context)
+    } else {
+        serde_json::to_string_pretty(&context)
+    }
+    .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    writeln!(out, "{document}").map_err(|error| VkError::Io(Box::new(error)))
+}
+
+/// Report a failed sub-command and exit with the code that classifies it.
+fn exit_on_failure(early_mode: watch::early_mode::EarlyMode, error: &VkError) -> ! {
+    if early_mode.is_watch {
+        let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
+        std::process::exit(code.into());
+    }
+    eprintln!("Error: {error}");
+    let code = match error {
+        VkError::MissingAuth => 2,
+        VkError::CommentNotFound { .. } => 3,
+        _ => 1,
+    };
+    std::process::exit(code);
+}
+
+/// Install the tracing subscriber, keeping machine-framed stderr clean.
+///
+/// `watch --json` promises that stderr holds at most one diagnostic document,
+/// so log events are written there only when `RUST_LOG` asks for them.
+fn init_tracing(early_mode: watch::early_mode::EarlyMode) {
+    let is_machine_framed = early_mode.is_watch && early_mode.wants_json;
+    if is_machine_framed && std::env::var_os("RUST_LOG").is_none() {
+        return;
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+}
+
+/// Report an argument-parsing failure and exit.
+///
+/// `watch --json` receives a diagnostic document; every other invocation
+/// keeps `clap`'s own message and exit code.
+fn exit_on_parse_failure(early_mode: watch::early_mode::EarlyMode, error: &clap::Error) -> ! {
+    watch::parse_failure_exit(early_mode, error, &mut std::io::stderr().lock())
+        .map_or_else(|| error.exit(), |code| std::process::exit(code.into()))
+}
+
+/// Exit with a non-zero `code`, or continue to a normal return for zero.
+fn exit_unless_success(code: u8) {
+    if code != 0 {
+        std::process::exit(code.into());
+    }
 }

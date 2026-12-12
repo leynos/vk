@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3da4099ff4712bef5a0248a90f22d60b363362023a1a680178e49b7e641b1176 # shrinks to actions = [Stream(Attached), Answer(Success), Stream(Hint), Answer(Success)]

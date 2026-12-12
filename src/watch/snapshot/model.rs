@@ -1,0 +1,240 @@
+//! The evidence model: what one read of a pull request established.
+//!
+//! A [`Snapshot`] binds a set of check records to the revision they belong
+//! to and says explicitly whether the collection is complete. Verdict logic
+//! consumes only this model, never a wire type.
+
+use chrono::{DateTime, Utc};
+
+/// Lifecycle state of the pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrState {
+    /// Open for review.
+    Open,
+    /// Closed without merging.
+    Closed,
+    /// Merged.
+    Merged,
+}
+
+impl PrState {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+        }
+    }
+}
+
+/// Which GitHub mechanism reported a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckKind {
+    /// A check run, such as a GitHub Actions job.
+    CheckRun,
+    /// A legacy commit status context.
+    Status,
+    /// A workflow run, the evidence a run watch is decided on.
+    WorkflowRun,
+    /// A job of a workflow run, shown beside the run.
+    Job,
+    /// A required check that nothing has reported yet.
+    Expected,
+}
+
+impl CheckKind {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::CheckRun => "check_run",
+            Self::Status => "status",
+            Self::WorkflowRun => "workflow_run",
+            Self::Job => "job",
+            Self::Expected => "expected",
+        }
+    }
+}
+
+/// Classified state of one check.
+///
+/// `Neutral` and `Skipped` are kept apart from `Success` because GitHub
+/// reports them separately, although all three satisfy a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckState {
+    /// Not yet terminal.
+    Pending,
+    /// Completed successfully.
+    Success,
+    /// Completed with a neutral conclusion.
+    Neutral,
+    /// Skipped.
+    Skipped,
+    /// Completed without satisfying the check.
+    Failure,
+    /// Terminal, with a conclusion this program cannot classify.
+    Unknown,
+}
+
+impl CheckState {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Success => "success",
+            Self::Neutral => "neutral",
+            Self::Skipped => "skipped",
+            Self::Failure => "failure",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// One check run or commit status on the observed commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckRecord {
+    /// Check-run name or status context.
+    pub(crate) name: String,
+    /// Reporting mechanism.
+    pub(crate) kind: CheckKind,
+    /// Classified state.
+    pub(crate) state: CheckState,
+    /// Link to the check's details, when GitHub supplied one.
+    pub(crate) url: Option<String>,
+    /// Slug of the app that owns a check run.
+    pub(crate) app: Option<String>,
+    /// Identifier of that app, which a required check can be bound to.
+    pub(crate) app_id: Option<u64>,
+    /// Whether the pull request needs this check to merge: GitHub's own
+    /// marking, or the policy's under `--required`. `None` where nothing
+    /// says, as for the jobs of a workflow run. The marking describes a
+    /// check that reported; it cannot reveal a required one that did not.
+    pub(crate) is_required: Option<bool>,
+}
+
+/// Why a collection cannot be trusted as the whole evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IncompleteReason {
+    /// More records exist than the collection bound allows.
+    CollectionLimit,
+    /// The head commit or the collection changed between pages of one read.
+    InconsistentRead,
+    /// The rollup belongs to a commit other than the pull request head.
+    StaleRollup,
+}
+
+impl IncompleteReason {
+    /// Stable name used in documents.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::CollectionLimit => "collection_limit",
+            Self::InconsistentRead => "inconsistent_read",
+            Self::StaleRollup => "stale_rollup",
+        }
+    }
+
+    /// Whether a later read could plausibly be complete.
+    pub(crate) const fn is_transient(self) -> bool {
+        match self {
+            Self::CollectionLimit => false,
+            Self::InconsistentRead | Self::StaleRollup => true,
+        }
+    }
+}
+
+/// Whether a snapshot holds the whole evidence for its revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Completeness {
+    /// Every page was read and belongs to one revision.
+    Complete,
+    /// The collection is partial; it can never support a verdict.
+    Incomplete(IncompleteReason),
+}
+
+/// The branch a pull request targets, and the commit that branch pointed at.
+///
+/// A pull request can be retargeted, and its base branch can move, without
+/// the head changing. Either is a change of what the pull request would
+/// merge into, so a verdict must not straddle it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Base {
+    /// Name of the base branch.
+    pub(crate) ref_name: String,
+    /// Full SHA the base branch pointed at.
+    pub(crate) sha: String,
+}
+
+/// One complete or explicitly partial read of a watch target.
+///
+/// For a pull request, `checks` are its head commit's checks and statuses.
+/// For a workflow run, `checks` holds the run itself, `attempt` says which
+/// attempt was read, and `jobs` lists that attempt's jobs for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Snapshot {
+    /// Full SHA of the commit the evidence belongs to: the pull request head
+    /// when the read began, or the commit a run was started for.
+    pub(crate) head_sha: String,
+    /// Attempt of a workflow run that was read; `None` for a pull request.
+    pub(crate) attempt: Option<u64>,
+    /// What the pull request would merge into when the read began.
+    pub(crate) base: Base,
+    /// Lifecycle state of the pull request.
+    pub(crate) pr_state: PrState,
+    /// The evidence a verdict is decided on.
+    pub(crate) checks: Vec<CheckRecord>,
+    /// Jobs of a workflow run attempt. They are reported, not evaluated:
+    /// GitHub decides whether a run passed, and a job that is allowed to
+    /// fail does not fail its run.
+    pub(crate) jobs: Vec<CheckRecord>,
+    /// Whether `checks` is the whole evidence.
+    pub(crate) completeness: Completeness,
+    /// When the read finished.
+    pub(crate) observed_at: DateTime<Utc>,
+}
+
+impl Snapshot {
+    /// The records to count and list for a reader: a run's jobs, or a pull
+    /// request's checks.
+    pub(crate) fn reported(&self) -> &[CheckRecord] {
+        if self.attempt.is_some() {
+            &self.jobs
+        } else {
+            &self.checks
+        }
+    }
+}
+
+/// Tally of check states in one snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub(crate) struct Counts {
+    /// Checks that satisfy: success, neutral, or skipped.
+    pub(crate) satisfied: usize,
+    /// Checks that completed without satisfying.
+    pub(crate) failed: usize,
+    /// Checks not yet terminal.
+    pub(crate) pending: usize,
+    /// Terminal checks with an unclassifiable conclusion.
+    pub(crate) unknown: usize,
+}
+
+impl Counts {
+    /// Tally `checks`.
+    pub(crate) fn of(checks: &[CheckRecord]) -> Self {
+        checks.iter().fold(Self::default(), |mut counts, check| {
+            match check.state {
+                CheckState::Success | CheckState::Neutral | CheckState::Skipped => {
+                    counts.satisfied += 1;
+                }
+                CheckState::Failure => counts.failed += 1,
+                CheckState::Pending => counts.pending += 1,
+                CheckState::Unknown => counts.unknown += 1,
+            }
+            counts
+        })
+    }
+
+    /// Total number of checks tallied.
+    pub(crate) const fn total(&self) -> usize {
+        self.satisfied + self.failed + self.pending + self.unknown
+    }
+}

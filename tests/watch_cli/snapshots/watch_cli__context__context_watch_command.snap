@@ -1,0 +1,210 @@
+---
+source: tests/watch_cli/context.rs
+expression: pretty
+---
+{
+  "async_submission": null,
+  "bypass_flag": null,
+  "canonical_verb": null,
+  "delivery_route": null,
+  "dry_run_flag": null,
+  "examples": [
+    {
+      "command": "vk watch --json https://github.com/OWNER/REPO/pull/123",
+      "output_mode": "json"
+    },
+    {
+      "command": "vk watch --required --json --timeout 30m https://github.com/OWNER/REPO/pull/123",
+      "output_mode": "json"
+    },
+    {
+      "command": "vk watch https://github.com/OWNER/REPO/actions/runs/456",
+      "output_mode": "human"
+    }
+  ],
+  "inputs": [
+    {
+      "default": null,
+      "enum_values": [],
+      "long": null,
+      "name": "target",
+      "required": true,
+      "value_type": "string"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "required",
+      "name": "required",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": null,
+      "enum_values": [],
+      "long": "expect-head",
+      "name": "expect_head",
+      "required": false,
+      "value_type": "string"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "follow-head",
+      "name": "follow_head",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": null,
+      "enum_values": [
+        "auto",
+        "sse",
+        "poll"
+      ],
+      "long": "transport",
+      "name": "transport",
+      "required": false,
+      "value_type": "enum"
+    },
+    {
+      "default": null,
+      "enum_values": [],
+      "long": "timeout",
+      "name": "timeout",
+      "required": false,
+      "value_type": "string"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "json",
+      "name": "json",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "stream",
+      "name": "stream",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "no-input",
+      "name": "no_input",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": null,
+      "enum_values": [],
+      "long": "limit",
+      "name": "limit",
+      "required": false,
+      "value_type": "string"
+    },
+    {
+      "default": "false",
+      "enum_values": [],
+      "long": "plain",
+      "name": "plain",
+      "required": false,
+      "value_type": "bool"
+    },
+    {
+      "default": null,
+      "enum_values": [
+        "auto",
+        "always",
+        "never"
+      ],
+      "long": "color",
+      "name": "color",
+      "required": false,
+      "value_type": "enum"
+    }
+  ],
+  "interaction_mode": "non_interactive",
+  "mutation_effect": "read_only",
+  "output": {
+    "exit_classes": [
+      {
+        "meaning": "Complete evidence satisfies the selected CI policy",
+        "name": "satisfied"
+      },
+      {
+        "meaning": "Complete observation has a negative CI verdict",
+        "name": "checks_failed"
+      },
+      {
+        "meaning": "Invalid target, options, or configuration",
+        "name": "usage"
+      },
+      {
+        "meaning": "Credentials or required resource access unavailable",
+        "name": "authentication"
+      },
+      {
+        "meaning": "The pinned head changed",
+        "name": "superseded"
+      },
+      {
+        "meaning": "Unsupported capability, incomplete policy, or unclassifiable evidence",
+        "name": "observation_unavailable"
+      },
+      {
+        "meaning": "The overall deadline expired",
+        "name": "timeout"
+      },
+      {
+        "meaning": "The caller cancelled observation",
+        "name": "interrupted"
+      }
+    ],
+    "stderr_diagnostics": true,
+    "stdout": "data",
+    "supports_json": true
+  },
+  "output_modes": [
+    "human",
+    "json"
+  ],
+  "pagination": null,
+  "path": [
+    "vk",
+    "watch"
+  ],
+  "renderer": {
+    "human": {
+      "closed_stdin": "ignored",
+      "colour": "auto",
+      "pager": "never",
+      "plain": "available",
+      "progress": "never",
+      "stderr": "text",
+      "stdout": "text",
+      "supported": true,
+      "tty": "adapts"
+    },
+    "machine": {
+      "closed_stdin": "ignored",
+      "colour": "never",
+      "pager": "never",
+      "plain": "always",
+      "progress": "never",
+      "stderr": "structured",
+      "stdout": "structured",
+      "subprocess_inheritance": "forbidden",
+      "supported": true,
+      "tty": "independent",
+      "width": {
+        "kind": "unbounded"
+      }
+    }
+  },
+  "summary": "Watch CI for a pull request revision and report a verdict"
+}

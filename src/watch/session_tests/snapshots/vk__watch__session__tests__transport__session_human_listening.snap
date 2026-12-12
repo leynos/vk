@@ -1,0 +1,10 @@
+---
+source: src/watch/session_tests/transport.rs
+expression: ran.stdout
+---
+Watching https://github.com/octo/widgets/pull/7
+Listening for events from GitHub
+Revision 111111111111
+Checks: 1 satisfied, 0 failed, 0 pending
+Waiting: checks finished; confirming with a final read
+✔ CI satisfied for 111111111111: 1 satisfied, 0 failed, 0 pending (all observed checks; read 0s ago)

@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "unknown_argument",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "unknown argument: --frobnicate",
+  "retryable": false,
+  "schema_version": "1"
+}

@@ -1,0 +1,211 @@
+//! Named cases for revision identity: a moved head under each policy, and a
+//! base that changes while the head stays put.
+
+use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_under};
+use crate::watch::reducer::{
+    Cadence, Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Verdict,
+};
+use crate::watch::snapshot::{Base, CheckState, Snapshot};
+
+/// A passing snapshot of `head`.
+fn passing(head: &str) -> Snapshot {
+    snapshot(head, &[CheckState::Success])
+}
+
+/// A passing snapshot of `HEAD` whose base branch points at `base_sha`.
+fn passing_on_base(ref_name: &str, base_sha: &str) -> Snapshot {
+    Snapshot {
+        base: Base {
+            ref_name: ref_name.to_owned(),
+            sha: base_sha.to_owned(),
+        },
+        ..passing(HEAD)
+    }
+}
+
+/// The report that the head moved from `HEAD` to `OTHER_HEAD`.
+fn head_moved() -> Effect {
+    Effect::Report(Progress::HeadChanged {
+        from: HEAD.to_owned(),
+        to: OTHER_HEAD.to_owned(),
+    })
+}
+
+#[test]
+fn a_followed_head_change_discards_the_candidate_and_starts_again() {
+    let (mut state, effects) = started_under(HeadPolicy::Follow, passing(HEAD));
+    let (ticket, purpose) = fetched(&effects);
+    assert_eq!(
+        purpose,
+        Purpose::Verification,
+        "the old head had a candidate"
+    );
+
+    // The read that would have confirmed the old head finds a new one.
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: passing(OTHER_HEAD),
+    });
+
+    assert!(
+        finished(&effects).is_none(),
+        "a pass on the old head must not be published for the new one: {effects:?}"
+    );
+    assert!(
+        effects.contains(&head_moved()),
+        "the move is reported: {effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Report(Progress::Pinned { .. }))),
+        "a move is not announced as a first pin: {effects:?}"
+    );
+    let (ticket, purpose) = fetched(&effects);
+    assert_eq!(
+        purpose,
+        Purpose::Verification,
+        "the new head's own evidence proposes a candidate"
+    );
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: passing(OTHER_HEAD),
+    });
+    assert!(
+        matches!(
+            finished(&effects),
+            Some(Outcome::Completed { verdict: Verdict::Satisfied, snapshot })
+                if snapshot.head_sha == OTHER_HEAD
+        ),
+        "the verdict is for the head now observed: {effects:?}"
+    );
+}
+
+#[test]
+fn a_followed_head_with_running_checks_keeps_waiting() {
+    let (mut state, effects) = started_under(HeadPolicy::Follow, passing(HEAD));
+    let (ticket, _) = fetched(&effects);
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(OTHER_HEAD, &[CheckState::Pending]),
+    });
+
+    assert!(
+        effects.contains(&head_moved()),
+        "the move is reported: {effects:?}"
+    );
+    assert_eq!(
+        effects.last(),
+        Some(&Effect::Wait(Cadence::Routine)),
+        "the new head's checks are awaited: {effects:?}"
+    );
+}
+
+#[test]
+fn a_followed_head_reports_its_counts_afresh() {
+    let (mut state, effects) = started_under(HeadPolicy::Follow, passing(HEAD));
+    let (ticket, _) = fetched(&effects);
+
+    // Same tally as before, but for a different commit.
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: passing(OTHER_HEAD),
+    });
+
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Report(Progress::Checks { .. }))),
+        "a tally for a new head is news even when the numbers match: {effects:?}"
+    );
+}
+
+#[test]
+fn a_later_read_reports_which_checks_changed() {
+    let before = snapshot(HEAD, &[CheckState::Pending, CheckState::Pending]);
+    let (mut state, effects) = started_under(HeadPolicy::Pin(None), before);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Report(Progress::Checks { changes, .. }) if changes.is_empty()
+        )),
+        "the first read has nothing to compare with: {effects:?}"
+    );
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(HEAD, &[CheckState::Pending, CheckState::Failure]),
+    });
+
+    let changed: Vec<&str> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Report(Progress::Checks { changes, .. }) => Some(changes),
+            _ => None,
+        })
+        .flatten()
+        .map(|change| change.name.as_str())
+        .collect();
+    assert_eq!(changed, ["check-1"], "only the check that moved is named");
+}
+
+#[test]
+fn a_read_that_finds_nothing_new_reports_no_tally() {
+    let pending = || snapshot(HEAD, &[CheckState::Pending]);
+    let (mut state, _) = started_under(HeadPolicy::Pin(None), pending());
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: pending(),
+    });
+
+    assert_eq!(
+        effects,
+        [Effect::Wait(Cadence::Routine)],
+        "a quiet read produces no progress at all"
+    );
+}
+
+#[rstest::rstest]
+#[case::retargeted(passing_on_base("release", "b1"))]
+#[case::base_moved(passing_on_base("main", "b2"))]
+fn a_base_change_during_verification_is_not_published(#[case] changed: Snapshot) {
+    let first = passing_on_base("main", "b1");
+    let (mut state, effects) = started_under(HeadPolicy::Pin(None), first);
+    let (ticket, _) = fetched(&effects);
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: changed.clone(),
+    });
+
+    assert!(
+        finished(&effects).is_none(),
+        "a verdict must not straddle a base change: {effects:?}"
+    );
+    let (ticket, purpose) = fetched(&effects);
+    assert_eq!(
+        purpose,
+        Purpose::Verification,
+        "the evidence is confirmed again against the new base"
+    );
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: changed,
+    });
+    assert!(
+        matches!(
+            finished(&effects),
+            Some(Outcome::Completed {
+                verdict: Verdict::Satisfied,
+                ..
+            })
+        ),
+        "two agreeing reads of one base publish: {effects:?}"
+    );
+}

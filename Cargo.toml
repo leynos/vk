@@ -13,7 +13,15 @@ clap = { version = "4.5.47", features = ["derive"] }
 serde = { version = "1.0.196", features = ["derive"] }
 serde_json = "1.0.113"
 serde_path_to_error = "0.1.17"
-tokio = { version = "1.36.0", features = ["rt-multi-thread", "macros", "time"] }
+# `signal` lets `vk watch` turn Ctrl-C and SIGTERM into a cancelled
+# observation with its own exit code instead of an abrupt death.
+tokio = { version = "1.36.0", features = [
+    "rt-multi-thread",
+    "macros",
+    "time",
+    "signal",
+    "sync",
+] }
 termimad = "0.35.1"
 thiserror = "2.0.16"
 url = "2.5.0"
@@ -89,6 +97,9 @@ camino = "1.2"
 tempfile = "3.22.0"
 serial_test = "3.2.0"
 rstest = "0.28.0"
+# Behavioural tests bind Gherkin scenarios to `rstest` fixtures (AGENTS.md).
+rstest-bdd = "0.6.0"
+rstest-bdd-macros = "0.6.0"
 assert_cmd = "2.0"
 third-wheel = "0.6"
 tokio = { version = "1.36.0", features = ["full"] }

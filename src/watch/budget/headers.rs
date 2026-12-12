@@ -1,0 +1,159 @@
+//! Read what a response says about the allowance it was charged to.
+
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use http::{HeaderMap, Response, StatusCode};
+use hyper::body::Bytes;
+
+/// How long GitHub asked a client to stay away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pause {
+    /// For this long, from a `retry-after` header.
+    For(Duration),
+    /// Until the window resets: the allowance is exhausted.
+    UntilReset,
+    /// GitHub limited the request without saying for how long.
+    Unspecified,
+}
+
+/// The rate-limit facts carried by one response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RateReport {
+    /// Size of the allowance.
+    pub(crate) limit: Option<u32>,
+    /// Units GitHub says remain.
+    pub(crate) remaining: Option<u32>,
+    /// When the window resets.
+    pub(crate) reset_at: Option<DateTime<Utc>>,
+    /// The pause GitHub asked for, when it limited this request.
+    pub(crate) pause: Option<Pause>,
+}
+
+/// Parse a header holding one unsigned decimal number.
+fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
+    headers.get(name)?.to_str().ok()?.trim().parse().ok()
+}
+
+/// Return true for a primary or secondary rate-limit response.
+pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
+    let headers = response.headers();
+    let is_exhausted = number::<u32>(headers, "x-ratelimit-remaining") == Some(0);
+    let is_limit_status = matches!(
+        response.status(),
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+    );
+    is_limit_status && (is_exhausted || headers.contains_key("retry-after"))
+}
+
+/// The pause a rate-limited response asks for.
+fn pause(response: &Response<Bytes>, remaining: Option<u32>) -> Option<Pause> {
+    if !is_rate_limited(response) {
+        return None;
+    }
+    if let Some(seconds) = number::<u64>(response.headers(), "retry-after") {
+        return Some(Pause::For(Duration::from_secs(seconds)));
+    }
+    if remaining == Some(0) {
+        return Some(Pause::UntilReset);
+    }
+    Some(Pause::Unspecified)
+}
+
+/// Read the rate-limit facts from `response`.
+///
+/// Headers that are absent or malformed are reported as unknown; they are
+/// never guessed at.
+pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
+    let headers = response.headers();
+    let remaining = number(headers, "x-ratelimit-remaining");
+    RateReport {
+        limit: number(headers, "x-ratelimit-limit"),
+        remaining,
+        reset_at: number::<i64>(headers, "x-ratelimit-reset")
+            .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0)),
+        pause: pause(response, remaining),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for reading rate-limit headers.
+
+    use std::time::Duration;
+
+    use chrono::{DateTime, Utc};
+    use http::Response;
+    use hyper::body::Bytes;
+    use rstest::rstest;
+
+    use super::{Pause, RateReport, is_rate_limited, rate_report};
+
+    /// A response with `status` and the given headers.
+    fn response(status: u16, headers: &[(&str, &str)]) -> Response<Bytes> {
+        let mut builder = Response::builder().status(status);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        builder.body(Bytes::new()).expect("response is well formed")
+    }
+
+    #[test]
+    fn reads_the_window_from_an_ordinary_response() {
+        let report = rate_report(&response(
+            200,
+            &[
+                ("x-ratelimit-limit", "5000"),
+                ("x-ratelimit-remaining", "4321"),
+                ("x-ratelimit-reset", "3600"),
+            ],
+        ));
+        assert_eq!(
+            report,
+            RateReport {
+                limit: Some(5000),
+                remaining: Some(4321),
+                reset_at: DateTime::<Utc>::from_timestamp(3600, 0),
+                pause: None,
+            },
+            "an ordinary response reports its window and asks for no pause"
+        );
+    }
+
+    #[rstest]
+    #[case::absent(&[])]
+    #[case::not_numbers(&[("x-ratelimit-remaining", "many"), ("x-ratelimit-reset", "soon")])]
+    #[case::negative(&[("x-ratelimit-remaining", "-1")])]
+    fn missing_or_malformed_headers_are_unknown(#[case] headers: &[(&str, &str)]) {
+        assert_eq!(
+            rate_report(&response(200, headers)),
+            RateReport::default(),
+            "nothing is guessed from {headers:?}"
+        );
+    }
+
+    #[rstest]
+    #[case::retry_after(429, &[("retry-after", "90")], Some(Pause::For(Duration::from_secs(90))))]
+    #[case::secondary(403, &[("retry-after", "60")], Some(Pause::For(Duration::from_secs(60))))]
+    #[case::exhausted(403, &[("x-ratelimit-remaining", "0")], Some(Pause::UntilReset))]
+    #[case::unparseable_retry_after(429, &[("retry-after", "later")], Some(Pause::Unspecified))]
+    #[case::plain_forbidden(403, &[("x-ratelimit-remaining", "12")], None)]
+    #[case::success_at_zero(200, &[("x-ratelimit-remaining", "0")], None)]
+    fn a_limited_response_says_how_long_to_stay_away(
+        #[case] status: u16,
+        #[case] headers: &[(&str, &str)],
+        #[case] expected: Option<Pause>,
+    ) {
+        let response = response(status, headers);
+        assert_eq!(
+            rate_report(&response).pause,
+            expected,
+            "unexpected pause for {status} with {headers:?}"
+        );
+        assert_eq!(
+            is_rate_limited(&response),
+            expected.is_some(),
+            "a pause is reported exactly when the response is a rate limit"
+        );
+    }
+}

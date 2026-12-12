@@ -179,6 +179,383 @@ deliberate transport boundary is recorded in
 [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
+## Watch CI for a pull request
+
+`vk watch` waits until the checks for one pull request revision finish, then
+reports whether they passed:
+
+```bash
+vk watch https://github.com/leynos/vk/pull/191 --timeout 45m
+```
+
+The command pins the head commit it first sees and observes that commit only.
+It polls GitHub, and when every check has finished it reads the checks once
+more before reporting, so a verdict is never based on a single read. If the
+head moves, the watch stops with exit code 4 instead of following the new
+commit; start a new watch for the new head.
+
+`--follow-head` asks for the opposite: after a push, the watch discards what it
+read for the old commit and starts again on the new one, and the verdict names
+the head it is for. The deadline is not extended. `--follow-head` and
+`--expect-head` cannot be combined.
+
+A pull request can also change what it would merge into without its head
+moving: it can be retargeted, or its base branch can move. If that happens
+between the read that proposes a verdict and the read that confirms it, the
+watch confirms again instead of reporting. The result records the base it was
+read against as `target.base_ref` and `target.base_sha`.
+
+By default the watch evaluates every check and commit status that GitHub
+reports for the revision, and the result says `"selection": "all_observed"`.
+That makes no claim about a required check that never reported. A check that
+the pull request does not need in order to merge still fails this verdict. To
+tell the two apart, each item carries GitHub's `required` marking, and
+`counts.failed_required` says how many failed checks are required: `0` beside a
+`failed` verdict means only optional checks failed, and the human summary says
+so. The marking covers checks that reported; use `--required` for a verdict on
+the required checks alone.
+
+A verdict describes the checks of a revision, so a merged or closed pull
+request whose checks have finished still gets one; `target.state` is `open`,
+`closed`, or `merged`.
+
+### Watch only the required checks
+
+```sh
+vk watch --required https://github.com/OWNER/REPO/pull/123
+```
+
+With `--required` the watch decides on the checks the base branch requires and
+on nothing else. It reads the requirements from the rulesets that apply to the
+branch and from classic branch protection, and reads them again before it
+reports a verdict.
+
+- A check that is not required cannot fail the watch, and is not listed.
+- A required check that has not reported is pending, and is listed with
+  `"kind": "expected"`. The watch waits for it until the deadline.
+- When a check run and a commit status share a required name, both must pass.
+- When the policy names the app that must report a check, a check run from
+  another app is not counted. A commit status does not say which app set it, so
+  a status with that name gives exit code 5 instead of a verdict.
+
+The result says `"selection": "required"` and `"requirements_complete": true`.
+
+`--required` needs the App to hold the `Administration: read` permission,
+because GitHub shows classic branch protection to nothing less, and a branch
+governed by rulesets alone cannot be told from one that also has it. A check
+GitHub marks as required is counted even if no rule that was read names it. The
+watch asks for that permission only when `--required` is given. It never
+reports on all observed checks instead: a policy that cannot be established
+whole ends the watch with exit code 5 and one of two codes.
+
+Table: Diagnostics of `--required`.
+
+| Code                       | Meaning                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| `requirements_unavailable` | The rules or the branch protection could not be read; the message names the reason.    |
+| `no_required_checks`       | Both were read and the base branch requires no checks. Omit `--required` to watch all. |
+
+The reasons are `branch_protection_inaccessible`, `rules_inaccessible`,
+`unsupported_rule` (a ruleset that requires whole workflows rather than named
+checks), and `too_many_rules`.
+
+### Watch a workflow run
+
+The target may instead be one GitHub Actions workflow run:
+
+```bash
+vk watch https://github.com/leynos/vk/actions/runs/9876543210 --json
+```
+
+The watch is bound to the attempt the run is on when it is first read, and it
+reports the conclusion GitHub gives that attempt. If the run is re-run, the
+watch stops with exit code 4 and the code `attempt_superseded` instead of
+following the new attempt. A URL ending in `/attempts/N` requires attempt `N`
+to be the current one, and is superseded otherwise.
+
+The verdict follows the run, not its jobs: a job that the workflow allows to
+fail is counted as failed although the run is satisfied. `counts` and
+`check_items` describe the jobs of the attempt, with `kind` set to `job`, and
+the human transcript lists them as `Jobs`. In place of the pull request fields
+the result's `target` carries `"type": "workflow_run"`, `run_id` (a string),
+`attempt`, `state` (the run's own state), and `head_sha`; there is no
+`selection` field. A run with more than 1,000 jobs is refused with exit code 5.
+
+`--required`, `--expect-head`, and `--follow-head` apply only to pull requests
+and are usage errors for a run. A run watch needs the App to have read access
+to metadata and Actions, and asks for no other permission.
+
+### Set up the GitHub App
+
+`vk watch` authenticates as a GitHub App installation and never uses a personal
+token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
+key are ignored, and `--github-token` is refused. The App must be installed on
+the repository with read access to metadata, contents, pull requests, checks,
+and commit statuses, to Actions when workflow runs are watched, and to
+administration when [required checks](#watch-only-the-required-checks) are
+watched. Contents is what lets the App see the head commit of a private
+repository; without it GitHub refuses the token and the watch exits 3. Set
+`RUST_LOG=vk=debug` to see why a response could not be interpreted.
+
+Create `~/.config/vk/watch-host.toml` (or
+`$XDG_CONFIG_HOME/vk/watch-host.toml`):
+
+```toml
+app_id = 123456
+```
+
+The App's private key is read from `github-app.pem` in the same directory. The
+key file must be readable by its owner only (`chmod 600`); `vk watch` refuses a
+key that other users can read or write.
+
+Table: Keys of `watch-host.toml`.
+
+| Key                 | Default                  | Meaning                                                                  |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------ |
+| `app_id`            | required                 | The App ID or client ID.                                                 |
+| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.     |
+| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
+| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
+| `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
+| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
+| `graphql_reserve`   | `1500`                   | GraphQL points per hour that watches leave unspent.                      |
+
+These keys decide where a credential is created and sent, so they are read only
+from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
+or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
+`VK_WATCH_HOST_CONFIG` names an alternative file.
+
+### Shared request allowance
+
+Every watch on a host spends the same GitHub App allowance, so watches keep a
+small ledger in `$XDG_STATE_HOME/vk/watch-ledger.json` (by default
+`~/.local/state/vk/`). It holds counts and times only, never a credential or a
+repository name. Through it, concurrent watches together leave the configured
+reserve unspent, send at most four requests at once, and all honour a pause
+that GitHub asked any one of them for.
+
+A request the ledger does not admit is not sent. The watch waits and asks
+again, and if the deadline arrives first it exits with code 8 and one of these
+`last_observation.blocking` values: `quota_reserve` (reads resume when GitHub's
+window resets), `rate_limit_cooldown`, `quota_busy`, or
+`quota_ledger_unavailable`. A ledger that cannot be locked or parsed stops all
+requests instead of allowing unmetered polling; delete the file to start again
+from GitHub's next reply.
+
+### Event streams
+
+A watch of a pull request asks GitHub for an event stream, so that it reads the
+pull request when something changes instead of on a timer. GitHub Event Streams
+is a preview that an account must be enrolled in. The watch tells a person
+which case applies on the second line of its transcript, and a program through
+`transport` in the result and in the `started` record:
+
+- `sse`: events are being heard, and the watch otherwise reads only every four
+  to six minutes as a safety net.
+- `hybrid`: events are being heard, but the revision has commit statuses,
+  which no event announces, so the watch also reads at the polling interval.
+- `poll`: there is no stream. The transcript says why, for example
+  `Polling: event streams are not enabled for this account`.
+
+An event is only a reason to read: no verdict is taken from what an event says.
+A stream that drops is attached again with growing pauses of up to a minute,
+and the watch polls meanwhile. A finding that the account is not enrolled is
+kept for one hour beside the request ledger, so later watches do not ask again.
+Subscriptions are shared by every watch of the same pull request and are left
+to expire; the watch never deletes one.
+
+`--transport poll` never asks for a stream. `--transport sse` requires one: if
+GitHub refuses the subscription, the watch reads nothing and exits with code 5
+and `transport_unavailable`, whose message names the reason. A workflow run is
+always polled, and `--transport sse` is refused for one.
+
+### Options
+
+Table: Options of `vk watch`.
+
+| Option               | Meaning                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------- |
+| `--timeout DURATION` | Overall deadline, such as `90s`, `45m`, or `1h30m`; default `45m`, maximum `24h`.     |
+| `--expect-head SHA`  | Stop with exit code 4 unless the pull request head is this full 40-character SHA.     |
+| `--follow-head`      | Start again on each new head instead of stopping when the head moves.                 |
+| `--required`         | Decide on the checks the base branch requires; pull requests only.                    |
+| `--json`             | Write one result document to stdout, or one diagnostic document to stderr.            |
+| `--stream`           | With `--json`, write progress records as JSON Lines before the result.                |
+| `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
+| `--transport POLICY` | `auto` (default), `poll`, or `sse`; see [event streams](#event-streams).              |
+| `--plain`            | Do not decorate the human transcript.                                                 |
+| `--color WHEN`       | `auto`, `always`, or `never`. `NO_COLOR` disables automatic colour.                   |
+| `--no-input`         | Accepted for scripts; `vk watch` never prompts.                                       |
+
+`timeout`, `transport`, `limit`, `plain`, and `color` may be set under
+`[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
+variables. The target, `--expect-head`, `--follow-head`, `--required`, `--json`,
+`--stream`, and `--no-input` are read from the command line only.
+
+### Exit codes
+
+Table: Exit codes of `vk watch`.
+
+| Code | Class                     | Meaning                                                                      |
+| ---- | ------------------------- | ---------------------------------------------------------------------------- |
+| 0    | `satisfied`               | Every selected check finished with success, neutral, or skipped.             |
+| 1    | `checks_failed`           | The observation completed and at least one check failed.                     |
+| 2    | `usage`                   | Invalid target, options, or configuration, including host configuration.     |
+| 3    | `authentication`          | The key, the App, or the installation cannot read the target.                |
+| 4    | `superseded`              | The pull request head or the run attempt is not the pinned one.              |
+| 5    | `observation_unavailable` | An unsupported capability, an unreadable policy, or an unclassifiable check. |
+| 8    | `timeout`                 | The deadline expired; the diagnostic carries the last state seen.            |
+| 130  | `interrupted`             | The watch was cancelled with Ctrl-C or `SIGTERM`.                            |
+
+Exit code 1 is the only non-zero code that comes with a result. A pull request
+with no checks is not treated as passing: the watch waits for checks to appear
+until the deadline.
+
+### Machine output
+
+With `--json`, a completed observation writes exactly one line to stdout and
+nothing to stderr. The document is shown here across several lines for reading:
+
+```json
+{
+  "schema_version": "1",
+  "kind": "vk.watch.result",
+  "target": {
+    "type": "pull_request",
+    "url": "https://github.com/leynos/vk/pull/191",
+    "head_sha": "1111111111111111111111111111111111111111",
+    "evaluated_sha": "1111111111111111111111111111111111111111",
+    "base_ref": "main",
+    "base_sha": "2222222222222222222222222222222222222222",
+    "state": "open"
+  },
+  "selection": "all_observed",
+  "verdict": "satisfied",
+  "evidence_complete": true,
+  "observed_at": "2026-12-11T01:02:03Z",
+  "counts": {
+    "satisfied": 7,
+    "failed": 0,
+    "pending": 0,
+    "unknown": 0,
+    "failed_required": 0
+  },
+  "check_items": {
+    "total": 7,
+    "returned": 7,
+    "truncated": false,
+    "items": []
+  },
+  "transport": "poll",
+  "auth": {
+    "kind": "app_installation",
+    "app_id": "123456",
+    "installation_id": "456"
+  },
+  "requests": {
+    "rest": 2,
+    "graphql": 3,
+    "graphql_points": 3,
+    "reconnects": 0
+  },
+  "exit_code": 0
+}
+```
+
+The `items` array is shortened here; each item has `name`, `kind`, `state`,
+and, when GitHub supplies them, `url`, `app`, and `required`. Failed checks are
+listed first. A valid result document is not a passing verdict: read `verdict`
+or the exit code.
+
+Every other outcome writes nothing to stdout and exactly one diagnostic line to
+stderr:
+
+```json
+{
+  "schema_version": "1",
+  "kind": "vk.watch.diagnostic",
+  "class": "superseded",
+  "code": "head_superseded",
+  "exit_code": 4,
+  "retryable": false,
+  "message": "the pull request head is 2222222222222222222222222222222222222222, not the pinned revision 1111111111111111111111111111111111111111"
+}
+```
+
+### Progress stream
+
+`--json --stream` writes one JSON record per line to stdout while the watch
+runs, and ends with the result document. `--stream` without `--json` is a usage
+error.
+
+```json
+{"schema_version":"1","kind":"vk.watch.event","sequence":0,"observed_at":"2026-12-11T01:00:00Z","event":"started","target":{"type":"pull_request","url":"https://github.com/leynos/vk/pull/191"},"head_sha":"1111111111111111111111111111111111111111","transport":"poll"}
+{"schema_version":"1","kind":"vk.watch.event","sequence":1,"observed_at":"2026-12-11T01:00:00Z","event":"snapshot","head_sha":"1111111111111111111111111111111111111111","counts":{"satisfied":6,"failed":0,"pending":1,"unknown":0},"check_changes":{"total":0,"returned":0,"truncated":false}}
+{"schema_version":"1","kind":"vk.watch.event","sequence":2,"observed_at":"2026-12-11T01:02:03Z","event":"check_changed","check":{"name":"build","kind":"check_run"},"from":"pending","to":"success"}
+```
+
+Table: Records of the progress stream.
+
+| `event`             | Written when                                                              | Fields                                                                                      |
+| ------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `started`           | The watch is bound to a head.                                             | `target`, `head_sha`, `transport`, and `transport_reason` when polling for want of a stream |
+| `transport_changed` | The stream was attached or lost after the watch started.                  | `transport`, and `reason` when polling for want of a stream                                 |
+| `snapshot`          | A read is the first of its head, or found a check in a different state.   | `head_sha`, `counts`, `check_changes`                                                       |
+| `check_changed`     | One check changed state between two reads; written before its `snapshot`. | `check`, `from`, `to`                                                                       |
+| `head_changed`      | `--follow-head` started again on a new head.                              | `from`, `to`                                                                                |
+| `deferred`          | A read failed or was incomplete and will be repeated.                     | `reason`                                                                                    |
+
+Rules a consumer can rely on:
+
+- Every record has `schema_version`, `kind`, `sequence`, and `observed_at`.
+  `sequence` counts from zero without gaps, and the result document carries the
+  next number.
+- The watch is complete only when a record whose `kind` is `vk.watch.result`
+  arrives; it is always the last line. If the watch ends any other way, the
+  records already written remain valid, no result is written, and stderr
+  carries one diagnostic document.
+- A quiet watch writes nothing: there are no keepalive records.
+- `from` is `null` for a check that is new, and `to` is `null` for one that
+  is gone. At most `--limit` `check_changed` records are written per read;
+  `check_changes` on the following `snapshot` says how many there were.
+- `transport_reason` and `reason` are stable codes: `event_streams_not_enabled`,
+  `subscription_limit`, `event_stream_forbidden`, `event_stream_not_found`,
+  `subscription_ended`, `event_stream_protocol`, `event_stream_deferred`, and
+  `event_stream_disconnected`.
+- `heartbeat` is written when the stream has said nothing for five minutes,
+  with `elapsed_seconds` since the watch began. It is checked whenever the
+  watch wakes, so it can arrive a few minutes late; a stream silent for more
+  than about fifteen minutes has probably hung. The human transcript prints
+  `Still watching after Nm` on the same schedule.
+- Ignore `event` values and fields that are not listed here; later releases
+  add further records and `deferred` reasons.
+
+This holds for failures before the watch starts too, such as an invalid option
+or an unreadable configuration file. Without `--json`, progress and the final
+summary are written to stdout as plain lines, and diagnostics to stderr. Log
+events are kept off stderr under `--json` unless `RUST_LOG` is set.
+
+## Describe the commands to an agent
+
+`vk context --json` writes one JSON document that describes every command: its
+operands and options, the output modes it supports, whether it prompts or
+changes anything, and the exit classes it reports. Without `--json` the same
+document is indented for reading. The command reads no configuration and makes
+no request, so it works on a host that is not set up yet.
+
+```bash
+vk context --json
+```
+
+The document follows the OrthoConfig agent-context schema: `schema_version` is
+`"1"` and `kind` is `vk.agent_context`. Each entry in `commands` has a `path`
+such as `["vk", "watch"]`; the entry whose path is `["vk"]` lists the options
+given before a subcommand. An input whose `long` is `null` is a positional
+operand, such as the `target` of `watch`. Only `watch` and `context` declare
+JSON output; `pr`, `issue`, and `resolve` write for people and say so. Ignore
+fields that are not described here, and use `schema_version`, not `kind`, to
+detect a change of format.
+
 ## Troubleshoot terminal output
 
 `vk` renders comments with terminal Markdown and uses emoji to make output
@@ -193,6 +570,8 @@ export LANG=C.UTF-8
 ## Related reference
 
 - [README](../README.md): concise overview and quick examples.
+- [VK watch design](vk-watch-design.md): the full design for `vk watch`,
+  including capabilities that are not implemented yet.
 - [GitHub token guide](github-token.md): token creation and storage.
 - [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
   configuration discovery, merge precedence, and file formats.

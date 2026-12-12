@@ -21,6 +21,18 @@ vk pr <pull-request-url-or-number> [FILE ...]
 Specify file paths to show only comments for those files. Outdated threads are
 hidden by default; pass `--show-outdated` (or `-o`) to include them.
 
+Wait for a pull request's CI to finish, authenticating as a GitHub App rather
+than with a personal token (see the
+[users' guide](docs/users-guide.md#watch-ci-for-a-pull-request) for the
+one-time set-up):
+
+```bash
+vk watch --json https://github.com/OWNER/REPO/pull/123
+```
+
+The exit code is 0 when every observed check passed and 1 when one failed. An
+agent can ask what each command accepts and promises with `vk context --json`.
+
 Print the current version and exit with:
 
 ```bash
