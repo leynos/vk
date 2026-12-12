@@ -22,6 +22,9 @@
 
 - [VK design](vk-design.md): Use this for the application architecture,
   component responsibilities, and design rationale.
+- [VK reply design](vk-reply-design.md): Use this for the proposed `vk reply`
+  command: its command contract, message composition, tracking identifier, and
+  token-pool posting identity.
 - [Repository layout](repository-layout.md): Use this to understand where source
   code, tests, documentation, fixtures, and build tooling live.
 - [Documentation style guide](documentation-style-guide.md): Use this for
@@ -37,6 +40,10 @@
   Records why only the push-to-`main` workflow contacts CodeScene, why pull
   requests ratchet coverage instead, and why the token lives on the upload step
   alone.
+- [ADR 004: Reply token-pool identity](adrs/adr-0004-reply-token-pool-identity.md):
+  Records the proposed decision that `vk reply` posts through one randomly
+  drawn comment-token pool credential, never the lifecycle account, and never a
+  second token. Number 003 is reserved by the unmerged watch branch.
 
 ## Migration guides
 
