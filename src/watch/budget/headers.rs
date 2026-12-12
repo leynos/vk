@@ -1,10 +1,12 @@
-//! Read what a response says about the allowance it was charged to.
+//! Read what a response says about the allowance it was charged to: its
+//! rate-limit headers and, for a refusal, the limit its body names.
 
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use http::{HeaderMap, Response, StatusCode};
 use hyper::body::Bytes;
+use serde::Deserialize;
 
 /// How long GitHub asked a client to stay away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,17 +37,55 @@ fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
+/// The parts of a refusal's body that can name a rate limit. The rest of
+/// the body, which for a GraphQL answer is its data, is skipped unread.
+#[derive(Deserialize)]
+struct Refusal {
+    /// The message of a REST error.
+    #[serde(default)]
+    message: Option<String>,
+    /// The errors of a GraphQL answer.
+    #[serde(default)]
+    errors: Vec<serde_json::Value>,
+}
+
+/// Whether `text` is one of GitHub's rate-limit messages, primary
+/// ("API rate limit exceeded") or secondary ("a secondary rate limit").
+fn names_rate_limit(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("rate limit")
+}
+
+/// Whether a GraphQL error is a rate limit, by its type or its message.
+fn is_limit_error(error: &serde_json::Value) -> bool {
+    let text = |key: &str| error.get(key).and_then(serde_json::Value::as_str);
+    text("type") == Some("RATE_LIMITED") || text("message").is_some_and(names_rate_limit)
+}
+
+/// Whether the body of `response` names a rate limit: in the message of a
+/// REST refusal, or among the errors of a GraphQL answer.
+fn is_limited_by_body(response: &Response<Bytes>) -> bool {
+    let Ok(refusal) = serde_json::from_slice::<Refusal>(response.body()) else {
+        return false;
+    };
+    match response.status() {
+        StatusCode::FORBIDDEN => refusal.message.as_deref().is_some_and(names_rate_limit),
+        StatusCode::OK => refusal.errors.iter().any(is_limit_error),
+        _ => false,
+    }
+}
+
 /// Return true for a primary or secondary rate-limit response.
 ///
-/// A 429 is always one, whatever its headers. A 403 is one only when a
-/// header says so, because GitHub also answers 403 for a missing permission.
+/// A 429 is always one, whatever it carries. A 403 is one only when a header
+/// or its message says so, because GitHub also answers 403 for a missing
+/// permission. GraphQL reports a limit in an answer whose status is 200.
 pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
     let headers = response.headers();
     let is_exhausted = number::<u32>(headers, "x-ratelimit-remaining") == Some(0);
     match response.status() {
         StatusCode::TOO_MANY_REQUESTS => true,
-        StatusCode::FORBIDDEN => is_exhausted || headers.contains_key("retry-after"),
-        _ => false,
+        StatusCode::FORBIDDEN if is_exhausted || headers.contains_key("retry-after") => true,
+        _ => is_limited_by_body(response),
     }
 }
 
@@ -89,6 +129,7 @@ mod tests {
     use http::Response;
     use hyper::body::Bytes;
     use rstest::rstest;
+    use serde_json::json;
 
     use super::{Pause, RateReport, is_rate_limited, rate_report};
 
@@ -153,6 +194,61 @@ mod tests {
             rate_report(&response).pause,
             expected,
             "unexpected pause for {status} with {headers:?}"
+        );
+        assert_eq!(
+            is_rate_limited(&response),
+            expected.is_some(),
+            "a pause is reported exactly when the response is a rate limit"
+        );
+    }
+
+    /// A response with `status`, no rate-limit header, and a JSON `body`.
+    fn answer(status: u16, body: &serde_json::Value) -> Response<Bytes> {
+        Response::builder()
+            .status(status)
+            .body(Bytes::from(body.to_string()))
+            .expect("response is well formed")
+    }
+
+    #[rstest]
+    #[case::secondary_limit(
+        403,
+        json!({ "message": "You have exceeded a secondary rate limit. Please wait." }),
+        Some(Pause::Unspecified)
+    )]
+    #[case::primary_limit(
+        403,
+        json!({ "message": "API rate limit exceeded for installation ID 42." }),
+        Some(Pause::Unspecified)
+    )]
+    #[case::graphql_limit(
+        200,
+        json!({ "errors": [{ "type": "RATE_LIMITED", "message": "API rate limit exceeded" }] }),
+        Some(Pause::Unspecified)
+    )]
+    #[case::graphql_secondary_limit(
+        200,
+        json!({ "errors": [{ "message": "You have exceeded a secondary rate limit." }] }),
+        Some(Pause::Unspecified)
+    )]
+    #[case::missing_permission(
+        403,
+        json!({ "message": "Resource not accessible by integration" }),
+        None
+    )]
+    #[case::graphql_answer(200, json!({ "data": { "rateLimit": { "cost": 1 } } }), None)]
+    #[case::graphql_other_error(200, json!({ "errors": [{ "type": "NOT_FOUND" }] }), None)]
+    #[case::not_json(403, json!("rate limit"), None)]
+    fn a_limit_named_only_in_the_body_is_still_a_limit(
+        #[case] status: u16,
+        #[case] body: serde_json::Value,
+        #[case] expected: Option<Pause>,
+    ) {
+        let response = answer(status, &body);
+        assert_eq!(
+            rate_report(&response).pause,
+            expected,
+            "unexpected pause for {status} with {body}"
         );
         assert_eq!(
             is_rate_limited(&response),

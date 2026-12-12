@@ -5,7 +5,6 @@
 //! provider, and cancellation signal are all supplied, so the whole flow is
 //! tested without a network, a key, or real time.
 
-use std::cell::RefCell;
 use std::future::Future;
 use std::io::{self, Write};
 use std::pin::Pin;
@@ -108,12 +107,12 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     where
         F: Future<Output = ()>,
     {
-        let tokens = Tokens {
-            clock: self.clock,
-            provider: self.provider,
-            scope: self.plan.token_scope(),
-            credential: RefCell::new(credential),
-        };
+        let tokens = Tokens::new(
+            self.clock,
+            self.provider,
+            self.plan.token_scope(),
+            credential,
+        );
         match &self.plan.target {
             Target::PullRequest(target) => {
                 let observed = GraphqlSnapshots {

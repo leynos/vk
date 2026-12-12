@@ -14,7 +14,7 @@ use crate::watch::reducer::{
 use crate::watch::snapshot::Completeness;
 use crate::watch::verdict::{Evaluation, evaluate};
 use generate::{Action, action};
-use model::{DriverModel, Step, resolve};
+use model::{DriverModel, Step, Subject, resolve};
 
 /// Which material classes one sequence exercised.
 #[derive(Debug, Default, Clone, Copy)]
@@ -146,8 +146,8 @@ fn check_verdict(
     );
     prop_assert_eq!(
         model.previous.clone(),
-        Some((snapshot.head_sha.clone(), snapshot.base.clone(), expected)),
-        "INV-complete: this head and base did not propose the candidate first"
+        Some(Subject::of(snapshot)),
+        "INV-complete: this head, base, and evidence did not propose the candidate first"
     );
     match verdict {
         Verdict::Satisfied => coverage.satisfied += 1,
@@ -196,7 +196,7 @@ fn check_revision(
     let has_other_base = model
         .previous
         .as_ref()
-        .is_some_and(|(head, base, _)| *head == delivered.head_sha && *base != delivered.base);
+        .is_some_and(|previous| previous.is_rebased_by(delivered));
     if is_verification && has_other_base {
         prop_assert!(
             !matches!(finished(step.effects), Some(Outcome::Completed { .. })),
@@ -241,12 +241,12 @@ impl Coverage {
     }
 }
 
-/// Run 2,000 deterministic sequences under one policy and total the cover.
+/// Run 4,000 deterministic sequences under one policy and total the cover.
 fn cover(follows_head: bool) -> Coverage {
     let mut runner = TestRunner::deterministic();
     let strategy = proptest::collection::vec(action(), 1..40);
     let mut total = Coverage::default();
-    for _ in 0..2000 {
+    for _ in 0..4000 {
         let actions = strategy
             .new_tree(&mut runner)
             .expect("strategy generates a sequence")

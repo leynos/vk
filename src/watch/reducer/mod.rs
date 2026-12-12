@@ -19,13 +19,12 @@ mod stream;
 mod types;
 
 use stream::StreamState;
-use types::Candidate;
 pub(crate) use types::{
     Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, PolicyLoss, Progress,
     Purpose, Stop, StreamLoss, StreamPolicy, StreamSignal, Ticket, Transport, Verdict,
 };
 
-use super::snapshot::{Completeness, Counts, PrState, Snapshot, check_changes};
+use super::snapshot::{Base, CheckKind, Completeness, Counts, PrState, Snapshot, check_changes};
 use super::verdict::{Evaluation, evaluate};
 
 /// Where the observation stands.
@@ -253,10 +252,7 @@ impl WatchState {
             }
             Evaluation::Pending => return self.still_pending(&snapshot),
         };
-        let proposal = Candidate {
-            verdict,
-            base: snapshot.base.clone(),
-        };
+        let proposal = Candidate::proposed_by(&snapshot, verdict);
         if candidate == Some(&proposal) {
             return self.finish(Outcome::Completed { verdict, snapshot });
         }
@@ -334,6 +330,43 @@ impl WatchState {
     fn finish(&mut self, outcome: Outcome) -> Vec<Effect> {
         self.phase = Phase::Done;
         vec![Effect::Finish(outcome)]
+    }
+}
+
+/// What identifies one piece of evidence between reads, whatever its
+/// state: its name, its mechanism, and the app it is bound to.
+type EvidenceId = (String, CheckKind, Option<u64>);
+
+/// A verdict awaiting confirmation, with the subject it was proposed about.
+///
+/// A second read confirms the first only when it judges the same evidence
+/// against the same base. Under `--required` the evidence is what the
+/// policy selects, so a policy that changes between the two reads changes
+/// the subject, and the new one is confirmed by a read of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    /// Verdict the next read must reproduce.
+    verdict: Verdict,
+    /// Base the confirming read must still report.
+    base: Base,
+    /// The evidence the confirming read must judge, in a canonical order.
+    evidence: Vec<EvidenceId>,
+}
+
+impl Candidate {
+    /// The candidate that `snapshot` proposes for `verdict`.
+    fn proposed_by(snapshot: &Snapshot, verdict: Verdict) -> Self {
+        let mut evidence: Vec<EvidenceId> = snapshot
+            .checks
+            .iter()
+            .map(|check| (check.name.clone(), check.kind, check.app_id))
+            .collect();
+        evidence.sort();
+        Self {
+            verdict,
+            base: snapshot.base.clone(),
+            evidence,
+        }
     }
 }
 

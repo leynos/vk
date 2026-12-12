@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{ApiClient, ApiError, ApiOrigin, OriginError, RequestCounts, Secret};
 use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
-use crate::watch::budget::{Account, Bucket, DeferralReason, Family, RateReport};
+use crate::watch::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 
@@ -181,4 +181,37 @@ async fn the_budget_hears_what_each_response_reported() {
         "an answered request reports its headers; a lost one reports nothing"
     );
     assert_eq!(counts.rest(), 2, "both requests were sent and counted");
+}
+
+#[tokio::test]
+async fn a_limit_named_in_a_body_reaches_the_budget_as_a_pause() {
+    let http = FakeHttp::default();
+    http.reply(
+        403,
+        &json!({ "message": "You have exceeded a secondary rate limit." }),
+    )
+    .reply(200, &json!({ "errors": [{ "type": "RATE_LIMITED" }] }));
+    let origin = ApiOrigin::github();
+    let counts = RequestCounts::default();
+    let budget = OpenBudget::default();
+    let api = ApiClient::new(&http, &origin, &counts, &budget);
+
+    api.get("/a", &installation_token())
+        .await
+        .expect("answered");
+    api.graphql(&installation_token(), &json!({}))
+        .await
+        .expect("answered");
+
+    let pauses: Vec<Option<Pause>> = budget
+        .settled
+        .borrow()
+        .iter()
+        .map(|report| report.and_then(|report| report.pause))
+        .collect();
+    assert_eq!(
+        pauses,
+        [Some(Pause::Unspecified), Some(Pause::Unspecified)],
+        "the shared ledger is told to stay away before the caller decodes the refusal"
+    );
 }

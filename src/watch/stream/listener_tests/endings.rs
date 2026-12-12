@@ -2,13 +2,16 @@
 //! faults, and tokens that cannot be renewed.
 
 use std::cell::RefCell;
+use std::time::Duration;
 
 use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::{
     EXPIRED, HEARTBEAT, INSTALLATION, LOST, Setting, heard, listen, requests, subscribe_ok,
+    with_listener,
 };
+use crate::watch::api::Secret;
 use crate::watch::auth::AuthError;
 use crate::watch::auth::fake::FakeProvider;
 use crate::watch::budget::DeferralReason;
@@ -259,5 +262,41 @@ async fn a_stream_is_reopened_with_the_renewed_token_when_renewal_falls_due() {
         tokens,
         ["Bearer ghs_token", "Bearer ghs_renewed"],
         "the stream is not left attached with a token that is about to expire"
+    );
+}
+
+#[tokio::test]
+async fn a_stream_keeps_the_renewal_deadline_of_the_token_that_opened_it() {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    http.stream(FakeBody::silent(&[]));
+    let setting = Setting {
+        // Renewal falls due in half a minute.
+        token_seconds: 5 * 60 + 30,
+        ..Setting::default()
+    };
+
+    let (renewed, next) = with_listener(&http, &setting, async |rig| {
+        let Ok(mut attached) = rig.listener.attach(&mut None).await else {
+            panic!("the stream opens with the first token");
+        };
+        // A snapshot read of the same pull request renews the shared token
+        // before the listener next looks at it.
+        rig.clock.advance(Duration::from_secs(31));
+        let renewed = rig.tokens.current().await;
+        let next = rig.listener.next_chunk(&mut attached).await;
+        (renewed, next.map(|_| ()))
+    })
+    .await;
+
+    assert_eq!(
+        renewed,
+        Ok(Secret::installation_token("ghs_renewed".to_owned(), 42)),
+        "the other reader renews the token"
+    );
+    assert_eq!(
+        next,
+        Err(StreamLoss::TokenRenewal),
+        "the stream still rides on the old token, whatever the shared holder now has"
     );
 }

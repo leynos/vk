@@ -41,8 +41,8 @@ fn check_state() -> impl Strategy<Value = CheckState> {
 
 /// Generate the checks of one snapshot.
 ///
-/// A verdict needs two consecutive reads that mean the same thing, which
-/// independent states rarely produce. Most collections are therefore built
+/// A verdict needs two consecutive reads that mean the same thing about the
+/// same checks, which independent states and sizes rarely produce. Most collections are therefore built
 /// from a chosen meaning (all satisfying, or satisfying plus one decisive
 /// state), with arbitrary mixes kept for the combinations nobody listed.
 fn check_states() -> impl Strategy<Value = Vec<CheckState>> {
@@ -54,13 +54,13 @@ fn check_states() -> impl Strategy<Value = Vec<CheckState>> {
         ]
     };
     let satisfying_plus = |decisive: CheckState| {
-        proptest::collection::vec(satisfying(), 0..3).prop_map(move |mut states| {
+        proptest::collection::vec(satisfying(), 1..2).prop_map(move |mut states| {
             states.push(decisive);
             states
         })
     };
     prop_oneof![
-        5 => proptest::collection::vec(satisfying(), 1..4),
+        5 => proptest::collection::vec(satisfying(), 2..3),
         4 => satisfying_plus(CheckState::Failure),
         2 => satisfying_plus(CheckState::Pending),
         1 => satisfying_plus(CheckState::Unknown),

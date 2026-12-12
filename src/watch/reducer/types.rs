@@ -1,7 +1,7 @@
 //! Inputs, effects, and outcomes of the observation state machine.
 
 use super::super::budget::DeferralReason;
-use super::super::snapshot::{Base, CheckChange, Counts, IncompleteReason, PrState, Snapshot};
+use super::super::snapshot::{CheckChange, Counts, IncompleteReason, PrState, Snapshot};
 
 /// Identifies one snapshot request, so a late response can be recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,15 +15,6 @@ pub(crate) enum HeadPolicy {
     Pin(Option<String>),
     /// Discard the evidence and start again on each new head.
     Follow,
-}
-
-/// A verdict awaiting confirmation, with the base it was proposed against.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Candidate {
-    /// Verdict the next read must reproduce.
-    pub(super) verdict: Verdict,
-    /// Base the confirming read must still report.
-    pub(super) base: Base,
 }
 
 /// Why a snapshot is being fetched.

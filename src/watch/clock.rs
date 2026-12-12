@@ -77,6 +77,8 @@ pub(crate) mod fake {
     pub(crate) struct FakeClock {
         /// Monotonic time elapsed so far.
         elapsed: Cell<Duration>,
+        /// Whether jitter takes the top of its range instead of the bottom.
+        is_jitter_high: bool,
     }
 
     impl FakeClock {
@@ -84,6 +86,15 @@ pub(crate) mod fake {
         pub(crate) const fn new() -> Self {
             Self {
                 elapsed: Cell::new(Duration::ZERO),
+                is_jitter_high: false,
+            }
+        }
+
+        /// Create a clock whose jitter is always the most it may be.
+        pub(crate) const fn with_most_jitter() -> Self {
+            Self {
+                elapsed: Cell::new(Duration::ZERO),
+                is_jitter_high: true,
             }
         }
 
@@ -109,8 +120,8 @@ pub(crate) mod fake {
             tokio::task::yield_now().await;
         }
 
-        fn jitter(&self, low: Duration, _high: Duration) -> Duration {
-            low
+        fn jitter(&self, low: Duration, high: Duration) -> Duration {
+            if self.is_jitter_high { high } else { low }
         }
     }
 }

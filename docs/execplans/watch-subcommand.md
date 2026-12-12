@@ -7,7 +7,8 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, and D33 the ledger lock)
+for the review of pull request 464, D33 the ledger lock, and D34 the repairs
+made for the second review)
 
 Branch: `watch-subcommand`
 
@@ -749,6 +750,28 @@ test lines.
   This supersedes the lock of D21 and restores design §7. Red was observed: a
   live holder whose lock looked old was overridden. Date/Author: 2026-12-12,
   the user and the implementing agent.
+- D34. Decision (2026-12-12, second review of pull request 464). The reviewer
+  accepted the repairs of D32 and D33 and raised five further findings; each
+  was checked against the source, found to be real, and repaired. (1) The
+  verification candidate was a verdict and a base, so under `--required` a
+  policy that replaced one passing check with another between the two reads was
+  confirmed by a read of different evidence. The candidate now also carries the
+  identity of each check judged (name, mechanism, and app), and the property's
+  model of `INV-complete` compares the same subject. (2) A secondary limit that
+  a 403 names only in its message, and a GraphQL `RATE_LIMITED` error in an
+  answer with status 200, set no shared pause. `is_rate_limited` now reads the
+  body too, so `ApiClient::send` settles a pause before the caller decodes the
+  reply. (3) The listener asked the shared token holder when renewal fell due
+  on every chunk, so after a snapshot read renewed first it kept its connection
+  on the old token past that token's deadline. It now fixes the deadline when
+  it attaches. (4) The process test of `INV-budget` still required the points
+  to run out within two seconds. It now asserts only the safety bound, and a
+  second test shows the refusal with two watches run one after the other. (5)
+  Renewal used a fixed margin where design §4 asks for jitter. Each invocation
+  now draws up to a minute of jitter once and renews that much earlier. Red was
+  observed for (1), (2), and (3); the jitter cases of (5) were written with the
+  change, and (4) changes only tests. No file was added: the candidate lives in
+  `reducer/mod.rs`. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1216,3 +1239,6 @@ the reducer, verdict, and output modules are pure.
   that reserves a point as its deadline arrives may never send the read. It now
   asserts the invariant itself: no more reads than spendable points, and the
   remainder less the reservations in flight equal to the reserve.
+- 2026-12-12: recorded D34, the five repairs made for the second review of
+  pull request 464. The capacity and subscription-ownership probes of `EP-M0`
+  remain unverified, as the outcomes say.

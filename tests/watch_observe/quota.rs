@@ -94,13 +94,13 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
         .map(|watcher| WatchRun::from_output(watcher.wait_with_output().expect("watcher exits")))
         .collect();
 
-    // How many reads were sent depends on the host: a watcher that reserves
-    // a point as its deadline arrives may never send the read. What must
-    // hold however the processes interleave is that no more than the
-    // spendable points were sent, and that nothing spendable was left idle.
+    // How the processes interleave, and so how many reads are sent and
+    // whether the points run out before the deadlines do, depends on the
+    // host. What must hold under every interleaving is the safety bound:
+    // the processes together never spend into the reserve.
     let sent = harness.github.graphql_requests();
     assert!(
-        (1..=SPENDABLE).contains(&sent),
+        sent <= SPENDABLE,
         "four processes polling together never spend into the reserve: {sent} reads"
     );
     let text = ledger(&harness);
@@ -112,22 +112,47 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
     let remaining = document
         .pointer(&format!("/allowances/{key}/remaining"))
         .and_then(Value::as_u64);
-    let reserved = document
-        .pointer(&format!("/allowances/{key}/leases"))
-        .and_then(Value::as_array)
-        .map(|leases| leases.len() as u64);
-    assert_eq!(
-        remaining.zip(reserved).map(|(left, held)| left - held),
-        Some(1000),
-        "what is left, less what is reserved in flight, is exactly the reserve: {text}"
+    // The ledger charges every request and also believes the lowest count
+    // any reply reported, so replies settled out of order leave it below the
+    // truth. That errs towards the reserve. What it must never do is believe
+    // that more is left than GitHub has.
+    let truly_left = (1000 + SPENDABLE - sent) as u64;
+    assert!(
+        remaining.is_some_and(|believed| believed <= truly_left),
+        "the ledger never believes more is left than the {truly_left} there are: {text}"
     );
     for run in &runs {
         assert_eq!(run.code, 8, "no watcher can conclude: {run:?}");
     }
-    assert!(
-        runs.iter()
-            .any(|run| blocking(run).as_deref() == Some("quota_reserve")),
-        "the reserve, not the deadline alone, is what held the watchers back: {runs:?}"
+}
+
+/// The refusal itself is shown without a race: the watches run one after
+/// the other, so the second starts with a ledger that already says only the
+/// reserve is left, and is refused before it sends anything.
+#[rstest]
+fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
+    harness
+        .github
+        .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    harness.github.grant_graphql(1001);
+
+    let first = harness.watch(&["--json", "--timeout", "2s"]);
+    let sent_by_first = harness.github.graphql_requests();
+    let second = harness.watch(&["--json", "--timeout", "2s"]);
+    let sent_by_both = harness.github.graphql_requests();
+
+    assert_eq!(
+        sent_by_first, 1,
+        "the first watch spends the one point above the reserve: {first:?}"
+    );
+    assert_eq!(
+        sent_by_both, sent_by_first,
+        "the second watch is refused before it sends a read: {second:?}"
+    );
+    assert_eq!(
+        (second.code, blocking(&second).as_deref()),
+        (8, Some("quota_reserve")),
+        "the reserve is what held the second watch back: {second:?}"
     );
 }
 

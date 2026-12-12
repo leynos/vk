@@ -202,8 +202,10 @@ the head it is for. The deadline is not extended. `--follow-head` and
 A pull request can also change what it would merge into without its head
 moving: it can be retargeted, or its base branch can move. If that happens
 between the read that proposes a verdict and the read that confirms it, the
-watch confirms again instead of reporting. The result records the base it was
-read against as `target.base_ref` and `target.base_sha`.
+watch confirms again instead of reporting. It does the same when the set of
+checks being judged differs between the two reads, as it does when the base
+branch's required checks are edited during a `--required` watch. The result
+records the base it was read against as `target.base_ref` and `target.base_sha`.
 
 By default the watch evaluates every check and commit status that GitHub
 reports for the revision, and the result says `"selection": "all_observed"`.

@@ -2,6 +2,8 @@
 
 use std::cell::RefCell;
 
+use std::time::Duration;
+
 use chrono::Duration as ChronoDuration;
 
 use crate::watch::api::Secret;
@@ -9,8 +11,11 @@ use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider, Token
 use crate::watch::clock::Clock;
 use crate::watch::reducer::FetchFailure;
 
-/// Minutes before expiry at which the token is renewed.
-const RENEWAL_MARGIN_MINUTES: i64 = 5;
+/// The latest a token is renewed before it expires.
+const RENEWAL_MARGIN: Duration = Duration::from_mins(5);
+/// The most that jitter brings renewal forward. Each invocation draws its
+/// own, so that watches started together do not all renew at one instant.
+const RENEWAL_JITTER: Duration = Duration::from_mins(1);
 
 /// The installation token a snapshot source reads with.
 ///
@@ -25,6 +30,39 @@ pub(crate) struct Tokens<'a, C, P> {
     pub(crate) scope: TokenScope<'a>,
     /// Current token.
     pub(crate) credential: RefCell<InstallationCredential>,
+    /// How long before expiry this invocation renews: the margin plus the
+    /// jitter drawn when the watch began.
+    margin: Duration,
+}
+
+impl<'a, C: Clock, P> Tokens<'a, C, P> {
+    /// Hold `credential`, renewing it through `provider` with `scope`.
+    pub(crate) fn new(
+        clock: &'a C,
+        provider: &'a P,
+        scope: TokenScope<'a>,
+        credential: InstallationCredential,
+    ) -> Self {
+        Self {
+            clock,
+            provider,
+            scope,
+            credential: RefCell::new(credential),
+            margin: clock.jitter(RENEWAL_MARGIN, RENEWAL_MARGIN + RENEWAL_JITTER),
+        }
+    }
+
+    /// How long until the token is due for renewal; zero when it is due.
+    ///
+    /// A connection opened with the token should not outlive this. The
+    /// answer is about the token held now: a caller that keeps a connection
+    /// must ask when it opens the connection, not later, because another
+    /// reader may have renewed the token in between.
+    pub(crate) fn renewal_due_in(&self) -> Duration {
+        let margin = ChronoDuration::from_std(self.margin).unwrap_or(ChronoDuration::MAX);
+        let renew_at = self.credential.borrow().expires_at - margin;
+        (renew_at - self.clock.now()).to_std().unwrap_or_default()
+    }
 }
 
 impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
@@ -53,22 +91,9 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
     }
 }
 
-impl<C: Clock, P> Tokens<'_, C, P> {
-    /// How long until the token is due for renewal; zero when it is due.
-    ///
-    /// A connection opened with the token should not outlive this.
-    pub(crate) fn renewal_due_in(&self) -> std::time::Duration {
-        let renew_at =
-            self.credential.borrow().expires_at - ChronoDuration::minutes(RENEWAL_MARGIN_MINUTES);
-        (renew_at - self.clock.now()).to_std().unwrap_or_default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Tests for token renewal.
-
-    use std::cell::RefCell;
 
     use rstest::rstest;
 
@@ -91,17 +116,18 @@ mod tests {
     /// Ask for the token when the one held expires `expiry_seconds` after
     /// the fake clock's epoch.
     async fn ask(expiry_seconds: i64, provider: FakeProvider) -> Asked {
-        let clock = FakeClock::new();
-        let tokens = Tokens {
-            clock: &clock,
-            provider: &provider,
-            scope: TokenScope {
-                owner: "octo",
-                repo: "widgets",
-                permissions: PULL_REQUEST_PERMISSIONS,
-            },
-            credential: RefCell::new(credential("ghs_first", expiry_seconds)),
+        ask_at(&FakeClock::new(), expiry_seconds, provider).await
+    }
+
+    /// Ask for the token by `clock`, which also draws the renewal jitter.
+    async fn ask_at(clock: &FakeClock, expiry_seconds: i64, provider: FakeProvider) -> Asked {
+        let scope = TokenScope {
+            owner: "octo",
+            repo: "widgets",
+            permissions: PULL_REQUEST_PERMISSIONS,
         };
+        let held = credential("ghs_first", expiry_seconds);
+        let tokens = Tokens::new(clock, &provider, scope, held);
         let token = tokens.current().await;
         Asked {
             token,
@@ -128,6 +154,27 @@ mod tests {
             "unexpected token for one expiring in {expiry_seconds}s"
         );
         assert_eq!(asked.renewals, renewals, "unexpected number of renewals");
+    }
+
+    #[rstest]
+    #[case::inside_the_jittered_margin(359, "ghs_renewed", 1)]
+    #[case::outside_it(361, "ghs_first", 0)]
+    #[tokio::test]
+    async fn jitter_moves_renewal_up_to_a_minute_earlier(
+        #[case] expiry_seconds: i64,
+        #[case] expected: &str,
+        #[case] renewals: u32,
+    ) {
+        let clock = FakeClock::with_most_jitter();
+        let asked = ask_at(&clock, expiry_seconds, FakeProvider::issuing("ghs_renewed")).await;
+        assert_eq!(
+            (asked.token, asked.renewals),
+            (
+                Ok(Secret::installation_token(expected.to_owned(), 42)),
+                renewals
+            ),
+            "watches started together must not all renew at the same instant"
+        );
     }
 
     #[rstest]

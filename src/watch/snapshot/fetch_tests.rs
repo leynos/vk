@@ -1,7 +1,5 @@
 //! Tests for reading snapshots through GraphQL.
 
-use std::cell::RefCell;
-
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -43,12 +41,12 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         repo: "widgets".to_owned(),
         number: 7,
     };
-    let tokens = Tokens {
-        clock: &clock,
-        provider: &provider,
-        scope: target.token_scope(),
-        credential: RefCell::new(credential("ghs_first", 3600)),
-    };
+    let tokens = Tokens::new(
+        &clock,
+        &provider,
+        target.token_scope(),
+        credential("ghs_first", 3600),
+    );
     let source = GraphqlSnapshots {
         target: &target,
         api: ApiClient::new(http, &origin, &counts, &budget),

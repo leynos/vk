@@ -1,7 +1,5 @@
 //! Tests for reading a workflow run through REST.
 
-use std::cell::RefCell;
-
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -42,12 +40,12 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         run_id: 42,
         attempt: None,
     };
-    let tokens = Tokens {
-        clock: &clock,
-        provider: &provider,
-        scope: target.token_scope(),
-        credential: RefCell::new(credential("ghs_first", 3600)),
-    };
+    let tokens = Tokens::new(
+        &clock,
+        &provider,
+        target.token_scope(),
+        credential("ghs_first", 3600),
+    );
     let source = RunSnapshots {
         target: &target,
         api: ApiClient::new(http, &origin, &counts, &budget),

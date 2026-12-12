@@ -29,7 +29,7 @@ impl PrState {
 }
 
 /// Which GitHub mechanism reported a check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum CheckKind {
     /// A check run, such as a GitHub Actions job.
     CheckRun,

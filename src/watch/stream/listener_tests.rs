@@ -6,7 +6,6 @@
 //! of the collector, so the pause that follows the last collected signal
 //! has been taken by the time a test looks.
 
-use std::cell::RefCell;
 use std::time::Duration;
 
 use serde_json::json;
@@ -75,23 +74,33 @@ impl Default for Setting<'static> {
     }
 }
 
-/// Run a listener against `http` until it has sent `limit` signals or
-/// given up, whichever comes first.
-async fn listen(http: &FakeHttp, setting: Setting<'_>, limit: usize) -> Heard {
+/// A listener under test, with the fakes it shares with its surroundings.
+struct Rig<'a> {
+    /// The listener.
+    listener: Listener<'a, FakeHttp, FakeClock, FakeProvider>,
+    /// The token holder it shares with whoever reads snapshots.
+    tokens: &'a Tokens<'a, FakeClock, FakeProvider>,
+    /// The clock both run by.
+    clock: &'a FakeClock,
+}
+
+/// Build a listener against `http` and hand it to `exercise`.
+async fn with_listener<T>(
+    http: &FakeHttp,
+    setting: &Setting<'_>,
+    exercise: impl AsyncFnOnce(Rig<'_>) -> T,
+) -> T {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let clock = FakeClock::new();
     let open = OpenBudget::default();
-    let tokens = Tokens {
-        clock: &clock,
-        provider: &setting.provider,
-        scope: TokenScope {
-            owner: "octo",
-            repo: "widgets",
-            permissions: PULL_REQUEST_PERMISSIONS,
-        },
-        credential: RefCell::new(credential("ghs_token", setting.token_seconds)),
+    let scope = TokenScope {
+        owner: "octo",
+        repo: "widgets",
+        permissions: PULL_REQUEST_PERMISSIONS,
     };
+    let held = credential("ghs_token", setting.token_seconds);
+    let tokens = Tokens::new(&clock, &setting.provider, scope, held);
     let listener = Listener {
         api: ApiClient::new(http, &origin, &counts, setting.budget.unwrap_or(&open)),
         tokens: &tokens,
@@ -100,21 +109,36 @@ async fn listen(http: &FakeHttp, setting: Setting<'_>, limit: usize) -> Heard {
         installation_id: INSTALLATION,
         resource_url: "https://github.com/octo/widgets/pull/7".to_owned(),
     };
-    let (sender, mut receiver) = mpsc::channel(1);
-    let collecting = async {
-        let mut signals = Vec::new();
-        while signals.len() < limit {
-            match receiver.recv().await {
-                Some(signal) => signals.push(signal),
-                None => break,
+    exercise(Rig {
+        listener,
+        tokens: &tokens,
+        clock: &clock,
+    })
+    .await
+}
+
+/// Run a listener against `http` until it has sent `limit` signals or
+/// given up, whichever comes first.
+async fn listen(http: &FakeHttp, setting: Setting<'_>, limit: usize) -> Heard {
+    let (signals, elapsed) = with_listener(http, &setting, async |rig| {
+        let (sender, mut receiver) = mpsc::channel(1);
+        let collecting = async {
+            let mut signals = Vec::new();
+            while signals.len() < limit {
+                match receiver.recv().await {
+                    Some(signal) => signals.push(signal),
+                    None => break,
+                }
             }
-        }
-        signals
-    };
-    let signals = beside(collecting, listener.run(sender)).await;
+            signals
+        };
+        let signals = beside(collecting, rig.listener.run(sender)).await;
+        (signals, rig.clock.elapsed())
+    })
+    .await;
     Heard {
         signals,
-        elapsed: clock.elapsed(),
+        elapsed,
         noted: setting.capability.disabled.borrow().clone(),
     }
 }

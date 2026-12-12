@@ -170,11 +170,21 @@ fn a_read_that_finds_nothing_new_reports_no_tally() {
     );
 }
 
+/// A passing snapshot of `HEAD` on `main` whose only evidence is `name`.
+fn passing_check(name: &str) -> Snapshot {
+    let mut snapshot = passing_on_base("main", "b1");
+    for check in &mut snapshot.checks {
+        name.clone_into(&mut check.name);
+    }
+    snapshot
+}
+
 #[rstest::rstest]
 #[case::retargeted(passing_on_base("release", "b1"))]
 #[case::base_moved(passing_on_base("main", "b2"))]
-fn a_base_change_during_verification_is_not_published(#[case] changed: Snapshot) {
-    let first = passing_on_base("main", "b1");
+#[case::requirement_replaced(passing_check("deploy"))]
+fn a_change_of_subject_during_verification_is_not_published(#[case] changed: Snapshot) {
+    let first = passing_check("build");
     let (mut state, effects) = started_under(HeadPolicy::Pin(None), first);
     let (ticket, _) = fetched(&effects);
 
@@ -185,13 +195,13 @@ fn a_base_change_during_verification_is_not_published(#[case] changed: Snapshot)
 
     assert!(
         finished(&effects).is_none(),
-        "a verdict must not straddle a base change: {effects:?}"
+        "a verdict must not straddle a change of base or of evidence: {effects:?}"
     );
     let (ticket, purpose) = fetched(&effects);
     assert_eq!(
         purpose,
         Purpose::Verification,
-        "the evidence is confirmed again against the new base"
+        "the new subject is confirmed by a read of its own"
     );
 
     let effects = state.step(Input::Snapshot {
@@ -206,6 +216,6 @@ fn a_base_change_during_verification_is_not_published(#[case] changed: Snapshot)
                 ..
             })
         ),
-        "two agreeing reads of one base publish: {effects:?}"
+        "two agreeing reads of one subject publish: {effects:?}"
     );
 }

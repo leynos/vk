@@ -131,12 +131,12 @@ impl Setting {
         count: usize,
         between: impl Fn(usize),
     ) -> Vec<Result<Snapshot, FetchFailure>> {
-        let tokens = Tokens {
-            clock: &self.clock,
-            provider: &self.provider,
-            scope: self.target.token_scope(),
-            credential: RefCell::new(credential("ghs_first", 3600)),
-        };
+        let tokens = Tokens::new(
+            &self.clock,
+            &self.provider,
+            self.target.token_scope(),
+            credential("ghs_first", 3600),
+        );
         let api = ApiClient::new(&self.http, &self.origin, &self.counts, &self.budget);
         let source = RequiredSnapshots::new(&self.observed, &self.target, api, &tokens);
         let mut results = Vec::new();

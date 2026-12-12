@@ -20,13 +20,50 @@ pub(super) struct DriverModel {
     /// Head the observation is bound to: the first delivered head when
     /// pinned, the most recently delivered one when following.
     pub(super) pinned: Option<String>,
-    /// Head, base, and evaluation of the previous snapshot delivered to an
-    /// awaited request, when it was complete.
-    pub(super) previous: Option<(String, Base, Evaluation)>,
+    /// What the previous snapshot delivered to an awaited request was about,
+    /// when it was complete.
+    pub(super) previous: Option<Subject>,
     /// Number of times a delivered snapshot reported a new head.
     pub(super) head_moves: u32,
     /// Whether a `Finish` effect has been seen.
     pub(super) is_finished: bool,
+}
+
+/// What a verdict is about: a second read confirms a first only when the
+/// two agree on all of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Subject {
+    /// Head the evidence belongs to.
+    head: String,
+    /// Base the pull request would merge into.
+    base: Base,
+    /// What the evidence means.
+    evaluation: Evaluation,
+    /// Names of the checks judged, sorted.
+    evidence: Vec<String>,
+}
+
+impl Subject {
+    /// Whether `snapshot` is of the same head on a different base.
+    pub(super) fn is_rebased_by(&self, snapshot: &Snapshot) -> bool {
+        self.head == snapshot.head_sha && self.base != snapshot.base
+    }
+
+    /// The subject of `snapshot`.
+    pub(super) fn of(snapshot: &Snapshot) -> Self {
+        let mut evidence: Vec<String> = snapshot
+            .checks
+            .iter()
+            .map(|check| check.name.clone())
+            .collect();
+        evidence.sort();
+        Self {
+            head: snapshot.head_sha.clone(),
+            base: snapshot.base.clone(),
+            evaluation: evaluate(&snapshot.checks),
+            evidence,
+        }
+    }
 }
 
 /// A ticket that can never be outstanding.
@@ -76,13 +113,8 @@ impl DriverModel {
         }
         if let Some(delivered) = step.delivered {
             self.bind(&delivered.head_sha);
-            self.previous = (delivered.completeness == Completeness::Complete).then(|| {
-                (
-                    delivered.head_sha.clone(),
-                    delivered.base.clone(),
-                    evaluate(&delivered.checks),
-                )
-            });
+            self.previous =
+                (delivered.completeness == Completeness::Complete).then(|| Subject::of(delivered));
         }
         if step.issues_request() {
             prop_assert!(

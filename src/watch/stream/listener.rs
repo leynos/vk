@@ -185,6 +185,19 @@ fn not_a_stream(response: &Response<Bytes>) -> Ended {
     }
 }
 
+/// An open stream, with the renewal deadline of the token that opened it.
+///
+/// The deadline is fixed when the stream opens. The token holder is shared
+/// with the snapshot reader, which may renew first; the holder would then
+/// describe the replacement, while this connection still rides on the token
+/// it was opened with.
+struct Attached<B> {
+    /// The stream's body.
+    body: B,
+    /// Reading of the monotonic clock at which that token is due for renewal.
+    renew_at: Duration,
+}
+
 /// Listens to the event stream of one pull request.
 pub(crate) struct Listener<'a, H, C, P> {
     /// Client for the subscription and stream requests.
@@ -245,20 +258,26 @@ where
         subscription: &mut Option<SubscriptionId>,
         signals: &Signals,
     ) -> Ended {
-        let body = match self.attach(subscription).await {
-            Ok(body) => body,
+        let attached = match self.attach(subscription).await {
+            Ok(attached) => attached,
             Err(ended) => return ended,
         };
         if signals.send(StreamSignal::Attached).await.is_err() {
             return Ended::Final(StreamLoss::Disconnected);
         }
-        self.read(body, signals).await
+        self.read(attached, signals).await
     }
 
     /// Open the stream of `subscription`, creating the subscription first
     /// when there is none.
-    async fn attach(&self, subscription: &mut Option<SubscriptionId>) -> Result<H::Body, Ended> {
+    async fn attach(
+        &self,
+        subscription: &mut Option<SubscriptionId>,
+    ) -> Result<Attached<H::Body>, Ended> {
         let token = self.tokens.current().await.map_err(without_token)?;
+        // Read with nothing awaited since the token was taken, so that the
+        // deadline is this token's and nobody else's.
+        let renew_at = self.clock.elapsed() + self.tokens.renewal_due_in();
         let id = match subscription.take() {
             Some(id) => id,
             None => subscribe(&self.api, &token, &self.resource_url).await?,
@@ -266,22 +285,22 @@ where
         let opened = self.api.open_stream(&id.events_path(), &token).await;
         *subscription = Some(id);
         match opened.map_err(Refusal::from)? {
-            Opened::Stream(body) => Ok(body),
+            Opened::Stream(body) => Ok(Attached { body, renew_at }),
             Opened::Refused(response) => Err(not_a_stream(&response)),
         }
     }
 
-    /// The next piece of `body`, or why the stream must be left.
+    /// The next piece of the stream, or why the stream must be left.
     ///
     /// The stream was opened with a token that will expire. When its renewal
     /// falls due the stream is left so that it can be attached again with
     /// the replacement; the gap is announced like any other, so the pull
     /// request is read again.
-    async fn next_chunk<B: Chunks>(&self, body: &mut B) -> Result<Bytes, StreamLoss> {
-        let until_renewal = self.tokens.renewal_due_in();
+    async fn next_chunk<B: Chunks>(&self, attached: &mut Attached<B>) -> Result<Bytes, StreamLoss> {
+        let until_renewal = attached.renew_at.saturating_sub(self.clock.elapsed());
         let chunk = tokio::select! {
             biased;
-            chunk = body.chunk() => chunk,
+            chunk = attached.body.chunk() => chunk,
             () = self.clock.sleep(IDLE_TIMEOUT.min(until_renewal)) => {
                 return Err(if until_renewal > IDLE_TIMEOUT {
                     StreamLoss::Disconnected
@@ -297,11 +316,11 @@ where
     }
 
     /// Read an attached stream until it ends, fails, or goes quiet.
-    async fn read<B: Chunks>(&self, mut body: B, signals: &Signals) -> Ended {
+    async fn read<B: Chunks>(&self, mut attached: Attached<B>, signals: &Signals) -> Ended {
         let mut parser = Parser::default();
         let mut was_alive = false;
         loop {
-            let bytes = match self.next_chunk(&mut body).await {
+            let bytes = match self.next_chunk(&mut attached).await {
                 Ok(bytes) => bytes,
                 Err(loss) => {
                     return Ended::Retry {

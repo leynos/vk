@@ -266,7 +266,15 @@ Rules that hold across these modules:
   session builds, and passes each reply through `snapshot::response::usable`
   before decoding it. A new reader uses both instead of repeating renewal or
   status classification. `auth::TokenScope` names the repository and the read
-  permissions a target needs, and a target asks for nothing more.
+  permissions a target needs, and a target asks for nothing more. `Tokens`
+  renews five minutes before expiry plus up to a minute of jitter drawn once
+  for each invocation. Anything that keeps a connection open asks
+  `renewal_due_in` when it opens the connection and keeps that deadline,
+  because another reader may renew the shared token first.
+- `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
+  names some limits only in the body, in a 403 message or a GraphQL error of an
+  answer with status 200, so it reads both, and `ApiClient::send` settles the
+  resulting pause with the ledger before any caller decodes the reply.
 - Every request is admitted by `budget::Budget` inside `api::ApiClient::send`
   and settled there with the response's rate headers; nothing else reserves or
   settles, and no code sends through `HttpPort` directly. A `Secret` knows
