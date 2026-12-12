@@ -36,14 +36,17 @@ fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
 }
 
 /// Return true for a primary or secondary rate-limit response.
+///
+/// A 429 is always one, whatever its headers. A 403 is one only when a
+/// header says so, because GitHub also answers 403 for a missing permission.
 pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
     let headers = response.headers();
     let is_exhausted = number::<u32>(headers, "x-ratelimit-remaining") == Some(0);
-    let is_limit_status = matches!(
-        response.status(),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
-    );
-    is_limit_status && (is_exhausted || headers.contains_key("retry-after"))
+    match response.status() {
+        StatusCode::TOO_MANY_REQUESTS => true,
+        StatusCode::FORBIDDEN => is_exhausted || headers.contains_key("retry-after"),
+        _ => false,
+    }
 }
 
 /// The pause a rate-limited response asks for.
@@ -137,6 +140,7 @@ mod tests {
     #[case::secondary(403, &[("retry-after", "60")], Some(Pause::For(Duration::from_secs(60))))]
     #[case::exhausted(403, &[("x-ratelimit-remaining", "0")], Some(Pause::UntilReset))]
     #[case::unparseable_retry_after(429, &[("retry-after", "later")], Some(Pause::Unspecified))]
+    #[case::bare_too_many_requests(429, &[], Some(Pause::Unspecified))]
     #[case::plain_forbidden(403, &[("x-ratelimit-remaining", "12")], None)]
     #[case::success_at_zero(200, &[("x-ratelimit-remaining", "0")], None)]
     fn a_limited_response_says_how_long_to_stay_away(

@@ -61,8 +61,6 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
 enum Answer {
     /// Return this result.
     Now(Result<Snapshot, FetchFailure>),
-    /// Return this result after letting everything else run once.
-    Slow(Result<Snapshot, FetchFailure>),
     /// Never return.
     Hang,
 }
@@ -75,6 +73,8 @@ struct ScriptedSource {
     fallback: Result<Snapshot, FetchFailure>,
     /// Number of fetches started.
     fetches: Cell<u32>,
+    /// Number of fetches asked for, whether or not they were started.
+    requested: Cell<u32>,
 }
 
 impl ScriptedSource {
@@ -84,22 +84,24 @@ impl ScriptedSource {
             script: RefCell::new(script.into()),
             fallback,
             fetches: Cell::new(0),
+            requested: Cell::new(0),
         }
     }
 }
 
 impl SnapshotSource for ScriptedSource {
-    async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
-        self.fetches.set(self.fetches.get() + 1);
-        let answer = self.script.borrow_mut().pop_front();
-        match answer {
-            Some(Answer::Now(result)) => result,
-            Some(Answer::Slow(result)) => {
-                tokio::task::yield_now().await;
-                result
+    /// Asking is counted apart from starting, so that a scripted signal can
+    /// be waiting before the answer to the read it follows.
+    fn fetch(&self) -> impl Future<Output = Result<Snapshot, FetchFailure>> {
+        self.requested.set(self.requested.get() + 1);
+        async move {
+            self.fetches.set(self.fetches.get() + 1);
+            let answer = self.script.borrow_mut().pop_front();
+            match answer {
+                Some(Answer::Now(result)) => result,
+                Some(Answer::Hang) => pending().await,
+                None => self.fallback.clone(),
             }
-            Some(Answer::Hang) => pending().await,
-            None => self.fallback.clone(),
         }
     }
 }

@@ -13,6 +13,7 @@ use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
+use crate::watch::snapshot::IncompleteReason::{InconsistentRead, StaleRollup};
 use crate::watch::snapshot::Tokens;
 use crate::watch::snapshot::fixtures::{BASE, HEAD, OTHER, check_run, page};
 use crate::watch::snapshot::{
@@ -187,25 +188,30 @@ async fn follows_pagination_so_a_late_failure_is_seen() {
 }
 
 #[rstest]
-#[case::head_moved_between_pages(OTHER, OTHER, IncompleteReason::InconsistentRead)]
-#[case::rollup_for_an_older_commit(HEAD, OTHER, IncompleteReason::StaleRollup)]
+#[case::head_moved("/headRefOid", OTHER, InconsistentRead)]
+#[case::base_retargeted("/baseRefName", "release", InconsistentRead)]
+#[case::base_moved("/baseRefOid", OTHER, InconsistentRead)]
+#[case::rollup_for_an_older_commit("/commits/nodes/0/commit/oid", OTHER, StaleRollup)]
 #[tokio::test]
 async fn a_read_that_spans_revisions_is_incomplete(
-    #[case] second_head: &str,
-    #[case] second_commit: &str,
+    #[case] field: &str,
+    #[case] second_value: &str,
     #[case] reason: IncompleteReason,
 ) {
     let http = FakeHttp::default();
     let success = || json!([check_run("a", "COMPLETED", Some("SUCCESS"))]);
+    let mut second = page(HEAD, HEAD, &success(), None);
+    let pointer = format!("/data/repository/pullRequest{field}");
+    *second.pointer_mut(&pointer).expect("fixture has the field") = json!(second_value);
     http.reply(200, &page(HEAD, HEAD, &success(), Some("c1")))
-        .reply(200, &page(second_head, second_commit, &success(), None));
+        .reply(200, &second);
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
     assert_eq!(
         snapshot.completeness,
         Completeness::Incomplete(reason),
-        "evidence from two revisions must not be presented as complete"
+        "evidence from two revisions or two bases must not be presented as complete"
     );
 }
 
@@ -311,6 +317,7 @@ async fn classifies_graphql_failures(#[case] body: Value, #[case] expected: Fetc
 #[case::secondary_limit(403, &[("retry-after", "60")], FetchFailure::Transient)]
 #[case::primary_limit(403, &[("x-ratelimit-remaining", "0")], FetchFailure::Transient)]
 #[case::too_many_requests(429, &[("retry-after", "5")], FetchFailure::Transient)]
+#[case::bare_too_many_requests(429, &[], FetchFailure::Transient)]
 #[case::unauthorized(401, &[], FetchFailure::AccessDenied)]
 #[case::forbidden(403, &[], FetchFailure::AccessDenied)]
 #[case::teapot(418, &[], FetchFailure::Protocol)]
@@ -374,10 +381,8 @@ async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
         "isRequired": false, "targetUrl": null
     });
     let unmarked = check_run("lint", "COMPLETED", Some("SUCCESS"));
-    http.reply(
-        200,
-        &page(HEAD, HEAD, &json!([required, optional, unmarked]), None),
-    );
+    let nodes = json!([required, optional, unmarked]);
+    http.reply(200, &page(HEAD, HEAD, &nodes, None));
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 

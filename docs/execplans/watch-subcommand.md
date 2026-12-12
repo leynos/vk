@@ -5,8 +5,9 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: COMPLETE (`EP-M1` to `EP-M6`; `EP-M0`, the run against GitHub, is the
-operator's and is still owed, see `Outcomes & retrospective`)
+Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
+asked for were made as field trials, D27 to D30; D32 records the repairs made
+for the review of pull request 464 and one question that waits for the user)
 
 Branch: `watch-subcommand`
 
@@ -709,6 +710,37 @@ test lines.
   lesson for later plans is to run `cs delta` at each milestone, not at
   publication. Date/Author: 2026-12-12, implementing agent.
 
+- D32. Decision (2026-12-12, review of pull request 464). The reviewer's
+  inspection of `EP-M1` to `EP-M6` found nine defects; each was checked against
+  the source and found real. Eight are repaired, each with a test that failed
+  first. (1) A stream signal that is waiting when a read finishes is taken
+  first, so a verification an event has overtaken is discarded and repeated
+  (`INV-dirty`); the scripted source now counts a read when it is asked for,
+  which is what lets a test queue a signal ahead of the answer. (2) A later
+  page of a read must name the first page's base as well as its head, or the
+  read is `inconsistent_read`. (4) Every `429` is a rate limit, with a
+  one-minute pause when GitHub names none, and a rate-limited `403` on the
+  token exchange is `Unavailable`, not a missing permission. (5) A read that
+  finishes after the deadline gives no verdict: the watch times out. (6) The
+  watch is answered before the global settings are loaded, so the
+  `github_token` setting is never interpreted (`Constraints`). (7) The listener
+  leaves a stream when the token's renewal falls due and attaches again with
+  the replacement, reporting `event_stream_token_renewal`, which is followed by
+  a read like any other gap (design §4). (8) `vk context` types `--limit` as an
+  integer and `--timeout` as a duration and states the defaults the command
+  applies, which are declared beside the command and held to the command's
+  behaviour by a test. (9) The GraphQL reserve defaults to 1,000 points, as D2
+  decided; it had been built as 1,500. Open, finding (3): two processes that
+  find the same stale ledger lock can both take it, which D21 accepted and
+  `INV-budget` does not allow. Only a kernel advisory lock closes it. The
+  standard library has one, but the `no_std_fs_operations` lint forbids it and
+  can be lifted only for the whole crate; a safe wrapper for a `cap_std` file
+  needs a dependency `Constraints` does not authorize. Protocols built from
+  exclusive creation, renaming, and linking were examined and rejected: each
+  leaves a window, as lock-file tools acknowledge. The choice is the user's and
+  is put to them; until it is made D21 stands and `INV-budget` holds only while
+  no process dies holding the lock. Date/Author: 2026-12-12, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -724,11 +756,14 @@ pass. Every fault seeded during the milestones was rejected by a test.
 
 Not achieved, and to be done by the operator or in later work:
 
-- `EP-M0`, and with it `GAP-live`: nothing here has run against GitHub, because
-  the agent may not read the key. The first live run needs
-  `~/.config/vk/watch-host.toml` with the App's `app_id`. Unproven until then:
-  the GraphQL projection under the requested permissions, the Event Streams
-  preview endpoints, and that `--required` works with Administration: read.
+- `EP-M0` as a milestone before the code: nothing had run against GitHub when
+  `EP-M6` closed, because the agent may not read the key. Since then the
+  installed binary has run there in four field trials (D27 to D30), which
+  established authentication, verdicts on pull requests and runs, a 49-minute
+  wait, `--required` with Administration: read, and private repositories. Of
+  `GAP-live` there remain: a head change during a watch, commit statuses, and
+  the Event Streams preview endpoints, for which no enrolled account was
+  available.
 - A pacing slot beyond the jittered poll interval, static allocation between
   hosts, event streams for run targets, and deletion of subscriptions.
 - Rollout through agent-helper-scripts (design §12 step 5).
@@ -1162,3 +1197,6 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: recorded D29, the heartbeat added after the first live wait.
 - 2026-12-12: recorded D30, Contents: read for private repositories.
 - 2026-12-12: recorded D31, the code-health refactor made for review.
+- 2026-12-12: recorded D32, the repairs made for the review of pull request
+  464, and reconciled the status and outcomes with the field trials. One
+  question, the ledger lock, waits for the user.

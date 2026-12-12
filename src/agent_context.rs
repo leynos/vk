@@ -18,12 +18,12 @@
 //! positional operands; it is to be replaced when a release that generates
 //! the whole document is adopted (`docs/vk-watch-design.md` §9).
 
-use clap::{Arg, ArgAction, Command};
+use clap::Command;
 use ortho_config::agent_context::{OutputContract, StdoutPurpose};
 use ortho_config::docs::{DocMetadata, OrthoConfigDocs};
 use ortho_config::{
-    AgentCommand, AgentContext, AgentExample, AgentInput, InteractionMode, MutationEffect,
-    RendererContract, RendererRecord,
+    AgentCommand, AgentContext, AgentExample, InteractionMode, MutationEffect, RendererContract,
+    RendererRecord,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -32,12 +32,13 @@ use thiserror::Error;
 
 use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
 
+mod inputs;
+use inputs::inputs;
+
 /// Name of the package and of its binary.
 const PACKAGE: &str = "vk";
 /// Name of the command that writes the context.
 pub(crate) const CONTEXT_COMMAND: &str = "context";
-/// Arguments `clap` adds to every command; they are not inputs.
-const BUILT_IN_ARGUMENTS: [&str; 2] = ["help", "version"];
 
 /// Why the context could not be assembled.
 #[derive(Debug, Error)]
@@ -48,6 +49,14 @@ pub(crate) enum ContextError {
     /// A declaration names a command the parser does not have.
     #[error("the agent context declares a command `{0}` that does not exist")]
     Unknown(&'static str),
+    /// A declaration gives a default to an input the command does not have.
+    #[error("the agent context declares a default for `{input}`, which `{command}` does not take")]
+    UnknownInput {
+        /// Command the declaration is for.
+        command: &'static str,
+        /// Input that does not exist.
+        input: &'static str,
+    },
     /// Declared metadata is not in a form the context document can carry.
     #[error("the declared metadata of `{command}` cannot be described: {source}")]
     Metadata {
@@ -68,6 +77,10 @@ pub(crate) struct Declaration {
     pub(crate) metadata: DocMetadata,
     /// Invocations that show how the command is used.
     pub(crate) examples: &'static [(&'static str, &'static str)],
+    /// The value the command gives an input, by name, when neither the
+    /// command line nor configuration sets it. The grammar cannot say:
+    /// such an option is absent until the configuration layers are merged.
+    pub(crate) defaults: &'static [(&'static str, &'static str)],
 }
 
 impl Declaration {
@@ -77,6 +90,7 @@ impl Declaration {
             name,
             metadata: T::get_doc_metadata(),
             examples: &[],
+            defaults: &[],
         }
     }
 }
@@ -106,6 +120,12 @@ pub(crate) fn declarations() -> Vec<Declaration> {
                     "vk watch https://github.com/OWNER/REPO/actions/runs/456",
                     "human",
                 ),
+            ],
+            defaults: &[
+                ("transport", "auto"),
+                ("timeout", "45m"),
+                ("limit", "50"),
+                ("color", "auto"),
             ],
             ..Declaration::of::<WatchArgs>("watch")
         },
@@ -145,53 +165,6 @@ fn carried<T: Serialize, U: DeserializeOwned + Default>(
         return Ok(U::default());
     }
     serde_json::from_value(value)
-}
-
-/// The value type of an input, as far as the grammar tells.
-fn value_type(argument: &Arg) -> &'static str {
-    match argument.get_action() {
-        ArgAction::SetTrue | ArgAction::SetFalse => "bool",
-        ArgAction::Count => "integer",
-        _ if !argument.get_possible_values().is_empty() => "enum",
-        _ => "string",
-    }
-}
-
-/// Describe one argument of the grammar. A positional operand has no long
-/// name; it is never given an invented flag.
-fn input(argument: &Arg) -> AgentInput {
-    let defaults: Vec<String> = argument
-        .get_default_values()
-        .iter()
-        .map(|value| value.to_string_lossy().into_owned())
-        .collect();
-    AgentInput {
-        name: argument.get_id().to_string(),
-        long: argument.get_long().map(str::to_owned),
-        value_type: Some(value_type(argument).to_owned()),
-        required: argument.is_required_set(),
-        default: (!defaults.is_empty()).then(|| defaults.join(",")),
-        enum_values: argument
-            .get_possible_values()
-            .iter()
-            .filter(|value| !value.is_hide_set())
-            .map(|value| value.get_name().to_owned())
-            .collect(),
-    }
-}
-
-/// The inputs `command` itself accepts. Options of the root command are
-/// its own inputs, not those of a subcommand: they are given before it.
-fn inputs(command: &Command) -> Vec<AgentInput> {
-    let is_input = |argument: &&Arg| {
-        let name = argument.get_id().as_str();
-        !argument.is_hide_set() && !BUILT_IN_ARGUMENTS.contains(&name)
-    };
-    command
-        .get_arguments()
-        .filter(is_input)
-        .map(input)
-        .collect()
 }
 
 /// The renderer contract `metadata` declares, or the default one.
@@ -242,7 +215,7 @@ fn describe(command: &Command, declaration: &Declaration) -> serde_json::Result<
         path: path(command),
         summary: command.get_about().map(ToString::to_string),
         canonical_verb: None,
-        inputs: inputs(command),
+        inputs: inputs(command, declaration.defaults),
         output_modes: output_modes(output.as_ref()),
         interaction_mode: carried(behaviour.and_then(|declared| declared.interaction.as_ref()))?,
         mutation_effect: carried(behaviour.and_then(|declared| declared.mutation.as_ref()))?,
@@ -271,7 +244,7 @@ fn describe_context(command: &Command) -> AgentCommand {
         path: path(command),
         summary: command.get_about().map(ToString::to_string),
         canonical_verb: None,
-        inputs: inputs(command),
+        inputs: inputs(command, &[]),
         output_modes: vec!["json".to_owned()],
         interaction_mode: InteractionMode::NonInteractive,
         mutation_effect: MutationEffect::ReadOnly,
@@ -342,6 +315,21 @@ pub(crate) fn agent_context(
         }
         let declaration =
             declared(name).ok_or_else(|| ContextError::Undeclared(name.to_owned()))?;
+        let has_input = |input: &str| {
+            command
+                .get_arguments()
+                .any(|argument| argument.get_id() == input)
+        };
+        if let Some((input, _)) = declaration
+            .defaults
+            .iter()
+            .find(|(input, _)| !has_input(input))
+        {
+            return Err(ContextError::UnknownInput {
+                command: declaration.name,
+                input,
+            });
+        }
         let described =
             describe(command, declaration).map_err(|source| ContextError::Metadata {
                 command: name.to_owned(),

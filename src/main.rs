@@ -285,10 +285,20 @@ async fn dispatch(
         // when the configuration is broken.
         return write_context(arguments, &mut std::io::stdout().lock());
     }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
     let cli_token = global_cli.github_token.clone();
-    global.merge(global_cli);
     let selected_config = config_loader::selected_config_path(config_path)?;
+    if let Commands::Watch(cli) = command {
+        // Answered before the global settings are loaded: they hold the
+        // personal token, which a watch must never read.
+        let invocation = watch::Invocation {
+            cli,
+            selected_config: selected_config.as_deref(),
+            has_cli_personal_token: cli_token.is_some(),
+        };
+        return run_watch(&invocation).await;
+    }
+    let mut global = config_loader::load_global_args_without_cli_overrides()?;
+    global.merge(global_cli);
 
     match command {
         Commands::Pr(pr_cli) => {
@@ -304,28 +314,28 @@ async fn dispatch(
                 config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
             run_resolve(args, &global, cli_token.as_deref()).await
         }
-        Commands::Watch(cli) => {
-            let invocation = watch::Invocation {
-                cli,
-                selected_config: selected_config.as_deref(),
-                has_cli_personal_token: cli_token.is_some(),
-            };
-            // The handles are left unlocked: an observation spans awaits, and
-            // a held lock would block log events written from other threads.
-            let mut stdout = std::io::stdout();
-            let mut stderr = std::io::stderr();
-            let mut streams = watch::Streams {
-                is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
-                stdout: &mut stdout,
-                stderr: &mut stderr,
-            };
-            let exit_code = watch::run(&invocation, &ortho_config::ProcessEnv, &mut streams).await;
-            exit_unless_success(exit_code);
-            Ok(())
-        }
+        // Answered above, before the global settings are loaded.
+        Commands::Watch(_) => Ok(()),
         // Answered above, before any configuration is read.
         Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
     }
+}
+
+/// Watch a pull request on the process's own streams, exiting with the
+/// code that classifies the outcome unless the watch was satisfied.
+async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
+    // The handles are left unlocked: an observation spans awaits, and a
+    // held lock would block log events written from other threads.
+    let mut stdout = std::io::stdout();
+    let mut stderr = std::io::stderr();
+    let mut streams = watch::Streams {
+        is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+    };
+    let exit_code = watch::run(invocation, &ortho_config::ProcessEnv, &mut streams).await;
+    exit_unless_success(exit_code);
+    Ok(())
 }
 
 /// Write the agent context of this binary's command tree to `out`.

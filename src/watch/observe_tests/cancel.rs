@@ -109,3 +109,20 @@ async fn a_closed_output_stream_cancels_the_observation() {
         "observation stops at the first failed write"
     );
 }
+
+#[test]
+fn a_read_that_finishes_after_the_deadline_gives_no_verdict() {
+    use crate::watch::observe::{Woke, input_from};
+    use crate::watch::reducer::Input;
+
+    let late = input_from(
+        Woke::Read(Ok(snapshot(&[CheckState::Success]))),
+        &mut None,
+        true,
+    );
+
+    assert!(
+        matches!(late, Some(Input::DeadlineExpired)),
+        "evidence that arrives once the time is up ends the watch as a timeout"
+    );
+}

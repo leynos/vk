@@ -31,8 +31,11 @@ const DEFAULT_KEY_FILE: &str = "github-app.pem";
 const DEFAULT_POLL_MIN: Duration = Duration::from_secs(60);
 /// Default upper bound of the polling interval.
 const DEFAULT_POLL_MAX: Duration = Duration::from_secs(120);
-/// Allowance left unspent in each window unless the file says otherwise.
-const DEFAULT_RESERVE: u32 = 1500;
+/// REST calls left unspent in each window unless the file says otherwise.
+const DEFAULT_REST_RESERVE: u32 = 1500;
+/// GraphQL points left unspent in each window unless the file says
+/// otherwise.
+const DEFAULT_GRAPHQL_RESERVE: u32 = 1000;
 
 /// Why host configuration could not be used.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -206,8 +209,8 @@ fn validate(raw: RawHostConfig, path: &Path) -> Result<HostConfig, &'static str>
         poll_min,
         poll_max,
         reserves: Reserves {
-            rest: raw.rest_reserve.unwrap_or(DEFAULT_RESERVE),
-            graphql: raw.graphql_reserve.unwrap_or(DEFAULT_RESERVE),
+            rest: raw.rest_reserve.unwrap_or(DEFAULT_REST_RESERVE),
+            graphql: raw.graphql_reserve.unwrap_or(DEFAULT_GRAPHQL_RESERVE),
         },
     })
 }
@@ -287,9 +290,9 @@ mod tests {
             config.reserves,
             Reserves {
                 rest: 1500,
-                graphql: 1500
+                graphql: 1000
             },
-            "by default watch leaves 1500 of each allowance unspent"
+            "by default watch leaves 1500 REST calls and 1000 GraphQL points unspent"
         );
     }
 

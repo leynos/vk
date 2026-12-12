@@ -336,7 +336,10 @@ file with mode `0600` before loading it.
 from the built `clap` command, and behaviour, renderer, and output claims from
 the `OrthoConfigDocs` metadata of each argument struct, carried into
 `ortho_config::agent_context` types through their shared serialized form.
-`declarations()` pairs each command with its metadata and examples.
+`declarations()` pairs each command with its metadata, its examples, and the
+defaults it applies to options the grammar leaves absent until configuration is
+merged. `the_defaults_described_for_watch_are_the_ones_it_applies` fails when a
+declared default is not the one the command uses.
 
 - A new subcommand needs an entry in `declarations()`; without one the context
   cannot be assembled and `every_command_is_declared` fails.

@@ -287,11 +287,13 @@ where
 /// Turn what woke the driver into the reducer's next input.
 ///
 /// A finished read without a read in flight cannot happen and yields
-/// nothing.
+/// nothing. A read that finishes after the deadline is too late: the watch
+/// promises no verdict once its time is up.
 fn input_from(woke: Woke, read: &mut Option<Read<'_>>, is_past_deadline: bool) -> Option<Input> {
     match woke {
         Woke::Cancelled => Some(Input::Cancelled),
         Woke::Signal(signal) => Some(Input::Stream(signal)),
+        Woke::Read(_) | Woke::Timer if is_past_deadline => Some(Input::DeadlineExpired),
         Woke::Read(result) => {
             let (ticket, _) = read.take()?;
             Some(match result {
@@ -299,7 +301,6 @@ fn input_from(woke: Woke, read: &mut Option<Read<'_>>, is_past_deadline: bool) -
                 Err(failure) => Input::FetchFailed { ticket, failure },
             })
         }
-        Woke::Timer if is_past_deadline => Some(Input::DeadlineExpired),
         Woke::Timer => Some(Input::TickElapsed),
     }
 }
@@ -351,8 +352,10 @@ impl<C: Clock> Wait<'_, C> {
         tokio::select! {
             biased;
             () = cancel => Woke::Cancelled,
-            result = finished_read => Woke::Read(result),
+            // A signal goes first: one that is already waiting overtook the
+            // read, whose evidence must not be trusted ahead of it.
             signal = hints.next() => Woke::Signal(signal),
+            result = finished_read => Woke::Read(result),
             () = self.clock.sleep(remaining) => Woke::Timer,
         }
     }

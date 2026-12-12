@@ -16,7 +16,7 @@ use super::world;
 
 #[given("GitHub has {points:u32} points of its GraphQL allowance left")]
 fn github_has_points_left(world: &RefCell<World>, points: u32) {
-    // The default reserve is 1500 points, so 1501 pays for one read.
+    // The default reserve is 1000 points, so 1001 pays for one read.
     world.borrow_mut().github().grant_graphql(points);
 }
 

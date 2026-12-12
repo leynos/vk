@@ -10,6 +10,9 @@ use ortho_config::{AgentCommand, AgentContext, AgentInput, InteractionMode, Muta
 use rstest::{fixture, rstest};
 
 use super::{ContextError, Declaration, agent_context, declarations};
+
+#[path = "agent_context_tests/inputs.rs"]
+mod inputs;
 use crate::Cli;
 use crate::cli_args::ContextArgs;
 use crate::watch::diagnostic::DiagnosticClass;
@@ -94,63 +97,6 @@ fn a_declaration_for_a_command_that_does_not_exist_is_refused() {
     assert!(
         matches!(error, ContextError::Unknown("removed")),
         "a stale declaration is not ignored: {error}"
-    );
-}
-
-#[rstest]
-fn the_watch_target_is_a_positional_operand_never_a_flag(context: AgentContext) {
-    let target = input(command(&context, "watch"), "target");
-    assert_eq!(
-        (target.long.as_deref(), target.required),
-        (None, true),
-        "the target is a required operand without a flag name"
-    );
-}
-
-#[rstest]
-#[case::transport("transport", &["auto", "sse", "poll"])]
-#[case::color("color", &["auto", "always", "never"])]
-fn closed_sets_list_the_values_the_parser_accepts(
-    context: AgentContext,
-    #[case] name: &str,
-    #[case] values: &[&str],
-) {
-    let described = input(command(&context, "watch"), name);
-    assert_eq!(
-        (
-            described.value_type.as_deref(),
-            described.enum_values.as_slice()
-        ),
-        (
-            Some("enum"),
-            values
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect::<Vec<_>>()
-                .as_slice()
-        ),
-        "unexpected description of --{name}"
-    );
-}
-
-#[rstest]
-#[case::required("required", "bool")]
-#[case::json("json", "bool")]
-#[case::timeout("timeout", "string")]
-fn options_are_described_with_their_flag_and_type(
-    context: AgentContext,
-    #[case] name: &str,
-    #[case] value_type: &str,
-) {
-    let described = input(command(&context, "watch"), name);
-    assert_eq!(
-        (
-            described.long.as_deref(),
-            described.value_type.as_deref(),
-            described.required
-        ),
-        (Some(name), Some(value_type), false),
-        "unexpected description of --{name}"
     );
 }
 

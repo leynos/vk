@@ -38,9 +38,7 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
     /// Returns how the read fails when a due renewal does: transiently when
     /// GitHub could not be reached, otherwise as access denied.
     pub(crate) async fn current(&self) -> Result<Secret, FetchFailure> {
-        let renew_at =
-            self.credential.borrow().expires_at - ChronoDuration::minutes(RENEWAL_MARGIN_MINUTES);
-        if self.clock.now() >= renew_at {
+        if self.renewal_due_in().is_zero() {
             let renewed =
                 self.provider.installation_token(self.scope).await.map_err(
                     |error| match error {
@@ -52,6 +50,17 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
             self.credential.replace(renewed);
         }
         Ok(self.credential.borrow().token.clone())
+    }
+}
+
+impl<C: Clock, P> Tokens<'_, C, P> {
+    /// How long until the token is due for renewal; zero when it is due.
+    ///
+    /// A connection opened with the token should not outlive this.
+    pub(crate) fn renewal_due_in(&self) -> std::time::Duration {
+        let renew_at =
+            self.credential.borrow().expires_at - ChronoDuration::minutes(RENEWAL_MARGIN_MINUTES);
+        (renew_at - self.clock.now()).to_std().unwrap_or_default()
     }
 }
 

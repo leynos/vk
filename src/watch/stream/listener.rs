@@ -281,10 +281,23 @@ where
             was_alive,
         };
         loop {
+            // The stream was opened with a token that will expire. When its
+            // renewal falls due, attach again with the replacement; the gap
+            // is announced like any other, so the pull request is read again.
+            let until_renewal = self.tokens.renewal_due_in();
             let chunk = tokio::select! {
                 biased;
                 chunk = body.chunk() => chunk,
-                () = self.clock.sleep(IDLE_TIMEOUT) => return lost(was_alive),
+                () = self.clock.sleep(IDLE_TIMEOUT.min(until_renewal)) => {
+                    if until_renewal > IDLE_TIMEOUT {
+                        return lost(was_alive);
+                    }
+                    return Ended::Retry {
+                        loss: StreamLoss::TokenRenewal,
+                        after: None,
+                        was_alive,
+                    };
+                }
             };
             let Ok(Some(bytes)) = chunk else {
                 return lost(was_alive);

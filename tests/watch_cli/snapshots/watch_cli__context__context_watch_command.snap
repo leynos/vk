@@ -56,7 +56,7 @@ expression: pretty
       "value_type": "bool"
     },
     {
-      "default": null,
+      "default": "auto",
       "enum_values": [
         "auto",
         "sse",
@@ -68,12 +68,12 @@ expression: pretty
       "value_type": "enum"
     },
     {
-      "default": null,
+      "default": "45m",
       "enum_values": [],
       "long": "timeout",
       "name": "timeout",
       "required": false,
-      "value_type": "string"
+      "value_type": "duration"
     },
     {
       "default": "false",
@@ -100,12 +100,12 @@ expression: pretty
       "value_type": "bool"
     },
     {
-      "default": null,
+      "default": "50",
       "enum_values": [],
       "long": "limit",
       "name": "limit",
       "required": false,
-      "value_type": "string"
+      "value_type": "integer"
     },
     {
       "default": "false",
@@ -116,7 +116,7 @@ expression: pretty
       "value_type": "bool"
     },
     {
-      "default": null,
+      "default": "auto",
       "enum_values": [
         "auto",
         "always",

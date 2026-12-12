@@ -191,22 +191,27 @@ async fn classifies_installation_lookup_failures(
 #[rstest]
 #[case::permission_not_granted(
     422,
+    &[],
     AuthError::PermissionsUnavailable { permissions: PULL_REQUEST_PERMISSIONS }
 )]
 #[case::forbidden(
     403,
+    &[],
     AuthError::PermissionsUnavailable { permissions: PULL_REQUEST_PERMISSIONS }
 )]
-#[case::installation_gone(404, AuthError::AppRejected)]
+#[case::rate_limited_forbidden(403, &[("retry-after", "60")], AuthError::Unavailable)]
+#[case::exhausted_forbidden(403, &[("x-ratelimit-remaining", "0")], AuthError::Unavailable)]
+#[case::installation_gone(404, &[], AuthError::AppRejected)]
 #[tokio::test]
 async fn classifies_token_exchange_failures(
     target: PullRequestTarget,
     #[case] status: u16,
+    #[case] headers: &[(&str, &str)],
     #[case] expected: AuthError,
 ) {
     let http = FakeHttp::default();
     http.reply(200, &json!({ "id": 42 }))
-        .reply(status, &json!({ "message": "no" }));
+        .reply_with(status, headers, &json!({ "message": "no" }));
     let error = mint(&http, &target).await.expect_err("exchange fails");
     assert_eq!(
         error, expected,

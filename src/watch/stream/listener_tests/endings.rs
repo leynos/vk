@@ -225,3 +225,39 @@ async fn a_token_that_cannot_be_renewed_decides_the_outcome(
     );
     assert_eq!(http.sent(), [], "no request is made without a valid token");
 }
+
+#[tokio::test]
+async fn a_stream_is_reopened_with_the_renewed_token_when_renewal_falls_due() {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    http.stream(FakeBody::silent(&[HEARTBEAT]));
+    http.stream(FakeBody::silent(&[HEARTBEAT]));
+    let setting = Setting {
+        // Renewal falls due in half a minute, before the stream counts as idle.
+        token_seconds: 5 * 60 + 30,
+        ..Setting::default()
+    };
+
+    let result = listen(&http, setting, 3).await;
+
+    assert_eq!(
+        result.signals,
+        [
+            StreamSignal::Attached,
+            StreamSignal::Detached(StreamLoss::TokenRenewal),
+            StreamSignal::Attached
+        ],
+        "the gap is announced, so that the pull request is read again"
+    );
+    let tokens: Vec<String> = http
+        .sent()
+        .into_iter()
+        .filter(|sent| sent.url.ends_with("/events"))
+        .map(|sent| sent.authorization)
+        .collect();
+    assert_eq!(
+        tokens,
+        ["Bearer ghs_token", "Bearer ghs_renewed"],
+        "the stream is not left attached with a token that is about to expire"
+    );
+}

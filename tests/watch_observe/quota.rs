@@ -71,12 +71,12 @@ fn the_ledger_records_what_github_reported_and_no_secret(harness: Harness) {
 
 #[rstest]
 fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Harness) {
-    /// Points above the default reserve of 1500.
+    /// Points above the default reserve of 1000.
     const SPENDABLE: usize = 5;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
-    harness.github.grant_graphql(1505);
+    harness.github.grant_graphql(1005);
 
     let watchers: Vec<_> = (0..4)
         .map(|_| {

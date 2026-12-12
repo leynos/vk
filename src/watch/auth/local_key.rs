@@ -19,6 +19,7 @@ use serde_json::json;
 use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::fs_access::{PrivateFileError, read_private_file};
 use crate::watch::api::{ApiClient, ApiError, Secret};
+use crate::watch::budget::is_rate_limited;
 use crate::watch::clock::Clock;
 use crate::watch::http::{HttpError, HttpPort};
 
@@ -143,6 +144,10 @@ fn classify(
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
         ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
     })?;
+    if is_rate_limited(&response) {
+        // A limited 403 says nothing about what the App is permitted.
+        return Err(AuthError::Unavailable);
+    }
     match response.status() {
         status if status.is_success() => Ok(response),
         StatusCode::UNAUTHORIZED => Err(AuthError::AppRejected),

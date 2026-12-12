@@ -16,7 +16,7 @@ use crate::watch::reducer::{
 };
 use crate::watch::snapshot::{CheckState, Snapshot};
 
-/// Delivers each signal once the source has started a number of reads.
+/// Delivers each signal once the source has been asked for a number of reads.
 struct ScriptedHints<'a> {
     /// Signals not yet delivered, each with the reads it waits for.
     script: VecDeque<(u32, StreamSignal)>,
@@ -27,7 +27,7 @@ struct ScriptedHints<'a> {
 impl Hints for ScriptedHints<'_> {
     async fn next(&mut self) -> StreamSignal {
         match self.script.front() {
-            Some((reads, _)) if *reads <= self.source.fetches.get() => {}
+            Some((reads, _)) if *reads <= self.source.requested.get() => {}
             _ => pending().await,
         }
         match self.script.pop_front() {
@@ -185,11 +185,10 @@ async fn an_event_ends_the_pause_at_once() {
 }
 
 #[tokio::test]
-async fn an_event_during_verification_costs_one_more_read_before_a_verdict() {
-    let source = ScriptedSource::new(
-        vec![Answer::Now(Ok(passing())), Answer::Slow(Ok(passing()))],
-        Ok(passing()),
-    );
+async fn an_event_that_overtakes_verification_costs_one_more_read_before_a_verdict() {
+    // The event is waiting when the verification's answer arrives: the
+    // answer must not be believed ahead of it.
+    let source = ScriptedSource::new(Vec::new(), Ok(passing()));
 
     let observed = observe_with(
         &source,

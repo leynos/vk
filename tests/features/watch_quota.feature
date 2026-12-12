@@ -5,7 +5,7 @@ Feature: Share one GitHub request allowance between watches
 
   Scenario: Reads stop when the allowance is down to its reserve
     Given GitHub reports a check that never finishes
-    And GitHub has 1501 points of its GraphQL allowance left
+    And GitHub has 1001 points of its GraphQL allowance left
     When I run vk watch with "--json --timeout 3s"
     Then the exit code is 8
     And the watch timed out blocked on "quota_reserve"
@@ -13,7 +13,7 @@ Feature: Share one GitHub request allowance between watches
 
   Scenario: A second watch does not spend what the first found exhausted
     Given GitHub reports a check that never finishes
-    And GitHub has 1501 points of its GraphQL allowance left
+    And GitHub has 1001 points of its GraphQL allowance left
     When I run vk watch with "--json --timeout 3s"
     And I run vk watch with "--json --timeout 3s"
     Then the exit code is 8

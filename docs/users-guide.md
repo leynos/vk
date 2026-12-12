@@ -318,7 +318,7 @@ Table: Keys of `watch-host.toml`.
 | `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
 | `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
 | `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
-| `graphql_reserve`   | `1500`                   | GraphQL points per hour that watches leave unspent.                      |
+| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                      |
 
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
@@ -520,8 +520,9 @@ Rules a consumer can rely on:
   `check_changes` on the following `snapshot` says how many there were.
 - `transport_reason` and `reason` are stable codes: `event_streams_not_enabled`,
   `subscription_limit`, `event_stream_forbidden`, `event_stream_not_found`,
-  `subscription_ended`, `event_stream_protocol`, `event_stream_deferred`, and
-  `event_stream_disconnected`.
+  `subscription_ended`, `event_stream_protocol`, `event_stream_deferred`,
+  `event_stream_disconnected`, and `event_stream_token_renewal`, which marks
+  the stream being reopened with a renewed token.
 - `heartbeat` is written when the stream has said nothing for five minutes,
   with `elapsed_seconds` since the watch began. It is checked whenever the
   watch wakes, so it can arrive a few minutes late; a stream silent for more

@@ -165,7 +165,10 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let mut completeness = Completeness::Complete;
         let mut page = first;
         loop {
-            if page.head_ref_oid != head_sha {
+            // A retargeted pull request is as much a new subject as a moved
+            // head: the policy of one base must not judge another's checks.
+            let is_same_base = page.base_ref_name == base.ref_name && page.base_ref_oid == base.sha;
+            if page.head_ref_oid != head_sha || !is_same_base {
                 completeness = Completeness::Incomplete(IncompleteReason::InconsistentRead);
                 break;
             }

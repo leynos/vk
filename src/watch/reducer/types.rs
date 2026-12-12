@@ -149,6 +149,8 @@ pub(crate) enum StreamLoss {
     Deferred,
     /// The connection failed, went quiet, or was closed.
     Disconnected,
+    /// The stream is being reopened with a renewed token.
+    TokenRenewal,
 }
 
 impl StreamLoss {
@@ -163,6 +165,7 @@ impl StreamLoss {
             Self::Protocol => "event_stream_protocol",
             Self::Deferred => "event_stream_deferred",
             Self::Disconnected => "event_stream_disconnected",
+            Self::TokenRenewal => "event_stream_token_renewal",
         }
     }
 
@@ -177,6 +180,7 @@ impl StreamLoss {
             Self::Protocol => "the event stream was not in the expected form",
             Self::Deferred => "the shared request budget is holding the event stream back",
             Self::Disconnected => "the event stream is disconnected",
+            Self::TokenRenewal => "the event stream is reopening with a renewed token",
         }
     }
 }

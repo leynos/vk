@@ -148,6 +148,30 @@ fn a_broken_configuration_file_is_a_usage_error(mut sandbox: WatchSandbox) {
 }
 
 #[rstest]
+fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
+    let without = sandbox.run(&["watch", PR_URL, "--json"]);
+    // A value no other command would accept: reading it at all is an error.
+    cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
+        .expect("open the sandbox home")
+        .write("vk.toml", "github_token = [\"ghp_personal\"]\n")
+        .expect("write the configuration file");
+    sandbox.set_env("VK_CONFIG_PATH", "vk.toml");
+
+    let with = sandbox.run(&["watch", PR_URL, "--json"]);
+
+    assert_eq!(
+        (with.code, &with.stderr),
+        (without.code, &without.stderr),
+        "the watch ends as it does when no personal token is configured"
+    );
+    assert_eq!(
+        field(&with.stderr_document(), "code"),
+        "host_config_missing",
+        "the file is read for this command's settings, and has none: {with:?}"
+    );
+}
+
+#[rstest]
 fn configuration_cannot_change_the_framing(mut sandbox: WatchSandbox) {
     sandbox.set_env("VK_CMDS_WATCH_JSON", "true");
     let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
