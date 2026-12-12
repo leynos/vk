@@ -7,7 +7,7 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, D33 the ledger lock, and D34 to D37 the
+for the review of pull request 464, D33 the ledger lock, and D34 to D38 the
 repairs made for the later reviews)
 
 Branch: `watch-subcommand`
@@ -810,6 +810,14 @@ test lines.
   every test crate that compiles them, so the feature file gains a scenario of
   its own: a read that GitHub never answers does not outlast the deadline.
   Date/Author: 2026-12-12, implementing agent.
+- D38. Decision (2026-12-12, sixth review of pull request 464). No production
+  defect was found; two limits of D37's tests were. The stub goes on holding a
+  request whose client has given up, so the gated test now also reads the
+  ledger and requires the first reservation to stand when the second watcher is
+  refused. D37's scenario gave start-up, authentication, and the read two
+  seconds; it is replaced by one that waits on the stub and then interrupts the
+  watch: an interrupt ends a watch whose read GitHub never answers, with exit
+  130. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1286,3 +1294,5 @@ the reducer, verdict, and output modules are pure.
   on deadlines, from the fourth review of pull request 464.
 - 2026-12-12: recorded D37, the gated process test the fifth review asked
   for. That review found no remaining production defect.
+- 2026-12-12: recorded D38, two refinements to D37's tests from the sixth
+  review, which again found no production defect.

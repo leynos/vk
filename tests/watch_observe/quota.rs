@@ -251,6 +251,20 @@ fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
         (1, 0),
         "the second process asks for nothing while the first one's read is out"
     );
+    // The stub goes on holding a request whose client has given up, so the
+    // ledger is asked too: the first reservation must still stand at the
+    // moment the second process has been refused.
+    let text = ledger(&harness);
+    let document: Value = serde_json::from_str(&text).expect("the ledger is JSON");
+    let leases = document
+        .pointer(&format!("/allowances/{}/leases", graphql_key(&harness)))
+        .and_then(Value::as_array)
+        .map(Vec::len);
+    assert_eq!(
+        leases,
+        Some(1),
+        "the point was refused because it is promised, not because it was spent: {text}"
+    );
     drop((first, second));
 }
 

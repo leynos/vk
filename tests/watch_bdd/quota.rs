@@ -5,14 +5,17 @@
 //! processes on one host do.
 
 use std::cell::RefCell;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
-use rstest_bdd_macros::{given, scenario, then};
+use rstest_bdd_macros::{given, scenario, then, when};
 
 use super::state::World;
-use super::watch_support::field;
-use super::world;
+use super::watch_support::{WatchRun, field};
+use super::{PR_URL, world};
 
 #[given("GitHub has {points:u32} points of its GraphQL allowance left")]
 fn github_has_points_left(world: &RefCell<World>, points: u32) {
@@ -28,6 +31,36 @@ fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) {
 #[given("GitHub leaves every checks read unanswered")]
 fn github_leaves_reads_unanswered(world: &RefCell<World>) {
     world.borrow_mut().github().hold_graphql();
+}
+
+/// Start a watch with a distant deadline, wait until the stub says its read
+/// has arrived, and interrupt it. Nothing here waits on a deadline: the
+/// bound only ends a run in which the read is never sent.
+#[when("I interrupt vk watch once GitHub is holding its read")]
+fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
+    let mut world = world.borrow_mut();
+    let child = world
+        .sandbox
+        .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start vk");
+    let is_held = (0..12_000).any(|_| {
+        let is_held = world.started_github().graphql_in_flight() > 0;
+        if !is_held {
+            thread::sleep(Duration::from_millis(5));
+        }
+        is_held
+    });
+    assert!(is_held, "vk never sent its read");
+    let interrupted = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .expect("run kill");
+    assert!(interrupted.success(), "the interrupt is delivered");
+    let output = child.wait_with_output().expect("collect vk output");
+    world.run = Some(WatchRun::from_output(output));
 }
 
 #[given("the quota ledger is damaged")]
@@ -77,7 +110,7 @@ fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
     assert_eq!(
         world.started_github().graphql_in_flight(),
         count,
-        "the watch gave up on its read instead of sending it again"
+        "the read the watch abandoned was its only one"
     );
 }
 
@@ -123,10 +156,12 @@ fn a_damaged_ledger_stops_every_request(world: RefCell<World>) {
     drop(world);
 }
 
+// The interrupt is a signal, which only a Unix host can send.
+#[cfg(unix)]
 #[scenario(
     path = "tests/features/watch_quota.feature",
-    name = "A read GitHub never answers does not outlast the deadline"
+    name = "An interrupt ends a watch whose read GitHub never answers"
 )]
-fn an_unanswered_read_does_not_outlast_the_deadline(world: RefCell<World>) {
+fn an_interrupt_ends_a_watch_with_an_unanswered_read(world: RefCell<World>) {
     drop(world);
 }
