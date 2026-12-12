@@ -62,9 +62,9 @@ Adopt option C.
 - Each invocation signs a JSON Web Token (JWT) valid for under ten minutes,
   finds the installation for the target repository, and exchanges the JWT for
   an installation token restricted to that one repository and to read
-  permissions: `metadata`, `pull_requests`, `checks`, and `statuses`, plus
-  `administration` only under `--required`. A workflow run target asks for
-  `metadata` and `actions` alone.
+  permissions: `metadata`, `contents`, `pull_requests`, `checks`, and
+  `statuses`, plus `administration` only under `--required`. A workflow run
+  target asks for `metadata` and `actions` alone.
 - A personal token is refused, not ignored: `--github-token` with `watch` is a
   usage error, and the environment and configuration tokens are never read.
 - Keys, JWTs, and tokens are held in a type whose `Debug` output is redacted,

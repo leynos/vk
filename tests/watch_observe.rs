@@ -119,6 +119,7 @@ fn checks_that_pass_exit_zero_with_one_result_document(harness: Harness) {
             "repositories": ["example"],
             "permissions": {
                 "metadata": "read",
+                "contents": "read",
                 "pull_requests": "read",
                 "checks": "read",
                 "statuses": "read"

@@ -51,6 +51,12 @@ pub(super) fn usable(
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
             Err(FetchFailure::AccessDenied)
         }
-        _ => Err(FetchFailure::Protocol),
+        status => {
+            tracing::debug!(
+                status = status.as_u16(),
+                "GitHub answered with an unexpected status"
+            );
+            Err(FetchFailure::Protocol)
+        }
     }
 }

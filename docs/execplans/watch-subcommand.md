@@ -689,6 +689,17 @@ test lines.
   ignoring it. Declined: a timestamp on every human line, which would change
   every line of a transcript people read; `--stream` records carry
   `observed_at`. Date/Author: 2026-12-12, implementing agent.
+- D30. Decision (2026-12-12, field report on a private repository). A pull
+  request token now asks for Contents: read. Without it GitHub's GraphQL
+  application programming interface (API) returns a null head commit for a
+  private repository, which was decoded as an uninterpretable response (exit
+  5). Public repositories do not need it, which is why the earlier trials
+  passed; the design's permission probe (§4) had been run on public
+  repositories only. A hidden commit is now `access_denied` (exit 3), and
+  uninterpretable responses are explained at `RUST_LOG=vk=debug`. Asking only
+  when the repository is private was rejected: it costs a request and a second
+  code path to save a read permission the App already holds. Date/Author:
+  2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1141,3 +1152,4 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: recorded D28, a defect in `--required` for merged pull requests
   found by the second live run, and its fix.
 - 2026-12-12: recorded D29, the heartbeat added after the first live wait.
+- 2026-12-12: recorded D30, Contents: read for private repositories.

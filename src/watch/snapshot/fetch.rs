@@ -76,8 +76,10 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
 /// Classify a transport result and decode the response data.
 fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
     let response = usable(response)?;
-    let envelope: Envelope =
-        serde_json::from_slice(response.body()).map_err(|_| FetchFailure::Protocol)?;
+    let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
+        tracing::debug!(%error, "the checks response did not have the expected shape");
+        FetchFailure::Protocol
+    })?;
     let has_error_kind = |kind: &str| {
         envelope
             .errors
@@ -93,6 +95,7 @@ fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFail
     // Any other error means GitHub could not answer the whole query. Partial
     // data must not be mistaken for the full evidence.
     if !envelope.errors.is_empty() {
+        tracing::debug!(errors = ?envelope.errors, "GitHub could not answer the checks query");
         return Err(FetchFailure::Protocol);
     }
     envelope.data.ok_or(FetchFailure::Protocol)
@@ -166,15 +169,12 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
                 completeness = Completeness::Incomplete(IncompleteReason::InconsistentRead);
                 break;
             }
-            let Some(commit) = page
-                .commits
-                .nodes
-                .into_iter()
-                .next()
-                .map(|node| node.commit)
-            else {
+            let Some(node) = page.commits.nodes.into_iter().next() else {
                 return Err(FetchFailure::Protocol);
             };
+            // GitHub hides the commit of a private repository from a token
+            // that cannot read its contents.
+            let commit = node.ok_or(FetchFailure::AccessDenied)?.commit;
             if commit.oid != head_sha {
                 completeness = Completeness::Incomplete(IncompleteReason::StaleRollup);
                 break;

@@ -290,10 +290,12 @@ to metadata and Actions, and asks for no other permission.
 `vk watch` authenticates as a GitHub App installation and never uses a personal
 token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
 key are ignored, and `--github-token` is refused. The App must be installed on
-the repository with read access to metadata, pull requests, checks, and commit
-statuses, to Actions when workflow runs are watched, and to administration when
-[required checks](#watch-only-the-required-checks)
-are watched.
+the repository with read access to metadata, contents, pull requests, checks,
+and commit statuses, to Actions when workflow runs are watched, and to
+administration when [required checks](#watch-only-the-required-checks) are
+watched. Contents is what lets the App see the head commit of a private
+repository; without it GitHub refuses the token and the watch exits 3. Set
+`RUST_LOG=vk=debug` to see why a response could not be interpreted.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):

@@ -115,6 +115,7 @@ async fn mints_a_repository_scoped_read_only_token(target: PullRequestTarget) {
             "repositories": ["widgets"],
             "permissions": {
                 "metadata": "read",
+                "contents": "read",
                 "pull_requests": "read",
                 "checks": "read",
                 "statuses": "read"

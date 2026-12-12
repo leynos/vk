@@ -149,6 +149,7 @@ The candidate permission set is:
 | --------------------------------- | ---------------------------------------------------------------------------------------- |
 | Metadata: read                    | Repository identity and applicable rulesets.                                             |
 | Pull requests: read               | Target identity, head, base, and PR state.                                               |
+| Contents: read                    | The head commit, and so its checks, in a private repository.                             |
 | Checks: read                      | Check suites and check runs.                                                             |
 | Actions: read                     | Workflow runs, attempts, and focused job metadata.                                       |
 | Commit statuses: read             | Legacy and external status contexts.                                                     |
@@ -164,8 +165,8 @@ R8]
 As delivered: the App is identified by `app_id` in
 `~/.config/vk/watch-host.toml` and by a private key at
 `~/.config/vk/github-app.pem` unless that file names another path. A pull
-request token is requested with Metadata, Pull requests, Checks, and Commit
-statuses, all read, and Administration: read only under `--required`; a
+request token is requested with Metadata, Contents, Pull requests, Checks, and
+Commit statuses, all read, and Administration: read only under `--required`; a
 workflow run target requests Metadata and Actions alone. A personal token is
 refused. [ADR 003](adrs/adr-0003-watch-app-authentication.md) records the
 decision. The projection has been exercised against a local stand-in for GitHub

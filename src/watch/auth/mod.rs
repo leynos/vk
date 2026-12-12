@@ -91,14 +91,22 @@ pub(crate) enum AuthError {
 }
 
 /// Repository permissions requested for a pull request watch, all read-only.
-pub(crate) const PULL_REQUEST_PERMISSIONS: &[&str] =
-    &["metadata", "pull_requests", "checks", "statuses"];
+/// Contents is what lets the token see the head commit, and with it the
+/// checks, of a private repository.
+pub(crate) const PULL_REQUEST_PERMISSIONS: &[&str] = &[
+    "metadata",
+    "contents",
+    "pull_requests",
+    "checks",
+    "statuses",
+];
 
 /// Repository permissions requested to watch a pull request's required
 /// checks, all read-only. Classic branch protection can be read only with
 /// the Administration permission.
 pub(crate) const REQUIRED_CHECKS_PERMISSIONS: &[&str] = &[
     "metadata",
+    "contents",
     "pull_requests",
     "checks",
     "statuses",

@@ -90,8 +90,9 @@ pub(super) struct PullRequest {
 #[derive(Debug, Deserialize)]
 pub(super) struct Commits {
     /// At most one node: the last commit.
+    /// A null node is a commit the credential cannot read.
     #[serde(default)]
-    pub(super) nodes: Vec<CommitNode>,
+    pub(super) nodes: Vec<Option<CommitNode>>,
 }
 
 /// Pull request commit wrapper.

@@ -285,6 +285,14 @@ async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
     json!({ "data": { "repository": { "pullRequest": null } } }),
     FetchFailure::AccessDenied
 )]
+// A private repository hides the head commit from a token without Contents.
+#[case::hidden_commit(
+    json!({ "data": { "repository": { "pullRequest": {
+        "state": "OPEN", "headRefOid": HEAD, "baseRefName": "main", "baseRefOid": HEAD,
+        "commits": { "nodes": [null] }
+    } } } }),
+    FetchFailure::AccessDenied
+)]
 #[case::no_data(json!({}), FetchFailure::Protocol)]
 #[case::wrong_shape(json!({ "data": { "repository": { "pullRequest": 5 } } }), FetchFailure::Protocol)]
 #[tokio::test]
