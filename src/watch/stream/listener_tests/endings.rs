@@ -300,3 +300,33 @@ async fn a_stream_keeps_the_renewal_deadline_of_the_token_that_opened_it() {
         "the stream still rides on the old token, whatever the shared holder now has"
     );
 }
+
+#[tokio::test]
+async fn renewal_that_is_due_wins_over_data_that_is_ready() {
+    let http = FakeHttp::default();
+    subscribe_ok(&http);
+    // A stream that always has another piece ready.
+    http.stream(FakeBody::silent(&[HEARTBEAT, HEARTBEAT]));
+    let setting = Setting {
+        token_seconds: 5 * 60 + 30,
+        ..Setting::default()
+    };
+
+    let (before, after) = with_listener(&http, &setting, async |rig| {
+        let Ok(mut attached) = rig.listener.attach(&mut None).await else {
+            panic!("the stream opens with the first token");
+        };
+        let before = rig.listener.next_chunk(&mut attached).await;
+        rig.clock.advance(Duration::from_secs(30));
+        let after = rig.listener.next_chunk(&mut attached).await;
+        (before.map(|_| ()), after.map(|_| ()))
+    })
+    .await;
+
+    assert_eq!(before, Ok(()), "data is read while the token is good");
+    assert_eq!(
+        after,
+        Err(StreamLoss::TokenRenewal),
+        "a busy stream must not keep the connection on a token past its deadline"
+    );
+}

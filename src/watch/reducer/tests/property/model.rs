@@ -7,7 +7,7 @@ use proptest::test_runner::TestCaseError;
 use super::super::{fetched, finished};
 use super::generate::{Action, Addressee};
 use crate::watch::reducer::{Effect, Input, Purpose, Ticket, WatchState};
-use crate::watch::snapshot::{Base, Completeness, Snapshot};
+use crate::watch::snapshot::{Base, Completeness, Requirement, Snapshot};
 use crate::watch::verdict::{Evaluation, evaluate};
 
 /// What the driver knows from effects alone.
@@ -41,6 +41,8 @@ pub(super) struct Subject {
     evaluation: Evaluation,
     /// Names of the checks judged, sorted.
     evidence: Vec<String>,
+    /// The requirements they were selected by.
+    requirements: Option<Vec<Requirement>>,
 }
 
 impl Subject {
@@ -62,6 +64,7 @@ impl Subject {
             base: snapshot.base.clone(),
             evaluation: evaluate(&snapshot.checks),
             evidence,
+            requirements: snapshot.requirements.clone(),
         }
     }
 }

@@ -7,8 +7,8 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, D33 the ledger lock, and D34 the repairs
-made for the second review)
+for the review of pull request 464, D33 the ledger lock, and D34 and D35 the
+repairs made for the second and third reviews)
 
 Branch: `watch-subcommand`
 
@@ -772,6 +772,19 @@ test lines.
   observed for (1), (2), and (3); the jitter cases of (5) were written with the
   change, and (4) changes only tests. No file was added: the candidate lives in
   `reducer/mod.rs`. Date/Author: 2026-12-12, implementing agent.
+- D35. Decision (2026-12-12, third review of pull request 464). The reviewer
+  accepted D34 and narrowed three of its repairs. (1) A requirement can change
+  without changing what it selects, as when it becomes bound to the app that
+  was reporting anyway, so the checks judged do not identify the policy.
+  `Requirement` moved beside the snapshot model, `RequiredSnapshots` records
+  the sorted requirements on each snapshot, and the candidate compares them. (2)
+  `next_chunk` polled the stream before the renewal timer, so a stream with
+  data always ready never reached the timer. The deadline is now checked before
+  a chunk is accepted. (3) The quota tests still leaned on timing. The
+  concurrent test now deducts leases left by a watcher stopped mid-request and
+  accepts a ledger with no count; the refusal test seeds the ledger instead of
+  waiting for a first watch to fill it. Red was observed for (1) and (2).
+  Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1242,3 +1255,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-12: recorded D34, the five repairs made for the second review of
   pull request 464. The capacity and subscription-ownership probes of `EP-M0`
   remain unverified, as the outcomes say.
+- 2026-12-12: recorded D35, three narrower repairs from the third review of
+  pull request 464. Nothing else changes.

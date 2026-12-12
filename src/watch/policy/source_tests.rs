@@ -7,7 +7,7 @@ use std::time::Duration;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::RequiredSnapshots;
+use super::{RequiredSnapshots, Requirement};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::fake::{FakeProvider, credential};
 use crate::watch::budget::fake::OpenBudget;
@@ -52,6 +52,7 @@ impl SnapshotSource for &Observed {
             is_required: None,
         };
         ready(Ok(Snapshot {
+            requirements: None,
             head_sha: "a".repeat(40),
             attempt: None,
             base: Base {
@@ -191,6 +192,17 @@ async fn a_snapshot_holds_the_required_checks_and_the_missing_ones() {
             ),
         ],
         "the optional check is left out and the missing one is expected"
+    );
+    let named = |context: &str| Requirement {
+        context: context.to_owned(),
+        app_id: None,
+    };
+    assert_eq!(
+        first(&results)
+            .as_ref()
+            .map(|snapshot| snapshot.requirements.clone()),
+        Ok(Some(vec![named("build"), named("deploy")])),
+        "the snapshot says which requirements its evidence was selected by"
     );
 }
 

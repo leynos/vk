@@ -24,21 +24,13 @@ use super::auth::TokenProvider;
 use super::clock::Clock;
 use super::http::HttpPort;
 use super::reducer::FetchFailure;
+pub(crate) use super::snapshot::Requirement;
 use super::snapshot::{Base, Snapshot, SnapshotSource, Tokens};
 use super::target::PullRequestTarget;
 use super::verdict::{Evaluation, evaluate};
 
 /// How long a policy that was read is used while the checks are pending.
 const MAX_POLICY_AGE: Duration = Duration::from_secs(300);
-
-/// One check a branch requires.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Requirement {
-    /// Check-run name or status context that must report.
-    pub(crate) context: String,
-    /// The app that must report it, when the policy names one.
-    pub(crate) app_id: Option<u64>,
-}
 
 /// A policy that was read, and what it was read for.
 struct Known {
@@ -141,6 +133,8 @@ where
             checks = select(&requirements, &snapshot.checks);
         }
         snapshot.checks = checks;
+        requirements.sort();
+        snapshot.requirements = Some(requirements);
         Ok(snapshot)
     }
 }

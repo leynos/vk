@@ -24,7 +24,9 @@ pub(crate) use types::{
     Purpose, Stop, StreamLoss, StreamPolicy, StreamSignal, Ticket, Transport, Verdict,
 };
 
-use super::snapshot::{Base, CheckKind, Completeness, Counts, PrState, Snapshot, check_changes};
+use super::snapshot::{
+    Base, CheckKind, Completeness, Counts, PrState, Requirement, Snapshot, check_changes,
+};
 use super::verdict::{Evaluation, evaluate};
 
 /// Where the observation stands.
@@ -351,6 +353,10 @@ struct Candidate {
     base: Base,
     /// The evidence the confirming read must judge, in a canonical order.
     evidence: Vec<EvidenceId>,
+    /// The requirements the confirming read must have selected it by. A
+    /// requirement can change without changing what it selects, as when it
+    /// becomes bound to the app that was reporting anyway.
+    requirements: Option<Vec<Requirement>>,
 }
 
 impl Candidate {
@@ -366,6 +372,7 @@ impl Candidate {
             verdict,
             base: snapshot.base.clone(),
             evidence,
+            requirements: snapshot.requirements.clone(),
         }
     }
 }

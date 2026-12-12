@@ -5,7 +5,7 @@ use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_under};
 use crate::watch::reducer::{
     Cadence, Effect, HeadPolicy, Input, Outcome, Progress, Purpose, Verdict,
 };
-use crate::watch::snapshot::{Base, CheckState, Snapshot};
+use crate::watch::snapshot::{Base, CheckState, Requirement, Snapshot};
 
 /// A passing snapshot of `head`.
 fn passing(head: &str) -> Snapshot {
@@ -170,21 +170,27 @@ fn a_read_that_finds_nothing_new_reports_no_tally() {
     );
 }
 
-/// A passing snapshot of `HEAD` on `main` whose only evidence is `name`.
-fn passing_check(name: &str) -> Snapshot {
+/// A passing snapshot of `HEAD` on `main` whose only evidence is the check
+/// `name`, selected by a requirement for it that is bound to `app_id`.
+fn passing_required(name: &str, app_id: Option<u64>) -> Snapshot {
     let mut snapshot = passing_on_base("main", "b1");
     for check in &mut snapshot.checks {
         name.clone_into(&mut check.name);
     }
+    snapshot.requirements = Some(vec![Requirement {
+        context: name.to_owned(),
+        app_id,
+    }]);
     snapshot
 }
 
 #[rstest::rstest]
 #[case::retargeted(passing_on_base("release", "b1"))]
 #[case::base_moved(passing_on_base("main", "b2"))]
-#[case::requirement_replaced(passing_check("deploy"))]
+#[case::requirement_replaced(passing_required("deploy", None))]
+#[case::requirement_rebound(passing_required("build", Some(15_368)))]
 fn a_change_of_subject_during_verification_is_not_published(#[case] changed: Snapshot) {
-    let first = passing_check("build");
+    let first = passing_required("build", None);
     let (mut state, effects) = started_under(HeadPolicy::Pin(None), first);
     let (ticket, _) = fetched(&effects);
 

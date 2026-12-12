@@ -26,6 +26,7 @@ fn check(name: &str, state: CheckState) -> CheckRecord {
 /// A complete snapshot of the given checks.
 fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
     Snapshot {
+        requirements: None,
         head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),

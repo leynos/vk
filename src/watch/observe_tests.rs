@@ -35,6 +35,7 @@ const HEAD: &str = "1111111111111111111111111111111111111111";
 /// A complete, open snapshot of `HEAD` with one check per state.
 fn snapshot(states: &[CheckState]) -> Snapshot {
     Snapshot {
+        requirements: None,
         head_sha: HEAD.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),

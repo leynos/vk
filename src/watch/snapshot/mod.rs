@@ -19,7 +19,7 @@ pub(crate) use diff::{CheckChange, check_changes};
 pub(crate) use fetch::{GraphqlSnapshots, INACCESSIBLE_CHECK, SnapshotSource};
 pub(crate) use model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState,
-    Snapshot,
+    Requirement, Snapshot,
 };
 pub(crate) use response::answered;
 pub(crate) use run::RunSnapshots;

@@ -206,6 +206,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             page = self.page(&token, Some(cursor)).await?;
         }
         Ok(Snapshot {
+            requirements: None,
             head_sha,
             attempt: None,
             base,

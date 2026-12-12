@@ -10,15 +10,26 @@ use std::process::Stdio;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use rstest::rstest;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::stub_github::{STUB_INSTALLATION_ID, STUB_TOKEN};
 use super::{HEAD, Harness, PR_URL, WatchRun, harness};
 
+/// Where the sandboxed processes keep their state, below the home directory.
+const STATE_DIRECTORY: &str = ".local/state/vk";
+
+/// The ledger's key for the GraphQL allowance of the stub's installation.
+fn graphql_key(harness: &Harness) -> String {
+    format!(
+        "{}|6169914|{STUB_INSTALLATION_ID}|graphql",
+        harness.github.origin().trim_start_matches("http://")
+    )
+}
+
 /// Read the ledger the sandboxed processes share.
 fn ledger(harness: &Harness) -> String {
     Dir::open_ambient_dir(
-        harness.sandbox.home().join(".local/state/vk"),
+        harness.sandbox.home().join(STATE_DIRECTORY),
         ambient_authority(),
     )
     .expect("the watch created its state directory")
@@ -103,56 +114,69 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
         sent <= SPENDABLE,
         "four processes polling together never spend into the reserve: {sent} reads"
     );
+    // A watcher stopped by its deadline may have sent a read it never
+    // settled, which leaves a lease, or may have sent nothing at all, which
+    // leaves no allowance. Where the ledger does hold a count, the count
+    // less the leases must not exceed what GitHub has left: the ledger
+    // charges every request and also believes the lowest count any reply
+    // reported, so it may fall below the truth but never rise above it.
     let text = ledger(&harness);
     let document: Value = serde_json::from_str(&text).expect("the ledger is JSON");
-    let key = format!(
-        "{}|6169914|{STUB_INSTALLATION_ID}|graphql",
-        harness.github.origin().trim_start_matches("http://")
-    );
-    let remaining = document
-        .pointer(&format!("/allowances/{key}/remaining"))
+    let allowance = document.pointer(&format!("/allowances/{}", graphql_key(&harness)));
+    let believed = allowance
+        .and_then(|allowance| allowance.get("remaining"))
         .and_then(Value::as_u64);
-    // The ledger charges every request and also believes the lowest count
-    // any reply reported, so replies settled out of order leave it below the
-    // truth. That errs towards the reserve. What it must never do is believe
-    // that more is left than GitHub has.
+    let leased = allowance
+        .and_then(|allowance| allowance.get("leases"))
+        .and_then(Value::as_array)
+        .map_or(0, |leases| leases.len() as u64);
     let truly_left = (1000 + SPENDABLE - sent) as u64;
     assert!(
-        remaining.is_some_and(|believed| believed <= truly_left),
-        "the ledger never believes more is left than the {truly_left} there are: {text}"
+        believed.is_none_or(|believed| believed.saturating_sub(leased) <= truly_left),
+        "the ledger never offers more than the {truly_left} points there are: {text}"
     );
     for run in &runs {
         assert_eq!(run.code, 8, "no watcher can conclude: {run:?}");
     }
 }
 
-/// The refusal itself is shown without a race: the watches run one after
-/// the other, so the second starts with a ledger that already says only the
-/// reserve is left, and is refused before it sends anything.
+/// The refusal itself is shown without a race between processes: the
+/// ledger is written before the watch starts, saying that only the reserve
+/// is left, so the first read the watch attempts is the one refused.
 #[rstest]
 fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
-    harness.github.grant_graphql(1001);
+    let seeded = json!({
+        "version": 1,
+        "allowances": { graphql_key(&harness): {
+            "limit": 5000,
+            "remaining": 1000,
+            "reset_at": "2099-01-01T00:00:00Z",
+        } },
+    });
+    let home = Dir::open_ambient_dir(harness.sandbox.home(), ambient_authority())
+        .expect("the sandbox has a home directory");
+    home.create_dir_all(STATE_DIRECTORY)
+        .expect("create the state directory");
+    home.write(
+        format!("{STATE_DIRECTORY}/watch-ledger.json"),
+        seeded.to_string(),
+    )
+    .expect("seed the ledger");
 
-    let first = harness.watch(&["--json", "--timeout", "2s"]);
-    let sent_by_first = harness.github.graphql_requests();
-    let second = harness.watch(&["--json", "--timeout", "2s"]);
-    let sent_by_both = harness.github.graphql_requests();
+    let run = harness.watch(&["--json", "--timeout", "5s"]);
 
     assert_eq!(
-        sent_by_first, 1,
-        "the first watch spends the one point above the reserve: {first:?}"
+        harness.github.graphql_requests(),
+        0,
+        "a watch that finds only the reserve left sends no read: {run:?}"
     );
     assert_eq!(
-        sent_by_both, sent_by_first,
-        "the second watch is refused before it sends a read: {second:?}"
-    );
-    assert_eq!(
-        (second.code, blocking(&second).as_deref()),
+        (run.code, blocking(&run).as_deref()),
         (8, Some("quota_reserve")),
-        "the reserve is what held the second watch back: {second:?}"
+        "the reserve is what held the watch back: {run:?}"
     );
 }
 

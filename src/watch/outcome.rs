@@ -143,6 +143,7 @@ mod tests {
     /// A snapshot with one pending check.
     fn pending_snapshot() -> Snapshot {
         Snapshot {
+            requirements: None,
             head_sha: "1".repeat(40),
             pr_state: PrState::Open,
             base: Base::default(),

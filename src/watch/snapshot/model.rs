@@ -164,6 +164,15 @@ pub(crate) struct Base {
     pub(crate) sha: String,
 }
 
+/// One check a branch requires.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Requirement {
+    /// Check-run name or status context that must report.
+    pub(crate) context: String,
+    /// The app that must report it, when the policy names one.
+    pub(crate) app_id: Option<u64>,
+}
+
 /// One complete or explicitly partial read of a watch target.
 ///
 /// For a pull request, `checks` are its head commit's checks and statuses.
@@ -182,6 +191,10 @@ pub(crate) struct Snapshot {
     pub(crate) pr_state: PrState,
     /// The evidence a verdict is decided on.
     pub(crate) checks: Vec<CheckRecord>,
+    /// The requirements `checks` was selected by, sorted; `None` when every
+    /// check observed is judged. Two reads under different requirements are
+    /// not reads of the same subject, even if they select the same checks.
+    pub(crate) requirements: Option<Vec<Requirement>>,
     /// Jobs of a workflow run attempt. They are reported, not evaluated:
     /// GitHub decides whether a run passed, and a job that is allowed to
     /// fail does not fail its run.

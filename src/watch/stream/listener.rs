@@ -298,6 +298,11 @@ where
     /// request is read again.
     async fn next_chunk<B: Chunks>(&self, attached: &mut Attached<B>) -> Result<Bytes, StreamLoss> {
         let until_renewal = attached.renew_at.saturating_sub(self.clock.elapsed());
+        if until_renewal.is_zero() {
+            // Asked first, because a stream that always has data ready
+            // would otherwise never let the timer below be polled.
+            return Err(StreamLoss::TokenRenewal);
+        }
         let chunk = tokio::select! {
             biased;
             chunk = attached.body.chunk() => chunk,

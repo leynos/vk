@@ -172,6 +172,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
             is_required: None,
         };
         Ok(Snapshot {
+            requirements: None,
             head_sha: run.head_sha,
             base: Base::default(),
             pr_state: PrState::Open,

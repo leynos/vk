@@ -27,6 +27,7 @@ pub(super) const OTHER_HEAD: &str = "2222222222222222222222222222222222222222";
 /// Build a snapshot of `head` with one check per state.
 pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
     Snapshot {
+        requirements: None,
         head_sha: head.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
