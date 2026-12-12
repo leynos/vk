@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
-use fd_lock::{RwLock, RwLockWriteGuard};
+use fd_lock::RwLock;
 use ortho_config::EnvSource;
 use thiserror::Error;
 
@@ -98,12 +98,30 @@ impl LedgerStore {
         Dir::create_ambient_dir_all(path, ambient_authority())?;
         let directory = Dir::open_ambient_dir(path, ambient_authority())?;
         let mut lock = RwLock::new(lock_file(&directory)?);
-        let _held = take(&mut lock)?;
-        let mut ledger = read(&directory)?;
-        let result = change(&mut ledger);
-        write(&directory, &ledger)?;
-        Ok(result)
+        // The guard is used inside the loop rather than returned from it,
+        // which every borrow checker this crate is built with accepts. It
+        // releases the lock when the arm ends; so would the death of the
+        // process.
+        for _attempt in 0..LOCK_ATTEMPTS {
+            match lock.try_write() {
+                Ok(_held) => return rewrite(&directory, change),
+                Err(error) if error.kind() != io::ErrorKind::WouldBlock => {
+                    return Err(error.into());
+                }
+                Err(_) => thread::sleep(LOCK_RETRY_PAUSE),
+            }
+        }
+        Err(StoreError::Locked)
     }
+}
+
+/// Read the ledger, apply `change`, and write it back. The caller holds
+/// the lock.
+fn rewrite<T>(directory: &Dir, change: impl FnOnce(&mut Ledger) -> T) -> Result<T, StoreError> {
+    let mut ledger = read(directory)?;
+    let result = change(&mut ledger);
+    write(directory, &ledger)?;
+    Ok(result)
 }
 
 /// Open the file the lock is taken on, creating it on first use.
@@ -111,35 +129,6 @@ fn lock_file(directory: &Dir) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.create(true).truncate(false).write(true);
     directory.open_with(LOCK_FILE, &options)
-}
-
-/// Whether another holder has the lock at this instant.
-fn is_held_elsewhere(lock: &mut RwLock<File>) -> io::Result<bool> {
-    match lock.try_write() {
-        Ok(_released_at_once) => Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(true),
-        Err(error) => Err(error),
-    }
-}
-
-/// Take the lock, waiting briefly for another holder.
-///
-/// The guard releases the lock when dropped; so does closing the file, and
-/// so does the death of the process. The wait probes and lets go before the
-/// attempt that counts, because a guard cannot be returned from inside the
-/// loop under every borrow checker this crate is built with; a holder that
-/// slips in between costs this caller a `Locked`, never the exclusion.
-fn take(lock: &mut RwLock<File>) -> Result<RwLockWriteGuard<'_, File>, StoreError> {
-    for _attempt in 1..LOCK_ATTEMPTS {
-        if !is_held_elsewhere(lock)? {
-            break;
-        }
-        thread::sleep(LOCK_RETRY_PAUSE);
-    }
-    lock.try_write().map_err(|error| match error.kind() {
-        io::ErrorKind::WouldBlock => StoreError::Locked,
-        kind => StoreError::Io(kind),
-    })
 }
 
 /// Read the ledger, or an empty one when none has been written yet.

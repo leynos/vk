@@ -151,6 +151,16 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
     }
 }
 
+/// Whether `page` describes the head and base the read began with.
+///
+/// A retargeted pull request is as much a new subject as a moved head: the
+/// policy of one base must not judge another's checks.
+fn is_same_subject(page: &PullRequest, head_sha: &str, base: &Base) -> bool {
+    page.head_ref_oid == head_sha
+        && page.base_ref_name == base.ref_name
+        && page.base_ref_oid == base.sha
+}
+
 impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshots<'_, H, C, P> {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let token = self.tokens.current().await?;
@@ -165,10 +175,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let mut completeness = Completeness::Complete;
         let mut page = first;
         loop {
-            // A retargeted pull request is as much a new subject as a moved
-            // head: the policy of one base must not judge another's checks.
-            let is_same_base = page.base_ref_name == base.ref_name && page.base_ref_oid == base.sha;
-            if page.head_ref_oid != head_sha || !is_same_base {
+            if !is_same_subject(&page, &head_sha, &base) {
                 completeness = Completeness::Incomplete(IncompleteReason::InconsistentRead);
                 break;
             }

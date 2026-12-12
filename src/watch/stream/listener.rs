@@ -271,36 +271,45 @@ where
         }
     }
 
+    /// The next piece of `body`, or why the stream must be left.
+    ///
+    /// The stream was opened with a token that will expire. When its renewal
+    /// falls due the stream is left so that it can be attached again with
+    /// the replacement; the gap is announced like any other, so the pull
+    /// request is read again.
+    async fn next_chunk<B: Chunks>(&self, body: &mut B) -> Result<Bytes, StreamLoss> {
+        let until_renewal = self.tokens.renewal_due_in();
+        let chunk = tokio::select! {
+            biased;
+            chunk = body.chunk() => chunk,
+            () = self.clock.sleep(IDLE_TIMEOUT.min(until_renewal)) => {
+                return Err(if until_renewal > IDLE_TIMEOUT {
+                    StreamLoss::Disconnected
+                } else {
+                    StreamLoss::TokenRenewal
+                });
+            }
+        };
+        match chunk {
+            Ok(Some(bytes)) => Ok(bytes),
+            _ => Err(StreamLoss::Disconnected),
+        }
+    }
+
     /// Read an attached stream until it ends, fails, or goes quiet.
     async fn read<B: Chunks>(&self, mut body: B, signals: &Signals) -> Ended {
         let mut parser = Parser::default();
         let mut was_alive = false;
-        let lost = |was_alive| Ended::Retry {
-            loss: StreamLoss::Disconnected,
-            after: None,
-            was_alive,
-        };
         loop {
-            // The stream was opened with a token that will expire. When its
-            // renewal falls due, attach again with the replacement; the gap
-            // is announced like any other, so the pull request is read again.
-            let until_renewal = self.tokens.renewal_due_in();
-            let chunk = tokio::select! {
-                biased;
-                chunk = body.chunk() => chunk,
-                () = self.clock.sleep(IDLE_TIMEOUT.min(until_renewal)) => {
-                    if until_renewal > IDLE_TIMEOUT {
-                        return lost(was_alive);
-                    }
+            let bytes = match self.next_chunk(&mut body).await {
+                Ok(bytes) => bytes,
+                Err(loss) => {
                     return Ended::Retry {
-                        loss: StreamLoss::TokenRenewal,
+                        loss,
                         after: None,
                         was_alive,
                     };
                 }
-            };
-            let Ok(Some(bytes)) = chunk else {
-                return lost(was_alive);
             };
             let Ok(items) = parser.feed(&bytes) else {
                 // A server that sends frames this large is not speaking
