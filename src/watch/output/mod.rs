@@ -8,6 +8,7 @@ pub(crate) mod result;
 pub(crate) mod stream;
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use super::diagnostic::{Diagnostic, LastObservation};
 use super::plan::OutputMode;
@@ -70,11 +71,53 @@ fn write_last_observation(last: &LastObservation, stderr: &mut dyn Write) -> io:
     )
 }
 
+/// How long a progress sink stays silent before it says the watch is alive.
+pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
+
+/// Tracks how long a progress sink has written nothing, so that a long
+/// wait can be told from a process that has hung.
+///
+/// Owned by the two progress sinks; the driver tells them the time.
+///
+/// # Examples
+///
+/// ```ignore
+/// let mut silence = Silence::default();
+/// assert!(!silence.is_heartbeat_due(Duration::ZERO));
+/// assert!(silence.is_heartbeat_due(HEARTBEAT_INTERVAL));
+/// ```
+#[derive(Debug, Default)]
+pub(crate) struct Silence {
+    /// Monotonic time of the first idle moment since the last write or
+    /// heartbeat.
+    since: Option<Duration>,
+}
+
+impl Silence {
+    /// Note that something was written.
+    pub(crate) const fn end(&mut self) {
+        self.since = None;
+    }
+
+    /// Whether a heartbeat is due at `elapsed`; saying so starts the next
+    /// interval.
+    pub(crate) fn is_heartbeat_due(&mut self, elapsed: Duration) -> bool {
+        let since = *self.since.get_or_insert(elapsed);
+        let is_due = elapsed.saturating_sub(since) >= HEARTBEAT_INTERVAL;
+        if is_due {
+            self.since = Some(elapsed);
+        }
+        is_due
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    //! Tests for diagnostic framing.
+    //! Tests for diagnostic framing and heartbeat timing.
 
-    use super::write_diagnostic;
+    use std::time::Duration;
+
+    use super::{HEARTBEAT_INTERVAL, Silence, write_diagnostic};
     use crate::watch::diagnostic::Diagnostic;
     use crate::watch::plan::OutputMode;
 
@@ -118,5 +161,24 @@ mod tests {
           detail�
           accepted: pull
         ");
+    }
+
+    #[test]
+    fn a_heartbeat_is_due_after_each_interval_of_silence_and_not_before() {
+        let minutes = |count: u64| Duration::from_secs(count * 60);
+        let mut silence = Silence::default();
+        let due: Vec<bool> = [1, 4, 6, 8, 11, 12]
+            .map(|minute| silence.is_heartbeat_due(minutes(minute)))
+            .to_vec();
+        assert_eq!(
+            due,
+            [false, false, true, false, true, false],
+            "one heartbeat per {HEARTBEAT_INTERVAL:?} of silence, counted from the first idle moment"
+        );
+        silence.end();
+        assert!(
+            !silence.is_heartbeat_due(minutes(30)),
+            "a write starts the count again"
+        );
     }
 }

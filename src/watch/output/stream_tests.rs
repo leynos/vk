@@ -325,3 +325,50 @@ fn a_later_change_of_transport_is_a_record_in_sequence() {
         written.records
     );
 }
+
+#[test]
+fn a_long_silence_is_broken_by_a_heartbeat_but_never_before_the_start() {
+    let minutes = |count: u64| std::time::Duration::from_secs(count * 60);
+    let mut buffer = Vec::new();
+    let context = StreamContext {
+        target_kind: "pull_request",
+        target_url: "https://github.com/octo/widgets/pull/7",
+        limit: 5,
+        now: || DateTime::<Utc>::UNIX_EPOCH,
+    };
+    let mut sink = StreamProgress::new(&mut buffer, context);
+    for minute in [0, 6] {
+        sink.idle(minutes(minute))
+            .expect("writing to memory succeeds");
+    }
+    for event in first_read() {
+        sink.report(&event).expect("writing to memory succeeds");
+    }
+    for minute in [7, 9, 12, 13] {
+        sink.idle(minutes(minute))
+            .expect("writing to memory succeeds");
+    }
+    let next_sequence = sink.next_sequence();
+    let text = String::from_utf8(buffer).expect("output is UTF-8");
+    let records: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each line is one JSON document"))
+        .collect();
+    let events: Vec<&str> = records
+        .iter()
+        .filter_map(|record| record["event"].as_str())
+        .collect();
+    assert_eq!(
+        events,
+        ["started", "snapshot", "heartbeat"],
+        "one heartbeat, five minutes after the stream fell silent: {text}"
+    );
+    assert_eq!(
+        records
+            .last()
+            .map(|record| (&record["sequence"], &record["elapsed_seconds"])),
+        Some((&json!(2), &json!(720))),
+        "a heartbeat takes its place in the sequence and says how long the watch has run"
+    );
+    assert_eq!(next_sequence, 3, "the result follows the heartbeat");
+}

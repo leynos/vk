@@ -652,6 +652,10 @@ cannot acquire a machine-output claim by inheritance from watch. Use compiled
 metadata checks and runtime contract tests; the current bridge-free policy
 check alone cannot prove the command's behaviour. [R15]
 
+As delivered: the stream also has a `heartbeat` record after five minutes of
+silence. §8 does not require keepalives; the first live trial asked for one so
+that a supervisor can tell a long wait from a hung process.
+
 As delivered: `vk context` is the interim adapter. It takes each command's
 inputs from the built `clap` grammar, so the target is an input with no flag
 name, and its claims from the metadata declared on the argument struct. A

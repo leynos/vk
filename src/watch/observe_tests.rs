@@ -111,6 +111,8 @@ struct RecordingSink {
     seen: Vec<Progress>,
     /// Fail every write.
     is_broken: bool,
+    /// Times at which the driver said it was about to wait.
+    idle_at: Vec<Duration>,
 }
 
 impl ProgressSink for RecordingSink {
@@ -119,6 +121,11 @@ impl ProgressSink for RecordingSink {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         self.seen.push(progress.clone());
+        Ok(())
+    }
+
+    fn idle(&mut self, elapsed: Duration) -> io::Result<()> {
+        self.idle_at.push(elapsed);
         Ok(())
     }
 }
@@ -143,6 +150,8 @@ struct Observed {
     elapsed: Duration,
     /// Progress reported along the way.
     progress: Vec<Progress>,
+    /// Times at which the sink was told the driver was about to wait.
+    idle_at: Vec<Duration>,
 }
 
 /// Observe `source` until it finishes or `deadline` expires.
@@ -163,6 +172,7 @@ async fn observe_uncancelled(source: &ScriptedSource, deadline: Duration) -> Obs
         outcome,
         elapsed: clock.elapsed(),
         progress: sink.seen,
+        idle_at: sink.idle_at,
     }
 }
 
@@ -250,6 +260,12 @@ async fn the_deadline_ends_a_pending_observation_on_time() {
         "the final pause is clipped to the deadline rather than overrunning it"
     );
     assert_eq!(source.fetches.get(), 3, "reads at 0 s, 60 s, and 120 s");
+    let seconds: Vec<u64> = observed.idle_at.iter().map(Duration::as_secs).collect();
+    assert_eq!(
+        (seconds.first(), seconds.last()),
+        (Some(&0), Some(&120)),
+        "the sink hears the time before every wait, so it can break a long silence: {seconds:?}"
+    );
 }
 
 #[tokio::test]

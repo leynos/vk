@@ -5,9 +5,11 @@
 //! came from GitHub is sanitized before display.
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
+use super::Silence;
 use super::result::{display_order, failed_required};
 use crate::watch::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
@@ -131,6 +133,8 @@ pub(crate) struct HumanProgress<'a> {
     last_tally: Option<Counts>,
     /// What is being observed, once the first read says.
     subject: Subject,
+    /// How long nothing has been written.
+    silence: Silence,
 }
 
 impl<'a> HumanProgress<'a> {
@@ -140,12 +144,23 @@ impl<'a> HumanProgress<'a> {
             out,
             last_tally: None,
             subject: Subject::Checks,
+            silence: Silence::default(),
         }
     }
 }
 
 impl ProgressSink for HumanProgress<'_> {
+    fn idle(&mut self, elapsed: Duration) -> io::Result<()> {
+        if !self.silence.is_heartbeat_due(elapsed) {
+            return Ok(());
+        }
+        let minutes = elapsed.as_secs().checked_div(60).unwrap_or_default();
+        writeln!(self.out, "Still watching after {minutes}m")?;
+        self.out.flush()
+    }
+
     fn report(&mut self, progress: &Progress) -> io::Result<()> {
+        self.silence.end();
         match progress {
             Progress::Pinned { head_sha, attempt } => {
                 let revision = for_display(&short_sha(head_sha));

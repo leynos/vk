@@ -33,6 +33,17 @@ pub(crate) trait ProgressSink {
     /// Returns the I/O error when the output cannot be written; the driver
     /// then cancels the observation.
     fn report(&mut self, progress: &Progress) -> io::Result<()>;
+
+    /// Note that the driver is about to wait, `elapsed` into the watch. A
+    /// sink that has been silent for long may say that the watch is alive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when the output cannot be written; the driver
+    /// then cancels the observation.
+    fn idle(&mut self, _elapsed: Duration) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Signals from an event stream, for the driver to pass to the reducer.
@@ -152,6 +163,10 @@ where
                     tick_at = Some(clock.elapsed() + pause(&limits, cadence, clock));
                 }
             }
+        }
+        if sink.idle(clock.elapsed()).is_err() {
+            queue = state.step(Input::Cancelled).into();
+            continue;
         }
         let wait = Wait {
             deadline: limits.deadline,

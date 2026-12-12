@@ -8,10 +8,12 @@
 //! on stderr instead.
 
 use std::io::{self, Write};
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
 
+use super::Silence;
 use crate::watch::diagnostic::SCHEMA_VERSION;
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport};
@@ -93,6 +95,11 @@ enum Event<'a> {
         /// Stable reason name.
         reason: &'static str,
     },
+    /// Nothing has changed for a while and the watch is still running.
+    Heartbeat {
+        /// Whole seconds since the watch began observing.
+        elapsed_seconds: u64,
+    },
 }
 
 /// The observed target.
@@ -149,6 +156,8 @@ pub(crate) struct StreamProgress<'a, N> {
     head_sha: String,
     /// Transport most recently reported, with the reason for polling.
     transport: (Transport, Option<StreamLoss>),
+    /// How long nothing has been written.
+    silence: Silence,
 }
 
 impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
@@ -160,6 +169,7 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
             sequence: 0,
             head_sha: String::new(),
             transport: (Transport::Poll, None),
+            silence: Silence::default(),
         }
     }
 
@@ -180,6 +190,7 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
         serde_json::to_writer(&mut *self.out, &record)?;
         self.out.write_all(b"\n")?;
         self.sequence += 1;
+        self.silence.end();
         Ok(())
     }
 
@@ -263,6 +274,17 @@ impl<N: Fn() -> DateTime<Utc>> ProgressSink for StreamProgress<'_, N> {
                 })
             }
         }?;
+        self.out.flush()
+    }
+
+    fn idle(&mut self, elapsed: Duration) -> io::Result<()> {
+        // `started` is always the first record, so nothing precedes it.
+        if self.head_sha.is_empty() || !self.silence.is_heartbeat_due(elapsed) {
+            return Ok(());
+        }
+        self.write(Event::Heartbeat {
+            elapsed_seconds: elapsed.as_secs(),
+        })?;
         self.out.flush()
     }
 }

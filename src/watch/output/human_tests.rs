@@ -367,3 +367,21 @@ fn no_such_claim_is_made_when_a_failure_is_or_may_be_required(
         "an optional failure carries no label: {text}"
     );
 }
+
+#[test]
+fn a_long_silence_is_broken_by_a_line_that_says_how_long_the_watch_has_run() {
+    let minutes = |count: u64| std::time::Duration::from_secs(count * 60);
+    let mut buffer = Vec::new();
+    let mut sink = HumanProgress::new(&mut buffer);
+    sink.report(&Progress::Blocked(Blocking::ChecksPending))
+        .expect("progress");
+    for minute in [1, 4, 6, 7, 11] {
+        sink.idle(minutes(minute)).expect("idle");
+    }
+    let text = String::from_utf8(buffer).expect("output is UTF-8");
+    insta::assert_snapshot!(text, @"
+    Waiting: checks are still running
+    Still watching after 6m
+    Still watching after 11m
+    ");
+}

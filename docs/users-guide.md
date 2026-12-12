@@ -520,6 +520,11 @@ Rules a consumer can rely on:
   `subscription_limit`, `event_stream_forbidden`, `event_stream_not_found`,
   `subscription_ended`, `event_stream_protocol`, `event_stream_deferred`, and
   `event_stream_disconnected`.
+- `heartbeat` is written when the stream has said nothing for five minutes,
+  with `elapsed_seconds` since the watch began. It is checked whenever the
+  watch wakes, so it can arrive a few minutes late; a stream silent for more
+  than about fifteen minutes has probably hung. The human transcript prints
+  `Still watching after Nm` on the same schedule.
 - Ignore `event` values and fields that are not listed here; later releases
   add further records and `deferred` reasons.
 

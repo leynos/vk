@@ -679,6 +679,16 @@ test lines.
   state alone ends the watch. The policy is now applied whatever the state; a
   base branch that is gone ends the watch as an unavailable policy. Red was
   observed for this fix. Date/Author: 2026-12-12, implementing agent.
+- D29. Decision (2026-12-12, live wait on a pull request with running CI).
+  A 49-minute watch reached the right verdict 68 seconds after the last check
+  finished, for 2 REST and 34 GraphQL requests, none on a personal allowance.
+  Accepted from that trial: a `heartbeat` record, and `Still watching after Nm`
+  in the human transcript, after five minutes of silence, so that a supervisor
+  can tell a long wait from a hung process. Design §8 says a quiet stream need
+  not send keepalives; it does not forbid one, and the record is opt-out by
+  ignoring it. Declined: a timestamp on every human line, which would change
+  every line of a transcript people read; `--stream` records carry
+  `observed_at`. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1130,3 +1140,4 @@ the reducer, verdict, and output modules are pure.
   changes made from it. The live gaps it lists remain.
 - 2026-12-12: recorded D28, a defect in `--required` for merged pull requests
   found by the second live run, and its fix.
+- 2026-12-12: recorded D29, the heartbeat added after the first live wait.
