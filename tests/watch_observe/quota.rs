@@ -7,6 +7,8 @@
 
 use std::io::{BufRead, BufReader, Lines};
 use std::process::{Child, ChildStdout, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -25,6 +27,28 @@ fn graphql_key(harness: &Harness) -> String {
         "{}|6169914|{STUB_INSTALLATION_ID}|graphql",
         harness.github.origin().trim_start_matches("http://")
     )
+}
+
+/// Write a ledger that says `remaining` GraphQL points are left, before any
+/// watch starts.
+fn seed_ledger(harness: &Harness, remaining: u32) {
+    let seeded = json!({
+        "version": 1,
+        "allowances": { graphql_key(harness): {
+            "limit": 5000,
+            "remaining": remaining,
+            "reset_at": "2099-01-01T00:00:00Z",
+        } },
+    });
+    let home = Dir::open_ambient_dir(harness.sandbox.home(), ambient_authority())
+        .expect("the sandbox has a home directory");
+    home.create_dir_all(STATE_DIRECTORY)
+        .expect("create the state directory");
+    home.write(
+        format!("{STATE_DIRECTORY}/watch-ledger.json"),
+        seeded.to_string(),
+    )
+    .expect("seed the ledger");
 }
 
 /// Read the ledger the sandboxed processes share.
@@ -95,7 +119,7 @@ impl Streaming {
     fn start(harness: &Harness) -> Self {
         let mut child = harness
             .sandbox
-            .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "10m"])
+            .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "1m"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -181,23 +205,7 @@ fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
-    let seeded = json!({
-        "version": 1,
-        "allowances": { graphql_key(&harness): {
-            "limit": 5000,
-            "remaining": 1000,
-            "reset_at": "2099-01-01T00:00:00Z",
-        } },
-    });
-    let home = Dir::open_ambient_dir(harness.sandbox.home(), ambient_authority())
-        .expect("the sandbox has a home directory");
-    home.create_dir_all(STATE_DIRECTORY)
-        .expect("create the state directory");
-    home.write(
-        format!("{STATE_DIRECTORY}/watch-ledger.json"),
-        seeded.to_string(),
-    )
-    .expect("seed the ledger");
+    seed_ledger(&harness, 1000);
 
     let mut watcher = Streaming::start(&harness);
     watcher.until_refused();
@@ -208,6 +216,42 @@ fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
         0,
         "a watch that finds only the reserve left sends no read"
     );
+}
+
+/// The interleaving is arranged, not hoped for: the stub leaves the first
+/// watch's read unanswered, so the one spendable point is promised to a read
+/// in flight for as long as the second watch needs to ask for it.
+#[rstest]
+fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
+    harness
+        .github
+        .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    seed_ledger(&harness, 1001);
+    harness.github.hold_graphql();
+
+    let first = Streaming::start(&harness);
+    // Wait on the stub, which says when the read has arrived; the bound
+    // only ends a run in which the first watch never sends one.
+    let is_out = (0..12_000).any(|_| {
+        let is_out = harness.github.graphql_in_flight() > 0;
+        if !is_out {
+            thread::sleep(Duration::from_millis(5));
+        }
+        is_out
+    });
+    assert!(is_out, "the first watch never sent its read");
+    let mut second = Streaming::start(&harness);
+    second.until_refused();
+
+    assert_eq!(
+        (
+            harness.github.graphql_in_flight(),
+            harness.github.graphql_requests()
+        ),
+        (1, 0),
+        "the second process asks for nothing while the first one's read is out"
+    );
+    drop((first, second));
 }
 
 #[rstest]

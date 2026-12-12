@@ -29,6 +29,13 @@ Feature: Share one GitHub request allowance between watches
     And the watch timed out blocked on "rate_limit_cooldown"
     And GitHub received 1 checks read
 
+  Scenario: A read GitHub never answers does not outlast the deadline
+    Given GitHub reports a check that never finishes
+    And GitHub leaves every checks read unanswered
+    When I run vk watch with "--json --timeout 2s"
+    Then the exit code is 8
+    And GitHub is left holding 1 checks read
+
   Scenario: A damaged ledger stops every request
     Given GitHub reports a check that never finishes
     And the quota ledger is damaged

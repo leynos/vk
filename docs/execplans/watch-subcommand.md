@@ -7,7 +7,7 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, D33 the ledger lock, and D34 to D36 the
+for the review of pull request 464, D33 the ledger lock, and D34 to D37 the
 repairs made for the later reviews)
 
 Branch: `watch-subcommand`
@@ -798,6 +798,18 @@ test lines.
   exactly five: 2 of 16 copies run at once sent four, because replies settled
   out of order make the ledger count low, which is the safe direction.
   Date/Author: 2026-12-12, implementing agent.
+- D37. Decision (2026-12-12, fifth review of pull request 464). The reviewer
+  found no remaining production defect and asked for one test: a process test
+  in which one read is held in flight while a second watcher asks for the same
+  point. The stub can now leave GraphQL requests unanswered while it goes on
+  serving other clients.
+  `a_point_promised_to_a_read_in_flight_is_not_spent_twice` seeds one spendable
+  point, waits until the stub holds the first watcher's read, and requires the
+  second watcher to be refused having sent nothing. A negative control with two
+  spendable points failed as it should. Shared stub methods must be used by
+  every test crate that compiles them, so the feature file gains a scenario of
+  its own: a read that GitHub never answers does not outlast the deadline.
+  Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1272,3 +1284,5 @@ the reducer, verdict, and output modules are pure.
   pull request 464. Nothing else changes.
 - 2026-12-12: recorded D36, a paging defect and the quota tests' last waits
   on deadlines, from the fourth review of pull request 464.
+- 2026-12-12: recorded D37, the gated process test the fifth review asked
+  for. That review found no remaining production defect.

@@ -25,6 +25,11 @@ fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) {
     world.borrow_mut().github().limit_next_graphql(seconds);
 }
 
+#[given("GitHub leaves every checks read unanswered")]
+fn github_leaves_reads_unanswered(world: &RefCell<World>) {
+    world.borrow_mut().github().hold_graphql();
+}
+
 #[given("the quota ledger is damaged")]
 fn quota_ledger_is_damaged(world: &RefCell<World>) {
     let world = world.borrow();
@@ -63,6 +68,16 @@ fn github_received_checks_reads(world: &RefCell<World>, count: usize) {
         count,
         "unexpected number of checks reads: {:?}",
         github.requests()
+    );
+}
+
+#[then("GitHub is left holding {count:usize} checks read")]
+fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
+    let world = world.borrow();
+    assert_eq!(
+        world.started_github().graphql_in_flight(),
+        count,
+        "the watch gave up on its read instead of sending it again"
     );
 }
 
@@ -105,5 +120,13 @@ fn a_second_watch_honours_a_pause(world: RefCell<World>) {
     name = "A damaged ledger stops every request"
 )]
 fn a_damaged_ledger_stops_every_request(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/watch_quota.feature",
+    name = "A read GitHub never answers does not outlast the deadline"
+)]
+fn an_unanswered_read_does_not_outlast_the_deadline(world: RefCell<World>) {
     drop(world);
 }

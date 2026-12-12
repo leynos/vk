@@ -172,6 +172,18 @@ impl StubGitHub {
         lock(&self.state).quota.limit_next_graphql(seconds);
     }
 
+    /// Leave GraphQL requests unanswered, as requests in flight, for as
+    /// long as the stub runs. Other requests are answered as usual.
+    pub fn hold_graphql(&self) {
+        lock(&self.state).quota.hold_graphql();
+    }
+
+    /// GraphQL requests received and not yet answered.
+    #[must_use]
+    pub fn graphql_in_flight(&self) -> usize {
+        lock(&self.state).quota.in_flight()
+    }
+
     /// Enrol the account in the Event Streams preview. The first stream
     /// attached follows `steps`; every stream then idles on heartbeats.
     pub fn stream_events(&self, steps: &[StreamStep]) {
@@ -212,7 +224,8 @@ impl Drop for StubGitHub {
         drop(TcpStream::connect(self.address));
         // Taken before joining: a stream still running locks the state.
         let streams = lock(&self.state).events.take_workers();
-        for worker in self.worker.take().into_iter().chain(streams) {
+        let held = lock(&self.state).quota.take_workers();
+        for worker in self.worker.take().into_iter().chain(streams).chain(held) {
             drop(worker.join());
         }
     }
@@ -243,11 +256,20 @@ fn serve(
         authorization,
         body: String::from_utf8_lossy(&body).into_owned(),
     };
-    let mut stream = reader.into_inner();
+    let stream = reader.into_inner();
     if events::opens_stream(&recorded, state) {
         return events::serve_stream(stream, recorded, state, Arc::clone(is_stopping));
     }
-    let (status, reply) = answer(&recorded, state);
+    if quota::is_held(&recorded, state) {
+        quota::park(stream, recorded, state, is_stopping);
+        return Ok(());
+    }
+    reply(stream, &recorded, state)
+}
+
+/// Record `recorded`, and answer it on `stream`.
+fn reply(mut stream: TcpStream, recorded: &Recorded, state: &Mutex<State>) -> std::io::Result<()> {
+    let (status, reply) = answer(recorded, state);
     let metering = lock(state).quota.take_headers();
     write!(
         stream,

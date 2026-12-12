@@ -3,11 +3,19 @@
 //! Unscripted, the stub sends no rate-limit headers at all, as a server that
 //! does not meter requests would. A test scripts a GraphQL allowance, which
 //! each reply then counts down as GitHub does, or scripts that the next
-//! GraphQL request is refused with a `retry-after`.
+//! GraphQL request is refused with a `retry-after`. It can also be told to
+//! hold GraphQL requests unanswered, so that a test can act while one is in
+//! flight; a held request is answered only when the stub stops.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
+
+use super::{Recorded, State, lock, reply};
 
 /// Allowance the stub claims to grant per window.
 const LIMIT: u32 = 5000;
@@ -25,9 +33,56 @@ pub struct Quota {
     retry_after: Option<u32>,
     /// Header lines owed to the reply being written.
     owed_headers: String,
+    /// Whether GraphQL requests are left unanswered for now.
+    is_holding: bool,
+    /// GraphQL requests received and not yet answered.
+    in_flight: usize,
+    /// Threads that answer the held requests once they are released.
+    workers: Vec<JoinHandle<()>>,
+}
+
+/// Whether `request` is a GraphQL request the stub is holding back.
+pub fn is_held(request: &Recorded, state: &Mutex<State>) -> bool {
+    request.path == "/graphql" && lock(state).quota.is_holding
+}
+
+/// Leave `request` in flight until the stub stops, so that its connection
+/// stays open. The accept loop goes on serving other clients meanwhile.
+pub fn park(
+    stream: TcpStream,
+    request: Recorded,
+    state: &Arc<Mutex<State>>,
+    is_stopping: &Arc<AtomicBool>,
+) {
+    let (shared, stopping) = (Arc::clone(state), Arc::clone(is_stopping));
+    lock(state).quota.in_flight += 1;
+    let worker = std::thread::spawn(move || {
+        while !stopping.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The client has usually gone by now; an answer it cannot receive
+        // is no failure of the stub.
+        drop(reply(stream, &request, &shared));
+    });
+    lock(state).quota.workers.push(worker);
 }
 
 impl Quota {
+    /// Leave GraphQL requests unanswered from now on.
+    pub const fn hold_graphql(&mut self) {
+        self.is_holding = true;
+    }
+
+    /// GraphQL requests received and not yet answered.
+    pub const fn in_flight(&self) -> usize {
+        self.in_flight
+    }
+
+    /// Take the threads answering held requests, to join them.
+    pub fn take_workers(&mut self) -> Vec<JoinHandle<()>> {
+        std::mem::take(&mut self.workers)
+    }
+
     /// Meter GraphQL requests against an allowance of `points`.
     pub fn grant_graphql(&mut self, points: u32) {
         let now = SystemTime::now()
