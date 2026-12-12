@@ -41,12 +41,8 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         repo: "widgets".to_owned(),
         number: 7,
     };
-    let tokens = Tokens::new(
-        &clock,
-        &provider,
-        target.token_scope(),
-        credential("ghs_first", 3600),
-    );
+    let held = credential("ghs_first", 3600);
+    let tokens = Tokens::new(&clock, &provider, target.token_scope(), held);
     let source = GraphqlSnapshots {
         target: &target,
         api: ApiClient::new(http, &origin, &counts, &budget),
@@ -186,21 +182,26 @@ async fn follows_pagination_so_a_late_failure_is_seen() {
 }
 
 #[rstest]
-#[case::head_moved("/headRefOid", OTHER, InconsistentRead)]
-#[case::base_retargeted("/baseRefName", "release", InconsistentRead)]
-#[case::base_moved("/baseRefOid", OTHER, InconsistentRead)]
-#[case::rollup_for_an_older_commit("/commits/nodes/0/commit/oid", OTHER, StaleRollup)]
+#[case::head_moved("/headRefOid", json!(OTHER), InconsistentRead)]
+#[case::base_retargeted("/baseRefName", json!("release"), InconsistentRead)]
+#[case::base_moved("/baseRefOid", json!(OTHER), InconsistentRead)]
+#[case::rollup_for_an_older_commit("/commits/nodes/0/commit/oid", json!(OTHER), StaleRollup)]
+#[case::rollup_gone(
+    "/commits/nodes/0/commit/statusCheckRollup",
+    Value::Null,
+    InconsistentRead
+)]
 #[tokio::test]
 async fn a_read_that_spans_revisions_is_incomplete(
     #[case] field: &str,
-    #[case] second_value: &str,
+    #[case] second_value: Value,
     #[case] reason: IncompleteReason,
 ) {
     let http = FakeHttp::default();
     let success = || json!([check_run("a", "COMPLETED", Some("SUCCESS"))]);
     let mut second = page(HEAD, HEAD, &success(), None);
     let pointer = format!("/data/repository/pullRequest{field}");
-    *second.pointer_mut(&pointer).expect("fixture has the field") = json!(second_value);
+    *second.pointer_mut(&pointer).expect("fixture has the field") = second_value;
     http.reply(200, &page(HEAD, HEAD, &success(), Some("c1")))
         .reply(200, &second);
 

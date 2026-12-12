@@ -7,8 +7,8 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, D33 the ledger lock, and D34 and D35 the
-repairs made for the second and third reviews)
+for the review of pull request 464, D33 the ledger lock, and D34 to D36 the
+repairs made for the later reviews)
 
 Branch: `watch-subcommand`
 
@@ -785,6 +785,19 @@ test lines.
   accepts a ledger with no count; the refusal test seeds the ledger instead of
   waiting for a first watch to fill it. Red was observed for (1) and (2).
   Date/Author: 2026-12-12, implementing agent.
+- D36. Decision (2026-12-12, fourth review of pull request 464). Two further
+  findings, both real. (1) A page after the first whose rollup is null ended
+  the read as complete with only the earlier checks. It is now incomplete
+  (`inconsistent_read`); a null rollup on the first page still means that
+  nothing has reported. Red was observed. (2) The process tests of `INV-budget`
+  could pass having sent nothing, and waited on deadlines. Both now run the
+  watch with `--stream` and wait for its `deferred` record with the reason
+  `quota_reserve`, then stop it, so no assertion depends on how fast the host
+  starts a process. The concurrent test asserts that all four watchers were
+  refused and that between one and five reads were sent. It cannot assert
+  exactly five: 2 of 16 copies run at once sent four, because replies settled
+  out of order make the ledger count low, which is the safe direction.
+  Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1257,3 +1270,5 @@ the reducer, verdict, and output modules are pure.
   remain unverified, as the outcomes say.
 - 2026-12-12: recorded D35, three narrower repairs from the third review of
   pull request 464. Nothing else changes.
+- 2026-12-12: recorded D36, a paging defect and the quota tests' last waits
+  on deadlines, from the fourth review of pull request 464.

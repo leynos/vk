@@ -161,6 +161,19 @@ fn is_same_subject(page: &PullRequest, head_sha: &str, base: &Base) -> bool {
         && page.base_ref_oid == base.sha
 }
 
+/// What a page without a rollup says about the read.
+///
+/// On the first page nothing has reported yet, and no checks is the whole
+/// evidence. On a later page the rollup that was being read has gone, so
+/// the checks gathered so far are not all of it.
+const fn without_rollup(is_first_page: bool) -> Completeness {
+    if is_first_page {
+        Completeness::Complete
+    } else {
+        Completeness::Incomplete(IncompleteReason::InconsistentRead)
+    }
+}
+
 impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshots<'_, H, C, P> {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let token = self.tokens.current().await?;
@@ -174,6 +187,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let mut checks = Vec::new();
         let mut completeness = Completeness::Complete;
         let mut page = first;
+        let mut is_first_page = true;
         loop {
             if !is_same_subject(&page, &head_sha, &base) {
                 completeness = Completeness::Incomplete(IncompleteReason::InconsistentRead);
@@ -190,6 +204,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
                 break;
             }
             let Some(rollup) = commit.status_check_rollup else {
+                completeness = without_rollup(is_first_page);
                 break;
             };
             checks.extend(rollup.contexts.nodes.into_iter().map(record));
@@ -204,6 +219,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             // A further page without a cursor cannot be requested.
             let cursor = next.end_cursor.ok_or(FetchFailure::Protocol)?;
             page = self.page(&token, Some(cursor)).await?;
+            is_first_page = false;
         }
         Ok(Snapshot {
             requirements: None,
