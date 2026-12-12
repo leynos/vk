@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 mod stub_github;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
-use stub_github::{STUB_TOKEN, StubGitHub, stdout_document};
+use stub_github::{STUB_TOKEN, StubGitHub};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
 #[path = "watch_observe/events.rs"]
@@ -94,7 +94,7 @@ fn checks_that_pass_exit_zero_with_one_result_document(harness: Harness) {
     );
     assert_snapshot!(
         "watch_result_satisfied",
-        without_timestamp(stdout_document(&run))
+        without_timestamp(run.stdout_document())
     );
     let requests = harness.github.requests();
     assert!(
@@ -145,7 +145,7 @@ fn a_failure_on_a_later_page_fails_the_verdict(harness: Harness) {
     let run = harness.watch(&["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 1, "failed checks exit with 1: {run:?}");
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         field(&document, "verdict"),
         "failed",

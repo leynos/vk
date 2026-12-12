@@ -11,6 +11,8 @@ pub struct World {
     pub run: Option<WatchRun>,
     /// Stand-in for the GitHub API, started by the first step that needs it.
     pub github: Option<StubGitHub>,
+    /// The command description a context step selected for later steps.
+    pub described: Option<serde_json::Value>,
 }
 
 impl World {
@@ -20,6 +22,7 @@ impl World {
             sandbox: WatchSandbox::new(),
             run: None,
             github: None,
+            described: None,
         }
     }
 

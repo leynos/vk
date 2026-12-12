@@ -119,32 +119,22 @@ fn at_most_four_requests_are_in_flight() {
     );
 }
 
-#[test]
-fn a_larger_count_in_the_same_window_is_not_believed() {
+/// A count reported in the window already known is trusted only when it is
+/// lower than the estimate, which has this request taken off.
+#[rstest]
+#[case::a_larger_count_is_not_believed(4500, 2999, "the lower count, less this request, stands")]
+#[case::a_lower_count_replaces_the_estimate(1200, 1200, "other clients spent the allowance too")]
+fn a_count_in_the_same_window_is_believed_only_when_lower(
+    #[case] reported_remaining: u32,
+    #[case] expected: u32,
+    #[case] why: &str,
+) {
     let mut allowance = known(3000);
     allowance
         .admit(lease("a", 30), at(1), POLICY)
         .expect("admitted");
-    allowance.settle("a", Some(&reported(4500)), at(2));
-    assert_eq!(
-        allowance.remaining,
-        Some(2999),
-        "the lower count, less this request, stands"
-    );
-}
-
-#[test]
-fn a_lower_count_replaces_the_estimate() {
-    let mut allowance = known(3000);
-    allowance
-        .admit(lease("a", 30), at(1), POLICY)
-        .expect("admitted");
-    allowance.settle("a", Some(&reported(1200)), at(2));
-    assert_eq!(
-        allowance.remaining,
-        Some(1200),
-        "other clients spent the allowance too"
-    );
+    allowance.settle("a", Some(&reported(reported_remaining)), at(2));
+    assert_eq!(allowance.remaining, Some(expected), "{why}");
 }
 
 #[test]

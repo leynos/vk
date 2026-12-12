@@ -8,19 +8,12 @@ use serde_json::{Value, json};
 use super::state::World;
 use super::world;
 
-/// The description of `command` in the context the last run wrote.
-fn described(world: &World, command: &str) -> Value {
-    let document: Value =
-        serde_json::from_str(&world.last_run().stdout).expect("stdout is one JSON document");
-    let is_named = |entry: &&Value| entry.pointer("/path/1") == Some(&json!(command));
-    let found = document
-        .pointer("/commands")
-        .and_then(Value::as_array)
-        .and_then(|commands| commands.iter().find(is_named));
-    let Some(description) = found else {
-        panic!("the context describes `{command}`: {document}");
+/// The command description an earlier step selected.
+fn described(world: &World) -> &Value {
+    let Some(description) = world.described.as_ref() else {
+        panic!("a step selected a command from the context first");
     };
-    description.clone()
+    description
 }
 
 /// The inputs of a described command.
@@ -32,10 +25,26 @@ fn inputs(description: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-#[then("the context describes {command:string} with the operand {name:string}")]
-fn context_describes_operand(world: &RefCell<World>, command: &str, name: &str) {
-    let description = described(&world.borrow(), command);
-    let found = inputs(&description)
+#[then("the context describes the command {command:string}")]
+fn context_describes_command(world: &RefCell<World>, command: &str) {
+    let document: Value = serde_json::from_str(&world.borrow().last_run().stdout)
+        .expect("stdout is one JSON document");
+    let is_named = |entry: &&Value| entry.pointer("/path/1") == Some(&json!(command));
+    let found = document
+        .pointer("/commands")
+        .and_then(Value::as_array)
+        .and_then(|commands| commands.iter().find(is_named));
+    let Some(description) = found else {
+        panic!("the context describes `{command}`: {document}");
+    };
+    world.borrow_mut().described = Some(description.clone());
+}
+
+#[then("it takes the operand {name:string}")]
+fn command_takes_operand(world: &RefCell<World>, name: &str) {
+    let world = world.borrow();
+    let description = described(&world);
+    let found = inputs(description)
         .into_iter()
         .find(|input| input.pointer("/name") == Some(&json!(name)));
     let Some(operand) = found else {
@@ -48,36 +57,37 @@ fn context_describes_operand(world: &RefCell<World>, command: &str, name: &str) 
     );
 }
 
-#[then("the context gives {command:string} no option {long:string}")]
-fn context_has_no_option(world: &RefCell<World>, command: &str, long: &str) {
-    let description = described(&world.borrow(), command);
+#[then("it has no option {long:string}")]
+fn command_has_no_option(world: &RefCell<World>, long: &str) {
+    let world = world.borrow();
+    let description = described(&world);
     assert!(
-        !inputs(&description)
+        !inputs(description)
             .iter()
             .any(|input| input.pointer("/long") == Some(&json!(long))),
         "no flag is invented for an operand: {description}"
     );
 }
 
-#[then("the context says {command:string} writes {first:string} and {second:string}")]
-fn context_names_two_modes(world: &RefCell<World>, command: &str, first: &str, second: &str) {
-    let description = described(&world.borrow(), command);
+#[then("it writes the output modes {modes:string}")]
+fn command_writes_modes(world: &RefCell<World>, modes: &str) {
+    let world = world.borrow();
+    let description = described(&world);
+    let expected: Vec<&str> = modes.split(", ").collect();
     assert_eq!(
         description.pointer("/output_modes"),
-        Some(&json!([first, second])),
+        Some(&json!(expected)),
         "unexpected output modes: {description}"
     );
 }
 
-#[then("the context says {command:string} writes only {mode:string}")]
-fn context_names_one_mode(world: &RefCell<World>, command: &str, mode: &str) {
-    let description = described(&world.borrow(), command);
+#[then("it is promised no machine output")]
+fn command_is_promised_no_machine_output(world: &RefCell<World>) {
+    let world = world.borrow();
+    let description = described(&world);
     assert_eq!(
-        (
-            description.pointer("/output_modes"),
-            description.pointer("/output")
-        ),
-        (Some(&json!([mode])), None),
+        description.pointer("/output"),
+        None,
         "a command that promises nothing is given nothing: {description}"
     );
 }

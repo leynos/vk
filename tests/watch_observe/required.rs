@@ -7,7 +7,6 @@ use insta::assert_snapshot;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::stub_github::stdout_document;
 use super::watch_support::field;
 use super::{HEAD, Harness, harness, without_timestamp};
 
@@ -61,7 +60,7 @@ fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: Harness
     let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
 
     assert_eq!(run.code, 0, "the required check passed: {run:?}");
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         (
             document.pointer("/selection"),
@@ -97,7 +96,7 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
         "without --required every check counts: {run:?}"
     );
     assert_eq!(policy_reads(&harness), 0, "and no policy is read");
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         (
             document.pointer("/counts/failed_required"),
@@ -118,21 +117,34 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
 }
 
 #[rstest]
-fn a_human_reader_is_told_when_only_optional_checks_failed(harness: Harness) {
+#[case::only_optional_checks_failed(
+    &[],
+    1,
+    "None of the failed checks is required to merge",
+    "the summary points at --required"
+)]
+#[case::the_verdict_is_over_required_checks(
+    &["--required", "--timeout", BOUND],
+    0,
+    "1 satisfied, 0 failed, 0 pending (required checks;",
+    "the summary says what was counted"
+)]
+fn a_human_reader_is_told_what_the_verdict_covers(
+    harness: Harness,
+    #[case] arguments: &[&str],
+    #[case] exit_code: i32,
+    #[case] sentence: &str,
+    #[case] why: &str,
+) {
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
     build_passes_and_an_optional_check_fails(&harness);
 
-    let run = harness.watch(&[]);
+    let run = harness.watch(arguments);
 
-    assert_eq!(run.code, 1, "the verdict is unchanged: {run:?}");
-    assert!(
-        run.stdout
-            .contains("None of the failed checks is required to merge"),
-        "the summary points at --required: {}",
-        run.stdout
-    );
+    assert_eq!(run.code, exit_code, "unexpected exit code: {run:?}");
+    assert!(run.stdout.contains(sentence), "{why}: {}", run.stdout);
 }
 
 #[rstest]
@@ -147,7 +159,7 @@ fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harnes
     let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
 
     assert_eq!(run.code, 1, "a failed required check fails: {run:?}");
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         field(&document, "verdict"),
         "failed",
@@ -185,24 +197,6 @@ fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
             Some(&json!(1))
         ),
         "the missing requirement is counted as pending: {document}"
-    );
-}
-
-#[rstest]
-fn a_human_reader_is_told_the_verdict_is_over_required_checks(harness: Harness) {
-    harness
-        .github
-        .with_policy(|policy| policy.require_by_ruleset("build"));
-    build_passes_and_an_optional_check_fails(&harness);
-
-    let run = harness.watch(&["--required", "--timeout", BOUND]);
-
-    assert_eq!(run.code, 0, "the required check passed: {run:?}");
-    assert!(
-        run.stdout
-            .contains("1 satisfied, 0 failed, 0 pending (required checks;"),
-        "the summary says what was counted: {}",
-        run.stdout
     );
 }
 

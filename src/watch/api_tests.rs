@@ -1,7 +1,6 @@
 //! Tests for origin validation, credential redaction, and budget
 //! admission of every request.
 
-use http::Method;
 use rstest::rstest;
 use serde_json::json;
 
@@ -79,17 +78,12 @@ async fn every_request_is_charged_to_the_allowance_of_its_credential() {
     let api = ApiClient::new(&http, &origin, &counts, &budget);
     let jwt = Secret::app_jwt("header.claims.signature".to_owned());
 
-    api.rest(Method::GET, "/repos/o/r/installation", &jwt, None)
+    api.get("/repos/o/r/installation", &jwt)
         .await
         .expect("sent");
-    api.rest(
-        Method::GET,
-        "/repos/o/r/actions/runs/1",
-        &installation_token(),
-        None,
-    )
-    .await
-    .expect("sent");
+    api.get("/repos/o/r/actions/runs/1", &installation_token())
+        .await
+        .expect("sent");
     api.graphql(&installation_token(), &json!({ "query": "{}" }))
         .await
         .expect("sent");
@@ -122,9 +116,7 @@ async fn a_deferred_request_is_neither_sent_nor_counted() {
     let budget = ClosedBudget(DeferralReason::Reserve);
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    let rest = api
-        .rest(Method::GET, "/rate_limit", &installation_token(), None)
-        .await;
+    let rest = api.get("/rate_limit", &installation_token()).await;
     let graphql = api
         .graphql(&installation_token(), &json!({ "query": "{}" }))
         .await;
@@ -164,12 +156,10 @@ async fn the_budget_hears_what_each_response_reported() {
     let budget = OpenBudget::default();
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    api.rest(Method::GET, "/a", &installation_token(), None)
+    api.get("/a", &installation_token())
         .await
         .expect("answered");
-    let lost = api
-        .rest(Method::GET, "/b", &installation_token(), None)
-        .await;
+    let lost = api.get("/b", &installation_token()).await;
 
     assert_eq!(
         lost.map(|_| ()),

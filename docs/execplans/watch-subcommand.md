@@ -700,6 +700,14 @@ test lines.
   when the repository is private was rejected: it costs a request and a second
   code path to save a read permission the App already holds. Date/Author:
   2026-12-12, implementing agent.
+- D31. Decision (2026-12-12, pull request 464). CodeScene's delta reported 20
+  code-health findings the local gates do not measure: long or complex functions
+  (`observe`, `detect`, `stop_diagnostic`, `ApiOrigin::parse`), functions with
+  more than four arguments counting `self`, duplicated tests, and step modules
+  whose arguments were mostly strings. All were cleared by decomposition
+  without changing behaviour: no snapshot, diagnostic, or request changed. The
+  lesson for later plans is to run `cs delta` at each milestone, not at
+  publication. Date/Author: 2026-12-12, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1153,3 +1161,4 @@ the reducer, verdict, and output modules are pure.
   found by the second live run, and its fix.
 - 2026-12-12: recorded D29, the heartbeat added after the first live wait.
 - 2026-12-12: recorded D30, Contents: read for private repositories.
+- 2026-12-12: recorded D31, the code-health refactor made for review.

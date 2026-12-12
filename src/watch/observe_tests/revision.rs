@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::{HEAD, RecordingSink, ScriptedSource, limits, pending_answer, snapshot};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
-use crate::watch::observe::{Limits, NoHints, observe};
+use crate::watch::observe::{Feeds, Limits, NoHints, observe};
 use crate::watch::reducer::{HeadPolicy, Outcome, Progress, Stop};
 use crate::watch::snapshot::{CheckState, Snapshot};
 
@@ -28,9 +28,11 @@ async fn a_followed_head_is_observed_within_the_original_deadline() {
 
     let outcome = observe(
         limits,
-        &source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut sink,
     )
@@ -73,9 +75,11 @@ async fn an_expected_head_that_does_not_match_is_superseded() {
 
     let outcome = observe(
         limits,
-        &source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut sink,
     )

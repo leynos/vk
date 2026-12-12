@@ -110,12 +110,146 @@ enum Woke {
     Timer,
 }
 
+/// What the driver draws on while observing.
+pub(crate) struct Feeds<'a, S, G, C> {
+    /// Where snapshots are read from.
+    pub(crate) source: &'a S,
+    /// Signals from the event stream, if one is attached.
+    pub(crate) hints: &'a mut G,
+    /// Time source, for pauses and the deadline.
+    pub(crate) clock: &'a C,
+}
+
+/// The driver's mutable state while it carries out the reducer's effects.
+struct Driver<'a, S, C> {
+    /// Bounds of this observation.
+    limits: Limits,
+    /// Where snapshots are read from.
+    source: &'a S,
+    /// Time source.
+    clock: &'a C,
+    /// Where progress is shown.
+    sink: &'a mut dyn ProgressSink,
+    /// The state machine being driven.
+    state: WatchState,
+    /// Transport most recently reported.
+    transport: Transport,
+    /// Times the event stream attached, counting the first.
+    attachments: u32,
+    /// The snapshot request in flight, if any.
+    read: Option<Read<'a>>,
+    /// Monotonic time at which the pause under way ends.
+    tick_at: Option<Duration>,
+    /// Effects still to be carried out.
+    queue: VecDeque<Effect>,
+}
+
+impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
+    /// Start the state machine and queue its first effects.
+    fn start(limits: Limits, source: &'a S, clock: &'a C, sink: &'a mut dyn ProgressSink) -> Self {
+        let mut state = WatchState::new(limits.head_policy.clone())
+            .expecting_attempt(limits.expected_attempt)
+            .with_stream(limits.stream);
+        let queue = state.step(Input::Start).into();
+        Self {
+            limits,
+            source,
+            clock,
+            sink,
+            state,
+            transport: Transport::Poll,
+            attachments: 0,
+            read: None,
+            tick_at: None,
+            queue,
+        }
+    }
+
+    /// Carry out queued effects until the queue is empty or one finishes
+    /// the observation.
+    fn run_queue(&mut self) -> Option<Observation> {
+        while let Some(effect) = self.queue.pop_front() {
+            if let Some(observation) = self.apply(effect) {
+                return Some(observation);
+            }
+        }
+        None
+    }
+
+    /// Carry out one effect; only `Finish` yields an observation.
+    fn apply(&mut self, effect: Effect) -> Option<Observation> {
+        match effect {
+            Effect::Finish(outcome) => {
+                return Some(Observation {
+                    outcome,
+                    transport: self.transport,
+                    reconnects: self.attachments.saturating_sub(1),
+                });
+            }
+            Effect::Report(progress) => self.report(&progress),
+            Effect::Fetch { ticket, .. } => {
+                self.tick_at = None;
+                self.read = Some((ticket, Box::pin(self.source.fetch())));
+            }
+            Effect::Wait(cadence) => {
+                self.read = None;
+                self.tick_at =
+                    Some(self.clock.elapsed() + pause(&self.limits, cadence, self.clock));
+            }
+        }
+        None
+    }
+
+    /// Show `progress`, remembering a change of transport.
+    fn report(&mut self, progress: &Progress) {
+        if let Progress::Transport { mode, .. } = progress {
+            self.transport = *mode;
+        }
+        if self.sink.report(progress).is_err() {
+            // Nobody is reading any more, so stop spending requests; this
+            // supersedes the rest of the batch.
+            self.cancel();
+        }
+    }
+
+    /// Replace the queue with what the reducer does on cancellation.
+    fn cancel(&mut self) {
+        self.queue = self.state.step(Input::Cancelled).into();
+    }
+
+    /// Let the sink note that the driver is about to wait, cancelling if
+    /// the sink can no longer be written to. Returns whether it did.
+    fn is_cancelled_by_idle_sink(&mut self) -> bool {
+        let is_closed = self.sink.idle(self.clock.elapsed()).is_err();
+        if is_closed {
+            self.cancel();
+        }
+        is_closed
+    }
+
+    /// When the driver must wake even if nothing else happens.
+    fn wait(&self) -> Wait<'a, C> {
+        Wait {
+            clock: self.clock,
+            deadline: self.limits.deadline,
+            tick_at: self.tick_at,
+        }
+    }
+
+    /// Feed the reducer `input` and queue the effects it asks for.
+    fn feed(&mut self, input: Input) {
+        if matches!(input, Input::TickElapsed) {
+            self.tick_at = None;
+        }
+        self.attachments += u32::from(matches!(input, Input::Stream(StreamSignal::Attached)));
+        self.queue = self.state.step(input).into();
+    }
+}
+
 /// Observe until a verdict, a stop condition, the deadline, or cancellation.
 pub(crate) async fn observe<S, G, C, F>(
     limits: Limits,
-    source: &S,
-    hints: &mut G,
-    clock: &C,
+    feeds: Feeds<'_, S, G, C>,
     mut cancel: Pin<&mut F>,
     sink: &mut dyn ProgressSink,
 ) -> Observation
@@ -125,65 +259,28 @@ where
     C: Clock,
     F: Future<Output = ()>,
 {
-    let mut state = WatchState::new(limits.head_policy.clone())
-        .expecting_attempt(limits.expected_attempt)
-        .with_stream(limits.stream);
-    let mut transport = Transport::Poll;
-    let mut attachments: u32 = 0;
-    let mut read: Option<Read<'_>> = None;
-    // Monotonic time at which the pause under way ends.
-    let mut tick_at: Option<Duration> = None;
-    let mut queue: VecDeque<Effect> = state.step(Input::Start).into();
+    let Feeds {
+        source,
+        hints,
+        clock,
+    } = feeds;
+    let deadline = limits.deadline;
+    let mut driver = Driver::start(limits, source, clock, sink);
     loop {
-        while let Some(effect) = queue.pop_front() {
-            match effect {
-                Effect::Finish(outcome) => {
-                    return Observation {
-                        outcome,
-                        transport,
-                        reconnects: attachments.saturating_sub(1),
-                    };
-                }
-                Effect::Report(progress) => {
-                    if let Progress::Transport { mode, .. } = progress {
-                        transport = mode;
-                    }
-                    if sink.report(&progress).is_err() {
-                        // Nobody is reading any more, so stop spending
-                        // requests; this supersedes the rest of the batch.
-                        queue = state.step(Input::Cancelled).into();
-                    }
-                }
-                Effect::Fetch { ticket, .. } => {
-                    tick_at = None;
-                    read = Some((ticket, Box::pin(source.fetch())));
-                }
-                Effect::Wait(cadence) => {
-                    read = None;
-                    tick_at = Some(clock.elapsed() + pause(&limits, cadence, clock));
-                }
-            }
+        if let Some(observation) = driver.run_queue() {
+            return observation;
         }
-        if sink.idle(clock.elapsed()).is_err() {
-            queue = state.step(Input::Cancelled).into();
+        if driver.is_cancelled_by_idle_sink() {
             continue;
         }
-        let wait = Wait {
-            deadline: limits.deadline,
-            tick_at,
-        };
-        let woke = wait
-            .until_something_happens(&mut read, hints, clock, cancel.as_mut())
+        let woke = driver
+            .wait()
+            .until_something_happens(&mut driver.read, hints, cancel.as_mut())
             .await;
-        let is_past_deadline = clock.elapsed() >= limits.deadline;
-        let Some(input) = input_from(woke, &mut read, is_past_deadline) else {
-            continue;
-        };
-        if matches!(input, Input::TickElapsed) {
-            tick_at = None;
+        let is_past_deadline = clock.elapsed() >= deadline;
+        if let Some(input) = input_from(woke, &mut driver.read, is_past_deadline) {
+            driver.feed(input);
         }
-        attachments += u32::from(matches!(input, Input::Stream(StreamSignal::Attached)));
-        queue = state.step(input).into();
     }
 }
 
@@ -216,32 +313,32 @@ fn pause<C: Clock>(limits: &Limits, cadence: Cadence, clock: &C) -> Duration {
 }
 
 /// When the driver must wake even if nothing else happens.
-struct Wait {
+struct Wait<'a, C> {
+    /// Time source.
+    clock: &'a C,
     /// Monotonic time at which the deadline expires.
     deadline: Duration,
     /// Monotonic time at which the pause under way ends, if one is.
     tick_at: Option<Duration>,
 }
 
-impl Wait {
+impl<C: Clock> Wait<'_, C> {
     /// Wait for cancellation, the read in flight, a stream signal, the end
     /// of the pause, or the deadline, whichever is first.
-    async fn until_something_happens<G, C, F>(
+    async fn until_something_happens<G, F>(
         &self,
         read: &mut Option<Read<'_>>,
         hints: &mut G,
-        clock: &C,
         cancel: Pin<&mut F>,
     ) -> Woke
     where
         G: Hints,
-        C: Clock,
         F: Future<Output = ()>,
     {
         let wake_at = self
             .tick_at
             .map_or(self.deadline, |at| at.min(self.deadline));
-        let remaining = wake_at.saturating_sub(clock.elapsed());
+        let remaining = wake_at.saturating_sub(self.clock.elapsed());
         if remaining.is_zero() {
             return Woke::Timer;
         }
@@ -256,7 +353,7 @@ impl Wait {
             () = cancel => Woke::Cancelled,
             result = finished_read => Woke::Read(result),
             signal = hints.next() => Woke::Signal(signal),
-            () = clock.sleep(remaining) => Woke::Timer,
+            () = self.clock.sleep(remaining) => Woke::Timer,
         }
     }
 }

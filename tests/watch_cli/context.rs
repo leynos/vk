@@ -15,8 +15,7 @@ fn context(sandbox: &WatchSandbox) -> Value {
     let run = sandbox.run(&["context", "--json"]);
     assert_eq!(run.code, 0, "describing the commands succeeds: {run:?}");
     assert_eq!(run.stderr, "", "nothing is written to stderr");
-    assert_eq!(run.stdout.lines().count(), 1, "the document is one line");
-    serde_json::from_str(&run.stdout).expect("stdout is one JSON document")
+    run.stdout_document()
 }
 
 /// The description of the command called `name`.

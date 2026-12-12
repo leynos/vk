@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
-use super::stub_github::{RunState, stdout_document};
+use super::stub_github::{RunState, StubGitHub};
 use super::{HEAD, world};
 
 /// The run on `attempt` in the given status and conclusion.
@@ -21,18 +21,22 @@ fn run_state<'a>(attempt: u64, status: &'a str, conclusion: Option<&'a str>) -> 
     }
 }
 
-#[given("GitHub reports a workflow run on attempt {attempt:u64} that is running and then passes")]
-fn github_reports_run_that_passes(world: &RefCell<World>, attempt: u64) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
+/// Queue a run still going on `running_attempt` and then passing on
+/// `finished_attempt`; the two differ when the run is re-run while watched.
+fn enqueue_running_then_passing(github: &StubGitHub, running_attempt: u64, finished_attempt: u64) {
     github.enqueue_run(
-        &run_state(attempt, "in_progress", None),
+        &run_state(running_attempt, "in_progress", None),
         &[("build", "in_progress", None)],
     );
     github.enqueue_run(
-        &run_state(attempt, "completed", Some("success")),
+        &run_state(finished_attempt, "completed", Some("success")),
         &[("build", "completed", Some("success"))],
     );
+}
+
+#[given("GitHub reports a workflow run on attempt {attempt:u64} that is running and then passes")]
+fn github_reports_run_that_passes(world: &RefCell<World>, attempt: u64) {
+    enqueue_running_then_passing(world.borrow_mut().github(), attempt, attempt);
 }
 
 #[given("GitHub reports a workflow run on attempt {attempt:u64} that fails")]
@@ -46,22 +50,13 @@ fn github_reports_run_that_fails(world: &RefCell<World>, attempt: u64) {
 
 #[given("GitHub reports a workflow run that is re-run while it is watched")]
 fn github_reports_rerun(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
-    github.enqueue_run(
-        &run_state(1, "in_progress", None),
-        &[("build", "in_progress", None)],
-    );
-    github.enqueue_run(
-        &run_state(2, "completed", Some("success")),
-        &[("build", "completed", Some("success"))],
-    );
+    enqueue_running_then_passing(world.borrow_mut().github(), 1, 2);
 }
 
 #[then("the result is for attempt {attempt:u64} of workflow run {run_id:string}")]
 fn result_is_for_attempt(world: &RefCell<World>, attempt: u64, run_id: &str) {
     let world = world.borrow();
-    let document = stdout_document(world.last_run());
+    let document = world.last_run().stdout_document();
     assert_eq!(
         (
             document.pointer("/target/type"),

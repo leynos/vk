@@ -8,7 +8,7 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::stub_github::{StreamStep, stdout_document};
+use super::stub_github::StreamStep;
 use super::watch_support::field;
 use super::{HEAD, Harness, harness};
 
@@ -58,7 +58,7 @@ fn an_event_ends_the_wait_long_before_the_next_poll(harness: Harness) {
         run.code, 0,
         "the event, not a poll minutes away, caused the next read: {run:?}"
     );
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         (field(&document, "verdict"), field(&document, "transport")),
         (&json!("satisfied"), &json!("sse")),
@@ -89,7 +89,7 @@ fn an_account_outside_the_preview_is_polled_and_asked_only_once(harness: Harness
     for run in [&first, &second] {
         assert_eq!(run.code, 0, "the checks pass by polling: {run:?}");
         assert_eq!(
-            field(&stdout_document(run), "transport"),
+            field(&run.stdout_document(), "transport"),
             "poll",
             "the result says the watch polled"
         );
@@ -111,7 +111,7 @@ fn a_polling_watch_does_not_ask_for_a_stream(harness: Harness) {
 
     assert_eq!(run.code, 0, "the checks pass: {run:?}");
     assert_eq!(
-        field(&stdout_document(&run), "transport"),
+        field(&run.stdout_document(), "transport"),
         "poll",
         "--transport poll polls even where a stream could be had"
     );
@@ -164,7 +164,7 @@ fn a_required_stream_that_attaches_gives_a_verdict(harness: Harness) {
 
     assert_eq!(run.code, 0, "the stream asked for was had: {run:?}");
     assert_eq!(
-        field(&stdout_document(&run), "transport"),
+        field(&run.stdout_document(), "transport"),
         "sse",
         "and the result says so"
     );

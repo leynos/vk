@@ -10,7 +10,7 @@ use rstest::rstest;
 use super::{Answer, RecordingSink, ScriptedSource, limits, snapshot};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
-use crate::watch::observe::{Hints, Limits, Observation, SAFETY_MIN, observe};
+use crate::watch::observe::{Feeds, Hints, Limits, Observation, SAFETY_MIN, observe};
 use crate::watch::reducer::{
     Outcome, Progress, Stop, StreamLoss, StreamPolicy, StreamSignal, Transport, Verdict,
 };
@@ -65,9 +65,11 @@ async fn observe_with(
     };
     let observation = observe(
         limits,
-        source,
-        &mut hints,
-        &clock,
+        Feeds {
+            source,
+            hints: &mut hints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut sink,
     )
@@ -115,9 +117,11 @@ async fn nothing_is_read_until_the_stream_has_spoken() {
 
     let observation = observe(
         limits,
-        &source,
-        &mut hints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut hints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut RecordingSink::default(),
     )

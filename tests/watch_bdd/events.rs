@@ -9,9 +9,26 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
-use super::stub_github::{StreamStep, stdout_document};
+use super::stub_github::{Recorded, StreamStep};
 use super::watch_support::field;
 use super::{HEAD, world};
+
+/// Check that exactly `expected` of the requests GitHub received satisfy
+/// `is_counted`, naming `expectation` and every request when they do not.
+fn assert_request_count(
+    world: &RefCell<World>,
+    is_counted: impl Fn(&Recorded) -> bool,
+    expected: usize,
+    expectation: &str,
+) {
+    let world = world.borrow();
+    let requests = world.started_github().requests();
+    let counted = requests
+        .iter()
+        .filter(|request| is_counted(request))
+        .count();
+    assert_eq!(counted, expected, "{expectation}: {requests:?}");
+}
 
 #[given("GitHub streams an event after the first checks read")]
 fn github_streams_an_event(world: &RefCell<World>) {
@@ -66,22 +83,18 @@ fn github_answers_stream_with_json(world: &RefCell<World>) {
 
 #[then("GitHub received {count:usize} event stream request")]
 fn github_received_stream_requests(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
-    let opened = requests
-        .iter()
-        .filter(|request| request.path.ends_with("/events"))
-        .count();
-    assert_eq!(
-        opened, count,
-        "a reply that is not a stream is not asked for again: {requests:?}"
+    assert_request_count(
+        world,
+        |request| request.path.ends_with("/events"),
+        count,
+        "a reply that is not a stream is not asked for again",
     );
 }
 
 #[then("the result names the transport {transport:string}")]
 fn result_names_transport(world: &RefCell<World>, transport: &str) {
     let world = world.borrow();
-    let document = stdout_document(world.last_run());
+    let document = world.last_run().stdout_document();
     assert_eq!(
         field(&document, "transport"),
         transport,
@@ -91,15 +104,11 @@ fn result_names_transport(world: &RefCell<World>, transport: &str) {
 
 #[then("GitHub was asked for an event subscription {count:usize} time")]
 fn github_was_asked_for_subscriptions(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
-    let asked = requests
-        .iter()
-        .filter(|request| request.path == "/event-subscriptions")
-        .count();
-    assert_eq!(
-        asked, count,
-        "unexpected number of subscription requests: {requests:?}"
+    assert_request_count(
+        world,
+        |request| request.path == "/event-subscriptions",
+        count,
+        "unexpected number of subscription requests",
     );
 }
 

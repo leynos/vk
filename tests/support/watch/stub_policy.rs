@@ -19,19 +19,26 @@ pub struct PolicyScript {
     is_protection_refused: bool,
 }
 
-/// Whether `path` reads the rules of a branch.
-fn is_rules_path(path: &str) -> bool {
-    path.contains("/rules/branches/")
+/// Which part of a branch's policy a read asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PolicyRead {
+    /// The rules that apply to the branch, including rulesets.
+    Rules,
+    /// Classic branch protection's required status checks.
+    Protection,
 }
 
-/// Whether `path` reads classic required checks of a branch.
-fn is_protection_path(path: &str) -> bool {
-    path.ends_with("/protection/required_status_checks")
-}
-
-/// Whether `path` reads either part of a branch's policy.
-pub fn is_policy_path(path: &str) -> bool {
-    is_rules_path(path) || is_protection_path(path)
+impl PolicyRead {
+    /// Classify `path`, or return `None` when it reads no part of a policy.
+    pub fn of(path: &str) -> Option<Self> {
+        if path.contains("/rules/branches/") {
+            Some(Self::Rules)
+        } else if path.ends_with("/protection/required_status_checks") {
+            Some(Self::Protection)
+        } else {
+            None
+        }
+    }
 }
 
 impl PolicyScript {
@@ -72,9 +79,9 @@ impl PolicyScript {
         !(self.is_administration_withheld && asks_for_administration)
     }
 
-    /// Answer a read of `path`, which [`is_policy_path`] accepted.
-    pub fn answer(&self, path: &str) -> (u16, String) {
-        if is_rules_path(path) {
+    /// Answer a read of `part` of the policy.
+    pub fn answer(&self, part: PolicyRead) -> (u16, String) {
+        if part == PolicyRead::Rules {
             return (200, self.rules().to_string());
         }
         if self.is_administration_withheld {

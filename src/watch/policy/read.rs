@@ -6,7 +6,7 @@
 //! only when both were read, so a refusal of either is a failure, never an
 //! empty policy.
 
-use http::{Method, Response, StatusCode};
+use http::{Response, StatusCode};
 use hyper::body::Bytes;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -193,7 +193,7 @@ impl<H: HttpPort> Reader<'_, H> {
             "{}/rules/branches/{}?per_page={RULES_PER_PAGE}&page={page}",
             self.repository, self.branch
         );
-        let reply = self.api.rest(Method::GET, &path, self.token, None).await;
+        let reply = self.api.get(&path, self.token).await;
         let response = answered(reply)?;
         match response.status() {
             StatusCode::OK => decode(&response),
@@ -223,7 +223,7 @@ impl<H: HttpPort> Reader<'_, H> {
             "{}/branches/{}/protection/required_status_checks",
             self.repository, self.branch
         );
-        let reply = self.api.rest(Method::GET, &path, self.token, None).await;
+        let reply = self.api.get(&path, self.token).await;
         let response = answered(reply)?;
         if says_nothing_is_required(&response) {
             return Ok(Vec::new());

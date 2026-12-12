@@ -51,18 +51,7 @@ impl ApiOrigin {
             return Ok(Self::github());
         }
         let url = Url::parse(trimmed).map_err(|_| OriginError)?;
-        let is_loopback = match url.host() {
-            Some(Host::Ipv4(address)) => address.is_loopback(),
-            Some(Host::Ipv6(address)) => address.is_loopback(),
-            Some(Host::Domain(_)) | None => false,
-        };
-        let is_bare_origin = url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.username().is_empty()
-            && url.password().is_none();
-        let is_loopback_http = url.scheme() == "http" && is_loopback;
-        if is_loopback_http && is_bare_origin {
+        if is_loopback_http(&url) && is_bare_origin(&url) {
             Ok(Self(trimmed.to_owned()))
         } else {
             Err(OriginError)
@@ -83,6 +72,26 @@ impl ApiOrigin {
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.0)
     }
+}
+
+/// Whether `url` is plain HTTP to a loopback address.
+fn is_loopback_http(url: &Url) -> bool {
+    let is_loopback = match url.host() {
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        Some(Host::Domain(_)) | None => false,
+    };
+    url.scheme() == "http" && is_loopback
+}
+
+/// Whether `url` is only a scheme and authority, with nothing a request
+/// could be redirected or credentialled through.
+fn is_bare_origin(url: &Url) -> bool {
+    url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
 }
 
 /// A bearer credential that never appears in `Debug` output.
@@ -176,6 +185,36 @@ pub(crate) enum ApiError {
     Deferred(Deferral),
 }
 
+/// What one request asks for, apart from who is asking.
+struct Call<'a> {
+    /// HTTP method.
+    method: Method,
+    /// Path beneath the origin, beginning with `/`.
+    path: &'a str,
+    /// JSON body, if the call carries one.
+    body: Option<&'a serde_json::Value>,
+}
+
+impl<'a> Call<'a> {
+    /// A bodiless `GET` of `path`.
+    const fn get(path: &'a str) -> Self {
+        Self {
+            method: Method::GET,
+            path,
+            body: None,
+        }
+    }
+
+    /// A `POST` of `body` to `path`.
+    const fn post(path: &'a str, body: &'a serde_json::Value) -> Self {
+        Self {
+            method: Method::POST,
+            path,
+            body: Some(body),
+        }
+    }
+}
+
 /// Sends authenticated requests to the validated origin, admitting each
 /// against the shared budget and counting those that are sent.
 pub(crate) struct ApiClient<'a, H> {
@@ -205,15 +244,32 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         }
     }
 
-    /// Send a REST request to `path` with an optional JSON body.
-    pub(crate) async fn rest(
+    /// Send a REST `GET` of `path`.
+    pub(crate) async fn get(
         &self,
-        method: Method,
         path: &str,
         credential: &Secret,
-        body: Option<&serde_json::Value>,
     ) -> Result<Response<Bytes>, ApiError> {
-        let request = self.build(method, path, credential, body)?;
+        self.rest(&Call::get(path), credential).await
+    }
+
+    /// Send a REST `POST` of the JSON `body` to `path`.
+    pub(crate) async fn post(
+        &self,
+        path: &str,
+        credential: &Secret,
+        body: &serde_json::Value,
+    ) -> Result<Response<Bytes>, ApiError> {
+        self.rest(&Call::post(path, body), credential).await
+    }
+
+    /// Send a REST request.
+    async fn rest(
+        &self,
+        call: &Call<'_>,
+        credential: &Secret,
+    ) -> Result<Response<Bytes>, ApiError> {
+        let request = self.build(call, credential)?;
         self.send(request, credential.account, Family::Rest).await
     }
 
@@ -223,7 +279,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         credential: &Secret,
         body: &serde_json::Value,
     ) -> Result<Response<Bytes>, ApiError> {
-        let request = self.build(Method::POST, "/graphql", credential, Some(body))?;
+        let request = self.build(&Call::post("/graphql", body), credential)?;
         self.send(request, credential.account, Family::Graphql)
             .await
     }
@@ -263,21 +319,16 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
     }
 
     /// Build one authenticated request to the validated origin.
-    fn build(
-        &self,
-        method: Method,
-        path: &str,
-        credential: &Secret,
-        body: Option<&serde_json::Value>,
-    ) -> Result<Request<Bytes>, ApiError> {
+    fn build(&self, call: &Call<'_>, credential: &Secret) -> Result<Request<Bytes>, ApiError> {
         let authorization = credential.bearer().ok_or(ApiError::InvalidRequest)?;
-        let payload = body
+        let payload = call
+            .body
             .map(serde_json::to_vec)
             .transpose()
             .map_err(|_| ApiError::InvalidRequest)?;
         let mut builder = Request::builder()
-            .method(method)
-            .uri(self.origin.url(path))
+            .method(call.method.clone())
+            .uri(self.origin.url(call.path))
             .header(AUTHORIZATION, authorization)
             .header(ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", API_VERSION)
@@ -301,7 +352,7 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
         path: &str,
         credential: &Secret,
     ) -> Result<Opened<H::Body>, ApiError> {
-        let mut request = self.build(Method::GET, path, credential, None)?;
+        let mut request = self.build(&Call::get(path), credential)?;
         request
             .headers_mut()
             .insert(ACCEPT, HeaderValue::from_static("text/event-stream"));

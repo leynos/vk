@@ -8,7 +8,7 @@ use std::time::Duration;
 use super::{RecordingSink, ScriptedSource, limits, snapshot};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
-use crate::watch::observe::{NoHints, observe};
+use crate::watch::observe::{Feeds, NoHints, observe};
 use crate::watch::reducer::{Outcome, Stop};
 use crate::watch::snapshot::CheckState;
 
@@ -20,9 +20,11 @@ async fn cancellation_stops_before_any_request() {
 
     let outcome = observe(
         limits(Duration::from_secs(3600)),
-        &source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(std::future::ready(())),
         &mut sink,
     )
@@ -54,9 +56,11 @@ async fn cancellation_during_a_pause_stops_without_another_read() {
 
     let outcome = observe(
         limits(Duration::from_secs(3600)),
-        &source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(cancel),
         &mut sink,
     )
@@ -83,9 +87,11 @@ async fn a_closed_output_stream_cancels_the_observation() {
 
     let outcome = observe(
         limits(Duration::from_secs(3600)),
-        &source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut sink,
     )

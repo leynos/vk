@@ -17,7 +17,7 @@ use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::host_config::HostConfig;
 use super::http::{HttpPort, StreamPort};
-use super::observe::{Hints, Limits, NoHints, Observation, observe};
+use super::observe::{Feeds, Hints, Limits, NoHints, Observation, observe};
 use super::outcome::stop_diagnostic;
 use super::output::human::{
     HumanProgress, NoProgress, Style, Summary, write_header, write_summary,
@@ -78,7 +78,9 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         }
         let credential = self.authenticate(cancel.as_mut()).await?;
         let installation_id = credential.installation_id;
-        let (observation, sequence) = self.observe_target(credential, cancel, stdout).await;
+        let (observation, sequence) = self
+            .observe_target(credential, Reporting { cancel, stdout })
+            .await;
         match observation.outcome {
             Outcome::Completed { verdict, snapshot } => {
                 let completed = Completed {
@@ -101,8 +103,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     async fn observe_target<F>(
         &self,
         credential: InstallationCredential,
-        cancel: Pin<&mut F>,
-        stdout: &mut dyn Write,
+        reporting: Reporting<'_, F>,
     ) -> (Observation, Option<u64>)
     where
         F: Future<Output = ()>,
@@ -123,13 +124,10 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     tokens: &tokens,
                 };
                 if !self.plan.is_required_selection {
-                    return self
-                        .watch_pull_request(&observed, &tokens, cancel, stdout)
-                        .await;
+                    return self.watch_pull_request(&observed, &tokens, reporting).await;
                 }
                 let required = RequiredSnapshots::new(observed, target, self.api(), &tokens);
-                self.watch_pull_request(&required, &tokens, cancel, stdout)
-                    .await
+                self.watch_pull_request(&required, &tokens, reporting).await
             }
             Target::Run(target) => {
                 let source = RunSnapshots {
@@ -138,7 +136,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     clock: self.clock,
                     tokens: &tokens,
                 };
-                self.observe_reporting(&source, &mut NoHints, cancel, stdout)
+                self.observe_reporting(&source, &mut NoHints, reporting)
                     .await
             }
         }
@@ -155,8 +153,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         &self,
         source: &S,
         tokens: &Tokens<'_, C, P>,
-        cancel: Pin<&mut F>,
-        stdout: &mut dyn Write,
+        reporting: Reporting<'_, F>,
     ) -> (Observation, Option<u64>)
     where
         S: SnapshotSource,
@@ -164,7 +161,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     {
         if self.stream_policy() == StreamPolicy::Off {
             return self
-                .observe_reporting(source, &mut NoHints, cancel, stdout)
+                .observe_reporting(source, &mut NoHints, reporting)
                 .await;
         }
         let listener = Listener {
@@ -176,7 +173,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             resource_url: self.plan.target.url(),
         };
         let (signals, mut hints) = stream::connection();
-        let observing = self.observe_reporting(source, &mut hints, cancel, stdout);
+        let observing = self.observe_reporting(source, &mut hints, reporting);
         stream::beside(observing, listener.run(signals)).await
     }
 
@@ -212,22 +209,27 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         &self,
         source: &S,
         hints: &mut G,
-        cancel: Pin<&mut F>,
-        stdout: &mut dyn Write,
+        reporting: Reporting<'_, F>,
     ) -> (Observation, Option<u64>)
     where
         S: SnapshotSource,
         G: Hints,
         F: Future<Output = ()>,
     {
+        let Reporting { cancel, stdout } = reporting;
         let limits = self.limits();
+        let feeds = Feeds {
+            source,
+            hints,
+            clock: self.clock,
+        };
         if self.mode == OutputMode::Human {
             let mut sink = HumanProgress::new(stdout);
-            let outcome = observe(limits, source, hints, self.clock, cancel, &mut sink).await;
+            let outcome = observe(limits, feeds, cancel, &mut sink).await;
             return (outcome, None);
         }
         if !self.plan.is_stream {
-            let outcome = observe(limits, source, hints, self.clock, cancel, &mut NoProgress).await;
+            let outcome = observe(limits, feeds, cancel, &mut NoProgress).await;
             return (outcome, None);
         }
         let target_url = self.plan.target.url();
@@ -238,7 +240,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             now: || self.clock.now(),
         };
         let mut sink = StreamProgress::new(stdout, context);
-        let outcome = observe(limits, source, hints, self.clock, cancel, &mut sink).await;
+        let outcome = observe(limits, feeds, cancel, &mut sink).await;
         (outcome, Some(sink.next_sequence()))
     }
 
@@ -292,6 +294,15 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             }
         }
     }
+}
+
+/// Where an observation answers to: the caller's cancellation signal and
+/// the stream its progress and result are written to.
+struct Reporting<'a, F> {
+    /// Resolves when the caller cancels.
+    cancel: Pin<&'a mut F>,
+    /// Standard output.
+    stdout: &'a mut dyn Write,
 }
 
 /// A verified verdict and what is needed to write it.

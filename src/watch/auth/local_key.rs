@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
-use http::{Method, Response, StatusCode};
+use http::{Response, StatusCode};
 use hyper::body::Bytes;
 use octocrab::jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
@@ -119,7 +119,7 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
     /// Find the installation that covers the target repository.
     async fn installation_id(&self, jwt: &Secret, scope: TokenScope<'_>) -> Result<u64, AuthError> {
         let path = format!("/repos/{}/{}/installation", scope.owner, scope.repo);
-        let response = self.api.rest(Method::GET, &path, jwt, None).await;
+        let response = self.api.get(&path, jwt).await;
         let response = classify(response, scope, || AuthError::NotInstalled {
             owner: scope.owner.to_owned(),
             repo: scope.repo.to_owned(),
@@ -173,7 +173,7 @@ impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
             .collect();
         let body = json!({ "repositories": [scope.repo], "permissions": permissions });
         let path = format!("/app/installations/{installation_id}/access_tokens");
-        let response = self.api.rest(Method::POST, &path, &jwt, Some(&body)).await;
+        let response = self.api.post(&path, &jwt, &body).await;
         let response = classify(response, scope, || AuthError::AppRejected)?;
         let reply: TokenReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;

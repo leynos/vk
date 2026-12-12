@@ -44,27 +44,77 @@ pub(crate) fn detect(root: &Command, argv: &[OsString]) -> EarlyMode {
         if text == "--" {
             break;
         }
-        let scope = Scope { root, selected };
-        if let Some(long) = text.strip_prefix("--") {
-            let (name, has_inline_value) = long
-                .split_once('=')
-                .map_or((long, false), |(name, _)| (name, true));
-            let is_bare_json_flag = name == JSON_FLAG && !has_inline_value;
-            if mode.is_watch && is_bare_json_flag {
-                mode.wants_json = true;
-            } else if !has_inline_value && scope.long_takes_value(name) {
-                tokens.next();
-            }
-        } else if let Some(cluster) = text.strip_prefix('-').filter(|rest| !rest.is_empty()) {
-            if scope.short_cluster_takes_next(cluster) {
-                tokens.next();
-            }
-        } else if selected.is_none() {
-            selected = root.find_subcommand(text);
-            mode.is_watch = selected.is_some_and(|command| command.get_name() == WATCH_COMMAND);
+        if read_token(root, &mut selected, &mut mode, text) {
+            tokens.next();
         }
     }
     mode
+}
+
+/// Fold one argument into `mode` and `selected`.
+///
+/// Returns whether the argument consumes the token after it as its value.
+fn read_token<'a>(
+    root: &'a Command,
+    selected: &mut Option<&'a Command>,
+    mode: &mut EarlyMode,
+    text: &str,
+) -> bool {
+    let scope = Scope {
+        root,
+        selected: *selected,
+    };
+    match classify(text) {
+        Token::Long {
+            name,
+            has_inline_value: false,
+        } if mode.is_watch && name == JSON_FLAG => {
+            mode.wants_json = true;
+            false
+        }
+        Token::Long {
+            name,
+            has_inline_value,
+        } => !has_inline_value && scope.long_takes_value(name),
+        Token::Shorts(cluster) => scope.short_cluster_takes_next(cluster),
+        Token::Positional if selected.is_none() => {
+            *selected = root.find_subcommand(text);
+            mode.is_watch = selected.is_some_and(|command| command.get_name() == WATCH_COMMAND);
+            false
+        }
+        Token::Positional => false,
+    }
+}
+
+/// The shape of one raw argument.
+enum Token<'a> {
+    /// `--name` or `--name=value`.
+    Long {
+        /// Option name without the leading dashes or any inline value.
+        name: &'a str,
+        /// Whether the value is attached with `=`.
+        has_inline_value: bool,
+    },
+    /// `-abc`: a cluster of short options, without the leading dash.
+    Shorts(&'a str),
+    /// Anything else, including a lone `-`.
+    Positional,
+}
+
+/// Classify `text`, which is neither `--` nor non-Unicode.
+fn classify(text: &str) -> Token<'_> {
+    if let Some(long) = text.strip_prefix("--") {
+        let (name, has_inline_value) = long
+            .split_once('=')
+            .map_or((long, false), |(name, _)| (name, true));
+        return Token::Long {
+            name,
+            has_inline_value,
+        };
+    }
+    text.strip_prefix('-')
+        .filter(|rest| !rest.is_empty())
+        .map_or(Token::Positional, Token::Shorts)
 }
 
 /// Commands whose options are valid at the current position.

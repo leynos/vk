@@ -6,11 +6,14 @@ Feature: Describe the commands to an agent
     When I run vk with "context --json"
     Then the exit code is 0
     And stderr is empty
-    And the context describes "watch" with the operand "target"
-    And the context gives "watch" no option "target"
-    And the context says "watch" writes "human" and "json"
+    And the context describes the command "watch"
+    And it takes the operand "target"
+    And it has no option "target"
+    And it writes the output modes "human, json"
 
   Scenario: A command that promises no machine output is given none
     When I run vk with "context --json"
     Then the exit code is 0
-    And the context says "pr" writes only "human"
+    And the context describes the command "pr"
+    And it writes the output modes "human"
+    And it is promised no machine output

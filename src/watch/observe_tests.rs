@@ -11,7 +11,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use rstest::rstest;
 
-use super::{Limits, NoHints, ProgressSink, observe};
+use super::{Feeds, Limits, NoHints, ProgressSink, observe};
 use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::reducer::{
@@ -160,9 +160,11 @@ async fn observe_uncancelled(source: &ScriptedSource, deadline: Duration) -> Obs
     let mut sink = RecordingSink::default();
     let outcome = observe(
         limits(deadline),
-        source,
-        &mut NoHints,
-        &clock,
+        Feeds {
+            source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
         pin!(pending()),
         &mut sink,
     )

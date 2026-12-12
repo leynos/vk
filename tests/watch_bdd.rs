@@ -13,7 +13,6 @@ use rstest_bdd_macros::{given, scenario, then, when};
 mod stub_github;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
-use stub_github::stdout_document;
 use watch_support::{PR_URL, field};
 
 #[path = "watch_bdd/context.rs"]
@@ -132,7 +131,7 @@ fn stderr_is_empty(world: &RefCell<World>) {
 #[then("stdout is one result document with verdict {verdict:string}")]
 fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
     let world = world.borrow();
-    let document = stdout_document(world.last_run());
+    let document = world.last_run().stdout_document();
     assert_eq!(
         field(&document, "kind"),
         "vk.watch.result",
@@ -185,7 +184,7 @@ fn stdout_is_stream_without_result(world: &RefCell<World>) {
 #[then("the result is for head {head:string}")]
 fn result_is_for_head(world: &RefCell<World>, head: &str) {
     let world = world.borrow();
-    let document = stdout_document(world.last_run());
+    let document = world.last_run().stdout_document();
     assert_eq!(
         document.pointer("/target/head_sha"),
         Some(&serde_json::json!(head)),

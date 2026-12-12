@@ -14,8 +14,7 @@ use super::snapshot::{Counts, Snapshot};
 /// Build the diagnostic for an observation that ended without a verdict.
 pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
     match stop {
-        Stop::Superseded { pinned, found } => Diagnostic::new(
-            DiagnosticClass::Superseded,
+        Stop::Superseded { pinned, found } => superseded(
             "head_superseded",
             format!(
                 "the pull request head is {}, not the pinned revision {}",
@@ -23,26 +22,22 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
                 for_display(&pinned)
             ),
         ),
-        Stop::AttemptSuperseded { pinned, found } => Diagnostic::new(
-            DiagnosticClass::Superseded,
+        Stop::AttemptSuperseded { pinned, found } => superseded(
             "attempt_superseded",
             format!("the workflow run is on attempt {found}, not the pinned attempt {pinned}"),
         ),
-        Stop::TargetClosed(state) => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::TargetClosed(state) => unavailable(
             "target_closed",
             format!(
                 "the pull request is {} and its checks did not complete",
                 state.as_str()
             ),
         ),
-        Stop::Unclassifiable => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::Unclassifiable => unavailable(
             "unclassifiable_check",
             "a completed check has a conclusion this version of vk cannot classify",
         ),
-        Stop::EvidenceIncomplete(reason) => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::EvidenceIncomplete(reason) => unavailable(
             "evidence_incomplete",
             format!(
                 "the checks could not be read completely ({})",
@@ -54,13 +49,11 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
             "access_denied",
             "the App installation cannot read the target or its checks",
         ),
-        Stop::Protocol => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::Protocol => unavailable(
             "unexpected_response",
             "GitHub returned a response vk could not interpret",
         ),
-        Stop::StreamUnavailable(loss) => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::StreamUnavailable(loss) => unavailable(
             "transport_unavailable",
             format!(
                 "--transport sse needs an event stream, but {} ({})",
@@ -69,8 +62,7 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
             ),
         ),
         Stop::RequirementsUnavailable(loss) => requirements_unavailable(loss),
-        Stop::NoRequiredChecks => Diagnostic::new(
-            DiagnosticClass::ObservationUnavailable,
+        Stop::NoRequiredChecks => unavailable(
             "no_required_checks",
             concat!(
                 "the base branch requires no checks, so --required has nothing to decide; ",
@@ -86,13 +78,22 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
     }
 }
 
+/// A stop because the revision under observation was replaced.
+fn superseded(code: &'static str, message: String) -> Diagnostic {
+    Diagnostic::new(DiagnosticClass::Superseded, code, message)
+}
+
+/// A stop because GitHub's answers could not establish a verdict.
+fn unavailable(code: &'static str, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(DiagnosticClass::ObservationUnavailable, code, message)
+}
+
 /// Build the diagnostic for required checks that cannot be established.
 ///
 /// Observing all checks instead would answer a question the caller did not
 /// ask, so the watch ends without a verdict.
 pub(crate) fn requirements_unavailable(loss: PolicyLoss) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticClass::ObservationUnavailable,
+    unavailable(
         "requirements_unavailable",
         format!(
             "the required checks cannot be established: {} ({})",

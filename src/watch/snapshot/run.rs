@@ -5,7 +5,7 @@
 //! run's current attempt are read alongside for display. Each request is
 //! counted, and the job collection is bounded like any other.
 
-use http::{Method, Response};
+use http::Response;
 use hyper::body::Bytes;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -97,7 +97,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'_, H, C, P> {
         path: &str,
         token: &Secret,
     ) -> Result<T, FetchFailure> {
-        let response = self.api.rest(Method::GET, path, token, None).await;
+        let response = self.api.get(path, token).await;
         decode(response)
     }
 

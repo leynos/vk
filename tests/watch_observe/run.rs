@@ -4,7 +4,7 @@ use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 
-use super::stub_github::{RunState, STUB_TOKEN, StubGitHub, stdout_document};
+use super::stub_github::{RunState, STUB_TOKEN, StubGitHub};
 use super::watch_support::{WatchRun, WatchSandbox, field};
 use super::{HEAD, Harness, without_timestamp};
 
@@ -80,7 +80,7 @@ fn a_run_that_passes_exits_zero_and_names_its_attempt(passing_run: Harness) {
         run.stderr, "",
         "a completed observation writes nothing to stderr"
     );
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         (
             document.pointer("/target/run_id"),

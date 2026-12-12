@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
-use super::stub_github::{PolicyScript, stdout_document};
+use super::stub_github::PolicyScript;
 use super::watch_support::field;
 use super::{HEAD, world};
 
@@ -55,7 +55,7 @@ fn github_reports_a_pass_and_a_failure(world: &RefCell<World>, passed: &str, fai
 #[then("the result selects {selection:string} checks")]
 fn result_selects(world: &RefCell<World>, selection: &str) {
     let world = world.borrow();
-    let document = stdout_document(world.last_run());
+    let document = world.last_run().stdout_document();
     assert_eq!(
         field(&document, "selection"),
         selection,

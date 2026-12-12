@@ -14,9 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use serde_json::{Value, json};
-
-use crate::watch_support::WatchRun;
+use serde_json::json;
 
 #[path = "stub_checks.rs"]
 mod checks;
@@ -28,6 +26,8 @@ mod events;
 mod policy;
 #[path = "stub_quota.rs"]
 mod quota;
+#[path = "stub_request.rs"]
+mod request;
 #[path = "stub_runs.rs"]
 mod runs;
 pub use checks::Check;
@@ -41,22 +41,6 @@ pub const STUB_TOKEN: &str = "ghs_stubInstallationToken";
 pub const STUB_BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// Installation the stub reports for every repository.
 pub const STUB_INSTALLATION_ID: u64 = 99;
-
-/// Parse a run's stdout as exactly one JSON document followed by a newline.
-///
-/// # Panics
-///
-/// Panics when stdout is not one newline-terminated JSON document.
-#[must_use]
-pub fn stdout_document(run: &WatchRun) -> Value {
-    assert_eq!(
-        run.stdout.matches('\n').count(),
-        1,
-        "stdout must hold exactly one line: {:?}",
-        run.stdout
-    );
-    serde_json::from_str(&run.stdout).expect("stdout must be one JSON document")
-}
 
 /// One request the stub received.
 #[derive(Debug, Clone)]
@@ -247,23 +231,10 @@ fn serve(
     let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
         return Ok(());
     };
-    let mut authorization = String::new();
-    let mut content_length = 0_usize;
-    loop {
-        let mut line = String::new();
-        reader.read_line(&mut line)?;
-        let header = line.trim_end();
-        if header.is_empty() {
-            break;
-        }
-        if let Some((name, value)) = header.split_once(':') {
-            match name.to_ascii_lowercase().as_str() {
-                "authorization" => authorization = value.trim().to_owned(),
-                "content-length" => content_length = value.trim().parse().unwrap_or(0),
-                _ => {}
-            }
-        }
-    }
+    let request::Headers {
+        authorization,
+        content_length,
+    } = request::Headers::read(&mut reader)?;
     let mut body = vec![0_u8; content_length];
     reader.read_exact(&mut body)?;
     let recorded = Recorded {
@@ -294,7 +265,7 @@ fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", path) if is_installation_lookup(path) => answer_lookup(request, &state),
         ("POST", path) if path == token_path => answer_token_exchange(request, &state),
-        ("GET", path) if policy::is_policy_path(path) => answer_policy(request, &state),
+        ("GET", path) if policy::PolicyRead::of(path).is_some() => answer_policy(request, &state),
         ("POST", "/graphql") => answer_graphql(request, &mut state),
         ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut state),
         (_, path) if path.starts_with(events::SUBSCRIPTIONS) => {
@@ -304,8 +275,13 @@ fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
                 unauthorized()
             }
         }
-        _ => (404, json!({ "message": "Not Found" }).to_string()),
+        _ => not_found(),
     }
+}
+
+/// The reply to a read of something the stub does not serve.
+fn not_found() -> (u16, String) {
+    (404, json!({ "message": "Not Found" }).to_string())
 }
 
 /// Whether `path` is a repository installation lookup.
@@ -360,7 +336,7 @@ fn answer_policy(request: &Recorded, state: &State) -> (u16, String) {
     if !presents_installation_token(request) {
         return unauthorized();
     }
-    state.policy.answer(&request.path)
+    policy::PolicyRead::of(&request.path).map_or_else(not_found, |part| state.policy.answer(part))
 }
 
 /// Answer a read of a workflow run or of its jobs.

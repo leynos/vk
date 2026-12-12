@@ -4,7 +4,7 @@
 use rstest::{fixture, rstest};
 use serde_json::json;
 
-use super::stub_github::{STUB_BASE, StubGitHub, stdout_document};
+use super::stub_github::{STUB_BASE, StubGitHub};
 use super::watch_support::{WatchSandbox, field};
 use super::{HEAD, Harness, OTHER as PUSHED};
 
@@ -43,7 +43,7 @@ fn a_push_is_followed_on_request(pushed_while_running: Harness) {
         run.stderr, "",
         "a completed observation writes no diagnostic"
     );
-    let document = stdout_document(&run);
+    let document = run.stdout_document();
     assert_eq!(
         document.pointer("/target/head_sha"),
         Some(&json!(PUSHED)),

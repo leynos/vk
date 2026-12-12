@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use http::{Method, Response, StatusCode};
+use http::{Response, StatusCode};
 use hyper::body::Bytes;
 use serde::Deserialize;
 use serde_json::json;
@@ -177,9 +177,7 @@ pub(crate) async fn subscribe<H: HttpPort>(
     resource_url: &str,
 ) -> Result<SubscriptionId, Refusal> {
     let body = json!({ "resource_url": resource_url, "event_types": EVENT_TYPES });
-    let response = api
-        .rest(Method::POST, "/event-subscriptions", token, Some(&body))
-        .await?;
+    let response = api.post("/event-subscriptions", token, &body).await?;
     if !response.status().is_success() {
         return Err(refusal(&response));
     }
