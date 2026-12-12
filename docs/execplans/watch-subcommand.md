@@ -1211,3 +1211,8 @@ the reducer, verdict, and output modules are pure.
   question, the ledger lock, waits for the user.
 - 2026-12-12: recorded D33, the kernel advisory lock the user authorized for
   the ledger, which closes the last finding of the review.
+- 2026-12-12: the process test of `INV-budget` asserted that exactly five
+  reads were sent in two seconds, and failed in hosted CI with four: a watcher
+  that reserves a point as its deadline arrives may never send the read. It now
+  asserts the invariant itself: no more reads than spendable points, and the
+  remainder less the reservations in flight equal to the reserve.

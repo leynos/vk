@@ -94,19 +94,41 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
         .map(|watcher| WatchRun::from_output(watcher.wait_with_output().expect("watcher exits")))
         .collect();
 
+    // How many reads were sent depends on the host: a watcher that reserves
+    // a point as its deadline arrives may never send the read. What must
+    // hold however the processes interleave is that no more than the
+    // spendable points were sent, and that nothing spendable was left idle.
+    let sent = harness.github.graphql_requests();
+    assert!(
+        (1..=SPENDABLE).contains(&sent),
+        "four processes polling together never spend into the reserve: {sent} reads"
+    );
+    let text = ledger(&harness);
+    let document: Value = serde_json::from_str(&text).expect("the ledger is JSON");
+    let key = format!(
+        "{}|6169914|{STUB_INSTALLATION_ID}|graphql",
+        harness.github.origin().trim_start_matches("http://")
+    );
+    let remaining = document
+        .pointer(&format!("/allowances/{key}/remaining"))
+        .and_then(Value::as_u64);
+    let reserved = document
+        .pointer(&format!("/allowances/{key}/leases"))
+        .and_then(Value::as_array)
+        .map(|leases| leases.len() as u64);
     assert_eq!(
-        harness.github.graphql_requests(),
-        SPENDABLE,
-        "four processes polling for two seconds spend exactly the points above the reserve"
+        remaining.zip(reserved).map(|(left, held)| left - held),
+        Some(1000),
+        "what is left, less what is reserved in flight, is exactly the reserve: {text}"
     );
     for run in &runs {
         assert_eq!(run.code, 8, "no watcher can conclude: {run:?}");
-        assert_eq!(
-            blocking(run).as_deref(),
-            Some("quota_reserve"),
-            "every watcher ends held back by the reserve: {run:?}"
-        );
     }
+    assert!(
+        runs.iter()
+            .any(|run| blocking(run).as_deref() == Some("quota_reserve")),
+        "the reserve, not the deadline alone, is what held the watchers back: {runs:?}"
+    );
 }
 
 #[rstest]
