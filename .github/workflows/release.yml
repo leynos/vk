@@ -44,7 +44,7 @@ jobs:
           fi
           echo "Release tag $tag matches Cargo.toml version."
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
       - name: Add Rust target
         run: rustup target add ${{ matrix.target }}
       - name: Install AArch64 linker
