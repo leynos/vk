@@ -290,18 +290,14 @@ Rules that hold across these modules:
   the file; `FileBudget` only joins them. A request that is not admitted
   surfaces as `ApiError::Deferred`, and the reducer waits it out as
   `Blocking::Deferred`. Tests use `budget::fake`.
-- `watch::telemetry` owns every watch metric; its labels are fixed classes,
-  never paths, tokens, or raw errors, and it installs no recorder. `ApiClient`
-  times each request and stream opening with a `RequestRecord`, which records
-  `vk.watch.requests.total` and `vk.watch.request.duration.seconds` by `family`
-  (`rest`, `graphql`, `stream`), `outcome`, and `status_class` once, as
-  `cancelled` if the request is dropped. Deferrals (`reason`), rate-limited
-  responses, cooldowns the ledger kept, busy waits, stream signals and
-  fallbacks to polling (in `observe`), and token renewals have counters. The
-  `vk` binary installs no recorder either, so metrics are collected only where
-  an embedder installs one; the clock is still read and a `debug` event is
-  emitted for each, shown with `RUST_LOG=vk::watch::telemetry=debug`. Tests
-  capture both counters and histogram samples with `telemetry::recorded`.
+- `watch::telemetry` owns every watch metric, listed in the table below. Labels
+  are fixed classes, never paths, tokens, or raw errors. A `RequestRecord`
+  records each request or stream opening once, as `cancelled` if it is dropped.
+  Neither the library nor the `vk` binary installs a recorder, so metrics are
+  collected only where an embedder installs one; the clock is still read and a
+  `debug` event is emitted for each, shown with
+  `RUST_LOG=vk::watch::telemetry=debug`. Tests capture counters and histogram
+  samples with `telemetry::recorded`.
 - An event is a reason to read and nothing else. `stream::Listener` sends the
   driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
   parses a payload; `reducer/stream.rs` owns what they mean, including
@@ -341,6 +337,23 @@ Rules that hold across these modules:
   percent-encodes the rest.
 - Options whose capability is not implemented are refused in
   `entry::refuse_unavailable_capabilities` before any credential is used.
+
+A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
+`response`, `stream`, `timeout`, `transport`, `body_too_large`, or `cancelled`.
+
+| Metric                                 | Labels                                                   |
+| -------------------------------------- | -------------------------------------------------------- |
+| `vk.watch.requests.total`              | `family`, `outcome`, `status_class`                      |
+| `vk.watch.request.duration.seconds`    | `family`, `outcome`, `status_class`                      |
+| `vk.watch.requests.deferred.total`     | `reason`                                                 |
+| `vk.watch.requests.rate_limited.total` | `family`                                                 |
+| `vk.watch.budget.busy_waits.total`     | none                                                     |
+| `vk.watch.budget.cooldowns.total`      | `outcome` (`recorded`, `ledger_unavailable`)             |
+| `vk.watch.stream.signals.total`        | `signal`, `reason`                                       |
+| `vk.watch.stream.fallbacks.total`      | `reason`                                                 |
+| `vk.watch.token.renewals.total`        | `outcome` (`renewed`, `transient`, `denied`, `deferred`) |
+
+_Table 1: Watch metrics and their labels._
 
 Process tests run the real binary against `tests/support/watch/stub_github.rs`,
 a loopback stand-in for the requests a watch makes. Unscripted, it answers as
@@ -595,7 +608,7 @@ nothing does.
 `markdown_is_linted_only_through_the_pinned_action` checks both directions: the
 action is pinned to the commit `21c1be1b93ad9ed58fa840aacc3f279cde2a72ff`, and
 no step invokes the linter from a shell. The commit matters because the
-previous pin, `4580e161`, is the *annotated tag object* for v24.2.0. A tag
+previous pin, `4580e161`, is the _annotated tag object_ for v24.2.0. A tag
 object's SHA is immutable, so the old pin was not unsafe, but it is not a
 commit, and the estate's rule asks for the commit the tag points at. The shell
 direction matters because a `run:` invocation takes whatever linter version the
@@ -662,7 +675,7 @@ from the last three green pull-request runs and the last green push run:
 | `unstable-rest-resolve` | 2         | 238, 291, 440 |
 | `coverage-upload`       | 3         | 184           |
 
-*Table 1: Measured queue and run times per job before the move.*
+_Table 2: Measured queue and run times per job before the move._
 
 Two things follow. There is no queueing to relieve here, so the case for the
 move is consistency and the fork-fallback shape rather than contention. And the

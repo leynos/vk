@@ -137,6 +137,8 @@ struct Driver<'a, S, C> {
     transport: Transport,
     /// Times the event stream attached, counting the first.
     attachments: u32,
+    /// Whether the transport last reported was polling.
+    is_polling: bool,
     /// The snapshot request in flight, if any.
     read: Option<Read<'a>>,
     /// Monotonic time at which the pause under way ends.
@@ -160,6 +162,7 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
             state,
             transport: Transport::Poll,
             attachments: 0,
+            is_polling: false,
             read: None,
             tick_at: None,
             queue,
@@ -202,8 +205,17 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
     }
 
     /// Show `progress`, remembering a change of transport.
+    ///
+    /// The reducer reports each change once, so a change to polling after a
+    /// stream loss is counted here; a required stream that cannot be had
+    /// ends the watch instead and reports none.
     fn report(&mut self, progress: &Progress) {
-        if let Progress::Transport { mode, .. } = progress {
+        if let Progress::Transport { mode, reason } = progress {
+            let is_polling = *mode == Transport::Poll;
+            if let (true, false, Some(loss)) = (is_polling, self.is_polling, reason) {
+                telemetry::record_stream_fallback(*loss, self.attachments);
+            }
+            self.is_polling = is_polling;
             self.transport = *mode;
         }
         if self.sink.report(progress).is_err() {
@@ -260,13 +272,6 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
         }
         self.attachments += u32::from(signal == Some(StreamSignal::Attached));
         let effects = self.state.step(input);
-        // A required stream ends the watch instead of falling back.
-        let has_ended = effects
-            .iter()
-            .any(|effect| matches!(effect, Effect::Finish(_)));
-        if let (Some(StreamSignal::Unavailable(loss)), false) = (signal, has_ended) {
-            telemetry::record_stream_fallback(loss, self.attachments);
-        }
         self.queue = effects.into();
     }
 }

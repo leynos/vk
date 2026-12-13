@@ -251,11 +251,14 @@ async fn every_request_sent_is_counted_by_family_and_outcome(
     #[values(Series::Count, Series::Duration)] series: Series,
 ) {
     let http = FakeHttp::default();
-    http.reply(503, &json!({})).fail(HttpError::Timeout);
+    http.reply(200, &json!({}))
+        .reply(503, &json!({}))
+        .fail(HttpError::Timeout);
     let (origin, counts, budget) = client_parts();
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
     let mut counted = recorded(series.name(), || async {
+        drop(api.get("/rate_limit", &installation_token()).await);
         drop(api.get("/rate_limit", &installation_token()).await);
         drop(
             api.graphql(&installation_token(), &json!({ "query": "{}" }))
@@ -276,6 +279,7 @@ async fn every_request_sent_is_counted_by_family_and_outcome(
         counted,
         [
             (labels("graphql", "timeout", "none"), 1),
+            (labels("rest", "response", "2xx"), 1),
             (labels("rest", "response", "5xx"), 1)
         ],
         "each request is counted once, with only bounded labels"

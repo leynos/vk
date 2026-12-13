@@ -316,23 +316,48 @@ async fn every_stream_signal_the_driver_hears_is_counted() {
 }
 
 #[rstest]
-#[case::preferred_falls_back(StreamPolicy::Preferred, vec![(vec!["reason=event_streams_not_enabled".to_owned()], 1)])]
-#[case::required_ends_instead(StreamPolicy::Required, vec![])]
+#[case::unavailable_preferred(
+    StreamPolicy::Preferred,
+    &[(0, StreamSignal::Unavailable(StreamLoss::NotEnabled))],
+    &["reason=event_streams_not_enabled"]
+)]
+#[case::unavailable_required_ends_instead(
+    StreamPolicy::Required,
+    &[(0, StreamSignal::Unavailable(StreamLoss::NotEnabled))],
+    &[]
+)]
+#[case::detached_required_polls_while_retrying(
+    StreamPolicy::Required,
+    &[(0, StreamSignal::Detached(StreamLoss::Disconnected))],
+    &["reason=event_stream_disconnected"]
+)]
+#[case::second_loss_while_polling(
+    StreamPolicy::Preferred,
+    &[
+        (0, StreamSignal::Detached(StreamLoss::Disconnected)),
+        (1, StreamSignal::Unavailable(StreamLoss::NotEnabled)),
+    ],
+    &["reason=event_stream_disconnected"]
+)]
 #[tokio::test]
-async fn only_a_watch_that_goes_on_polling_counts_a_fallback(
+async fn only_a_change_to_polling_counts_a_fallback(
     #[case] policy: StreamPolicy,
-    #[case] expected: Vec<(Vec<String>, u64)>,
+    #[case] script: &[(u32, StreamSignal)],
+    #[case] expected: &[&str],
 ) {
     let source = ScriptedSource::new(vec![Answer::Now(Ok(waiting()))], Ok(passing()));
-    let script = [(0, StreamSignal::Unavailable(StreamLoss::NotEnabled))];
 
     let counted = recorded("vk.watch.stream.fallbacks.total", || {
-        observe_with(&source, policy, &script)
+        observe_with(&source, policy, script)
     })
     .await;
 
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|label| (vec![(*label).to_owned()], 1))
+        .collect();
     assert_eq!(
         counted, expected,
-        "a stream given up is a fallback only if polling follows"
+        "a fallback is counted once, when polling begins after a loss"
     );
 }

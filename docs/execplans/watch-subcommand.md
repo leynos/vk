@@ -980,6 +980,19 @@ test lines.
   configuration, and key that `vk watch` needs. Date/Author: 2026-12-13,
   implementing agent.
 
+- D48. Decision (2026-12-13, CodeRabbit's third answer on the pre-merge
+  reconciliation, issuecomment-7682937486). A fallback to polling is now
+  counted where the driver applies the reducer's transport report, once per
+  change into polling after a loss, instead of on an `Unavailable` signal
+  alone. This counts a `Detached` stream that polls while the listener retries,
+  including under a required stream, and does not count a second loss while
+  already polling or a required stream that ends the watch. The driver keeps
+  its own polling flag because its `transport` field starts as `Poll` before
+  anything is reported. The request-metric test now includes a successful REST
+  response, and the developers' guide lists every watch metric with its labels
+  in a table (documentation budget 1,499 of 1,500). Date/Author: 2026-12-13,
+  implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1475,3 +1488,4 @@ the reducer, verdict, and output modules are pure.
   requests, rate limits, stream signals, and token renewals.
 - 2026-12-13: recorded D46, superseded-suite filtering for unnumbered runs.
 - 2026-12-13: recorded D47, budget, cooldown, and fallback telemetry.
+- 2026-12-13: recorded D48, fallbacks counted from transport changes.
