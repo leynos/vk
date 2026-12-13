@@ -237,6 +237,8 @@ reports a verdict.
 - A required check that has not reported is pending, and is listed with
   `"kind": "expected"`. The watch waits for it until the deadline.
 - When a check run and a commit status share a required name, both must pass.
+- Only the latest check suite of a workflow counts, as on GitHub: a check that
+  passed in an older suite is pending until the newer suite reports it.
 - When the policy names the app that must report a check, a check run from
   another app is not counted. A commit status does not say which app set it, so
   a status with that name gives exit code 5 instead of a verdict.

@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::response::usable;
+use crate::api::scalars::DateTime;
 use crate::watch::api::{ApiClient, ApiError, Secret};
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
@@ -181,8 +182,48 @@ pub(super) struct CommitNode {
 pub(super) struct Commit {
     /// Full SHA.
     pub(super) oid: String,
+    /// The commit's check suites, absent from a reply that omits them.
+    #[serde(default)]
+    pub(super) check_suites: Option<Suites>,
     /// Rollup, absent when the commit has no checks or statuses.
     pub(super) status_check_rollup: Option<Rollup>,
+}
+
+/// The check suites of a commit, as many as one page holds.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Suites {
+    /// How many suites the commit has, listed or not.
+    pub(super) total_count: usize,
+    /// The suites listed.
+    pub(super) nodes: Vec<Option<Suite>>,
+}
+
+/// One check suite, with what orders it within its workflow.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Suite {
+    /// Identifier the suite's check runs name.
+    pub(super) database_id: Option<u64>,
+    /// When the suite was created.
+    pub(super) created_at: Option<DateTime>,
+    /// The workflow run, absent for a suite no workflow created.
+    pub(super) workflow_run: Option<SuiteRun>,
+}
+
+/// The workflow run behind a suite.
+#[derive(Debug, Deserialize)]
+pub(super) struct SuiteRun {
+    /// The workflow it ran.
+    pub(super) workflow: Option<Workflow>,
+}
+
+/// A workflow.
+#[derive(Debug, Deserialize)]
+pub(super) struct Workflow {
+    /// Identifier shared by every run of the workflow.
+    #[serde(default, rename = "databaseId")]
+    pub(super) database_id: Option<u64>,
 }
 
 /// Check rollup wrapper.

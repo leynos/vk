@@ -127,3 +127,74 @@ async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
         "a marking is carried as given, and a missing one stays unknown"
     );
 }
+
+/// A page whose head commit lists `suites` of `total` as its check suites.
+fn page_with_suites(nodes: &Value, suites: &[(u64, u64, &str)], total: usize) -> Value {
+    let suites: Vec<Value> = suites
+        .iter()
+        .map(|(id, workflow, created_at)| {
+            json!({
+                "databaseId": id, "createdAt": created_at,
+                "workflowRun": { "workflow": { "databaseId": workflow } }
+            })
+        })
+        .collect();
+    let mut body = page(HEAD, HEAD, nodes, None);
+    body.pointer_mut("/data/repository/pullRequest/commits/nodes/0/commit")
+        .and_then(Value::as_object_mut)
+        .expect("fixture has a head commit")
+        .insert(
+            "checkSuites".to_owned(),
+            json!({ "totalCount": total, "nodes": suites }),
+        );
+    body
+}
+
+#[rstest]
+#[case::newer_suite_has_not_reported(
+    &[(3, 50, "2026-12-13T10:00:00Z"), (4, 50, "2026-12-13T11:00:00Z")],
+    vec![]
+)]
+#[case::older_suite_listed_last(
+    &[(4, 50, "2026-12-13T11:00:00Z"), (3, 50, "2026-12-13T10:00:00Z")],
+    vec![]
+)]
+#[case::suites_of_two_workflows(
+    &[(3, 50, "2026-12-13T10:00:00Z"), (4, 51, "2026-12-13T11:00:00Z")],
+    vec![CheckState::Success]
+)]
+#[case::only_suite(&[(3, 50, "2026-12-13T10:00:00Z")], vec![CheckState::Success])]
+#[tokio::test]
+async fn only_the_latest_suite_of_a_workflow_is_evidence(
+    #[case] suites: &[(u64, u64, &str)],
+    #[case] expected: Vec<CheckState>,
+) {
+    let http = FakeHttp::default();
+    let nodes = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
+    http.reply(200, &page_with_suites(&nodes, suites, suites.len()));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    let states = snapshot.checks.iter().map(|check| check.state);
+    assert_eq!(
+        (states.collect::<Vec<_>>(), snapshot.completeness),
+        (expected, Completeness::Complete),
+        "GitHub judges a workflow's latest suite, so an older suite's run answers nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_suite_list_beyond_its_bound_is_incomplete() {
+    let http = FakeHttp::default();
+    let nodes = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
+    let suites = [(3, 50, "2026-12-13T10:00:00Z")];
+    http.reply(200, &page_with_suites(&nodes, &suites, 101));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    assert_eq!(
+        snapshot.completeness,
+        Completeness::Incomplete(IncompleteReason::CollectionLimit),
+        "an unseen suite could be the latest of a workflow"
+    );
+}

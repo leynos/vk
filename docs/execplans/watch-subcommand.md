@@ -922,6 +922,21 @@ test lines.
   for a reader and already had controls replaced and length bounded.
   Date/Author: 2026-12-13, implementing agent.
 
+- D44. Decision (2026-12-13, CodeRabbit's answer on pull request 464). GitHub
+  judges a required check by the latest check suite of its workflow, so a check
+  run in an older suite of the same workflow is dropped as evidence, even when
+  the newer suite has not reported the check yet; the requirement is then
+  expected and pending. The read lists the head commit's check suites
+  (`checkSuites(first: 100)`, with `createdAt` and the workflow's
+  `databaseId`), orders a workflow's suites by creation time and then
+  identifier, and treats a list longer than one page as `collection_limit`,
+  since an unlisted suite could be the newest. Suites that no workflow created
+  are left alone. `select` already required every matching row to pass, so an
+  older success beside a newer failure or pending run was safe before; the gap
+  was a newer suite with no row yet. A live search of recent pull requests in
+  ten repositories found no commit with two suites of one workflow, so the
+  tests use recorded shapes. Date/Author: 2026-12-13, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1411,3 +1426,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D43, the repairs CodeRabbit's answers asked for
   (discarding overtaken reads, reporting only complete reads, the default
   feature build, and the stream and run documentation).
+- 2026-12-13: recorded D44, judging only the latest check suite of each
+  workflow.

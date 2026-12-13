@@ -7,13 +7,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::{DateTime, Utc};
+
 use super::MAX_RECORDS;
 use super::classify::{check_run_state, pr_state, status_state};
 use super::model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
 };
 use super::tokens::Tokens;
-use super::wire::{PullRequest, RollupNode, read_page};
+use super::wire::{PullRequest, RollupNode, Suite, read_page};
 use crate::watch::api::{ApiClient, RequestCounts, Secret};
 use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
@@ -132,9 +134,77 @@ fn record(context: Option<RollupNode>) -> (Option<RunIdentity>, CheckRecord) {
     }
 }
 
-/// Drop every check run that a newer run of the same check in the same suite
-/// replaced, as a rerun does; GitHub requires the newer run, not the older.
-fn without_replaced_runs(read: Vec<(Option<RunIdentity>, CheckRecord)>) -> Vec<CheckRecord> {
+/// A suite's workflow, and the order of the suite among that workflow's:
+/// creation time, then identifier for suites created in the same instant.
+type WorkflowOrder = (u64, (DateTime<Utc>, u64));
+
+/// Where `suite` stands among its workflow's suites, if it belongs to one.
+fn workflow_order(suite: &Suite) -> Option<WorkflowOrder> {
+    let workflow = suite
+        .workflow_run
+        .as_ref()?
+        .workflow
+        .as_ref()?
+        .database_id?;
+    Some((workflow, (suite.created_at?, suite.database_id?)))
+}
+
+/// The suites of the commit `page` reads that a newer suite of the same
+/// workflow follows, or `None` when the commit has suites the page did not
+/// list, one of which could be the newest.
+///
+/// GitHub judges a required check by the latest suite of its workflow, so a
+/// run in an older suite answers nothing, even when the newer suite has not
+/// reported the check yet.
+fn superseded_suites(page: &PullRequest) -> Option<HashSet<u64>> {
+    let commit = page.commits.nodes.first().and_then(Option::as_ref);
+    let Some(suites) = commit.and_then(|node| node.commit.check_suites.as_ref()) else {
+        return Some(HashSet::new());
+    };
+    if suites.total_count > suites.nodes.len() {
+        return None;
+    }
+    let ordered: Vec<WorkflowOrder> = suites
+        .nodes
+        .iter()
+        .flatten()
+        .filter_map(workflow_order)
+        .collect();
+    let mut latest: HashMap<u64, (DateTime<Utc>, u64)> = HashMap::new();
+    for (workflow, order) in &ordered {
+        let newest = latest.entry(*workflow).or_insert(*order);
+        *newest = (*newest).max(*order);
+    }
+    let is_superseded = |(workflow, order): &WorkflowOrder| latest.get(workflow) != Some(order);
+    Some(
+        ordered
+            .iter()
+            .filter(|suite| is_superseded(suite))
+            .map(|(_, (_, id))| *id)
+            .collect(),
+    )
+}
+
+/// `completeness`, unless the suites could not all be listed.
+fn bounded_by_suites(
+    completeness: Completeness,
+    superseded: Option<&HashSet<u64>>,
+) -> Completeness {
+    match (completeness, superseded) {
+        (Completeness::Complete, None) => {
+            Completeness::Incomplete(IncompleteReason::CollectionLimit)
+        }
+        (completeness, _) => completeness,
+    }
+}
+
+/// Drop every check run in a superseded suite, and every run that a newer run
+/// of the same check in the same suite replaced, as a rerun does; GitHub
+/// requires the newer run, not the older.
+fn current_runs(
+    read: Vec<(Option<RunIdentity>, CheckRecord)>,
+    superseded: &HashSet<u64>,
+) -> Vec<CheckRecord> {
     let mut newest: HashMap<(u64, &str), u64> = HashMap::new();
     for (suite, name, run) in read.iter().filter_map(|(identity, _)| identity.as_ref()) {
         let latest = newest.entry((*suite, name.as_str())).or_default();
@@ -142,9 +212,10 @@ fn without_replaced_runs(read: Vec<(Option<RunIdentity>, CheckRecord)>) -> Vec<C
     }
     let is_current = |identity: &Option<RunIdentity>| {
         identity.as_ref().is_none_or(|(suite, name, run)| {
-            newest
-                .get(&(*suite, name.as_str()))
-                .is_none_or(|latest| run >= latest)
+            !superseded.contains(suite)
+                && newest
+                    .get(&(*suite, name.as_str()))
+                    .is_none_or(|latest| run >= latest)
         })
     };
     let current: Vec<bool> = read
@@ -286,6 +357,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             sha: first.base_ref_oid.clone(),
         };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
+        let superseded = superseded_suites(&first);
         let mut read = Vec::new();
         let mut page = first;
         let mut is_first_page = true;
@@ -311,9 +383,9 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             attempt: None,
             base,
             pr_state,
-            checks: without_replaced_runs(read),
+            checks: current_runs(read, &superseded.clone().unwrap_or_default()),
             jobs: Vec::new(),
-            completeness,
+            completeness: bounded_by_suites(completeness, superseded.as_ref()),
             observed_at: self.clock.now(),
         })
     }
