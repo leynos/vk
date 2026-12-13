@@ -8,7 +8,7 @@ token, and each invocation mints its own short-lived, narrowly scoped token.
 
 ## Date
 
-2026-12-11.
+2026-12-13.
 
 ## Context and problem statement
 
@@ -56,7 +56,8 @@ Adopt option C.
 - The App's identity is host configuration, not a preference: `app_id` and
   the path of the private key are read from `~/.config/vk/watch-host.toml` (key
   at `~/.config/vk/github-app.pem` by default), never from the `[cmds.watch]`
-  layers, the environment, or the command line.
+  layers or the command line. The environment can name another host file,
+  through `VK_WATCH_HOST_CONFIG`, so it must be trusted as that file is.
 - The key file must grant no access to group or others; `vk watch` refuses
   one that does, and reads it through a capability handle on its directory.
 - Each invocation signs a JSON Web Token (JWT) valid for under ten minutes,

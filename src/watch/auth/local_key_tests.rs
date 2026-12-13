@@ -153,9 +153,10 @@ async fn signs_a_short_lived_rs256_jwt_as_the_app(target: PullRequestTarget) {
 
     assert_eq!(claims.iss, APP_ID, "the issuer is the App ID");
     assert_eq!(claims.iat, 1_800_000_000 - 60, "issued-at is back-dated");
-    assert!(
-        claims.exp - claims.iat <= 600,
-        "GitHub rejects JWTs valid for more than ten minutes: {claims:?}"
+    assert_eq!(
+        claims.exp,
+        1_800_000_000 + 9 * 60,
+        "expiry lies ahead, and within GitHub's ten-minute limit of issue: {claims:?}"
     );
 }
 

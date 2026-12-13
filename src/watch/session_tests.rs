@@ -150,12 +150,12 @@ async fn run(http: &FakeHttp, provider: FakeProvider, plan: &WatchPlan, mode: Ou
 
 /// Parse stdout as exactly one JSON document followed by a newline.
 fn single_document(stdout: &str) -> Value {
-    assert_eq!(
-        stdout.matches('\n').count(),
-        1,
-        "stdout must hold one document and one newline: {stdout:?}"
+    let body = stdout.strip_suffix('\n');
+    assert!(
+        body.is_some_and(|document| !document.contains('\n')),
+        "stdout must hold one document followed by its newline: {stdout:?}"
     );
-    serde_json::from_str(stdout).expect("stdout is one JSON document")
+    serde_json::from_str(body.unwrap_or(stdout)).expect("stdout is one JSON document")
 }
 
 /// Render a document for snapshotting.

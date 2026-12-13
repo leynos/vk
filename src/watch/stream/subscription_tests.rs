@@ -7,7 +7,7 @@ use hyper::body::Bytes;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::{EVENT_TYPES, Refusal, SubscriptionId, refusal, subscribe};
+use super::{Refusal, SubscriptionId, refusal, subscribe};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
 use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
 use crate::watch::budget::{Budget, DeferralReason};
@@ -67,7 +67,11 @@ async fn a_subscription_is_asked_for_by_pull_request_and_event_types(#[case] sta
     );
     assert_eq!(
         request.body,
-        json!({ "resource_url": PR_URL, "event_types": EVENT_TYPES }),
+        json!({ "resource_url": PR_URL, "event_types": [
+            "com.github.pull_request.check_suite.status.changed.v1",
+            "com.github.pull_request.head.changed.v1",
+            "com.github.pull_request.state.changed.v1"
+        ] }),
         "the pull request and the three event types are named"
     );
     assert_eq!(

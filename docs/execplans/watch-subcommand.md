@@ -865,6 +865,23 @@ test lines.
   policy read split across requests (the verification read refreshes the policy
   and compares `Candidate.requirements`). Date/Author: 2026-12-13, implementing
   agent.
+- D41. Decision (2026-12-13, formal review of pull request 464, third
+  group: tests and documentation). The JWT test asserts the exact expiry, nine
+  minutes after the clock. The base-change verification cases keep the first
+  read's requirements, so only the base differs. The JSON-output helper
+  requires the document's newline at its end. The subscription test spells out
+  the three event types instead of reusing the constant it checks. The stub
+  answers each scripted page only to the cursor that leads to it; a seeded
+  fault that never sends a cursor fails the second-page scenario. A failed
+  interrupt step kills and reaps its watch. The run test requires every jobs
+  read to name the pinned attempt (made in D40's commit). ADR 003 no longer
+  says the environment cannot choose the key: `VK_WATCH_HOST_CONFIG` can, so it
+  must be trusted as the file is; the users' guide says so too, and tells
+  operators to stop every watch before deleting the ledger. The watch design's
+  references are footnotes. Not repaired: an exact property for overtaken
+  reads, since the remedy proposed would reject a correct read; D39's test that
+  no verification read follows an overtaken one covers the property instead.
+  Date/Author: 2026-12-13, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1347,3 +1364,5 @@ the reducer, verdict, and output modules are pure.
   review; the remaining groups follow in later decisions.
 - 2026-12-13: recorded D40, the second group of formal-review repairs (policy
   and snapshot reads), and the files budget now stands at its limit of 175.
+- 2026-12-13: recorded D41, the third group of formal-review repairs (tests
+  and documentation); documentation stands at 1,479 of 1,500 net lines.

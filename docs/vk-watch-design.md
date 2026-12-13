@@ -24,7 +24,7 @@ Shared request admission addresses the resource that the agents actually share.
 Use a dedicated, read-only **VK Watcher** GitHub App. Installation
 authentication separates watcher traffic from the user's allowance; multiple
 tokens for the same installation still consume that installation's allowance.
-Token rotation therefore cannot serve as quota management. [R4]
+Token rotation therefore cannot serve as quota management.[^R4]
 
 The command reports CI evidence for a named revision. It does not merge,
 approve, rerun, cancel, reply, or certify that every merge requirement is met.
@@ -50,26 +50,26 @@ VK currently uses Rust, Tokio, OrthoConfig 0.12.0, typed GraphQL queries over
 Hyper/rustls, and octocrab for REST resolution. Its public command enum contains
 `pr`, `issue`, and `resolve`. The inspected source has no `watch`, standalone
 `reply`, or machine-result contract. Existing authentication and mutation
-behaviour remain separate from the new watcher. [R1, R2]
+behaviour remain separate from the new watcher.[^R1][^R2]
 
 GitHub Event Streams currently requires waitlisted preview access on
 GitHub.com. It accepts installation tokens and subscribes to one PR per
 subscription. Installation access requires enablement on the installed account.
 It has no native workflow-run subscription, commit-status event, or replay. The
 documented subscription lifetime is 24 hours, with a ceiling of 100 active
-subscriptions. These constraints make deployment capability checks necessary.
-[R3]
+subscriptions. These constraints make deployment capability checks
+necessary.[^R3]
 
 The useful events cover completed check suites, head changes, and PR state
 changes. A suite event includes its conclusion, but several suites can belong
 to one PR. Its conclusion is useful progress information and cannot establish
-the aggregate result. [R5]
+the aggregate result.[^R5]
 
 The existing `gh event listen` provides useful prior art. Native implementation
 inside VK gives the application control over authentication, admission,
 attachment notification, output, and cancellation without parsing a child's
 status messages. This is an application design choice, not a claim that `gh`
-cannot stream. [R5, R6]
+cannot stream.[^R5][^R6]
 
 ## 3. Public command contract
 
@@ -141,7 +141,7 @@ events.
 
 Register a private VK Watcher app, install it on the selected repositories, and
 disable webhooks. Direct outbound streams need no public callback service. Keep
-app installation separate from interactive user authorization. [R3]
+app installation separate from interactive user authorization.[^R3]
 
 The candidate permission set is:
 
@@ -159,8 +159,8 @@ The REST branch-rules endpoint needs Metadata: read, whereas classic branch
 protection needs Administration: read. Do not silently interpret an
 inaccessible classic policy as an empty policy. Register the additional read
 permission when that capability is required; otherwise return
-`requirements_unavailable` for a policy the application cannot establish. [R7,
-R8]
+`requirements_unavailable` for a policy the application cannot
+establish.[^R7][^R8]
 
 As delivered: the App is identified by `app_id` in
 `~/.config/vk/watch-host.toml` and by a private key at
@@ -176,7 +176,7 @@ Prove the exact GraphQL projection with the proposed permissions before fixing
 the registration contract. GitHub explicitly directs app developers to test
 their GraphQL queries; equivalent REST permissions alone do not establish
 GraphQL field access. Request an additional permission only when that probe
-demonstrates the need. [R9]
+demonstrates the need.[^R9]
 
 ### One-shot token acquisition
 
@@ -195,7 +195,7 @@ that fixed executable; no long-running token service is required.
 
 Installation tokens support repository and permission narrowing and expire
 after an hour. Refresh before expiry with jitter, then reopen the stream and
-reconcile. Renewal does not reset the watch deadline or the quota ledger. [R10]
+reconcile. Renewal does not reset the watch deadline or the quota ledger.[^R10]
 
 The helper path, app identity, permitted repositories, and admission ceiling
 belong to trusted host configuration. Project configuration can choose ordinary
@@ -234,7 +234,7 @@ checks passed.
 For a PR, retain the repository ID, PR number, head SHA, base identity,
 evaluated commit SHA, and a generation counter. Head identity and evaluated
 commit are separate because GitHub may evaluate the test merge commit. A base
-change can invalidate the evaluated commit without changing the PR head. [R11]
+change can invalidate the evaluated commit without changing the PR head.[^R11]
 
 For a run, retain the repository ID, run ID, attempt, head SHA, check-suite ID,
 and any verified current PR association. Use string representations for large
@@ -266,7 +266,7 @@ com.github.pull_request.state.changed.v1
 The subscription API and CLI implementation provide the control endpoints,
 idempotent create behaviour, and stream response checks. Isolate that preview
 protocol in a small adapter so its changes do not alter the public VK output
-schema. [R12]
+schema.[^R12]
 
 ### A snapshot has an explicit completeness result
 
@@ -274,7 +274,7 @@ A PR projection needs current identity and both check-run and commit-status
 information. A REST combined-status result alone does not cover Actions check
 runs. Prefer one bounded, typed GraphQL projection for ordinary observations,
 with targeted REST reads for run details and policy information. Record which
-queries supplied the evidence. [R9]
+queries supplied the evidence.[^R9]
 
 The initial implementation should support up to 1,000 internally collected
 check records, with bounded pages and response sizes. Pagination, GraphQL
@@ -317,14 +317,14 @@ Use an incremental SSE parser with a proposed 64 KiB frame bound, bounded
 buffering, and coalesced invalidation state. Heartbeat comments maintain
 liveness without causing API reads. Use a 45-second idle watchdog, distinct
 from the short request/connect timeout and overall watch deadline. The current
-GitHub CLI implementation provides tested prior art for this separation. [R13]
+GitHub CLI implementation provides tested prior art for this separation.[^R13]
 
 Apply jittered exponential reconnect backoff, initially capped at 60 seconds.
 Honour a longer server `Retry-After`. Reset backoff only after actual stream
 activity. After every reconnect, refresh state because disconnected intervals
 cannot be reconstructed from event IDs. Inspect the documented stream-end
 outcome; refresh an expired token once, recreate an expired subscription when
-access is still valid, and stop repeating permanent permission errors. [R3]
+access is still valid, and stop repeating permanent permission errors.[^R3]
 
 Cache a confirmed preview-disabled capability result for the installation in
 host state, with a proposed one-hour expiry. Do not cache a generic `403` as
@@ -363,7 +363,7 @@ required checks. Missing workflows remain pending. Check/status name
 collisions, app binding, workflow trigger eligibility, and latest-suite
 selection affect the answer. Encode those distinctions in fixtures against
 GitHub's documented semantics rather than collapsing them into name-only
-matching. [R11]
+matching.[^R11]
 
 | Observed condition                                                     | Required behaviour                                                                      |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -409,12 +409,12 @@ Store a small JSON ledger under the user's host state directory, outside
 worktrees. Serialize updates with a separate advisory lock file and replace the
 data file atomically. Hold the lock only for local admission/state updates,
 never for network calls or sleeps. Follow VK's existing capability-based file
-access conventions. [R1]
+access conventions.[^R1]
 
 Key admission by API host, app ID, installation ID, and resource family.
 Neither PID, repository, PR, nor token value identifies a separate GitHub
 allowance. Keep REST and GraphQL accounting separate: GraphQL charges points
-and exposes query cost. [R4, R14]
+and exposes query cost.[^R4][^R14]
 
 The ledger records observed limits/reset times, conservative remaining budget,
 reserved cost for in-flight work, the next pacing opportunity, server
@@ -434,8 +434,8 @@ Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining
 count. GitHub notes that response counts can vary across processing regions, so
 the ledger is a cooperative admission mechanism, not an exact remote
-transaction counter. Honour primary resets and secondary cooldowns separately.
-[R4]
+transaction counter. Honour primary resets and secondary cooldowns
+separately.[^R4]
 
 Apply the same accounting to startup, subscription control, reconnect
 reconciliation, final checks, and diagnostics. The credential helper accounts
@@ -500,7 +500,7 @@ claim or a token-rotation scheme.
 The documented subscription ceiling also does not establish how many long-lived
 streams the installation can safely sustain. Verify how the stream load
 interacts with GitHub's general concurrent-request limits before rolling out at
-the intended host concurrency. [R3, R4]
+the intended host concurrency.[^R3][^R4]
 
 ## 8. Agent-native machine interface
 
@@ -509,7 +509,7 @@ conventions. Generate command context and human reference material from the
 same command metadata. Mark watch non-interactive and domain-read-only, with
 explicit housekeeping effects in the documentation. Advertise the actual
 positional argument, enum values, defaults, output support, and named exit
-classes. [R15]
+classes.[^R15]
 
 ### Framing
 
@@ -619,7 +619,7 @@ promise a final diagnostic. No detached observation survives process exit.
 
 Use VK's existing selected-subcommand adapter and `[cmds.watch]` placement. Do
 not introduce a competing configuration loader. Ordinary preference precedence
-remains CLI over environment over selected file layers. [R16]
+remains CLI over environment over selected file layers.[^R16]
 
 ```toml
 [cmds.watch]
@@ -640,18 +640,18 @@ named-exit metadata. Its design still lists JSON framing, numeric exit
 mappings, bounded-list metadata, and provider provenance as planned contracts.
 Implement the actual VK runtime behaviour locally and document the temporary
 metadata boundary against roadmap 7.2.4–7.2.7. Do not invent reusable
-OrthoConfig APIs. [R15, R17]
+OrthoConfig APIs.[^R15][^R17]
 
 Accurate positional metadata has landed on OrthoConfig main but is absent from
 the released 0.12.0 roadmap. Adopt a published release containing the 12.2
 positional work before claiming generated `watch <target>` context is complete.
 If an interim adapter is unavoidable, keep it explicitly scoped and tracked;
-never describe the positional operand as an invented `--target` flag. [R17]
+never describe the positional operand as an invented `--target` flag.[^R17]
 
 `vk context --json` must describe the command tree honestly: existing commands
 cannot acquire a machine-output claim by inheritance from watch. Use compiled
 metadata checks and runtime contract tests; the current bridge-free policy
-check alone cannot prove the command's behaviour. [R15]
+check alone cannot prove the command's behaviour.[^R15]
 
 As delivered: the stream also has a `heartbeat` record after five minutes of
 silence. §8 does not require keepalives; the first live trial asked for one so
@@ -671,19 +671,19 @@ point. Keep the implementation in a feature-owned `src/watch/` tree, with
 focused modules for target resolution, authentication, streaming, snapshots,
 state reduction, budgets, and output. Join `WatchArgs` to the existing
 subcommand merge adapter. Keep files small and defer a general observer
-framework until there is demonstrated reuse. [R1, R16]
+framework until there is demonstrated reuse.[^R1][^R16]
 
 Reuse Hyper/rustls for SSE and existing typed GraphQL generation for snapshots.
 Retain octocrab for suitable REST calls, with a header-preserving adapter where
 needed. The accepted client-modernization ADR deliberately removed reqwest;
-adding it solely for an SSE convenience wrapper needs a separate justification.
-[R2]
+adding it solely for an SSE convenience wrapper needs a separate
+justification.[^R2]
 
 The current GraphQL transport collects the body under a whole-request timeout
 and returns a header-free wrapper. SSE needs a separate streaming path; short
 watch requests need typed quota and retry headers. Watch owns retries so that
 budget accounting sees every attempt. Do not place an automatically retrying
-client beneath its admission policy. [R18]
+client beneath its admission policy.[^R18]
 
 Extend the existing tests with injected clocks, jitter sources, token
 providers, HTTP transports, and state directories. Redact the new credential
@@ -746,7 +746,7 @@ fallback cadence, evidence discipline, accounting, and reserve intent, but
 changes those two architectural requirements. Amend them explicitly when this
 design is accepted: per-PR sharing becomes optional, and cross-host global
 admission becomes either a separately implemented requirement or an honestly
-bounded static-allocation policy. [R19]
+bounded static-allocation policy.[^R19]
 
 The agent-helper-scripts integration should invoke VK once for a target and
 consume its documented result. It should not wrap a failed watch in an
@@ -768,54 +768,35 @@ receiver, event relay, or shared PR-observer service.
 
 ## References
 
-- **R1:**
-  - [VK manifest](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/Cargo.toml)
-  - [main](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/main.rs)
-  - [repository instructions](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/AGENTS.md)
-  - [repository layout](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/docs/repository-layout.md)
-- **R2:**
-  [VK ADR 001: GitHub API client modernization](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/docs/adrs/adr-0001-github-api-client-modernisation.md).
-- **R3:**
-  [Using GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams).
-- **R4:**
-  [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
-- **R5:**
-  [GitHub CLI event listener manual](https://cli.github.com/manual/gh_event_listen).
-- **R6:**
-  [GitHub announcement of event commands](https://blog.github.com/changelog/2026-11-18-wait-for-pull-request-events-with-github-cli/).
-- **R7:**
-  [REST rules: rules applicable to a branch](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch).
-- **R8:**
-  [REST classic branch protection](https://docs.github.com/en/rest/branches/branch-protection#get-branch-protection).
-- **R9:**
-  - [Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app)
-  - [Actions runs](https://docs.github.com/en/rest/actions/workflow-runs)
-  - [check runs](https://docs.github.com/en/rest/checks/runs)
-  - [commit statuses](https://docs.github.com/en/rest/commits/statuses)
-  - [PRs](https://docs.github.com/en/rest/pulls/pulls)
-- **R10:**
-  [Authenticating as an app installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
-- **R11:**
-  [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
-- **R12:**
-  [GitHub CLI event API client](https://github.com/cli/cli/blob/trunk/pkg/cmd/event/client/client.go).
-- **R13:**
-  [GitHub CLI listener implementation](https://github.com/cli/cli/blob/trunk/pkg/cmd/event/listen/listen.go).
-- **R14:**
-  [GraphQL rate and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api).
-- **R15:**
-  [OrthoConfig agent-native CLI design](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/agent-native-cli-design.md).
-- **R16:**
-  [VK configuration adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader.rs)
-  and
-  [subcommand adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader/subcommand.rs).
-- **R17:**
-  [OrthoConfig released 0.12.0 roadmap](https://github.com/leynos/ortho-config/blob/v0.12.0/docs/roadmap.md)
-  and
-  [inspected main roadmap](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/roadmap.md).
-- **R18:**
-  [VK transport](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/transport.rs)
-  and
-  [response wrapper](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/http.rs).
-- **R19:**
-  [agent-helper-scripts #339](https://github.com/leynos/agent-helper-scripts/issues/339).
+[^R1]: [VK manifest](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/Cargo.toml);
+    [main](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/main.rs);
+    [repository instructions](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/AGENTS.md);
+    [repository layout](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/docs/repository-layout.md).
+[^R2]: [VK ADR 001: GitHub API client modernization](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/docs/adrs/adr-0001-github-api-client-modernisation.md).
+[^R3]: [Using GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams).
+[^R4]: [GitHub REST rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+[^R5]: [GitHub CLI event listener manual](https://cli.github.com/manual/gh_event_listen).
+[^R6]: [GitHub announcement of event commands](https://blog.github.com/changelog/2026-11-18-wait-for-pull-request-events-with-github-cli/).
+[^R7]: [REST rules: rules applicable to a branch](https://docs.github.com/en/rest/repos/rules#get-rules-for-a-branch).
+[^R8]: [REST classic branch protection](https://docs.github.com/en/rest/branches/branch-protection#get-branch-protection).
+[^R9]: [Choosing permissions for a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app);
+    [Actions runs](https://docs.github.com/en/rest/actions/workflow-runs);
+    [check runs](https://docs.github.com/en/rest/checks/runs);
+    [commit statuses](https://docs.github.com/en/rest/commits/statuses);
+    [PRs](https://docs.github.com/en/rest/pulls/pulls).
+[^R10]: [Authenticating as an app installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
+[^R11]: [Troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks).
+[^R12]: [GitHub CLI event API client](https://github.com/cli/cli/blob/trunk/pkg/cmd/event/client/client.go).
+[^R13]: [GitHub CLI listener implementation](https://github.com/cli/cli/blob/trunk/pkg/cmd/event/listen/listen.go).
+[^R14]: [GraphQL rate and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api).
+[^R15]: [OrthoConfig agent-native CLI design](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/agent-native-cli-design.md).
+[^R16]: [VK configuration adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader.rs)
+    and
+    [subcommand adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader/subcommand.rs).
+[^R17]: [OrthoConfig released 0.12.0 roadmap](https://github.com/leynos/ortho-config/blob/v0.12.0/docs/roadmap.md)
+    and
+    [inspected main roadmap](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/roadmap.md).
+[^R18]: [VK transport](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/transport.rs)
+    and
+    [response wrapper](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/http.rs).
+[^R19]: [agent-helper-scripts #339](https://github.com/leynos/agent-helper-scripts/issues/339).

@@ -326,7 +326,8 @@ Table: Keys of `watch-host.toml`.
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
 or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
-`VK_WATCH_HOST_CONFIG` names an alternative file.
+`VK_WATCH_HOST_CONFIG` names an alternative file, so whoever sets the
+environment chooses the key: set it only where they are trusted to.
 
 ### Shared request allowance
 
@@ -342,8 +343,9 @@ again, and if the deadline arrives first it exits with code 8 and one of these
 `last_observation.blocking` values: `quota_reserve` (reads resume when GitHub's
 window resets), `rate_limit_cooldown`, `quota_busy`, or
 `quota_ledger_unavailable`. A ledger that cannot be locked or parsed stops all
-requests instead of allowing unmetered polling; delete the file to start again
-from GitHub's next reply.
+requests instead of allowing unmetered polling. To start again from GitHub's
+next reply, stop every watch on the host, since the file holds their requests
+in flight, and then delete it.
 
 ### Event streams
 

@@ -184,9 +184,20 @@ fn passing_required(name: &str, app_id: Option<u64>) -> Snapshot {
     snapshot
 }
 
+/// `snapshot` with its base changed to `ref_name` at `sha`, and nothing else.
+fn on_base(snapshot: Snapshot, ref_name: &str, sha: &str) -> Snapshot {
+    Snapshot {
+        base: Base {
+            ref_name: ref_name.to_owned(),
+            sha: sha.to_owned(),
+        },
+        ..snapshot
+    }
+}
+
 #[rstest::rstest]
-#[case::retargeted(passing_on_base("release", "b1"))]
-#[case::base_moved(passing_on_base("main", "b2"))]
+#[case::retargeted(on_base(passing_required("build", None), "release", "b1"))]
+#[case::base_moved(on_base(passing_required("build", None), "main", "b2"))]
 #[case::requirement_replaced(passing_required("deploy", None))]
 #[case::requirement_rebound(passing_required("build", Some(15_368)))]
 fn a_change_of_subject_during_verification_is_not_published(#[case] changed: Snapshot) {

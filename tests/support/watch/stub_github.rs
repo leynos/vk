@@ -7,7 +7,6 @@
 //! tests can assert which credentials were presented, and it refuses reads
 //! that do not carry the installation token it issued.
 
-use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,8 +59,8 @@ pub struct Recorded {
 struct State {
     /// Status for the installation lookup; 200 when unset.
     installation_status: Option<u16>,
-    /// GraphQL bodies to return in order; the last one repeats.
-    pages: VecDeque<String>,
+    /// GraphQL pages to return in order; the last one repeats.
+    pages: checks::Pages,
     /// Scripted reads of a workflow run.
     runs: runs::RunScript,
     /// Scripted rate-limit behaviour.
@@ -153,7 +152,7 @@ impl StubGitHub {
         let body = checks::page(head, checks, next_cursor, &|name| {
             state.policy.requires(name)
         });
-        state.pages.push_back(body);
+        state.pages.push(body, next_cursor);
     }
 
     /// Queue one read of the workflow run in `state` with the given `jobs`.
@@ -379,13 +378,5 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
     }
     state.quota.meter_graphql();
     // The last page repeats, so a test scripts only the states it cares about.
-    let page = if state.pages.len() > 1 {
-        state.pages.pop_front()
-    } else {
-        state.pages.front().cloned()
-    };
-    page.map_or_else(
-        || (500, json!({ "message": "no page scripted" }).to_string()),
-        |body| (200, body),
-    )
+    state.pages.answer(&request.body)
 }

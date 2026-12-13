@@ -5,7 +5,7 @@
 //! processes on one host do.
 
 use std::cell::RefCell;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -39,13 +39,15 @@ fn github_leaves_reads_unanswered(world: &RefCell<World>) {
 #[when("I interrupt vk watch once GitHub is holding its read")]
 fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
     let mut world = world.borrow_mut();
-    let child = world
-        .sandbox
-        .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start vk");
+    let mut watch = Reaped(Some(
+        world
+            .sandbox
+            .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start vk"),
+    ));
     let is_held = (0..12_000).any(|_| {
         let is_held = world.started_github().graphql_in_flight() > 0;
         if !is_held {
@@ -54,13 +56,33 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
         is_held
     });
     assert!(is_held, "vk never sent its read");
+    let pid = watch.0.as_ref().map(Child::id).expect("the watch is held");
     let interrupted = Command::new("kill")
-        .args(["-INT", &child.id().to_string()])
+        .args(["-INT", &pid.to_string()])
         .status()
         .expect("run kill");
     assert!(interrupted.success(), "the interrupt is delivered");
-    let output = child.wait_with_output().expect("collect vk output");
+    let output = watch
+        .0
+        .take()
+        .expect("the watch is still held")
+        .wait_with_output()
+        .expect("collect vk output");
     world.run = Some(WatchRun::from_output(output));
+}
+
+/// Kills and reaps a watch that a failed step leaves running, which dropping
+/// a `Child` alone does not do.
+struct Reaped(Option<Child>);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            // Nothing can be done here about a process that is already gone.
+            drop(child.kill());
+            drop(child.wait());
+        }
+    }
 }
 
 #[given("the quota ledger is damaged")]
