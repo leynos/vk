@@ -122,8 +122,10 @@ vk watch "$PR_URL" --required --follow-head --timeout 2h
 | `--limit`               | Display at most 50 check records by default, maximum 200. This limits presentation, never evidence collection.                                                  |
 
 PR-specific selection and revision flags are invalid for run targets. A run
-watch pins its initial attempt and returns `superseded` if a newer attempt
-replaces it before completion; it never silently follows a rerun.
+watch pins its initial attempt and returns `superseded` if a newer attempt is
+seen at a read of the run record before the verdict; it never silently follows
+a rerun. The verification read's run record is the last observation: the jobs
+read after it, and the time before publication, are not covered.
 
 ### Human output
 

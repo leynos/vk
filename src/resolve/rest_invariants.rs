@@ -37,7 +37,7 @@ pub(super) fn classify_reply_status(status: StatusCode) -> ReplyStatus {
 }
 
 /// Returns the bounded HTTP status-class label for a response.
-pub(crate) fn status_class(status: StatusCode) -> &'static str {
+pub(super) fn status_class(status: StatusCode) -> &'static str {
     match status.as_u16() {
         100..=199 => "1xx",
         200..=299 => "2xx",

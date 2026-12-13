@@ -904,6 +904,24 @@ test lines.
   (operators need both, and neither is secret). Date/Author: 2026-12-13,
   implementing agent.
 
+- D43. Decision (2026-12-13, CodeRabbit's answers on pull request 464). An
+  overtaken read is discarded before it binds the attempt or head, reports
+  anything, or replaces the last snapshot, so a head seen only by a stale read
+  supersedes nothing. Only a complete read is reported as progress or kept as a
+  timeout's last observation (`last_complete`), because a partial read may
+  carry unselected checks or miss some. The users' guide no longer says a quiet
+  watch writes nothing, and says which records can precede `started`. A run
+  watch's observation point is the verification read's run record; a re-run
+  after it is not seen, and the design and the users' guide now say so rather
+  than claim more. Re-reading the run after every fresh jobs read was tried and
+  rejected: it narrows a race that no read can close, at one more request.
+  `status_class` for watch metrics is the always-compiled one in
+  `api::client::metrics`; D42's reuse of `resolve::status_class` broke the
+  default-feature build, where that module is gated. Not repaired:
+  bidirectional controls replaced in a diagnostic's `message`, which is prose
+  for a reader and already had controls replaced and length bounded.
+  Date/Author: 2026-12-13, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1390,3 +1408,6 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D42, the pre-merge-check repairs (a read-only stream
   capability query and watch request metrics); documentation stands at 1,494 of
   1,500 net lines.
+- 2026-12-13: recorded D43, the repairs CodeRabbit's answers asked for
+  (discarding overtaken reads, reporting only complete reads, the default
+  feature build, and the stream and run documentation).

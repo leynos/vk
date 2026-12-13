@@ -15,7 +15,6 @@ mod graphql;
 mod rest;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_invariants;
-pub(crate) use rest_invariants::status_class;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_metrics;
 

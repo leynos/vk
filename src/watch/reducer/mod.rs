@@ -76,6 +76,8 @@ pub(crate) struct WatchState {
     phase: Phase,
     /// Most recent accepted snapshot.
     last: Option<Box<Snapshot>>,
+    /// Most recent complete snapshot: the one progress and a timeout describe.
+    last_complete: Option<Box<Snapshot>>,
     /// What currently prevents a verdict.
     blocking: Blocking,
     /// What is known of the event stream.
@@ -99,6 +101,7 @@ impl WatchState {
             next_ticket: 0,
             phase: Phase::Idle,
             last: None,
+            last_complete: None,
             blocking: Blocking::Starting,
             stream: StreamState::default(),
             is_overtaken: false,
@@ -120,7 +123,7 @@ impl WatchState {
             (_, Input::Cancelled) => self.finish(Outcome::Stopped(Stop::Interrupted)),
             (_, Input::DeadlineExpired) => {
                 let stop = Stop::Timeout {
-                    last: self.last.take(),
+                    last: self.last_complete.take(),
                     blocking: self.blocking,
                 };
                 self.finish(Outcome::Stopped(stop))
@@ -153,8 +156,13 @@ impl WatchState {
 
     /// Handle the snapshot that answers the outstanding request.
     fn accept(&mut self, snapshot: Snapshot, candidate: Option<Candidate>) -> Vec<Effect> {
+        if std::mem::take(&mut self.is_overtaken) {
+            // A read that an event overtook may describe a state that no
+            // longer holds: it binds, reports, and decides nothing, and is
+            // repeated at once instead of after a pause.
+            return vec![self.fetch(None)];
+        }
         let mut effects = Vec::new();
-        let was_overtaken = std::mem::take(&mut self.is_overtaken);
         if let Some(stop) = self.bind_attempt(snapshot.attempt) {
             return self.finish(Outcome::Stopped(stop));
         }
@@ -170,29 +178,36 @@ impl WatchState {
             }
             Binding::Unchanged => candidate,
         };
-        let changes = self
-            .last
-            .as_ref()
-            .map(|last| check_changes(last.reported(), snapshot.reported()));
-        if changes.as_ref().is_none_or(|changes| !changes.is_empty()) {
-            effects.push(Effect::Report(Progress::Checks {
-                counts: Counts::of(snapshot.reported()),
-                changes: changes.unwrap_or_default(),
-            }));
-        }
         let snapshot = Box::new(snapshot);
+        if snapshot.completeness == Completeness::Complete {
+            effects.extend(self.report_checks(&snapshot));
+            self.last_complete = Some(snapshot.clone());
+        }
         self.last = Some(snapshot.clone());
         // The transport is told first, so that it is known when the head is.
         effects.splice(0..0, self.report_transport());
-        if was_overtaken {
-            // A read that an event overtook may describe a state that no
-            // longer holds: it neither confirms nor proposes anything, and
-            // is repeated at once instead of after a pause.
-            effects.push(self.fetch(None));
-        } else {
-            effects.extend(self.decide(snapshot, candidate.as_ref()));
-        }
+        effects.extend(self.decide(snapshot, candidate.as_ref()));
         effects
+    }
+
+    /// Report the checks of a complete read that differ from the last
+    /// complete read. A partial read is never reported: its checks may be
+    /// unselected or missing, which would show checks that do not count, or
+    /// removals that did not happen.
+    fn report_checks(&self, snapshot: &Snapshot) -> Option<Effect> {
+        let changes = self
+            .last_complete
+            .as_ref()
+            .map(|last| check_changes(last.reported(), snapshot.reported()));
+        changes
+            .as_ref()
+            .is_none_or(|changes| !changes.is_empty())
+            .then(|| {
+                Effect::Report(Progress::Checks {
+                    counts: Counts::of(snapshot.reported()),
+                    changes: changes.unwrap_or_default(),
+                })
+            })
     }
 
     /// Bind the observation to the attempt a workflow run snapshot reports.
@@ -232,6 +247,7 @@ impl WatchState {
         }
         // Nothing read for the old head says anything about the new one.
         self.last = None;
+        self.last_complete = None;
         Binding::Moved(Progress::HeadChanged {
             from: pinned,
             to: found.to_owned(),

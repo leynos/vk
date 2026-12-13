@@ -227,3 +227,65 @@ fn a_timeout_carries_the_last_snapshot_and_blocking_reason() {
         "the timeout reports what was last seen and why it waited"
     );
 }
+
+#[test]
+fn an_incomplete_read_is_neither_reported_nor_remembered() {
+    let complete = snapshot(HEAD, &[CheckState::Pending]);
+    let (mut state, _) = started_with(None, complete.clone());
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+    let partial = Snapshot {
+        completeness: Completeness::Incomplete(IncompleteReason::InconsistentRead),
+        ..snapshot(HEAD, &[CheckState::Success, CheckState::Pending])
+    };
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: partial,
+    });
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Report(Progress::Checks { .. }))),
+        "checks no policy selected are not reported as progress: {effects:?}"
+    );
+    assert_eq!(
+        finished(&state.step(Input::DeadlineExpired)),
+        Some(&Outcome::Stopped(Stop::Timeout {
+            last: Some(Box::new(complete)),
+            blocking: Blocking::EvidenceIncomplete(IncompleteReason::InconsistentRead),
+        })),
+        "a timeout counts the last complete read, not the partial one"
+    );
+}
+
+#[test]
+fn a_complete_read_after_a_partial_first_read_is_reported_once() {
+    let partial = Snapshot {
+        completeness: Completeness::Incomplete(IncompleteReason::InconsistentRead),
+        ..snapshot(HEAD, &[CheckState::Pending, CheckState::Success])
+    };
+    let (mut state, effects) = started_with(None, partial);
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Report(Progress::Checks { .. }))),
+        "a partial first read reports its head but no checks: {effects:?}"
+    );
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(HEAD, &[CheckState::Pending]),
+    });
+    let reports: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Report(progress @ (Progress::Checks { .. } | Progress::Pinned { .. })) => {
+                Some(progress)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(reports.as_slice(), [Progress::Checks { changes, .. }] if changes.is_empty()),
+        "the first complete read is reported in full, without a second pin: {reports:?}"
+    );
+}

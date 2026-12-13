@@ -6,9 +6,9 @@ use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::{TestCaseError, TestRunner};
 
-use super::{HEAD, finished, snapshot};
+use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot};
 use crate::watch::reducer::{
-    Effect, FetchFailure, HeadPolicy, Input, Outcome, Purpose, StreamLoss, StreamPolicy,
+    Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, StreamLoss, StreamPolicy,
     StreamSignal, Ticket, WatchState,
 };
 use crate::watch::snapshot::CheckState;
@@ -216,5 +216,65 @@ fn generated_sequences_overtake_verifications_and_reach_verdicts() {
     assert!(
         total.overtaken_verifications > 100 && total.verdicts > 100,
         "the property must be exercised, not vacuous: {total:?}"
+    );
+}
+
+/// Whether `effects` report a pin or checks, which only a trusted read may.
+fn reports_a_read(effects: &[Effect]) -> bool {
+    effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Report(Progress::Pinned { .. } | Progress::Checks { .. })
+        )
+    })
+}
+
+#[test]
+fn an_overtaken_first_read_binds_and_reports_nothing() {
+    let mut state = started();
+    let (ticket, _) = fetched(&state.step(Input::Stream(StreamSignal::Attached)));
+    state.step(Input::Stream(StreamSignal::Hint));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(OTHER_HEAD, &[CheckState::Pending]),
+    });
+    assert!(
+        !reports_a_read(&effects) && reads(&effects),
+        "an overtaken read is discarded and repeated at once: {effects:?}"
+    );
+    let (ticket, _) = fetched(&effects);
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(HEAD, &[CheckState::Pending]),
+    });
+    assert!(
+        finished(&effects).is_none()
+            && effects.contains(&Effect::Report(Progress::Pinned {
+                head_sha: HEAD.to_owned(),
+                attempt: None,
+            })),
+        "the fresh read, not the overtaken one, pins the head: {effects:?}"
+    );
+}
+
+#[test]
+fn an_overtaken_read_of_another_head_does_not_end_a_pinned_watch() {
+    let mut state = started();
+    let (ticket, _) = fetched(&state.step(Input::Stream(StreamSignal::Attached)));
+    state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(HEAD, &[CheckState::Pending]),
+    });
+    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+    state.step(Input::Stream(StreamSignal::Hint));
+
+    let effects = state.step(Input::Snapshot {
+        ticket,
+        snapshot: snapshot(OTHER_HEAD, &[CheckState::Pending]),
+    });
+    assert!(
+        finished(&effects).is_none() && !reports_a_read(&effects) && reads(&effects),
+        "a head seen only by an overtaken read supersedes nothing: {effects:?}"
     );
 }

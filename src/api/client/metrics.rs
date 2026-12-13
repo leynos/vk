@@ -117,7 +117,7 @@ impl GraphQLAttemptOutcome {
 }
 
 /// Classify every possible status value into a fixed label set.
-fn status_class(status: u16) -> &'static str {
+pub(crate) fn status_class(status: u16) -> &'static str {
     match status {
         100..=199 => "1xx",
         200..=299 => "2xx",

@@ -20,7 +20,7 @@ use hyper_util::rt::TokioExecutor;
 use metrics::{counter, histogram};
 use thiserror::Error;
 
-use crate::resolve::status_class;
+use crate::api::status_class;
 
 /// Metric counting watch requests sent, by family and outcome.
 const REQUEST_COUNT: &str = "vk.watch.requests.total";
@@ -53,7 +53,7 @@ pub(crate) fn record_request(
     started: Instant,
 ) {
     let (ended, status_class) = match outcome {
-        Ok(response) => ("response", status_class(response.status())),
+        Ok(response) => ("response", status_class(response.status().as_u16())),
         Err(HttpError::Timeout) => ("timeout", "none"),
         Err(HttpError::Transport) => ("transport", "none"),
         Err(HttpError::BodyTooLarge) => ("body_too_large", "none"),

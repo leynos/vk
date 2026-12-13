@@ -3,6 +3,7 @@
 mod helpers;
 mod http;
 mod metrics;
+pub(crate) use metrics::status_class;
 mod pagination;
 mod transcript;
 mod transport;

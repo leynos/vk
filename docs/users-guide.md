@@ -273,8 +273,10 @@ vk watch https://github.com/leynos/vk/actions/runs/9876543210 --json
 The watch is bound to the attempt the run is on when it is first read, and it
 reports the conclusion GitHub gives that attempt. If the run is re-run, the
 watch stops with exit code 4 and the code `attempt_superseded` instead of
-following the new attempt. A URL ending in `/attempts/N` requires attempt `N`
-to be the current one, and is superseded otherwise.
+following the new attempt. A re-run is seen by the next read of the run: one
+that starts after the verification read is not seen. A URL ending in
+`/attempts/N` requires attempt `N` to be the current one, and is superseded
+otherwise.
 
 The verdict follows the run, not its jobs: a job that the workflow allows to
 fail is counted as failed although the run is satisfied. `counts` and
@@ -521,7 +523,8 @@ Rules a consumer can rely on:
   arrives; it is always the last line. If the watch ends any other way, the
   records already written remain valid, no result is written, and stderr
   carries one diagnostic document.
-- A quiet watch writes nothing: there are no keepalive records.
+- Apart from `heartbeat`, a quiet watch writes nothing. `deferred` and
+  `heartbeat` can precede `started`, which waits until the head is known.
 - `from` is `null` for a check that is new, and `to` is `null` for one that
   is gone. At most `--limit` `check_changed` records are written per read;
   `check_changes` on the following `snapshot` says how many there were.
