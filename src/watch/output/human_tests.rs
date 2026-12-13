@@ -38,8 +38,13 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
     }
 }
 
-/// Render a summary without colour, four seconds after the snapshot.
+/// Render a decorated summary four seconds after the snapshot.
 fn render(verdict: Verdict, snapshot: &Snapshot, limit: usize, is_coloured: bool) -> String {
+    render_in(Style::decorated(is_coloured), verdict, snapshot, limit)
+}
+
+/// Render a summary in `style`, four seconds after the snapshot.
+fn render_in(style: Style, verdict: Verdict, snapshot: &Snapshot, limit: usize) -> String {
     let mut buffer = Vec::new();
     let summary = Summary {
         is_required: false,
@@ -47,7 +52,7 @@ fn render(verdict: Verdict, snapshot: &Snapshot, limit: usize, is_coloured: bool
         snapshot,
         limit,
         now: DateTime::<Utc>::UNIX_EPOCH + ChronoDuration::seconds(4),
-        style: Style { is_coloured },
+        style,
     };
     write_summary(&mut buffer, &summary).expect("writing to memory succeeds");
     String::from_utf8(buffer).expect("output is UTF-8")
@@ -164,6 +169,13 @@ fn a_failed_summary_links_failures_and_counts_the_hidden_ones() {
       ✖ test  https://ci.example/test
       … and 1 more failed checks
     ");
+}
+
+#[rstest]
+fn a_plain_summary_is_words_only(#[values(Verdict::Satisfied, Verdict::Failed)] verdict: Verdict) {
+    let checks = ["lint", "test"].map(|name| check(name, CheckState::Failure));
+    let shown = render_in(Style::PLAIN, verdict, &snapshot(checks.to_vec()), 1);
+    assert!(shown.is_ascii(), "--plain leaves no symbol: {shown}");
 }
 
 #[test]

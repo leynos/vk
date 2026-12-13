@@ -235,16 +235,16 @@ fn only_required_checks_ask_to_read_branch_protection() {
 }
 
 #[rstest]
-#[case::required(true, 5, "requirements_unavailable")]
-#[case::all_observed(false, 3, "permissions_unavailable")]
+#[case::required(true, REQUIRED_CHECKS_PERMISSIONS, 5, "requirements_unavailable")]
+#[case::all_observed(false, REQUIRED_CHECKS_PERMISSIONS, 3, "permissions_unavailable")]
+#[case::target_unreadable(true, PULL_REQUEST_PERMISSIONS, 3, "permissions_unavailable")]
 fn missing_permissions_are_a_policy_loss_only_for_required_checks(
     #[case] is_required: bool,
+    #[case] permissions: &'static [&'static str],
     #[case] exit_code: u8,
     #[case] code: &str,
 ) {
-    let error = AuthError::PermissionsUnavailable {
-        permissions: REQUIRED_CHECKS_PERMISSIONS,
-    };
+    let error = AuthError::PermissionsUnavailable { permissions };
     let diagnostic = plan(is_required).authentication_diagnostic(error);
     assert_eq!(
         (diagnostic.class.exit_code(), diagnostic.code),

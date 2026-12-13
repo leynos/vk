@@ -201,18 +201,20 @@ developer document.
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
 reaches files only through `src/fs_access.rs` (`create_file`, `read_to_string`,
-and `read_private_file`), whose permitted callers are the GraphQL client's
-transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, and the
-`vk watch` key loader in `watch/auth/local_key.rs`. `read_private_file` checks
-the permission bits on the open handle and refuses a file that group or other
-users can reach, so the file read is the file checked. Each helper opens the
-path's parent as a `cap_std::fs::Dir` and acts on the file name beneath it.
-`fs_access` is the one production module that calls `ambient_authority`,
-because the transcript path comes from the command line and Git reports where
-`FETCH_HEAD` lives; it does not confine a path to a preselected root.
-Integration tests call `ambient_authority` too, through
-`tests/support/capfs.rs`, whose helper returns `io::Result` instead of
-panicking. `cap-std` is a regular dependency (it was already a dev-dependency).
+`read_private_file`, and `open_owned_dir`), whose permitted callers are the
+GraphQL client's transcript writer, the `FETCH_HEAD` reader in
+`ref_parser/git.rs`, the `vk watch` key loader in `watch/auth/local_key.rs`,
+and the quota ledger in `watch/budget/store.rs`, which opens its state
+directory with `open_owned_dir`. `read_private_file` checks the permission bits
+on the open handle and refuses a file that group or other users can reach, so
+the file read is the file checked. Each helper opens the path's parent as a
+`cap_std::fs::Dir` and acts on the file name beneath it. `fs_access` is the one
+production module that calls `ambient_authority`, because the transcript path
+comes from the command line and Git reports where `FETCH_HEAD` lives; it does
+not confine a path to a preselected root. Integration tests call
+`ambient_authority` too, through `tests/support/capfs.rs`, whose helper returns
+`io::Result` instead of panicking. `cap-std` is a regular dependency (it was
+already a dev-dependency).
 
 `cap-std` resolves symlinks within the opened directory and refuses one whose
 target escapes it, including an absolute target, which `std::fs` would follow.

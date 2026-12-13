@@ -50,12 +50,23 @@ fn parse_in_pieces(stream: &[u8], cuts: &[usize]) -> Result<Vec<Item>, FrameTooL
     "event: a\ndata: 1\n\ndata: 2\n\n",
     vec![event("a", "1"), event("", "2")]
 )]
+#[case::leading_byte_order_mark_is_dropped(
+    "\u{feff}event: github.stream.end\n\n",
+    vec![event("github.stream.end", "")]
+)]
+#[case::later_byte_order_mark_is_kept("data: \u{feff}x\n\n", vec![event("", "\u{feff}x")])]
 #[case::invalid_utf8_is_replaced("data: \u{fffd}\n\n", vec![event("", "\u{fffd}")])]
 fn frames_are_read_as_the_format_defines(#[case] stream: &str, #[case] expected: Vec<Item>) {
     assert_eq!(
         parse_in_pieces(stream.as_bytes(), &[]),
-        Ok(expected),
+        Ok(expected.clone()),
         "unexpected items for {stream:?}"
+    );
+    // The first cuts fall inside a leading byte-order mark when there is one.
+    assert_eq!(
+        parse_in_pieces(stream.as_bytes(), &[1, 2]),
+        Ok(expected),
+        "unexpected items for {stream:?} cut after its first bytes"
     );
 }
 

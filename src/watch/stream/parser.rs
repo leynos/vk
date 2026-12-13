@@ -10,6 +10,9 @@ use thiserror::Error;
 /// Largest frame, in bytes, that is buffered before the stream is abandoned.
 pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024;
 
+/// The UTF-8 byte-order mark a stream may begin with.
+const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
+
 /// A frame grew past [`MAX_FRAME_BYTES`].
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 #[error("an event stream frame exceeded 64 KiB")]
@@ -47,6 +50,9 @@ pub(crate) struct Parser {
     /// Whether the previous byte was a carriage return, so that a line feed
     /// arriving next, even in a later chunk, ends the same line.
     is_after_carriage_return: bool,
+    /// Whether a line has ended, so that only the stream's first line may
+    /// shed a byte-order mark.
+    has_read_a_line: bool,
 }
 
 impl Parser {
@@ -90,11 +96,18 @@ impl Parser {
 
     /// Interpret the line that just ended.
     fn end_line(&mut self) -> Option<Item> {
-        let bytes = std::mem::take(&mut self.line);
+        let line = std::mem::take(&mut self.line);
+        // A stream may open with one byte-order mark, which is not part of
+        // the first field's name.
+        let is_first_line = !std::mem::replace(&mut self.has_read_a_line, true);
+        let bytes = match line.strip_prefix(BYTE_ORDER_MARK) {
+            Some(rest) if is_first_line => rest,
+            _ => line.as_slice(),
+        };
         if bytes.is_empty() {
             return self.dispatch();
         }
-        let line = String::from_utf8_lossy(&bytes);
+        let line = String::from_utf8_lossy(bytes);
         let (name, value) = line.split_once(':').unwrap_or((&line, ""));
         let value = value.strip_prefix(' ').unwrap_or(value);
         match name {

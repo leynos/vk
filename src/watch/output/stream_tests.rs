@@ -327,7 +327,7 @@ fn a_later_change_of_transport_is_a_record_in_sequence() {
 }
 
 #[test]
-fn a_long_silence_is_broken_by_a_heartbeat_but_never_before_the_start() {
+fn a_long_silence_is_broken_by_a_heartbeat_even_before_the_start() {
     let minutes = |count: u64| std::time::Duration::from_secs(count * 60);
     let mut buffer = Vec::new();
     let context = StreamContext {
@@ -360,15 +360,15 @@ fn a_long_silence_is_broken_by_a_heartbeat_but_never_before_the_start() {
         .collect();
     assert_eq!(
         events,
-        ["started", "snapshot", "heartbeat"],
-        "one heartbeat, five minutes after the stream fell silent: {text}"
+        ["heartbeat", "started", "snapshot", "heartbeat"],
+        "a heartbeat for each five minutes of silence, before the first read too: {text}"
     );
     assert_eq!(
         records
             .last()
             .map(|record| (&record["sequence"], &record["elapsed_seconds"])),
-        Some((&json!(2), &json!(720))),
+        Some((&json!(3), &json!(720))),
         "a heartbeat takes its place in the sequence and says how long the watch has run"
     );
-    assert_eq!(next_sequence, 3, "the result follows the heartbeat");
+    assert_eq!(next_sequence, 4, "the result follows the heartbeat");
 }

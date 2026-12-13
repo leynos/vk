@@ -18,7 +18,8 @@ const DURATION_VALUE_NAME: &str = "DURATION";
 
 /// The value type of an input, as far as the grammar tells.
 fn value_type(argument: &Arg) -> &'static str {
-    let is_number = argument.get_value_parser().type_id() == TypeId::of::<u32>();
+    let parsed = argument.get_value_parser().type_id();
+    let is_number = parsed == TypeId::of::<u32>() || parsed == TypeId::of::<u64>();
     let is_duration = argument
         .get_value_names()
         .is_some_and(|names| names.iter().any(|name| name == DURATION_VALUE_NAME));

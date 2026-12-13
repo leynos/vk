@@ -20,14 +20,35 @@ use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};
 /// Characters of a commit SHA shown to a person.
 const SHORT_SHA_LENGTH: usize = 12;
 
-/// Whether to decorate text with ANSI colour.
+/// How far the human transcript is decorated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Style {
     /// Emit ANSI colour sequences.
     pub(crate) is_coloured: bool,
+    /// Leave out the symbols that only repeat the words (`--plain`).
+    pub(crate) is_plain: bool,
 }
 
 impl Style {
+    /// Words only: no symbol and no colour.
+    pub(crate) const PLAIN: Self = Self {
+        is_coloured: false,
+        is_plain: true,
+    };
+
+    /// Symbols, with colour when `is_coloured`.
+    pub(crate) const fn decorated(is_coloured: bool) -> Self {
+        Self {
+            is_coloured,
+            is_plain: false,
+        }
+    }
+
+    /// `symbol` unless the transcript is plain.
+    const fn mark(self, symbol: &'static str) -> &'static str {
+        if self.is_plain { "" } else { symbol }
+    }
+
     /// Wrap `text` in the SGR `code` when colour is enabled.
     fn paint(self, code: &str, text: &str) -> String {
         if self.is_coloured {
@@ -234,9 +255,10 @@ pub(crate) struct Summary<'a> {
 /// Returns the I/O error from the stream.
 pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::Result<()> {
     let snapshot = summary.snapshot;
+    let style = summary.style;
     let headline = match summary.verdict {
-        Verdict::Satisfied => summary.style.paint("32", "✔ CI satisfied"),
-        Verdict::Failed => summary.style.paint("31", "✖ CI failed"),
+        Verdict::Satisfied => style.paint("32", &format!("{}CI satisfied", style.mark("✔ "))),
+        Verdict::Failed => style.paint("31", &format!("{}CI failed", style.mark("✖ "))),
     };
     let age = (summary.now - snapshot.observed_at).num_seconds().max(0);
     let revision = for_display(&short_sha(&snapshot.head_sha));
@@ -251,7 +273,7 @@ pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::R
         "{headline} for {revision}{attempt}: {tally} ({selection}; read {age}s ago)",
     )?;
     if summary.verdict == Verdict::Failed {
-        write_failures(out, failure_listing(snapshot), summary.limit)?;
+        write_failures(out, failure_listing(snapshot), summary)?;
         if has_only_optional_failures(summary) {
             writeln!(
                 out,
@@ -290,28 +312,30 @@ fn failure_listing(snapshot: &Snapshot) -> &[CheckRecord] {
     }
 }
 
-/// List failed checks with their links, up to `limit`.
-fn write_failures(out: &mut dyn Write, checks: &[CheckRecord], limit: usize) -> io::Result<()> {
+/// List failed checks with their links, up to the summary's limit.
+fn write_failures(
+    out: &mut dyn Write,
+    checks: &[CheckRecord],
+    summary: &Summary<'_>,
+) -> io::Result<()> {
     let failures = || display_order(checks).take_while(|check| check.state == CheckState::Failure);
-    for check in failures().take(limit) {
+    let mark = summary.style.mark("✖ ");
+    for check in failures().take(summary.limit) {
         let marking = if check.is_required == Some(true) {
             " (required)"
         } else {
             ""
         };
-        match &check.url {
-            Some(url) => writeln!(
-                out,
-                "  ✖ {}{marking}  {}",
-                for_display(&check.name),
-                for_display(url)
-            ),
-            None => writeln!(out, "  ✖ {}{marking}", for_display(&check.name)),
-        }?;
+        let link = check
+            .url
+            .as_deref()
+            .map_or_else(String::new, |url| format!("  {}", for_display(url)));
+        writeln!(out, "  {mark}{}{marking}{link}", for_display(&check.name))?;
     }
-    let hidden = failures().count().saturating_sub(limit);
+    let hidden = failures().count().saturating_sub(summary.limit);
     if hidden > 0 {
-        writeln!(out, "  … and {hidden} more failed checks")?;
+        let more = summary.style.mark("… ");
+        writeln!(out, "  {more}and {hidden} more failed checks")?;
     }
     Ok(())
 }

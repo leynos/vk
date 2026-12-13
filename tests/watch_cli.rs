@@ -57,7 +57,9 @@ fn usage_errors_are_machine_framed(
         "document repeats the exit code"
     );
     assert!(
-        !run.stderr.contains("not-a-real-token") && !run.stderr.contains("carrier-pigeon"),
+        ["not-a-real-token", "carrier-pigeon", "frobnicate"]
+            .iter()
+            .all(|rejected| !run.stderr.contains(rejected)),
         "a rejected value must not be echoed: {}",
         run.stderr
     );

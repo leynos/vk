@@ -90,14 +90,18 @@ pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
 }
 
 /// The pause a rate-limited response asks for.
-fn pause(response: &Response<Bytes>, remaining: Option<u32>) -> Option<Pause> {
+///
+/// An exhausted allowance waits for its reset only when the response says
+/// when that is; without one the caller's fallback pause applies, because
+/// "until reset" with no reset is no pause at all.
+fn pause(response: &Response<Bytes>, report: &RateReport) -> Option<Pause> {
     if !is_rate_limited(response) {
         return None;
     }
     if let Some(seconds) = number::<u64>(response.headers(), "retry-after") {
         return Some(Pause::For(Duration::from_secs(seconds)));
     }
-    if remaining == Some(0) {
+    if report.remaining == Some(0) && report.reset_at.is_some() {
         return Some(Pause::UntilReset);
     }
     Some(Pause::Unspecified)
@@ -109,13 +113,16 @@ fn pause(response: &Response<Bytes>, remaining: Option<u32>) -> Option<Pause> {
 /// never guessed at.
 pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
     let headers = response.headers();
-    let remaining = number(headers, "x-ratelimit-remaining");
-    RateReport {
+    let report = RateReport {
         limit: number(headers, "x-ratelimit-limit"),
-        remaining,
+        remaining: number(headers, "x-ratelimit-remaining"),
         reset_at: number::<i64>(headers, "x-ratelimit-reset")
             .and_then(|seconds| DateTime::<Utc>::from_timestamp(seconds, 0)),
-        pause: pause(response, remaining),
+        pause: None,
+    };
+    RateReport {
+        pause: pause(response, &report),
+        ..report
     }
 }
 
@@ -179,7 +186,13 @@ mod tests {
     #[rstest]
     #[case::retry_after(429, &[("retry-after", "90")], Some(Pause::For(Duration::from_secs(90))))]
     #[case::secondary(403, &[("retry-after", "60")], Some(Pause::For(Duration::from_secs(60))))]
-    #[case::exhausted(403, &[("x-ratelimit-remaining", "0")], Some(Pause::UntilReset))]
+    #[case::exhausted(
+        403,
+        &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1700000000")],
+        Some(Pause::UntilReset)
+    )]
+    #[case::exhausted_without_a_reset(403, &[("x-ratelimit-remaining", "0")], Some(Pause::Unspecified))]
+    #[case::too_many_without_a_reset(429, &[("x-ratelimit-remaining", "0")], Some(Pause::Unspecified))]
     #[case::unparseable_retry_after(429, &[("retry-after", "later")], Some(Pause::Unspecified))]
     #[case::bare_too_many_requests(429, &[], Some(Pause::Unspecified))]
     #[case::plain_forbidden(403, &[("x-ratelimit-remaining", "12")], None)]

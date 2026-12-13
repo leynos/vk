@@ -185,7 +185,7 @@ async fn an_event_ends_the_pause_at_once() {
 }
 
 #[tokio::test]
-async fn an_event_that_overtakes_verification_costs_one_more_read_before_a_verdict() {
+async fn an_event_that_overtakes_verification_costs_two_more_reads_before_a_verdict() {
     // The event is waiting when the verification's answer arrives: the
     // answer must not be believed ahead of it.
     let source = ScriptedSource::new(Vec::new(), Ok(passing()));
@@ -200,8 +200,8 @@ async fn an_event_that_overtakes_verification_costs_one_more_read_before_a_verdi
     assert!(is_satisfied(&observed.observation), "the checks pass");
     assert_eq!(
         source.fetches.get(),
-        3,
-        "the overtaken verification is kept in flight, discarded, and repeated"
+        4,
+        "the overtaken verification is discarded; a fresh read proposes and another confirms"
     );
 }
 

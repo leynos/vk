@@ -83,8 +83,6 @@ pub(crate) struct WatchState {
     /// Whether the outstanding read was overtaken by an event or an
     /// attachment, and so may describe a state that no longer holds.
     is_overtaken: bool,
-    /// Whether the next pause is skipped because the last read was overtaken.
-    rereads_at_once: bool,
 }
 
 impl WatchState {
@@ -104,7 +102,6 @@ impl WatchState {
             blocking: Blocking::Starting,
             stream: StreamState::default(),
             is_overtaken: false,
-            rereads_at_once: false,
         }
     }
 
@@ -157,11 +154,7 @@ impl WatchState {
     /// Handle the snapshot that answers the outstanding request.
     fn accept(&mut self, snapshot: Snapshot, candidate: Option<Candidate>) -> Vec<Effect> {
         let mut effects = Vec::new();
-        // A read that an event overtook confirms nothing, and is followed
-        // by another at once instead of a pause.
         let was_overtaken = std::mem::take(&mut self.is_overtaken);
-        let candidate = candidate.filter(|_| !was_overtaken);
-        self.rereads_at_once = was_overtaken;
         if let Some(stop) = self.bind_attempt(snapshot.attempt) {
             return self.finish(Outcome::Stopped(stop));
         }
@@ -191,7 +184,14 @@ impl WatchState {
         self.last = Some(snapshot.clone());
         // The transport is told first, so that it is known when the head is.
         effects.splice(0..0, self.report_transport());
-        effects.extend(self.decide(snapshot, candidate.as_ref()));
+        if was_overtaken {
+            // A read that an event overtook may describe a state that no
+            // longer holds: it neither confirms nor proposes anything, and
+            // is repeated at once instead of after a pause.
+            effects.push(self.fetch(None));
+        } else {
+            effects.extend(self.decide(snapshot, candidate.as_ref()));
+        }
         effects
     }
 
@@ -303,19 +303,14 @@ impl WatchState {
             Purpose::Routine
         };
         self.phase = Phase::Fetching { ticket, candidate };
-        self.rereads_at_once = false;
         Effect::Fetch { ticket, purpose }
     }
 
     /// Pace before the next routine snapshot, reporting a changed reason.
     fn wait(&mut self, blocking: Blocking) -> Vec<Effect> {
         let mut effects = self.block(blocking);
-        if self.rereads_at_once {
-            effects.push(self.fetch(None));
-        } else {
-            self.phase = Phase::Waiting;
-            effects.push(Effect::Wait(self.cadence()));
-        }
+        self.phase = Phase::Waiting;
+        effects.push(Effect::Wait(self.cadence()));
         effects
     }
 

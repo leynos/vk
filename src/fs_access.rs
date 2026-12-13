@@ -41,6 +41,26 @@ fn open_parent(parent: &Path) -> io::Result<Dir> {
     Dir::open_ambient_dir(parent, ambient_authority())
 }
 
+/// Create `path` and any missing parents, and open it as a directory.
+///
+/// For a directory this program owns outright, such as its state directory:
+/// the caller then reaches every file through the returned capability.
+///
+/// # Errors
+///
+/// Returns the I/O error when the directory cannot be created or opened.
+///
+/// # Examples
+///
+/// ```ignore
+/// let state = open_owned_dir(Path::new("/home/me/.local/state/vk"))?;
+/// let ledger = state.open("watch-ledger.json")?;
+/// ```
+pub(crate) fn open_owned_dir(path: &Path) -> io::Result<Dir> {
+    Dir::create_ambient_dir_all(path, ambient_authority())?;
+    Dir::open_ambient_dir(path, ambient_authority())
+}
+
 /// Create (or truncate) the file at `path` for writing.
 ///
 /// # Errors

@@ -183,12 +183,17 @@ impl WatchPlan {
 
     /// Why the first token could not be had.
     ///
-    /// For required checks, an installation without the permissions is a
-    /// policy that cannot be read rather than a target that cannot be: the
-    /// same pull request can still be watched without `--required`.
+    /// For required checks, an installation refused the permission that
+    /// reads the policy has a policy that cannot be read rather than a
+    /// target that cannot be: the same pull request can still be watched
+    /// without `--required`. A refusal of the target's own permissions
+    /// keeps its meaning.
     pub(crate) fn authentication_diagnostic(&self, error: AuthError) -> Diagnostic {
+        let target_needs = self.target.token_scope().permissions;
         match error {
-            AuthError::PermissionsUnavailable { .. } if self.is_required_selection => {
+            AuthError::PermissionsUnavailable { permissions }
+                if self.is_required_selection && permissions != target_needs =>
+            {
                 requirements_unavailable(PolicyLoss::ProtectionInaccessible)
                     .with_human_detail(error.to_string())
             }

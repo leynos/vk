@@ -125,7 +125,7 @@ async fn run_with<F: Future<Output = ()>>(
         budget: wiring.budget,
         capability: &capability,
         mode: wiring.mode,
-        style: Style { is_coloured: false },
+        style: Style::decorated(false),
     };
     session.run(pin!(wiring.cancel), stdout).await
 }

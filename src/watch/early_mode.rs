@@ -36,7 +36,7 @@ pub(crate) struct EarlyMode {
 pub(crate) fn detect(root: &Command, argv: &[OsString]) -> EarlyMode {
     let mut mode = EarlyMode::default();
     let mut selected: Option<&Command> = None;
-    let mut tokens = argv.iter().skip(1);
+    let mut tokens = argv.iter().skip(1).peekable();
     while let Some(token) = tokens.next() {
         // A token that is not Unicode cannot spell an option name, so it is a
         // positional argument.
@@ -45,10 +45,19 @@ pub(crate) fn detect(root: &Command, argv: &[OsString]) -> EarlyMode {
             break;
         }
         if read_token(root, &mut selected, &mut mode, text) {
-            tokens.next();
+            // As `clap` does, leave a token that spells an option where it
+            // is: the option before it is missing its value.
+            tokens.next_if(|next| !spells_an_option(next));
         }
     }
     mode
+}
+
+/// Whether `token` would be read as an option, not as a value.
+fn spells_an_option(token: &OsString) -> bool {
+    token
+        .to_str()
+        .is_some_and(|text| !matches!(classify(text), Token::Positional))
 }
 
 /// Fold one argument into `mode` and `selected`.

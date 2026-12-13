@@ -10,7 +10,7 @@ use super::types::{
     Cadence, Effect, Outcome, Progress, Stop, StreamLoss, StreamPolicy, StreamSignal, Transport,
 };
 use super::{Phase, WatchState};
-use crate::watch::snapshot::CheckKind;
+use crate::watch::snapshot::{CheckKind, CheckRecord, Completeness};
 
 /// What is known of the event stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -117,16 +117,18 @@ impl WatchState {
         }
     }
 
-    /// Whether the last read shows checks that no event announces.
+    /// Whether the last read leaves room for checks that no event announces.
     ///
-    /// Commit statuses have no event. Until something has been read the
-    /// answer is yes, so an attached stream is not trusted blindly.
+    /// Commit statuses have no event, and a required check that nothing has
+    /// reported yet may turn out to be one. A partial collection, or no read
+    /// at all, says nothing either way, so an attached stream is not trusted
+    /// blindly.
     fn has_uncovered_checks(&self) -> bool {
         self.last.as_ref().is_none_or(|snapshot| {
-            snapshot
-                .checks
-                .iter()
-                .any(|check| check.kind == CheckKind::Status)
+            let has_unannounced =
+                |check: &CheckRecord| matches!(check.kind, CheckKind::Status | CheckKind::Expected);
+            snapshot.completeness != Completeness::Complete
+                || snapshot.checks.iter().any(has_unannounced)
         })
     }
 

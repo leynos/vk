@@ -72,6 +72,17 @@ fn options_are_described_with_their_flag_and_type(
     );
 }
 
+#[rstest]
+#[case::http_timeout("http_timeout")]
+#[case::connect_timeout("connect_timeout")]
+fn the_root_timeouts_are_described_as_integers(context: AgentContext, #[case] name: &str) {
+    assert_eq!(
+        input(command(&context, "vk"), name).value_type.as_deref(),
+        Some("integer"),
+        "--{name} takes a whole number of seconds"
+    );
+}
+
 /// The plan `vk watch` makes of `arguments`.
 fn watch_plan(arguments: &[String]) -> WatchPlan {
     let cli = Cli::try_parse_from(arguments).expect("the arguments parse");

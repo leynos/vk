@@ -164,18 +164,14 @@ fn a_final_refusal_is_named_exactly(
 #[case::secondary_limit(403, &[("retry-after", "30")], Some(30))]
 #[case::primary_limit(403, &[("x-ratelimit-remaining", "0")], None)]
 #[case::server_error(502, &[], None)]
-#[case::unavailable(503, &[("retry-after", "5")], None)]
+#[case::unavailable(503, &[("retry-after", "5")], Some(5))]
 fn a_passing_refusal_is_retried(
     #[case] status: u16,
     #[case] headers: &[(&str, &str)],
     #[case] after: Option<u64>,
 ) {
     let body = json!({ "message": "Event subscriptions are not enabled for this account." });
-    let after = match (status, after) {
-        // A server error's own advice is not GitHub's rate limiter speaking.
-        (500..=599, _) => None,
-        (_, seconds) => seconds.map(Duration::from_secs),
-    };
+    let after = after.map(Duration::from_secs);
     assert_eq!(
         refusal(&reply(status, headers, &body)),
         Refusal::Retry {

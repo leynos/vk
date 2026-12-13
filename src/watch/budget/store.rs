@@ -16,13 +16,13 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
 use fd_lock::RwLock;
 use ortho_config::EnvSource;
 use thiserror::Error;
 
 use super::model::{LEDGER_VERSION, Ledger};
+use crate::fs_access::open_owned_dir;
 
 /// Ledger file name within the state directory.
 const LEDGER_FILE: &str = "watch-ledger.json";
@@ -95,8 +95,7 @@ impl LedgerStore {
             .directory
             .as_ref()
             .ok_or(StoreError::NoStateDirectory)?;
-        Dir::create_ambient_dir_all(path, ambient_authority())?;
-        let directory = Dir::open_ambient_dir(path, ambient_authority())?;
+        let directory = open_owned_dir(path)?;
         let mut lock = RwLock::new(lock_file(&directory)?);
         // The guard is used inside the loop rather than returned from it,
         // which every borrow checker this crate is built with accepts. It

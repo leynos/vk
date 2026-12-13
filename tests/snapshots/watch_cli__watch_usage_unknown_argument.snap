@@ -7,7 +7,7 @@ expression: pretty
   "code": "unknown_argument",
   "exit_code": 2,
   "kind": "vk.watch.diagnostic",
-  "message": "unknown argument: --frobnicate",
+  "message": "unknown argument",
   "retryable": false,
   "schema_version": "1"
 }

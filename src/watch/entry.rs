@@ -109,9 +109,7 @@ async fn observe_target(
         budget: &budget,
         capability: &budget,
         mode,
-        style: Style {
-            is_coloured: wants_colour(&plan, env, streams.is_stdout_terminal),
-        },
+        style: style_of(&plan, env, streams.is_stdout_terminal),
     };
     session.run(pin!(cancellation()), streams.stdout).await
 }
@@ -132,15 +130,19 @@ fn refuse_unavailable_capabilities(plan: &WatchPlan) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// Decide whether the human transcript is coloured.
-fn wants_colour(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> bool {
-    let is_colour_disabled =
-        plan.is_plain || env.get("NO_COLOR").is_some_and(|value| !value.is_empty());
-    match plan.color {
+/// Decide how the human transcript is decorated.
+///
+/// `--plain` wins over `--color always`: it promises no decoration at all.
+fn style_of(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> Style {
+    if plan.is_plain {
+        return Style::PLAIN;
+    }
+    let is_colour_disabled = env.get("NO_COLOR").is_some_and(|value| !value.is_empty());
+    Style::decorated(match plan.color {
         ColorPolicy::Always => true,
         ColorPolicy::Never => false,
         ColorPolicy::Auto => is_stdout_terminal && !is_colour_disabled,
-    }
+    })
 }
 
 /// Resolve when the caller cancels: Ctrl-C, or a termination signal.
@@ -268,7 +270,13 @@ fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
         }
         _ => ("invalid_usage", "invalid command line"),
     };
-    let message = match error.get(ContextKind::InvalidArg) {
+    // An unknown argument is whatever the caller typed, which may be a
+    // misplaced secret; only arguments this program defines are named.
+    let named = match error.kind() {
+        ErrorKind::UnknownArgument => None,
+        _ => error.get(ContextKind::InvalidArg),
+    };
+    let message = match named {
         Some(ContextValue::String(argument)) => {
             format!(
                 "{summary}: {}{}",
@@ -286,4 +294,38 @@ fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
         _ => Vec::new(),
     };
     Diagnostic::usage(code, message).with_accepted(accepted)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for how the transcript's decoration is chosen.
+
+    use clap::Parser as _;
+    use ortho_config::MapEnv;
+    use rstest::rstest;
+
+    use super::{Style, WatchPlan, style_of};
+    use crate::{Cli, Commands};
+
+    #[rstest]
+    #[case::plain_beats_forced_colour(&["--plain", "--color", "always"], Style::PLAIN)]
+    #[case::plain_alone(&["--plain"], Style::PLAIN)]
+    #[case::forced_colour(&["--color", "always"], Style::decorated(true))]
+    #[case::terminal_by_default(&[], Style::decorated(true))]
+    #[case::never(&["--color", "never"], Style::decorated(false))]
+    fn decoration_follows_the_options(#[case] options: &[&str], #[case] expected: Style) {
+        let arguments = ["vk", "watch", "https://github.com/o/r/pull/1"]
+            .iter()
+            .chain(options);
+        let cli = Cli::try_parse_from(arguments).expect("the arguments parse");
+        let Commands::Watch(watch) = cli.command else {
+            panic!("the arguments name the watch command");
+        };
+        let plan = WatchPlan::from_args(&watch, false).expect("the arguments are valid");
+        assert_eq!(
+            style_of(&plan, &MapEnv::new(), true),
+            expected,
+            "unexpected decoration for {options:?} on a terminal"
+        );
+    }
 }

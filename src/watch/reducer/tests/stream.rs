@@ -10,7 +10,7 @@ use crate::watch::reducer::{
     Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, Purpose, Stop, StreamLoss,
     StreamPolicy, StreamSignal, Transport, Verdict, WatchState,
 };
-use crate::watch::snapshot::{CheckKind, CheckState, Snapshot};
+use crate::watch::snapshot::{CheckKind, CheckState, Completeness, IncompleteReason, Snapshot};
 
 /// A started observation that wants a stream as `policy` says.
 fn started(policy: StreamPolicy) -> (WatchState, Vec<Effect>) {
@@ -42,11 +42,24 @@ fn pending() -> Snapshot {
 
 /// A snapshot with one pending commit status, which no event announces.
 fn pending_status() -> Snapshot {
+    pending_of(CheckKind::Status)
+}
+
+/// A pending snapshot whose checks are all of `kind`.
+fn pending_of(kind: CheckKind) -> Snapshot {
     let mut snapshot = pending();
     for check in &mut snapshot.checks {
-        check.kind = CheckKind::Status;
+        check.kind = kind;
     }
     snapshot
+}
+
+/// A pending snapshot that is missing part of its collection.
+fn partial() -> Snapshot {
+    Snapshot {
+        completeness: Completeness::Incomplete(IncompleteReason::CollectionLimit),
+        ..pending()
+    }
 }
 
 /// The transports reported in `effects`, in order.
@@ -111,6 +124,8 @@ fn the_first_read_waits_for_the_stream_to_attach(#[case] policy: StreamPolicy) {
 #[rstest]
 #[case::covered(passing(), Transport::Sse)]
 #[case::commit_status(pending_status(), Transport::Hybrid)]
+#[case::nothing_reported_yet(pending_of(CheckKind::Expected), Transport::Hybrid)]
+#[case::partial_collection(partial(), Transport::Hybrid)]
 fn the_first_read_decides_between_sse_and_hybrid(
     #[case] first: Snapshot,
     #[case] expected: Transport,
@@ -283,10 +298,16 @@ fn a_verification_that_was_overtaken_publishes_nothing(#[case] overtaking: Strea
     );
     assert_eq!(
         fetched(&effects).1,
-        Purpose::Verification,
-        "it proposes the verdict afresh instead"
+        Purpose::Routine,
+        "nor does it propose one: the read is simply made again"
     );
-    let effects = answer(&mut state, &effects, passing());
+    let proposal = answer(&mut state, &effects, passing());
+    assert_eq!(
+        fetched(&proposal).1,
+        Purpose::Verification,
+        "an undisturbed read proposes the verdict afresh"
+    );
+    let effects = answer(&mut state, &proposal, passing());
     assert!(
         matches!(
             finished(&effects),

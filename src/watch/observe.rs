@@ -213,8 +213,17 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
     }
 
     /// Replace the queue with what the reducer does on cancellation.
+    ///
+    /// A reducer that has already finished does nothing, and its `Finish`
+    /// is still in the queue: that is kept, or the observation never ends.
     fn cancel(&mut self) {
-        self.queue = self.state.step(Input::Cancelled).into();
+        let stop = self.state.step(Input::Cancelled);
+        if stop.is_empty() {
+            self.queue
+                .retain(|effect| matches!(effect, Effect::Finish(_)));
+        } else {
+            self.queue = stop.into();
+        }
     }
 
     /// Let the sink note that the driver is about to wait, cancelling if

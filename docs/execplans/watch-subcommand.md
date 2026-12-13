@@ -7,7 +7,7 @@ be kept up to date as work proceeds.
 
 Status: COMPLETE (`EP-M1` to `EP-M6`; the runs against GitHub that `EP-M0`
 asked for were made as field trials, D27 to D30; D32 records the repairs made
-for the review of pull request 464, D33 the ledger lock, and D34 to D38 the
+for the review of pull request 464, D33 the ledger lock, and D34 to D39 the
 repairs made for the later reviews)
 
 Branch: `watch-subcommand`
@@ -818,6 +818,27 @@ test lines.
   seconds; it is replaced by one that waits on the stub and then interrupts the
   watch: an interrupt ends a watch whose read GitHub never answers, with exit
   130. Date/Author: 2026-12-12, implementing agent.
+- D39. Decision (2026-12-13, formal review of pull request 464, first
+  group). Verified findings repaired, each with a test seen to fail first
+  unless noted. A failed progress write no longer loses a verdict already
+  reached. `--plain` removes symbols as well as colour and wins over
+  `--color always`. An unknown argument is no longer echoed in a diagnostic.
+  Bidirectional controls are neutralized for display. Early mode detection
+  leaves an option-shaped token where `clap` leaves it. One progress sink
+  serves a session from its first token request, so a start-up deferral is
+  reported once and a heartbeat may precede `started`. A token answer that
+  arrives after the deadline is a timeout. Under `--required`, refused
+  permissions are a policy loss (exit 5) only when a second request shows the
+  target's own permissions are granted; otherwise exit 3. An overtaken read now
+  repeats as a routine read and proposes nothing, which costs one more read
+  than before. Uncertain event coverage (an unreported required check or a
+  partial collection) uses hybrid cadence. The root timeouts are described as
+  integers, a leading byte-order mark is dropped from an event stream, a server
+  error's `Retry-After` is honoured, an exhausted allowance with no reset falls
+  back to the default pause, and the ledger opens its directory through
+  `fs_access` (a refactor, no failing test). Not done: rejecting a non-RSA key
+  at load, because the safety hook blocked the command that carried its test;
+  that finding waits on the user. Date/Author: 2026-12-13, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1296,3 +1317,5 @@ the reducer, verdict, and output modules are pure.
   for. That review found no remaining production defect.
 - 2026-12-12: recorded D38, two refinements to D37's tests from the sixth
   review, which again found no production defect.
+- 2026-12-13: recorded D39, the first group of repairs from the formal
+  review; the remaining groups follow in later decisions.

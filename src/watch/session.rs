@@ -9,6 +9,8 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::pin::Pin;
 
+use chrono::{DateTime, Utc};
+
 use super::api::{ApiClient, RequestCounts};
 use super::auth::{InstallationCredential, TokenProvider};
 use super::budget::{Budget, StreamCapability};
@@ -16,7 +18,7 @@ use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 use super::host_config::HostConfig;
 use super::http::{HttpPort, StreamPort};
-use super::observe::{Feeds, Hints, Limits, NoHints, Observation, observe};
+use super::observe::{Feeds, Hints, Limits, NoHints, Observation, ProgressSink, observe};
 use super::outcome::stop_diagnostic;
 use super::output::human::{
     HumanProgress, NoProgress, Style, Summary, write_header, write_summary,
@@ -75,11 +77,18 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         if self.mode == OutputMode::Human {
             write_header(stdout, &self.plan.target.url()).map_err(|error| undelivered(&error))?;
         }
-        let credential = self.authenticate(cancel.as_mut()).await?;
+        let target_url = self.plan.target.url();
+        let mut reporter = self.reporter(stdout, &target_url);
+        let credential = self.authenticate(cancel.as_mut(), reporter.sink()).await?;
         let installation_id = credential.installation_id;
-        let (observation, sequence) = self
-            .observe_target(credential, Reporting { cancel, stdout })
-            .await;
+        let reporting = Reporting {
+            cancel,
+            sink: reporter.sink(),
+        };
+        let observation = self.observe_target(credential, reporting).await;
+        let sequence = reporter.next_sequence();
+        // The reporter holds `stdout`, which the result is written to next.
+        drop(reporter);
         match observation.outcome {
             Outcome::Completed { verdict, snapshot } => {
                 let completed = Completed {
@@ -103,7 +112,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         &self,
         credential: InstallationCredential,
         reporting: Reporting<'_, F>,
-    ) -> (Observation, Option<u64>)
+    ) -> Observation
     where
         F: Future<Output = ()>,
     {
@@ -153,7 +162,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         source: &S,
         tokens: &Tokens<'_, C, P>,
         reporting: Reporting<'_, F>,
-    ) -> (Observation, Option<u64>)
+    ) -> Observation
     where
         S: SnapshotSource,
         F: Future<Output = ()>,
@@ -200,47 +209,46 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         }
     }
 
-    /// Observe, reporting progress in the session's framing.
-    ///
-    /// Returns the outcome and, for a progress stream, the sequence number
-    /// its terminal result record must carry.
+    /// Observe, reporting progress to the session's sink.
     async fn observe_reporting<S, G, F>(
         &self,
         source: &S,
         hints: &mut G,
         reporting: Reporting<'_, F>,
-    ) -> (Observation, Option<u64>)
+    ) -> Observation
     where
         S: SnapshotSource,
         G: Hints,
         F: Future<Output = ()>,
     {
-        let Reporting { cancel, stdout } = reporting;
-        let limits = self.limits();
         let feeds = Feeds {
             source,
             hints,
             clock: self.clock,
         };
-        if self.mode == OutputMode::Human {
-            let mut sink = HumanProgress::new(stdout);
-            let outcome = observe(limits, feeds, cancel, &mut sink).await;
-            return (outcome, None);
+        observe(self.limits(), feeds, reporting.cancel, reporting.sink).await
+    }
+
+    /// The progress sink for this session's framing, used from the first
+    /// token request to the last read.
+    fn reporter<'a>(
+        &'a self,
+        stdout: &'a mut dyn Write,
+        target_url: &'a str,
+    ) -> Reporter<'a, impl Fn() -> DateTime<Utc> + 'a> {
+        match (self.mode, self.plan.is_stream) {
+            (OutputMode::Human, _) => Reporter::Human(HumanProgress::new(stdout)),
+            (_, false) => Reporter::Silent(NoProgress),
+            (_, true) => {
+                let context = StreamContext {
+                    target_kind: self.plan.target.kind(),
+                    target_url,
+                    limit: self.display_limit(),
+                    now: || self.clock.now(),
+                };
+                Reporter::Stream(StreamProgress::new(stdout, context))
+            }
         }
-        if !self.plan.is_stream {
-            let outcome = observe(limits, feeds, cancel, &mut NoProgress).await;
-            return (outcome, None);
-        }
-        let target_url = self.plan.target.url();
-        let context = StreamContext {
-            target_kind: self.plan.target.kind(),
-            target_url: &target_url,
-            limit: self.display_limit(),
-            now: || self.clock.now(),
-        };
-        let mut sink = StreamProgress::new(stdout, context);
-        let outcome = observe(limits, feeds, cancel, &mut sink).await;
-        (outcome, Some(sink.next_sequence()))
     }
 
     /// Most check records shown in any one place.
@@ -296,12 +304,41 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
 }
 
 /// Where an observation answers to: the caller's cancellation signal and
-/// the stream its progress and result are written to.
+/// the sink its progress is reported to.
 struct Reporting<'a, F> {
     /// Resolves when the caller cancels.
     cancel: Pin<&'a mut F>,
-    /// Standard output.
-    stdout: &'a mut dyn Write,
+    /// Receives progress.
+    sink: &'a mut dyn ProgressSink,
+}
+
+/// The progress sink of one session, in whichever framing it writes.
+enum Reporter<'a, N> {
+    /// Lines for a person.
+    Human(HumanProgress<'a>),
+    /// Nothing: single-result framing prints only the result.
+    Silent(NoProgress),
+    /// JSON Lines records.
+    Stream(StreamProgress<'a, N>),
+}
+
+impl<N: Fn() -> DateTime<Utc>> Reporter<'_, N> {
+    /// The sink to report to.
+    fn sink(&mut self) -> &mut dyn ProgressSink {
+        match self {
+            Self::Human(sink) => sink,
+            Self::Silent(sink) => sink,
+            Self::Stream(sink) => sink,
+        }
+    }
+
+    /// The sequence number a progress stream's result record must carry.
+    const fn next_sequence(&self) -> Option<u64> {
+        match self {
+            Self::Stream(sink) => Some(sink.next_sequence()),
+            Self::Human(_) | Self::Silent(_) => None,
+        }
+    }
 }
 
 /// A verified verdict and what is needed to write it.

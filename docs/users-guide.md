@@ -386,7 +386,7 @@ Table: Options of `vk watch`.
 | `--stream`           | With `--json`, write progress records as JSON Lines before the result.                |
 | `--limit N`          | Maximum checks listed in the output, from 1 to 200; default 50. Counts stay complete. |
 | `--transport POLICY` | `auto` (default), `poll`, or `sse`; see [event streams](#event-streams).              |
-| `--plain`            | Do not decorate the human transcript.                                                 |
+| `--plain`            | No symbols or colour in the human transcript; it wins over `--color always`.          |
 | `--color WHEN`       | `auto`, `always`, or `never`. `NO_COLOR` disables automatic colour.                   |
 | `--no-input`         | Accepted for scripts; `vk watch` never prompts.                                       |
 
@@ -527,10 +527,10 @@ Rules a consumer can rely on:
   `event_stream_disconnected`, and `event_stream_token_renewal`, which marks
   the stream being reopened with a renewed token.
 - `heartbeat` is written when the stream has said nothing for five minutes,
-  with `elapsed_seconds` since the watch began. It is checked whenever the
-  watch wakes, so it can arrive a few minutes late; a stream silent for more
-  than about fifteen minutes has probably hung. The human transcript prints
-  `Still watching after Nm` on the same schedule.
+  even before `started`, with `elapsed_seconds` since the watch began. It is
+  checked whenever the watch wakes, so it can arrive a few minutes late; a
+  stream silent for more than about fifteen minutes has probably hung. The
+  human transcript prints `Still watching after Nm` on the same schedule.
 - Ignore `event` values and fields that are not listed here; later releases
   add further records and `deferred` reasons.
 

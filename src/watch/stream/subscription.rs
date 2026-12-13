@@ -137,14 +137,16 @@ fn retry_after(response: &Response<Bytes>) -> Option<Duration> {
 /// Interpret a reply that is neither a subscription nor a stream.
 pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
     let status = response.status();
-    if is_rate_limited(response) || status == StatusCode::TOO_MANY_REQUESTS {
+    // A server error may carry its own `Retry-After`; the listener waits the
+    // longer of that and its own backoff.
+    let is_passing = is_rate_limited(response)
+        || status == StatusCode::TOO_MANY_REQUESTS
+        || status.is_server_error();
+    if is_passing {
         return Refusal::Retry {
             loss: StreamLoss::Disconnected,
             after: retry_after(response),
         };
-    }
-    if status.is_server_error() {
-        return Refusal::retry(StreamLoss::Disconnected);
     }
     let reply = ErrorReply::of(response);
     Refusal::Final(match status {

@@ -126,3 +126,34 @@ fn a_read_that_finishes_after_the_deadline_gives_no_verdict() {
         "evidence that arrives once the time is up ends the watch as a timeout"
     );
 }
+
+#[tokio::test]
+async fn a_failed_write_does_not_lose_a_verdict_already_reached() {
+    // The first snapshot cannot be classified, so its progress and the
+    // stop arrive in one batch; the write of the progress then fails.
+    let source = ScriptedSource::new(Vec::new(), Ok(snapshot(&[CheckState::Unknown])));
+    let clock = FakeClock::new();
+    let mut sink = RecordingSink {
+        is_broken: true,
+        ..RecordingSink::default()
+    };
+
+    let outcome = observe(
+        limits(Duration::from_secs(3600)),
+        Feeds {
+            source: &source,
+            hints: &mut NoHints,
+            clock: &clock,
+        },
+        pin!(pending()),
+        &mut sink,
+    )
+    .await
+    .outcome;
+
+    assert_eq!(
+        outcome,
+        Outcome::Stopped(Stop::Unclassifiable),
+        "the observation ends with what the reducer had already decided"
+    );
+}

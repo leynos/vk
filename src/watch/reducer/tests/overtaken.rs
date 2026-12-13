@@ -111,6 +111,11 @@ impl Model {
                 !is_verdict,
                 "INV-dirty: an overtaken read published a verdict"
             );
+            let proposes = effects.iter().any(|effect| {
+                let purpose = Purpose::Verification;
+                matches!(effect, Effect::Fetch { purpose: asked, .. } if *asked == purpose)
+            });
+            prop_assert!(!proposes, "INV-dirty: an overtaken read proposed a verdict");
             prop_assert!(
                 self.is_finished || reads(effects),
                 "INV-dirty: an overtaken read was not repeated: {:?}",
