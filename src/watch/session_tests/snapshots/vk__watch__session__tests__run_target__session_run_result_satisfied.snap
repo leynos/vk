@@ -41,7 +41,7 @@ expression: pretty(&document)
     "graphql": 0,
     "graphql_points": 0,
     "reconnects": 0,
-    "rest": 6
+    "rest": 5
   },
   "schema_version": "1",
   "target": {

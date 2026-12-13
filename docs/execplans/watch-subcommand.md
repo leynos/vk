@@ -839,6 +839,32 @@ test lines.
   `fs_access` (a refactor, no failing test). Not done: rejecting a non-RSA key
   at load, because the safety hook blocked the command that carried its test;
   that finding waits on the user. Date/Author: 2026-12-13, implementing agent.
+- D40. Decision (2026-12-13, formal review of pull request 464, second
+  group: policy and snapshot reads). Each repair has a test seen to fail first
+  unless noted. A policy reply that names no list of checks, from a ruleset or
+  from classic protection, is a protocol failure rather than "no requirements".
+  A partial snapshot is handed on without asking for the policy, and a
+  remembered policy is read again once a verdict is proposed or the pull
+  request is no longer open. A context the credential cannot read is marked by
+  kind (`unreadable`), not by a name a real check could also carry. Two reads
+  of one check now agree on its reporting app as well as its kind and name.
+  Pagination is bounded by pages as well as records, and a cursor offered twice
+  ends the read as inconsistent. A workflow-run watch reuses the jobs it last
+  read while the run is unchanged, for at most five minutes, so an unchanged
+  tick is one request (the run watch's test counts fall by one). Only the
+  newest check run of a name within a check suite is evidence, so a run a rerun
+  replaced cannot stand in for it; whether a rerun's run that GitHub has not
+  yet created should still block cannot be decided from one rollup, and
+  GitHub's own merge box sees the same rows. When the test merge commit carries
+  statuses of its own, GitHub requires those, so the read is incomplete for the
+  new reason `merge_commit_statuses` (exit 5) instead of judging the head; on
+  an Actions repository that rollup is null, as a live read of this pull
+  request showed. The GraphQL request and reply handling moved into
+  `src/watch/snapshot/wire.rs` (a refactor). Rebutted with evidence: a rerun
+  during the jobs read (jobs are for display; the verdict is the run's) and a
+  policy read split across requests (the verification read refreshes the policy
+  and compares `Candidate.requirements`). Date/Author: 2026-12-13, implementing
+  agent.
 
 ## Outcomes & retrospective
 
@@ -1319,3 +1345,5 @@ the reducer, verdict, and output modules are pure.
   review, which again found no production defect.
 - 2026-12-13: recorded D39, the first group of repairs from the formal
   review; the remaining groups follow in later decisions.
+- 2026-12-13: recorded D40, the second group of formal-review repairs (policy
+  and snapshot reads), and the files budget now stands at its limit of 175.

@@ -6,7 +6,7 @@
 //! from another app than the one named is not evidence at all.
 
 use super::Requirement;
-use crate::watch::snapshot::{CheckKind, CheckRecord, CheckState, INACCESSIBLE_CHECK};
+use crate::watch::snapshot::{CheckKind, CheckRecord, CheckState};
 
 /// How one observed record relates to the requirements.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -38,7 +38,7 @@ fn relation(requirement: &Requirement, record: &CheckRecord) -> Relation {
 
 /// The strongest relation `record` has to any of `requirements`.
 fn strongest(requirements: &[Requirement], record: &CheckRecord) -> Relation {
-    if record.name == INACCESSIBLE_CHECK {
+    if record.kind == CheckKind::Unreadable {
         // A context that could not be read might be a required one.
         return Relation::Unverifiable;
     }
@@ -280,22 +280,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_unreadable_context_blocks_success() {
+    #[rstest]
+    #[case::unreadable(CheckKind::Unreadable, CheckState::Unknown, Evaluation::Unclassifiable)]
+    #[case::readable_namesake(CheckKind::Status, CheckState::Failure, Evaluation::Satisfied)]
+    fn only_a_context_that_could_not_be_read_blocks_success(
+        #[case] kind: CheckKind,
+        #[case] state: CheckState,
+        #[case] expected: Evaluation,
+    ) {
         let all = [
             run("build", CheckState::Success),
-            observed(
-                INACCESSIBLE_CHECK,
-                CheckKind::CheckRun,
-                CheckState::Unknown,
-                None,
-            ),
+            observed(INACCESSIBLE_CHECK, kind, state, None),
         ];
         let selected = select(&[requirement("build", None)], &all);
         assert_eq!(
             evaluate(&selected),
-            Evaluation::Unclassifiable,
-            "an unreadable context might be a required one"
+            expected,
+            "an unreadable context might be a required one; an optional check that merely shares its label is not"
         );
     }
 

@@ -16,7 +16,11 @@ mod wire;
 const MAX_RECORDS: usize = 1000;
 
 pub(crate) use diff::{CheckChange, check_changes};
-pub(crate) use fetch::{GraphqlSnapshots, INACCESSIBLE_CHECK, SnapshotSource};
+pub(crate) use fetch::{GraphqlSnapshots, SnapshotSource};
+// Selection decides on a record's kind, not its name; tests use the name to
+// show that a readable check sharing it is not mistaken for an unreadable one.
+#[cfg(test)]
+pub(crate) use fetch::INACCESSIBLE_CHECK;
 pub(crate) use model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState,
     Requirement, Snapshot,

@@ -41,6 +41,9 @@ pub(crate) enum CheckKind {
     Job,
     /// A required check that nothing has reported yet.
     Expected,
+    /// A context GitHub listed but this program could not read or
+    /// recognize; what it is called says nothing about what it is.
+    Unreadable,
 }
 
 impl CheckKind {
@@ -52,6 +55,7 @@ impl CheckKind {
             Self::WorkflowRun => "workflow_run",
             Self::Job => "job",
             Self::Expected => "expected",
+            Self::Unreadable => "unreadable",
         }
     }
 }
@@ -121,6 +125,9 @@ pub(crate) enum IncompleteReason {
     InconsistentRead,
     /// The rollup belongs to a commit other than the pull request head.
     StaleRollup,
+    /// The test merge commit carries statuses of its own, which GitHub
+    /// requires in place of the head's, and which this read does not judge.
+    MergeCommitStatuses,
 }
 
 impl IncompleteReason {
@@ -130,13 +137,14 @@ impl IncompleteReason {
             Self::CollectionLimit => "collection_limit",
             Self::InconsistentRead => "inconsistent_read",
             Self::StaleRollup => "stale_rollup",
+            Self::MergeCommitStatuses => "merge_commit_statuses",
         }
     }
 
     /// Whether a later read could plausibly be complete.
     pub(crate) const fn is_transient(self) -> bool {
         match self {
-            Self::CollectionLimit => false,
+            Self::CollectionLimit | Self::MergeCommitStatuses => false,
             Self::InconsistentRead | Self::StaleRollup => true,
         }
     }

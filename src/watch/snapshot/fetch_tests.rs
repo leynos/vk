@@ -12,12 +12,14 @@ use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::snapshot::IncompleteReason::{InconsistentRead, StaleRollup};
-use crate::watch::snapshot::Tokens;
 use crate::watch::snapshot::fixtures::{BASE, HEAD, OTHER, check_run, page};
 use crate::watch::snapshot::{
-    Base, CheckKind, CheckState, Completeness, IncompleteReason, Snapshot,
+    Base, CheckKind, CheckState, Completeness, IncompleteReason, Snapshot, Tokens,
 };
 use crate::watch::target::PullRequestTarget;
+
+#[path = "fetch_tests/evidence.rs"]
+mod evidence;
 
 /// What one fetch produced, with what it cost.
 struct Fetched {
@@ -116,17 +118,17 @@ async fn reads_checks_and_statuses_from_one_page() {
     let sent = http.sent();
     let request = sent.first().expect("one request was sent");
     assert_eq!(
-        request.url, "https://api.github.com/graphql",
-        "GraphQL endpoint"
-    );
-    assert_eq!(
-        request.authorization, "Bearer ghs_first",
-        "installation token is used"
-    );
-    assert_eq!(
-        request.body.get("variables"),
-        Some(&json!({ "owner": "octo", "name": "widgets", "number": 7, "cursor": null })),
-        "the query is addressed by verified identifiers"
+        (
+            request.url.as_str(),
+            request.authorization.as_str(),
+            request.body.get("variables")
+        ),
+        (
+            "https://api.github.com/graphql",
+            "Bearer ghs_first",
+            Some(&json!({ "owner": "octo", "name": "widgets", "number": 7, "cursor": null }))
+        ),
+        "the GraphQL endpoint is asked with the installation token, by verified identifiers"
     );
 }
 
@@ -214,28 +216,41 @@ async fn a_read_that_spans_revisions_is_incomplete(
     );
 }
 
+/// Cursors `c1` to `c<count>`, each naming a different further page.
+fn distinct_cursors(count: usize) -> Vec<String> {
+    (1..=count).map(|index| format!("c{index}")).collect()
+}
+
+#[rstest]
+#[case::full_pages(100, distinct_cursors(12), 10, IncompleteReason::CollectionLimit)]
+#[case::empty_pages_never_end(0, distinct_cursors(12), 10, IncompleteReason::CollectionLimit)]
+#[case::cursor_repeats(0, vec!["c1".to_owned(); 3], 2, IncompleteReason::InconsistentRead)]
 #[tokio::test]
-async fn stops_at_the_collection_bound_and_says_so() {
+async fn pagination_is_bounded_by_pages_and_says_why_it_stopped(
+    #[case] per_page: usize,
+    #[case] cursors: Vec<String>,
+    #[case] requests: u32,
+    #[case] reason: IncompleteReason,
+) {
     let http = FakeHttp::default();
-    let hundred: Vec<Value> = (0..100)
+    let nodes: Vec<Value> = (0..per_page)
         .map(|index| check_run(&format!("c{index}"), "COMPLETED", Some("SUCCESS")))
         .collect();
-    for _ in 0..12 {
-        http.reply(200, &page(HEAD, HEAD, &json!(hundred), Some("more")));
+    for cursor in &cursors {
+        http.reply(200, &page(HEAD, HEAD, &json!(nodes), Some(cursor)));
     }
 
     let fetched = fetch(&http).await;
     let snapshot = fetched.result.expect("snapshot is read");
 
-    assert_eq!(snapshot.checks.len(), 1000, "collection stops at the bound");
     assert_eq!(
-        snapshot.completeness,
-        Completeness::Incomplete(IncompleteReason::CollectionLimit),
-        "a truncated collection is never complete"
-    );
-    assert_eq!(
-        fetched.graphql_requests, 10,
-        "no page is requested past the bound"
+        (
+            snapshot.completeness,
+            fetched.graphql_requests,
+            snapshot.checks.len() <= 1000
+        ),
+        (Completeness::Incomplete(reason), requests, true),
+        "a read that cannot finish is incomplete, and nothing is read past the bounds"
     );
 }
 
@@ -258,21 +273,14 @@ async fn a_commit_without_a_rollup_has_no_checks() {
     );
 }
 
-#[rstest]
-#[case::unreadable(Value::Null)]
-#[case::new_kind(json!({ "__typename": "DeploymentGate", "name": "prod" }))]
-#[tokio::test]
-async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
-    let http = FakeHttp::default();
-    http.reply(200, &page(HEAD, HEAD, &json!([node]), None));
-
-    let snapshot = fetch(&http).await.result.expect("snapshot is read");
-
-    assert_eq!(
-        snapshot.checks.first().map(|check| check.state),
-        Some(CheckState::Unknown),
-        "an unreadable context must block a passing verdict, not vanish"
-    );
+/// A page that says another follows but gives no cursor to ask for it by.
+fn page_without_a_cursor() -> Value {
+    let mut body = page(HEAD, HEAD, &json!([]), Some("c1"));
+    let cursor = "/data/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts/pageInfo/endCursor";
+    if let Some(value) = body.pointer_mut(cursor) {
+        *value = Value::Null;
+    }
+    body
 }
 
 #[rstest]
@@ -298,6 +306,7 @@ async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
     } } } }),
     FetchFailure::AccessDenied
 )]
+#[case::further_page_without_a_cursor(page_without_a_cursor(), FetchFailure::Protocol)]
 #[case::no_data(json!({}), FetchFailure::Protocol)]
 #[case::wrong_shape(json!({ "data": { "repository": { "pullRequest": 5 } } }), FetchFailure::Protocol)]
 #[tokio::test]
@@ -311,88 +320,39 @@ async fn classifies_graphql_failures(#[case] body: Value, #[case] expected: Fetc
     );
 }
 
+/// An HTTP answer with `status` and `headers`.
+const fn reply(status: u16, headers: Headers) -> (u16, Headers) {
+    (status, headers)
+}
+
+/// Response headers as name and value pairs.
+type Headers = &'static [(&'static str, &'static str)];
+
 #[rstest]
-#[case::bad_gateway(502, &[], FetchFailure::Transient)]
-#[case::secondary_limit(403, &[("retry-after", "60")], FetchFailure::Transient)]
-#[case::primary_limit(403, &[("x-ratelimit-remaining", "0")], FetchFailure::Transient)]
-#[case::too_many_requests(429, &[("retry-after", "5")], FetchFailure::Transient)]
-#[case::bare_too_many_requests(429, &[], FetchFailure::Transient)]
-#[case::unauthorized(401, &[], FetchFailure::AccessDenied)]
-#[case::forbidden(403, &[], FetchFailure::AccessDenied)]
-#[case::teapot(418, &[], FetchFailure::Protocol)]
+#[case::bad_gateway(Ok(reply(502, &[])), FetchFailure::Transient)]
+#[case::secondary_limit(Ok(reply(403, &[("retry-after", "60")])), FetchFailure::Transient)]
+#[case::primary_limit(Ok(reply(403, &[("x-ratelimit-remaining", "0")])), FetchFailure::Transient)]
+#[case::too_many_requests(Ok(reply(429, &[("retry-after", "5")])), FetchFailure::Transient)]
+#[case::bare_too_many_requests(Ok(reply(429, &[])), FetchFailure::Transient)]
+#[case::unauthorized(Ok(reply(401, &[])), FetchFailure::AccessDenied)]
+#[case::forbidden(Ok(reply(403, &[])), FetchFailure::AccessDenied)]
+#[case::teapot(Ok(reply(418, &[])), FetchFailure::Protocol)]
+#[case::timeout(Err(HttpError::Timeout), FetchFailure::Transient)]
+#[case::transport(Err(HttpError::Transport), FetchFailure::Transient)]
+#[case::oversized(Err(HttpError::BodyTooLarge), FetchFailure::Protocol)]
 #[tokio::test]
-async fn classifies_http_failures(
-    #[case] status: u16,
-    #[case] headers: &[(&str, &str)],
+async fn classifies_http_and_transport_failures(
+    #[case] answer: Result<(u16, Headers), HttpError>,
     #[case] expected: FetchFailure,
 ) {
     let http = FakeHttp::default();
-    http.reply_with(status, headers, &json!({ "message": "no" }));
+    match answer {
+        Ok((status, headers)) => http.reply_with(status, headers, &json!({ "message": "no" })),
+        Err(failure) => http.fail(failure),
+    };
     assert_eq!(
         fetch(&http).await.result,
         Err(expected),
-        "unexpected classification of HTTP {status}"
-    );
-}
-
-#[rstest]
-#[case::timeout(HttpError::Timeout, FetchFailure::Transient)]
-#[case::transport(HttpError::Transport, FetchFailure::Transient)]
-#[case::oversized(HttpError::BodyTooLarge, FetchFailure::Protocol)]
-#[tokio::test]
-async fn classifies_transport_failures(#[case] failure: HttpError, #[case] expected: FetchFailure) {
-    let http = FakeHttp::default();
-    http.fail(failure);
-    assert_eq!(
-        fetch(&http).await.result,
-        Err(expected),
-        "unexpected classification of {failure:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_further_page_without_a_cursor_is_a_protocol_error() {
-    let http = FakeHttp::default();
-    let mut body = page(HEAD, HEAD, &json!([]), Some("c1"));
-    *body
-        .pointer_mut(concat!(
-            "/data/repository/pullRequest/commits/nodes/0/commit",
-            "/statusCheckRollup/contexts/pageInfo/endCursor"
-        ))
-        .expect("fixture has a cursor") = Value::Null;
-    http.reply(200, &body);
-    assert_eq!(
-        fetch(&http).await.result,
-        Err(FetchFailure::Protocol),
-        "a page that cannot be followed must not be treated as the last"
-    );
-}
-
-#[tokio::test]
-async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
-    let http = FakeHttp::default();
-    let required = json!({
-        "__typename": "CheckRun", "name": "build", "status": "COMPLETED",
-        "conclusion": "SUCCESS", "isRequired": true, "detailsUrl": null, "checkSuite": null
-    });
-    let optional = json!({
-        "__typename": "StatusContext", "context": "preview", "state": "FAILURE",
-        "isRequired": false, "targetUrl": null
-    });
-    let unmarked = check_run("lint", "COMPLETED", Some("SUCCESS"));
-    let nodes = json!([required, optional, unmarked]);
-    http.reply(200, &page(HEAD, HEAD, &nodes, None));
-
-    let snapshot = fetch(&http).await.result.expect("snapshot is read");
-
-    let markings: Vec<Option<bool>> = snapshot
-        .checks
-        .iter()
-        .map(|check| check.is_required)
-        .collect();
-    assert_eq!(
-        markings,
-        [Some(true), Some(false), None],
-        "a marking is carried as given, and a missing one stays unknown"
+        "unexpected classification of {answer:?}"
     );
 }

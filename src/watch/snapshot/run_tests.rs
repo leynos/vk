@@ -1,5 +1,7 @@
 //! Tests for reading a workflow run through REST.
 
+use std::time::Duration;
+
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -29,6 +31,12 @@ struct Fetched {
 
 /// Read one snapshot of run 42 against `http`.
 async fn fetch(http: &FakeHttp) -> Fetched {
+    fetch_after(http, &[Duration::ZERO]).await
+}
+
+/// Read a snapshot of run 42 after each pause in `pauses`, through one
+/// source, and return the last read with what all of them cost.
+async fn fetch_after(http: &FakeHttp, pauses: &[Duration]) -> Fetched {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let budget = OpenBudget::default();
@@ -46,13 +54,13 @@ async fn fetch(http: &FakeHttp) -> Fetched {
         target.token_scope(),
         credential("ghs_first", 3600),
     );
-    let source = RunSnapshots {
-        target: &target,
-        api: ApiClient::new(http, &origin, &counts, &budget),
-        clock: &clock,
-        tokens: &tokens,
-    };
-    let result = source.fetch().await;
+    let api = ApiClient::new(http, &origin, &counts, &budget);
+    let source = RunSnapshots::new(&target, api, &clock, &tokens);
+    let mut result = Err(FetchFailure::Protocol);
+    for pause in pauses {
+        clock.advance(*pause);
+        result = source.fetch().await;
+    }
     Fetched {
         result,
         rest_requests: counts.rest(),
@@ -361,5 +369,32 @@ async fn a_malformed_run_is_a_protocol_error(#[case] body: Value) {
         fetched.result,
         Err(FetchFailure::Protocol),
         "a run that cannot be decoded is never guessed at"
+    );
+}
+
+#[rstest]
+#[case::unchanged(run(1, "in_progress", None), Duration::from_secs(60), 3)]
+#[case::unchanged_for_long(run(1, "in_progress", None), Duration::from_secs(300), 4)]
+#[case::finished(run(1, "completed", Some("success")), Duration::from_secs(60), 4)]
+#[tokio::test]
+async fn jobs_are_read_again_only_when_the_run_changes_or_they_are_old(
+    #[case] second: Value,
+    #[case] pause: Duration,
+    #[case] requests: u32,
+) {
+    let http = FakeHttp::default();
+    let listed = [job("build", "in_progress", None)];
+    http.reply(200, &run(1, "in_progress", None))
+        .reply(200, &jobs(1, &listed))
+        .reply(200, &second)
+        .reply(200, &jobs(1, &listed));
+
+    let fetched = fetch_after(&http, &[Duration::ZERO, pause]).await;
+
+    let snapshot = fetched.result.expect("the run is read");
+    assert_eq!(
+        (fetched.rest_requests, snapshot.jobs.len()),
+        (requests, 1),
+        "an unchanged tick reads the run alone, and the jobs it shows are kept"
     );
 }

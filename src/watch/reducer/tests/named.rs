@@ -109,6 +109,7 @@ fn a_head_change_after_pinning_is_superseded() {
 #[case::limit(IncompleteReason::CollectionLimit, true)]
 #[case::inconsistent(IncompleteReason::InconsistentRead, false)]
 #[case::stale(IncompleteReason::StaleRollup, false)]
+#[case::merge_commit(IncompleteReason::MergeCommitStatuses, true)]
 fn incomplete_evidence_never_satisfies(#[case] reason: IncompleteReason, #[case] is_final: bool) {
     let partial = Snapshot {
         completeness: Completeness::Incomplete(reason),

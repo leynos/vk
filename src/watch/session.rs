@@ -138,12 +138,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                 self.watch_pull_request(&required, &tokens, reporting).await
             }
             Target::Run(target) => {
-                let source = RunSnapshots {
-                    target,
-                    api: self.api(),
-                    clock: self.clock,
-                    tokens: &tokens,
-                };
+                let source = RunSnapshots::new(target, self.api(), self.clock, &tokens);
                 self.observe_reporting(&source, &mut NoHints, reporting)
                     .await
             }

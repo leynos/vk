@@ -412,7 +412,9 @@ Table: Exit codes of `vk watch`.
 
 Exit code 1 is the only non-zero code that comes with a result. A pull request
 with no checks is not treated as passing: the watch waits for checks to appear
-until the deadline.
+until the deadline. When something reports on the test merge commit itself,
+GitHub requires that commit's statuses, which the watch does not judge; it ends
+with exit code 5 and the code `evidence_incomplete`.
 
 ### Machine output
 

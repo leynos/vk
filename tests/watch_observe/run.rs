@@ -117,8 +117,8 @@ fn a_run_is_read_with_a_token_that_can_only_read_actions(passing_run: Harness) {
         .collect();
     assert_eq!(
         reads.len(),
-        6,
-        "a pending read, a proposing read, and a confirming read of two requests each: {reads:?}"
+        5,
+        "a pending read, a proposing read, and a confirming read, which finds the run unchanged and reads no jobs: {reads:?}"
     );
     assert!(
         reads
@@ -126,11 +126,16 @@ fn a_run_is_read_with_a_token_that_can_only_read_actions(passing_run: Harness) {
             .all(|request| request.authorization == format!("Bearer {STUB_TOKEN}")),
         "every read presents the installation token: {reads:?}"
     );
+    let jobs: Vec<_> = reads
+        .iter()
+        .filter(|request| request.path.contains("/jobs"))
+        .collect();
     assert!(
-        reads.iter().any(|request| request
-            .path
-            .starts_with("/repos/leynos/example/actions/runs/42/attempts/2/jobs")),
-        "jobs are read for the pinned attempt: {reads:?}"
+        !jobs.is_empty()
+            && jobs.iter().all(|request| request
+                .path
+                .starts_with("/repos/leynos/example/actions/runs/42/attempts/2/jobs")),
+        "every jobs read is for the pinned attempt: {jobs:?}"
     );
     assert_eq!(
         passing_run.github.graphql_requests(),

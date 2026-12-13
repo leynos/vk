@@ -5,24 +5,25 @@
 //! pages, or the collection bound is reached, the snapshot says so instead of
 //! presenting a partial collection as the whole evidence.
 
-use graphql_client::GraphQLQuery;
-use http::Response;
-use hyper::body::Bytes;
+use std::collections::{HashMap, HashSet};
 
 use super::MAX_RECORDS;
 use super::classify::{check_run_state, pr_state, status_state};
 use super::model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
 };
-use super::response::usable;
 use super::tokens::Tokens;
-use super::wire::{Data, Envelope, PullRequest, RollupNode, WatchPrChecks, watch_pr_checks};
-use crate::watch::api::{ApiClient, ApiError, RequestCounts, Secret};
+use super::wire::{PullRequest, RollupNode, read_page};
+use crate::watch::api::{ApiClient, RequestCounts, Secret};
 use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
+
+/// Most pages read for one snapshot: enough for the record bound at the
+/// hundred records a page holds.
+const MAX_PAGES: usize = 10;
 
 /// Name shown for a context the credential cannot read.
 pub(crate) const INACCESSIBLE_CHECK: &str = "(inaccessible check)";
@@ -54,16 +55,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
         token: &Secret,
         cursor: Option<String>,
     ) -> Result<PullRequest, FetchFailure> {
-        let variables = watch_pr_checks::Variables {
-            owner: self.target.owner.clone(),
-            name: self.target.repo.clone(),
-            number: i64::try_from(self.target.number).map_err(|_| FetchFailure::Protocol)?,
-            cursor,
-        };
-        let body = serde_json::to_value(WatchPrChecks::build_query(variables))
-            .map_err(|_| FetchFailure::Protocol)?;
-        let response = self.api.graphql(token, &body).await;
-        let data = decode(response)?;
+        let data = read_page(&self.api, token, self.target, cursor).await?;
         if let Some(rate_limit) = &data.rate_limit {
             self.counts.charge_graphql_points(rate_limit.cost);
         }
@@ -73,38 +65,16 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
     }
 }
 
-/// Classify a transport result and decode the response data.
-fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
-    let response = usable(response)?;
-    let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
-        tracing::debug!(%error, "the checks response did not have the expected shape");
-        FetchFailure::Protocol
-    })?;
-    let has_error_kind = |kind: &str| {
-        envelope
-            .errors
-            .iter()
-            .any(|error| error.kind.as_deref() == Some(kind))
-    };
-    if has_error_kind("RATE_LIMITED") {
-        return Err(FetchFailure::Transient);
-    }
-    if has_error_kind("NOT_FOUND") || has_error_kind("FORBIDDEN") {
-        return Err(FetchFailure::AccessDenied);
-    }
-    // Any other error means GitHub could not answer the whole query. Partial
-    // data must not be mistaken for the full evidence.
-    if !envelope.errors.is_empty() {
-        tracing::debug!(errors = ?envelope.errors, "GitHub could not answer the checks query");
-        return Err(FetchFailure::Protocol);
-    }
-    envelope.data.ok_or(FetchFailure::Protocol)
-}
+/// A check run's place in its suite: which suite, which check, and the run's
+/// identifier, which a rerun's newer run exceeds.
+type RunIdentity = (u64, String, u64);
 
-/// Convert one wire context into a check record.
-fn record(context: Option<RollupNode>) -> CheckRecord {
+/// Convert one wire context into a check record, with the identity of a run
+/// that a rerun could replace.
+fn record(context: Option<RollupNode>) -> (Option<RunIdentity>, CheckRecord) {
     match context {
         Some(RollupNode::CheckRun {
+            database_id,
             name,
             status,
             conclusion,
@@ -112,8 +82,12 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
             details_url,
             check_suite,
         }) => {
+            let suite_id = check_suite.as_ref().and_then(|suite| suite.database_id);
+            let identity = suite_id
+                .zip(database_id)
+                .map(|(suite, run)| (suite, name.clone(), run));
             let app = check_suite.and_then(|suite| suite.app);
-            CheckRecord {
+            let check = CheckRecord {
                 name,
                 kind: CheckKind::CheckRun,
                 state: check_run_state(&status, conclusion.as_deref()),
@@ -121,44 +95,172 @@ fn record(context: Option<RollupNode>) -> CheckRecord {
                 app_id: app.as_ref().and_then(|app| app.database_id),
                 app: app.map(|app| app.slug),
                 is_required,
-            }
+            };
+            (identity, check)
         }
         Some(RollupNode::StatusContext {
             context,
             state,
             is_required,
             target_url,
-        }) => CheckRecord {
-            name: context,
-            kind: CheckKind::Status,
-            state: status_state(&state),
-            url: target_url,
-            app: None,
-            app_id: None,
-            is_required,
-        },
+        }) => (
+            None,
+            CheckRecord {
+                name: context,
+                kind: CheckKind::Status,
+                state: status_state(&state),
+                url: target_url,
+                app: None,
+                app_id: None,
+                is_required,
+            },
+        ),
         // A context that cannot be read or recognized is evidence of unknown
         // meaning; it must block a passing verdict rather than vanish.
-        Some(RollupNode::Other) | None => CheckRecord {
-            name: INACCESSIBLE_CHECK.to_owned(),
-            kind: CheckKind::CheckRun,
-            state: CheckState::Unknown,
-            url: None,
-            app: None,
-            app_id: None,
-            is_required: None,
-        },
+        Some(RollupNode::Other) | None => (
+            None,
+            CheckRecord {
+                name: INACCESSIBLE_CHECK.to_owned(),
+                kind: CheckKind::Unreadable,
+                state: CheckState::Unknown,
+                url: None,
+                app: None,
+                app_id: None,
+                is_required: None,
+            },
+        ),
     }
 }
 
-/// Whether `page` describes the head and base the read began with.
+/// Drop every check run that a newer run of the same check in the same suite
+/// replaced, as a rerun does; GitHub requires the newer run, not the older.
+fn without_replaced_runs(read: Vec<(Option<RunIdentity>, CheckRecord)>) -> Vec<CheckRecord> {
+    let mut newest: HashMap<(u64, &str), u64> = HashMap::new();
+    for (suite, name, run) in read.iter().filter_map(|(identity, _)| identity.as_ref()) {
+        let latest = newest.entry((*suite, name.as_str())).or_default();
+        *latest = (*latest).max(*run);
+    }
+    let is_current = |identity: &Option<RunIdentity>| {
+        identity.as_ref().is_none_or(|(suite, name, run)| {
+            newest
+                .get(&(*suite, name.as_str()))
+                .is_none_or(|latest| run >= latest)
+        })
+    };
+    let current: Vec<bool> = read
+        .iter()
+        .map(|(identity, _)| is_current(identity))
+        .collect();
+    read.into_iter()
+        .zip(current)
+        .filter_map(|((_, check), is_kept)| is_kept.then_some(check))
+        .collect()
+}
+
+/// What a page leaves the read to do.
+enum Step {
+    /// The read ends, as complete or as incomplete for a reason.
+    End(Completeness),
+    /// Another page follows, from this cursor.
+    Next(Option<String>),
+}
+
+/// Take the contexts of `page` into `read`, and say whether the read goes on.
+///
+/// A page of another revision, a test merge commit with statuses of its own,
+/// a rollup of another commit, or a vanished rollup ends the read incomplete.
+fn take(
+    page: PullRequest,
+    subject: Subject<'_>,
+    is_first_page: bool,
+    read: &mut Vec<(Option<RunIdentity>, CheckRecord)>,
+) -> Result<Step, FetchFailure> {
+    let incomplete = |reason| Ok(Step::End(Completeness::Incomplete(reason)));
+    if !subject.describes(&page) {
+        return incomplete(IncompleteReason::InconsistentRead);
+    }
+    if has_merge_commit_statuses(&page) {
+        return incomplete(IncompleteReason::MergeCommitStatuses);
+    }
+    let node = page
+        .commits
+        .nodes
+        .into_iter()
+        .next()
+        .ok_or(FetchFailure::Protocol)?;
+    // GitHub hides the commit of a private repository from a token that
+    // cannot read its contents.
+    let commit = node.ok_or(FetchFailure::AccessDenied)?.commit;
+    if commit.oid != subject.head_sha {
+        return incomplete(IncompleteReason::StaleRollup);
+    }
+    let Some(rollup) = commit.status_check_rollup else {
+        return Ok(Step::End(without_rollup(is_first_page)));
+    };
+    read.extend(rollup.contexts.nodes.into_iter().map(record));
+    let next = rollup.contexts.page_info;
+    Ok(if next.has_next_page {
+        Step::Next(next.end_cursor)
+    } else {
+        Step::End(Completeness::Complete)
+    })
+}
+
+/// Decide whether the page at `cursor` may be read, after `records` records
+/// and the pages whose cursors are in `cursors`.
+///
+/// Pages are bounded as well as records: an empty page adds no record, and a
+/// server could keep offering one. A cursor offered twice leads back to a page
+/// already read.
+fn admit(
+    cursor: Option<String>,
+    records: usize,
+    cursors: &mut HashSet<String>,
+) -> Result<Step, FetchFailure> {
+    if records >= MAX_RECORDS || cursors.len() + 1 >= MAX_PAGES {
+        return Ok(Step::End(Completeness::Incomplete(
+            IncompleteReason::CollectionLimit,
+        )));
+    }
+    // A further page without a cursor cannot be requested.
+    let cursor = cursor.ok_or(FetchFailure::Protocol)?;
+    if !cursors.insert(cursor.clone()) {
+        return Ok(Step::End(Completeness::Incomplete(
+            IncompleteReason::InconsistentRead,
+        )));
+    }
+    Ok(Step::Next(Some(cursor)))
+}
+
+/// Whether anything has reported on the test merge commit itself.
+///
+/// GitHub then requires the merge commit's statuses rather than the head's,
+/// and this read, which judges the head, cannot answer for them.
+fn has_merge_commit_statuses(page: &PullRequest) -> bool {
+    page.potential_merge_commit
+        .as_ref()
+        .is_some_and(|commit| commit.status_check_rollup.is_some())
+}
+
+/// The head and base a read began with, which every page must describe.
 ///
 /// A retargeted pull request is as much a new subject as a moved head: the
 /// policy of one base must not judge another's checks.
-fn is_same_subject(page: &PullRequest, head_sha: &str, base: &Base) -> bool {
-    page.head_ref_oid == head_sha
-        && page.base_ref_name == base.ref_name
-        && page.base_ref_oid == base.sha
+#[derive(Clone, Copy)]
+struct Subject<'a> {
+    /// Full SHA of the pull request head.
+    head_sha: &'a str,
+    /// The base branch and its commit.
+    base: &'a Base,
+}
+
+impl Subject<'_> {
+    /// Whether `page` describes this head and base.
+    fn describes(self, page: &PullRequest) -> bool {
+        page.head_ref_oid == self.head_sha
+            && page.base_ref_name == self.base.ref_name
+            && page.base_ref_oid == self.base.sha
+    }
 }
 
 /// What a page without a rollup says about the read.
@@ -184,50 +286,32 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             sha: first.base_ref_oid.clone(),
         };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
-        let mut checks = Vec::new();
-        let mut completeness = Completeness::Complete;
+        let mut read = Vec::new();
         let mut page = first;
         let mut is_first_page = true;
-        loop {
-            if !is_same_subject(&page, &head_sha, &base) {
-                completeness = Completeness::Incomplete(IncompleteReason::InconsistentRead);
-                break;
-            }
-            let Some(node) = page.commits.nodes.into_iter().next() else {
-                return Err(FetchFailure::Protocol);
+        let mut cursors = HashSet::new();
+        let completeness = loop {
+            let subject = Subject {
+                head_sha: &head_sha,
+                base: &base,
             };
-            // GitHub hides the commit of a private repository from a token
-            // that cannot read its contents.
-            let commit = node.ok_or(FetchFailure::AccessDenied)?.commit;
-            if commit.oid != head_sha {
-                completeness = Completeness::Incomplete(IncompleteReason::StaleRollup);
-                break;
-            }
-            let Some(rollup) = commit.status_check_rollup else {
-                completeness = without_rollup(is_first_page);
-                break;
+            let step = match take(page, subject, is_first_page, &mut read)? {
+                Step::Next(cursor) => admit(cursor, read.len(), &mut cursors)?,
+                end @ Step::End(_) => end,
             };
-            checks.extend(rollup.contexts.nodes.into_iter().map(record));
-            let next = rollup.contexts.page_info;
-            if !next.has_next_page {
-                break;
+            match step {
+                Step::End(found) => break found,
+                Step::Next(cursor) => page = self.page(&token, cursor).await?,
             }
-            if checks.len() >= MAX_RECORDS {
-                completeness = Completeness::Incomplete(IncompleteReason::CollectionLimit);
-                break;
-            }
-            // A further page without a cursor cannot be requested.
-            let cursor = next.end_cursor.ok_or(FetchFailure::Protocol)?;
-            page = self.page(&token, Some(cursor)).await?;
             is_first_page = false;
-        }
+        };
         Ok(Snapshot {
             requirements: None,
             head_sha,
             attempt: None,
             base,
             pr_state,
-            checks,
+            checks: without_replaced_runs(read),
             jobs: Vec::new(),
             completeness,
             observed_at: self.clock.now(),

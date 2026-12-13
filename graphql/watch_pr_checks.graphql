@@ -1,7 +1,9 @@
 # One page of the checks and commit statuses for a pull request's head commit,
 # with the identity needed to bind the evidence to a revision. `vk watch`
 # pages through `contexts` until the collection is complete or its bound is
-# reached; `rateLimit` feeds the quota accounting.
+# reached; `rateLimit` feeds the quota accounting. Run and suite identifiers
+# let a rerun's newer run replace the older; the test merge commit's rollup
+# shows whether GitHub requires statuses the head cannot answer for.
 query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -9,6 +11,11 @@ query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: Str
       headRefOid
       baseRefName
       baseRefOid
+      potentialMergeCommit {
+        statusCheckRollup {
+          state
+        }
+      }
       commits(last: 1) {
         nodes {
           commit {
@@ -22,12 +29,14 @@ query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: Str
                 nodes {
                   __typename
                   ... on CheckRun {
+                    databaseId
                     name
                     status
                     conclusion
                     isRequired(pullRequestNumber: $number)
                     detailsUrl
                     checkSuite {
+                      databaseId
                       app {
                         slug
                         databaseId

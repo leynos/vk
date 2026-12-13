@@ -1,0 +1,129 @@
+//! Tests for what a read keeps as evidence: GitHub's markings, contexts it
+//! cannot read, runs a rerun replaced, and a test merge commit's statuses.
+
+use rstest::rstest;
+use serde_json::{Value, json};
+
+use super::fetch;
+use crate::watch::http::fake::FakeHttp;
+use crate::watch::snapshot::fixtures::{HEAD, check_run, page};
+use crate::watch::snapshot::{CheckKind, CheckState, Completeness, IncompleteReason};
+
+/// A check run with identifier `id`, named `name`, in the check suite `suite`.
+fn run_in_suite(id: u64, suite: u64, name: &str, conclusion: Option<&str>) -> Value {
+    let status = if conclusion.is_some() {
+        "COMPLETED"
+    } else {
+        "IN_PROGRESS"
+    };
+    json!({
+        "__typename": "CheckRun", "databaseId": id, "name": name, "status": status,
+        "conclusion": conclusion, "detailsUrl": null,
+        "checkSuite": { "databaseId": suite, "app": { "slug": "actions" } }
+    })
+}
+
+#[rstest]
+#[case::unreadable(Value::Null)]
+#[case::new_kind(json!({ "__typename": "DeploymentGate", "name": "prod" }))]
+#[tokio::test]
+async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
+    let http = FakeHttp::default();
+    http.reply(200, &page(HEAD, HEAD, &json!([node]), None));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    assert_eq!(
+        snapshot
+            .checks
+            .first()
+            .map(|check| (check.kind, check.state)),
+        Some((CheckKind::Unreadable, CheckState::Unknown)),
+        "an unreadable context must block a passing verdict, not vanish"
+    );
+}
+
+#[rstest]
+#[case::rerun_under_way(
+    vec![run_in_suite(7, 3, "build", Some("SUCCESS")), run_in_suite(9, 3, "build", None)],
+    vec![CheckState::Pending]
+)]
+#[case::newer_listed_first(
+    vec![run_in_suite(9, 3, "build", Some("FAILURE")), run_in_suite(7, 3, "build", Some("SUCCESS"))],
+    vec![CheckState::Failure]
+)]
+#[case::two_suites(
+    vec![run_in_suite(7, 3, "build", Some("SUCCESS")), run_in_suite(9, 4, "build", Some("FAILURE"))],
+    vec![CheckState::Success, CheckState::Failure]
+)]
+#[tokio::test]
+async fn only_the_newest_run_of_a_check_in_its_suite_is_evidence(
+    #[case] nodes: Vec<Value>,
+    #[case] expected: Vec<CheckState>,
+) {
+    let http = FakeHttp::default();
+    http.reply(200, &page(HEAD, HEAD, &json!(nodes), None));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    let states = snapshot.checks.iter().map(|check| check.state);
+    assert_eq!(
+        states.collect::<Vec<_>>(),
+        expected,
+        "a run its rerun replaced must not stand in for the newer run"
+    );
+}
+
+#[rstest]
+#[case::no_merge_commit(Value::Null, Completeness::Complete)]
+#[case::merge_commit_without_statuses(json!({ "statusCheckRollup": null }), Completeness::Complete)]
+#[case::merge_commit_with_statuses(
+    json!({ "statusCheckRollup": { "state": "SUCCESS" } }),
+    Completeness::Incomplete(IncompleteReason::MergeCommitStatuses)
+)]
+#[tokio::test]
+async fn a_test_merge_commit_with_statuses_of_its_own_is_not_judged_by_the_head(
+    #[case] merge_commit: Value,
+    #[case] expected: Completeness,
+) {
+    let http = FakeHttp::default();
+    let nodes = json!([check_run("build", "COMPLETED", Some("SUCCESS"))]);
+    let mut body = page(HEAD, HEAD, &nodes, None);
+    body.pointer_mut("/data/repository/pullRequest")
+        .and_then(Value::as_object_mut)
+        .expect("fixture has a pull request")
+        .insert("potentialMergeCommit".to_owned(), merge_commit);
+    http.reply(200, &body);
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    assert_eq!(
+        snapshot.completeness, expected,
+        "GitHub requires the test merge commit's own statuses, which the head's cannot answer for"
+    );
+}
+
+#[tokio::test]
+async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
+    let http = FakeHttp::default();
+    let required = json!({
+        "__typename": "CheckRun", "name": "build", "status": "COMPLETED",
+        "conclusion": "SUCCESS", "isRequired": true, "detailsUrl": null, "checkSuite": null
+    });
+    let optional = json!({
+        "__typename": "StatusContext", "context": "preview", "state": "FAILURE",
+        "isRequired": false, "targetUrl": null
+    });
+    let unmarked = check_run("lint", "COMPLETED", Some("SUCCESS"));
+    let nodes = json!([required, optional, unmarked]);
+    http.reply(200, &page(HEAD, HEAD, &nodes, None));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    let markings = snapshot.checks.iter().map(|check| check.is_required);
+    assert_eq!(
+        markings.collect::<Vec<_>>(),
+        [Some(true), Some(false), None],
+        "a marking is carried as given, and a missing one stays unknown"
+    );
+}

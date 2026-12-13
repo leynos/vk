@@ -25,7 +25,7 @@ use super::clock::Clock;
 use super::http::HttpPort;
 use super::reducer::FetchFailure;
 pub(crate) use super::snapshot::Requirement;
-use super::snapshot::{Base, Snapshot, SnapshotSource, Tokens};
+use super::snapshot::{Base, Completeness, PrState, Snapshot, SnapshotSource, Tokens};
 use super::target::PullRequestTarget;
 use super::verdict::{Evaluation, evaluate};
 
@@ -114,6 +114,11 @@ where
 {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let mut snapshot = self.observed.fetch().await?;
+        if snapshot.completeness != Completeness::Complete {
+            // A partial read can support no verdict and may name the wrong
+            // base, so no policy is chosen for it; the reducer reads again.
+            return Ok(snapshot);
+        }
         // A merged or closed pull request is held to the policy too: the
         // reducer still gives a verdict on checks that have finished, and a
         // verdict called required must not rest on every observed check. A
@@ -126,9 +131,11 @@ where
             None => self.refreshed(&snapshot.base).await?,
         };
         let mut checks = select(&requirements, &snapshot.checks);
-        if was_remembered && evaluate(&checks) != Evaluation::Pending {
-            // A verdict may follow this snapshot, and a verdict must rest on
-            // the policy as it is now, not as it was minutes ago.
+        let may_end_the_watch =
+            evaluate(&checks) != Evaluation::Pending || snapshot.pr_state != PrState::Open;
+        if was_remembered && may_end_the_watch {
+            // A verdict or a stop may follow this snapshot, and either must
+            // rest on the policy as it is now, not as it was minutes ago.
             requirements = self.refreshed(&snapshot.base).await?;
             checks = select(&requirements, &snapshot.checks);
         }

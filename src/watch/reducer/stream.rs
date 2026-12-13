@@ -125,8 +125,7 @@ impl WatchState {
     /// blindly.
     fn has_uncovered_checks(&self) -> bool {
         self.last.as_ref().is_none_or(|snapshot| {
-            let has_unannounced =
-                |check: &CheckRecord| matches!(check.kind, CheckKind::Status | CheckKind::Expected);
+            let has_unannounced = |check: &CheckRecord| !matches!(check.kind, CheckKind::CheckRun);
             snapshot.completeness != Completeness::Complete
                 || snapshot.checks.iter().any(has_unannounced)
         })

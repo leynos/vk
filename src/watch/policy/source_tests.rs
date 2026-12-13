@@ -15,8 +15,8 @@ use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
 use crate::watch::snapshot::{
-    Base, CheckKind, CheckRecord, CheckState, Completeness, PrState, Snapshot, SnapshotSource,
-    Tokens,
+    Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, PrState, Snapshot,
+    SnapshotSource, Tokens,
 };
 use crate::watch::target::PullRequestTarget;
 
@@ -28,6 +28,8 @@ struct Observed {
     base_sha: RefCell<String>,
     /// State of the pull request.
     pr_state: Cell<PrState>,
+    /// Whether the read gathered the whole collection.
+    completeness: Cell<Completeness>,
 }
 
 impl Default for Observed {
@@ -36,6 +38,7 @@ impl Default for Observed {
             build: Cell::new(CheckState::Pending),
             base_sha: RefCell::new("b".repeat(40)),
             pr_state: Cell::new(PrState::Open),
+            completeness: Cell::new(Completeness::Complete),
         }
     }
 }
@@ -65,7 +68,7 @@ impl SnapshotSource for &Observed {
                 record("optional", CheckState::Failure),
             ],
             jobs: Vec::new(),
-            completeness: Completeness::Complete,
+            completeness: self.completeness.get(),
             observed_at: chrono::DateTime::UNIX_EPOCH,
         }))
     }
@@ -268,29 +271,68 @@ async fn a_first_snapshot_that_may_decide_reads_the_policy_once() {
 
 #[tokio::test]
 async fn a_moved_base_or_an_old_policy_is_read_again() {
+    let lint = ("lint".to_owned(), CheckKind::Expected, CheckState::Pending);
     let moved = Setting::new();
     moved.require(&["build"]);
-    moved.require(&["build"]);
-    moved
+    moved.require(&["lint"]);
+    let results = moved
         .fetch(2, |_| {
             *moved.observed.base_sha.borrow_mut() = "c".repeat(40);
         })
         .await;
     assert_eq!(
-        moved.policy_requests(),
-        4,
-        "a policy belongs to the base it was read for"
+        (moved.policy_requests(), summary(last(&results))),
+        (4, vec![lint.clone()]),
+        "a policy belongs to the base it was read for, and the new one decides"
     );
 
     let aged = Setting::new();
     aged.require(&["build"]);
-    aged.require(&["build"]);
-    aged.fetch(2, |_| aged.clock.advance(Duration::from_secs(301)))
+    aged.require(&["lint"]);
+    let results = aged
+        .fetch(2, |_| aged.clock.advance(Duration::from_secs(301)))
         .await;
     assert_eq!(
-        aged.policy_requests(),
-        4,
-        "a policy is not trusted for long"
+        (aged.policy_requests(), summary(last(&results))),
+        (4, vec![lint]),
+        "a policy is not trusted for long, and the new one decides"
+    );
+}
+
+#[tokio::test]
+async fn a_partial_read_is_handed_on_without_asking_for_the_policy() {
+    let setting = Setting::new();
+    let partial = Completeness::Incomplete(IncompleteReason::InconsistentRead);
+    setting.observed.completeness.set(partial);
+
+    let results = setting.fetch(1, |_| {}).await;
+
+    let snapshot = first(&results).as_ref().expect("the snapshot is read");
+    assert_eq!(
+        (snapshot.completeness, setting.policy_requests()),
+        (partial, 0),
+        "the base of a partial read may be wrong, so it selects no policy"
+    );
+}
+
+#[tokio::test]
+async fn a_remembered_policy_is_read_again_once_the_pull_request_is_closed() {
+    let setting = Setting::new();
+    setting.require(&["build"]);
+    setting.require(&["lint"]);
+
+    let results = setting
+        .fetch(2, |_| setting.observed.pr_state.set(PrState::Closed))
+        .await;
+
+    let names: Vec<String> = summary(last(&results))
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    assert_eq!(
+        names,
+        ["lint"],
+        "the watch is about to end, and must end on the policy as it is now"
     );
 }
 

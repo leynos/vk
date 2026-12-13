@@ -112,8 +112,8 @@ async fn a_passing_run_yields_a_result_that_names_the_run_and_attempt() {
             document.pointer("/requests/rest"),
             document.pointer("/requests/graphql")
         ),
-        (Some(&json!(6)), Some(&json!(0))),
-        "three reads of two REST requests each, and no GraphQL"
+        (Some(&json!(5)), Some(&json!(0))),
+        "three reads of the run and two of its jobs, since the verification found the run unchanged; no GraphQL"
     );
     insta::assert_snapshot!("session_run_result_satisfied", pretty(&document));
 }

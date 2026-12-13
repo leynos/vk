@@ -4,10 +4,21 @@
 //! schema at compile time and supplies its variables. The response is decoded
 //! into the hand-written shapes below rather than the generated ones: check
 //! states stay plain strings so that a value GitHub adds later is classified
-//! as unknown instead of failing the whole decode.
+//! as unknown instead of failing the whole decode. The request and the
+//! classification of GitHub's reply live here too, so a change of query
+//! shape stays out of the snapshot reader.
 
 use graphql_client::GraphQLQuery;
+use http::Response;
+use hyper::body::Bytes;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
+
+use super::response::usable;
+use crate::watch::api::{ApiClient, ApiError, Secret};
+use crate::watch::http::HttpPort;
+use crate::watch::reducer::FetchFailure;
+use crate::watch::target::PullRequestTarget;
 
 /// Typed `WatchPrChecks` operation: one page of a head commit's checks.
 #[derive(GraphQLQuery)]
@@ -16,7 +27,7 @@ use serde::Deserialize;
     query_path = "graphql/watch_pr_checks.graphql",
     variables_derives = "Clone, Debug"
 )]
-pub(super) struct WatchPrChecks;
+struct WatchPrChecks;
 
 /// GitHub's object identifier scalar, required by the generated variables.
 type GitObjectID = String;
@@ -27,19 +38,70 @@ type GitObjectID = String;
 )]
 type URI = String;
 
+/// Read the page of `target`'s checks that begins at `cursor`.
+///
+/// # Errors
+///
+/// Returns the classified failure when the request cannot be built or sent,
+/// when GitHub refuses it, or when it answers only part of the query.
+pub(super) async fn read_page<H: HttpPort>(
+    api: &ApiClient<'_, H>,
+    token: &Secret,
+    target: &PullRequestTarget,
+    cursor: Option<String>,
+) -> Result<Data, FetchFailure> {
+    let variables = watch_pr_checks::Variables {
+        owner: target.owner.clone(),
+        name: target.repo.clone(),
+        number: i64::try_from(target.number).map_err(|_| FetchFailure::Protocol)?,
+        cursor,
+    };
+    let body = serde_json::to_value(WatchPrChecks::build_query(variables))
+        .map_err(|_| FetchFailure::Protocol)?;
+    decode(api.graphql(token, &body).await)
+}
+
+/// Classify a transport result and decode the response data.
+fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
+    let response = usable(response)?;
+    let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
+        tracing::debug!(%error, "the checks response did not have the expected shape");
+        FetchFailure::Protocol
+    })?;
+    let has_error_kind = |kind: &str| {
+        envelope
+            .errors
+            .iter()
+            .any(|error| error.kind.as_deref() == Some(kind))
+    };
+    if has_error_kind("RATE_LIMITED") {
+        return Err(FetchFailure::Transient);
+    }
+    if has_error_kind("NOT_FOUND") || has_error_kind("FORBIDDEN") {
+        return Err(FetchFailure::AccessDenied);
+    }
+    // Any other error means GitHub could not answer the whole query. Partial
+    // data must not be mistaken for the full evidence.
+    if !envelope.errors.is_empty() {
+        tracing::debug!(errors = ?envelope.errors, "GitHub could not answer the checks query");
+        return Err(FetchFailure::Protocol);
+    }
+    envelope.data.ok_or(FetchFailure::Protocol)
+}
+
 /// Response envelope: data, errors, or both.
 #[derive(Debug, Deserialize)]
-pub(super) struct Envelope {
+struct Envelope {
     /// Operation data, absent when the operation failed outright.
-    pub(super) data: Option<Data>,
+    data: Option<Data>,
     /// Errors GitHub reported.
     #[serde(default)]
-    pub(super) errors: Vec<WireError>,
+    errors: Vec<WireError>,
 }
 
 /// One GraphQL error.
 #[derive(Debug, Deserialize)]
-pub(super) struct WireError {
+struct WireError {
     /// GitHub's error category, such as `RATE_LIMITED` or `NOT_FOUND`.
     #[serde(rename = "type")]
     pub(super) kind: Option<String>,
@@ -84,6 +146,17 @@ pub(super) struct PullRequest {
     pub(super) base_ref_oid: String,
     /// The last commit, which carries the rollup.
     pub(super) commits: Commits,
+    /// The commit GitHub would create by merging, when it has made one.
+    #[serde(default)]
+    pub(super) potential_merge_commit: Option<MergeCommit>,
+}
+
+/// The test merge commit, as far as its own statuses go.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MergeCommit {
+    /// Present when anything has reported on the merge commit itself.
+    pub(super) status_check_rollup: Option<IgnoredAny>,
 }
 
 /// Commit connection.
@@ -147,6 +220,9 @@ pub(super) enum RollupNode {
     /// A check run.
     #[serde(rename_all = "camelCase")]
     CheckRun {
+        /// Identifier, assigned in increasing order, so a rerun's is larger.
+        #[serde(default)]
+        database_id: Option<u64>,
         /// Check name.
         name: String,
         /// Lifecycle status.
@@ -182,6 +258,9 @@ pub(super) enum RollupNode {
 /// Check suite wrapper.
 #[derive(Debug, Deserialize)]
 pub(super) struct CheckSuite {
+    /// Identifier of the suite; a rerun's runs join the suite they replace.
+    #[serde(default, rename = "databaseId")]
+    pub(super) database_id: Option<u64>,
     /// App that created the suite.
     pub(super) app: Option<App>,
 }

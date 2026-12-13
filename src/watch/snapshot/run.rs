@@ -2,8 +2,12 @@
 //!
 //! The run itself is the evidence a verdict rests on: GitHub decides whether
 //! a run passed, including for jobs that are allowed to fail. The jobs of the
-//! run's current attempt are read alongside for display. Each request is
-//! counted, and the job collection is bounded like any other.
+//! run's current attempt are read alongside for display, when the run has
+//! changed or they are old. Each request is counted, and the job collection
+//! is bounded like any other.
+
+use std::cell::RefCell;
+use std::time::Duration;
 
 use http::Response;
 use hyper::body::Bytes;
@@ -23,6 +27,10 @@ use crate::watch::clock::Clock;
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::RunTarget;
+
+/// Longest time the jobs of an unchanged run are shown without reading them
+/// again: the scheduled reconciliation of an otherwise unchanged tick.
+const JOBS_MAX_AGE: Duration = Duration::from_secs(300);
 
 /// Jobs requested per page; the most GitHub returns.
 const JOBS_PER_PAGE: usize = 100;
@@ -69,7 +77,24 @@ struct JobReply {
     html_url: Option<String>,
 }
 
+/// What a run looked like, as far as its jobs could have changed with it.
+type RunIdentity = (u64, Option<String>, Option<String>, String);
+
+/// The jobs last read in full, and for which run.
+struct KnownJobs {
+    /// The run they were read with.
+    run: RunIdentity,
+    /// The jobs.
+    jobs: Vec<CheckRecord>,
+    /// Monotonic time of the read.
+    read_at: Duration,
+}
+
 /// Reads snapshots of one workflow run through REST.
+///
+/// The jobs are for display, so an unchanged tick reads the run alone and
+/// shows the jobs it last read, as the design's request budget asks; they are
+/// read again when the run changes and at least every [`JOBS_MAX_AGE`].
 pub(crate) struct RunSnapshots<'a, H, C, P> {
     /// Run to read.
     pub(crate) target: &'a RunTarget,
@@ -79,9 +104,55 @@ pub(crate) struct RunSnapshots<'a, H, C, P> {
     pub(crate) clock: &'a C,
     /// Installation token, renewed before it expires.
     pub(crate) tokens: &'a Tokens<'a, C, P>,
+    /// The jobs last read in full.
+    known: RefCell<Option<KnownJobs>>,
 }
 
-impl<H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'_, H, C, P> {
+impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
+    /// A reader of `target` that has read nothing yet.
+    pub(crate) const fn new(
+        target: &'a RunTarget,
+        api: ApiClient<'a, H>,
+        clock: &'a C,
+        tokens: &'a Tokens<'a, C, P>,
+    ) -> Self {
+        Self {
+            target,
+            api,
+            clock,
+            tokens,
+            known: RefCell::new(None),
+        }
+    }
+
+    /// The jobs read for `run` recently enough to show again.
+    fn remembered(&self, run: &RunIdentity) -> Option<Vec<CheckRecord>> {
+        let known = self.known.borrow();
+        let known = known.as_ref()?;
+        let age = self.clock.elapsed().saturating_sub(known.read_at);
+        (known.run == *run && age < JOBS_MAX_AGE).then(|| known.jobs.clone())
+    }
+
+    /// The jobs of `run`, read again unless they are remembered.
+    async fn current_jobs(
+        &self,
+        run: RunIdentity,
+        token: &Secret,
+    ) -> Result<(Vec<CheckRecord>, Completeness), FetchFailure> {
+        if let Some(jobs) = self.remembered(&run) {
+            return Ok((jobs, Completeness::Complete));
+        }
+        let (jobs, completeness) = self.jobs(run.0, token).await?;
+        // Only a whole list is worth showing again; a partial one is read
+        // again at the next tick.
+        *self.known.borrow_mut() = (completeness == Completeness::Complete).then(|| KnownJobs {
+            run,
+            jobs: jobs.clone(),
+            read_at: self.clock.elapsed(),
+        });
+        Ok((jobs, completeness))
+    }
+
     /// Path of the run under its repository.
     fn run_path(&self) -> String {
         let target = self.target;
@@ -161,7 +232,13 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let token = self.tokens.current().await?;
         let run: RunReply = self.get(&self.run_path(), &token).await?;
-        let (jobs, completeness) = self.jobs(run.run_attempt, &token).await?;
+        let identity = (
+            run.run_attempt,
+            run.status.clone(),
+            run.conclusion.clone(),
+            run.head_sha.clone(),
+        );
+        let (jobs, completeness) = self.current_jobs(identity, &token).await?;
         let evidence = CheckRecord {
             state: rest_state(run.status.as_deref(), run.conclusion.as_deref()),
             name: run.name.unwrap_or_else(|| UNNAMED_RUN.to_owned()),

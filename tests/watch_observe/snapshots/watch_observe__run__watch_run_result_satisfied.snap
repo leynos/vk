@@ -41,7 +41,7 @@ expression: without_timestamp(document)
     "graphql": 0,
     "graphql_points": 0,
     "reconnects": 0,
-    "rest": 8
+    "rest": 7
   },
   "schema_version": "1",
   "target": {

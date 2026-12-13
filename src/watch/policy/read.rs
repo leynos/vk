@@ -44,9 +44,10 @@ struct Rule {
 /// Settings of a rule, as far as required checks need them.
 #[derive(Debug, Deserialize)]
 struct RuleParameters {
-    /// Checks a `required_status_checks` rule names.
+    /// Checks a `required_status_checks` rule names; absent from a reply
+    /// this program cannot read as a list of checks.
     #[serde(default)]
-    required_status_checks: Vec<RuleCheck>,
+    required_status_checks: Option<Vec<RuleCheck>>,
 }
 
 /// One check a ruleset requires.
@@ -64,7 +65,7 @@ struct RuleCheck {
 struct Protection {
     /// Required names, without bindings; the older form of `checks`.
     #[serde(default)]
-    contexts: Vec<String>,
+    contexts: Option<Vec<String>>,
     /// Required names with the app each is bound to.
     #[serde(default)]
     checks: Option<Vec<ProtectionCheck>>,
@@ -100,8 +101,11 @@ impl Rule {
         match self.kind.as_str() {
             REQUIRED_STATUS_CHECKS => {
                 let parameters = self.parameters.ok_or(FetchFailure::Protocol)?;
-                let checks = parameters.required_status_checks.into_iter();
+                let checks = parameters
+                    .required_status_checks
+                    .ok_or(FetchFailure::Protocol)?;
                 Ok(checks
+                    .into_iter()
                     .map(|check| Requirement {
                         context: check.context,
                         app_id: binding(check.integration_id),
@@ -116,20 +120,24 @@ impl Rule {
 
 impl Protection {
     /// The requirements classic protection adds.
-    fn requirements(self) -> Vec<Requirement> {
+    ///
+    /// A reply that carries neither list says nothing about what is
+    /// required, which is not the same as requiring nothing.
+    fn requirements(self) -> Result<Vec<Requirement>, FetchFailure> {
         let unbound = |context| Requirement {
             context,
             app_id: None,
         };
-        match self.checks {
-            Some(checks) => checks
+        match (self.checks, self.contexts) {
+            (Some(checks), _) => Ok(checks
                 .into_iter()
                 .map(|check| Requirement {
                     context: check.context,
                     app_id: binding(check.app_id),
                 })
-                .collect(),
-            None => self.contexts.into_iter().map(unbound).collect(),
+                .collect()),
+            (None, Some(contexts)) => Ok(contexts.into_iter().map(unbound).collect()),
+            (None, None) => Err(FetchFailure::Protocol),
         }
     }
 }
@@ -229,7 +237,7 @@ impl<H: HttpPort> Reader<'_, H> {
             return Ok(Vec::new());
         }
         match response.status() {
-            StatusCode::OK => Ok(decode::<Protection>(&response)?.requirements()),
+            StatusCode::OK => decode::<Protection>(&response)?.requirements(),
             status => Err(refused(status, PolicyLoss::ProtectionInaccessible)),
         }
     }

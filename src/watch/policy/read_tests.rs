@@ -287,10 +287,13 @@ async fn a_rate_limit_or_a_lost_connection_is_tried_again_later() {
     }
 }
 
+#[rstest]
+#[case::no_parameters(json!({ "type": "required_status_checks" }))]
+#[case::no_check_list(json!({ "type": "required_status_checks", "parameters": {} }))]
 #[tokio::test]
-async fn a_malformed_status_rule_is_a_protocol_failure() {
+async fn a_malformed_status_rule_is_a_protocol_failure(#[case] rule: Value) {
     let http = FakeHttp::default();
-    http.reply(200, &json!([{ "type": "required_status_checks" }]));
+    http.reply(200, &json!([rule]));
 
     let outcome = read_branch(&http, "main").await;
 
@@ -298,6 +301,21 @@ async fn a_malformed_status_rule_is_a_protocol_failure() {
         outcome.result,
         Err(FetchFailure::Protocol),
         "a status rule without its checks cannot be read as requiring none"
+    );
+}
+
+#[tokio::test]
+async fn classic_protection_that_names_no_list_is_a_protocol_failure() {
+    let http = FakeHttp::default();
+    http.reply(200, &json!([]));
+    http.reply(200, &json!({ "strict": true }));
+
+    let outcome = read_branch(&http, "main").await;
+
+    assert_eq!(
+        outcome.result,
+        Err(FetchFailure::Protocol),
+        "a reply with neither list cannot be read as requiring nothing"
     );
 }
 

@@ -21,15 +21,21 @@ pub(crate) struct CheckChange {
     pub(crate) to: Option<CheckState>,
 }
 
-/// Mechanism and name: what two reads of one check have in common.
-type Identity<'a> = (&'static str, &'a str);
+/// Mechanism, name and reporting app: what two reads of one check have in
+/// common. Two apps may report under one name, in an order that may change.
+type Identity<'a> = (&'static str, &'a str, Option<u64>);
+
+/// The identity of `check`.
+fn identity(check: &CheckRecord) -> Identity<'_> {
+    (check.kind.as_str(), check.name.as_str(), check.app_id)
+}
 
 /// Group the states of `checks` by identity, in the order they appear.
 fn states_by_identity(checks: &[CheckRecord]) -> HashMap<Identity<'_>, Vec<&CheckState>> {
     let mut grouped: HashMap<Identity<'_>, Vec<&CheckState>> = HashMap::new();
     for check in checks {
         grouped
-            .entry((check.kind.as_str(), check.name.as_str()))
+            .entry(identity(check))
             .or_default()
             .push(&check.state);
     }
@@ -41,9 +47,7 @@ fn states_by_identity(checks: &[CheckRecord]) -> HashMap<Identity<'_>, Vec<&Chec
 fn with_ordinals(checks: &[CheckRecord]) -> impl Iterator<Item = (&CheckRecord, usize)> {
     let mut seen: HashMap<Identity<'_>, usize> = HashMap::new();
     checks.iter().map(move |check| {
-        let ordinal = seen
-            .entry((check.kind.as_str(), check.name.as_str()))
-            .or_default();
+        let ordinal = seen.entry(identity(check)).or_default();
         let position = *ordinal;
         *ordinal += 1;
         (check, position)
@@ -68,7 +72,7 @@ pub(crate) fn check_changes(before: &[CheckRecord], after: &[CheckRecord]) -> Ve
                     check: &CheckRecord,
                     position: usize| {
         grouped
-            .get(&(check.kind.as_str(), check.name.as_str()))
+            .get(&identity(check))
             .and_then(|states| states.get(position))
             .map(|state| *(*state))
     };
@@ -122,6 +126,14 @@ mod tests {
         check(CheckKind::CheckRun, name, state)
     }
 
+    /// A check run named `name` reported by the app `app_id`.
+    fn from_app(name: &str, app_id: u64, state: CheckState) -> CheckRecord {
+        CheckRecord {
+            app_id: Some(app_id),
+            ..run(name, state)
+        }
+    }
+
     /// A change of the check run `name`.
     fn change(name: &str, from: Option<CheckState>, to: Option<CheckState>) -> CheckChange {
         CheckChange {
@@ -151,6 +163,11 @@ mod tests {
     #[case::reordered(
         vec![run("a", CheckState::Success), run("b", CheckState::Pending)],
         vec![run("b", CheckState::Pending), run("a", CheckState::Success)],
+        vec![]
+    )]
+    #[case::namesakes_from_two_apps_reordered(
+        vec![from_app("test", 1, CheckState::Pending), from_app("test", 2, CheckState::Success)],
+        vec![from_app("test", 2, CheckState::Success), from_app("test", 1, CheckState::Pending)],
         vec![]
     )]
     #[case::one_of_two_namesakes(
