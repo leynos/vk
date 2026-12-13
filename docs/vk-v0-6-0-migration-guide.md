@@ -50,6 +50,15 @@ Windows drive-relative selector such as `C:selected.toml`, or a selector that
 still has no absolute drive after anchoring, is rejected instead of resolving
 against process state.
 
+## New commands need no migration
+
+`vk watch` waits for a pull request's or workflow run's checks as a GitHub App
+installation, and never reads the personal token; see
+[Watch CI for a pull request](users-guide.md#watch-ci-for-a-pull-request).
+`vk context --json` describes the commands to an agent; see
+[Describe the commands to an agent](users-guide.md#describe-the-commands-to-an-agent).
+Existing commands and configuration are unaffected.
+
 ## Verification
 
 Run the repository gates after upgrading:

@@ -220,6 +220,27 @@ where
     C: Clock,
     P: TokenProvider,
 {
+    /// Whether the account is known to lack the preview. A ledger that cannot
+    /// be read knows nothing: the watch asks GitHub, through the same ledger
+    /// that defers every other request.
+    fn is_known_disabled(&self) -> bool {
+        match self.capability.is_known_disabled(self.installation_id) {
+            Ok(is_disabled) => is_disabled,
+            Err(error) => {
+                tracing::warn!(%error, "event stream enrolment unknown; asking GitHub");
+                false
+            }
+        }
+    }
+
+    /// Remember that the account lacks the preview. Forgetting costs one
+    /// request next time, nothing more.
+    fn note_disabled(&self) {
+        if let Err(error) = self.capability.note_disabled(self.installation_id) {
+            tracing::warn!(%error, "could not record that event streams are not enabled");
+        }
+    }
+
     /// Listen until no stream can be had or nobody is being told.
     ///
     /// The future is meant to be dropped when the observation ends; nothing
@@ -227,7 +248,7 @@ where
     /// is shared by every watch of the same pull request and expires by
     /// itself.
     pub(crate) async fn run(&self, signals: Signals) {
-        if self.capability.is_known_disabled(self.installation_id) {
+        if self.is_known_disabled() {
             // If the observation has already ended, nobody needs to know.
             signals
                 .send(StreamSignal::Unavailable(StreamLoss::NotEnabled))
@@ -241,7 +262,7 @@ where
             let ended = self.listen_once(&mut subscription, &signals).await;
             let (signal, next) = recovery.after(ended, self.clock);
             if signal == StreamSignal::Unavailable(StreamLoss::NotEnabled) {
-                self.capability.note_disabled(self.installation_id);
+                self.note_disabled();
             }
             let is_heard = signals.send(signal).await.is_ok();
             match next {

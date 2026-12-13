@@ -7,6 +7,7 @@
 
 use chrono::Duration as ChronoDuration;
 
+use super::StoreError;
 use super::file::FileBudget;
 use crate::watch::clock::Clock;
 
@@ -14,39 +15,42 @@ use crate::watch::clock::Clock;
 const DISABLED_FOR_MINUTES: i64 = 60;
 
 /// What this host knows about event streams for an installation.
+///
+/// Asking is a query: it neither locks nor writes the ledger. Both methods
+/// report a ledger they cannot use, and the caller decides what that means.
 pub(crate) trait StreamCapability {
     /// Whether the installation was recently found not to be enrolled.
-    fn is_known_disabled(&self, installation_id: u64) -> bool;
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`StoreError`] when the ledger cannot be read.
+    fn is_known_disabled(&self, installation_id: u64) -> Result<bool, StoreError>;
     /// Record that the installation is not enrolled.
-    fn note_disabled(&self, installation_id: u64);
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`StoreError`] when the ledger cannot be updated.
+    fn note_disabled(&self, installation_id: u64) -> Result<(), StoreError>;
 }
 
 impl<C: Clock> StreamCapability for FileBudget<'_, C> {
-    fn is_known_disabled(&self, installation_id: u64) -> bool {
+    fn is_known_disabled(&self, installation_id: u64) -> Result<bool, StoreError> {
         let key = self.installation_key(installation_id);
         let now = self.now();
-        // A ledger that cannot be read knows nothing; asking GitHub again
-        // is then deferred by the ledger like any other request.
-        self.store()
-            .update(|ledger| {
-                ledger
-                    .streams_disabled_until
-                    .get(&key)
-                    .is_some_and(|until| *until > now)
-            })
-            .unwrap_or(false)
+        self.store().peek(|ledger| {
+            ledger
+                .streams_disabled_until
+                .get(&key)
+                .is_some_and(|until| *until > now)
+        })
     }
 
-    fn note_disabled(&self, installation_id: u64) {
+    fn note_disabled(&self, installation_id: u64) -> Result<(), StoreError> {
         let key = self.installation_key(installation_id);
         let until = self.now() + ChronoDuration::minutes(DISABLED_FOR_MINUTES);
-        let noted = self.store().update(|ledger| {
+        self.store().update(|ledger| {
             ledger.streams_disabled_until.insert(key, until);
-        });
-        if let Err(error) = noted {
-            // Forgetting costs one request next time, nothing more.
-            tracing::debug!(%error, "could not record that event streams are not enabled");
-        }
+        })
     }
 }
 

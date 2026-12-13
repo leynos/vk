@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
 pub(crate) use headers::{Pause, RateReport, is_rate_limited, rate_report};
-pub(crate) use store::LedgerStore;
+pub(crate) use store::{LedgerStore, StoreError};
 
 /// Which of GitHub's allowances a request is charged to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +65,16 @@ pub(crate) enum DeferralReason {
     Busy,
     /// The ledger could not be locked, read, or written.
     LedgerUnavailable,
+}
+
+impl Family {
+    /// Stable name used as a metric label.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rest => "rest",
+            Self::Graphql => "graphql",
+        }
+    }
 }
 
 impl DeferralReason {
@@ -124,7 +134,7 @@ pub(crate) mod fake {
     use std::cell::RefCell;
 
     use super::{
-        Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation,
+        Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation, StoreError,
         StreamCapability,
     };
 
@@ -162,12 +172,13 @@ pub(crate) mod fake {
     }
 
     impl StreamCapability for FakeCapability {
-        fn is_known_disabled(&self, installation_id: u64) -> bool {
-            self.disabled.borrow().contains(&installation_id)
+        fn is_known_disabled(&self, installation_id: u64) -> Result<bool, StoreError> {
+            Ok(self.disabled.borrow().contains(&installation_id))
         }
 
-        fn note_disabled(&self, installation_id: u64) {
+        fn note_disabled(&self, installation_id: u64) -> Result<(), StoreError> {
             self.disabled.borrow_mut().push(installation_id);
+            Ok(())
         }
     }
 

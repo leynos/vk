@@ -5,15 +5,21 @@
 //! response or an event is never given a credential.
 
 use std::cell::Cell;
+use std::time::Instant;
 
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use http::{HeaderValue, Method, Request, Response};
 use hyper::body::Bytes;
+use metrics::counter;
 use thiserror::Error;
+use tracing::Instrument;
 use url::{Host, Url};
 
 use super::budget::{Account, Bucket, Budget, Deferral, Family, Reservation, rate_report};
-use super::http::{HttpError, HttpPort, Opened, StreamPort};
+use super::http::{HttpError, HttpPort, Opened, StreamPort, record_request};
+
+/// Metric counting requests the shared budget held back, by reason.
+const DEFERRAL_COUNT: &str = "vk.watch.requests.deferred.total";
 
 /// The production API origin.
 const GITHUB_API_ORIGIN: &str = "https://api.github.com";
@@ -294,7 +300,10 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         family: Family,
     ) -> Result<Response<Bytes>, ApiError> {
         let reservation = self.admit(Bucket { account, family }).await?;
-        let outcome = self.http.send(request).await;
+        let started = Instant::now();
+        let span = tracing::debug_span!("watch_request", family = family.as_str());
+        let outcome = self.http.send(request).instrument(span).await;
+        record_request(family.as_str(), &outcome, started);
         let report = outcome.as_ref().ok().map(rate_report);
         self.budget.settle(reservation, report.as_ref());
         Ok(outcome?)
@@ -308,6 +317,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
                 until = ?deferral.until,
                 "request deferred by the shared budget"
             );
+            counter!(DEFERRAL_COUNT, "reason" => deferral.reason.as_str()).increment(1);
             ApiError::Deferred(deferral)
         })?;
         let counter = match bucket.family {

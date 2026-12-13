@@ -120,6 +120,8 @@ that exercises the behaviour:
   workflow behaviour.
 - End-to-end tests under `tests/e2e/` for externally observable workflows.
 - Snapshot tests where output format consistency matters.
+- Behavioural scenarios in `tests/features/*.feature`, bound by `rstest-bdd`
+  step definitions in `tests/watch_bdd.rs` and `tests/watch_bdd/`.
 
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
@@ -285,6 +287,10 @@ Rules that hold across these modules:
   owns the lock and the file; `FileBudget` only joins them. A request that is
   not admitted surfaces as `ApiError::Deferred`, and the reducer waits it out as
   `Blocking::Deferred`. Tests use `budget::fake`.
+- `http::record_request`, called only from `ApiClient::send`, counts
+  `vk.watch.requests.total` and times `vk.watch.request.duration.seconds` by
+  `family`, `outcome`, and `status_class`; `vk.watch.requests.deferred.total`
+  counts deferrals by `reason`. Labels are fixed classes, never paths or tokens.
 - An event is a reason to read and nothing else. `stream::Listener` sends the
   driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
   parses a payload; `reducer/stream.rs` owns what they mean, including

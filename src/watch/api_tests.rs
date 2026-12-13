@@ -1,6 +1,9 @@
 //! Tests for origin validation, credential redaction, and budget
 //! admission of every request.
 
+use std::future::Future;
+
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use rstest::rstest;
 use serde_json::json;
 
@@ -213,5 +216,85 @@ async fn a_limit_named_in_a_body_reaches_the_budget_as_a_pause() {
         pauses,
         [Some(Pause::Unspecified), Some(Pause::Unspecified)],
         "the shared ledger is told to stay away before the caller decodes the refusal"
+    );
+}
+
+/// Labels and value of every counter named `name` that `run` records.
+async fn counters<F: Future>(name: &str, run: impl FnOnce() -> F) -> Vec<(Vec<String>, u64)> {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    {
+        let _recording = metrics::set_default_local_recorder(&recorder);
+        run().await;
+    }
+    let counted = snapshotter.snapshot().into_vec().into_iter();
+    counted
+        .filter_map(|(key, _, _, value)| match value {
+            DebugValue::Counter(count) if key.key().name() == name => {
+                let labels = key
+                    .key()
+                    .labels()
+                    .map(|label| format!("{}={}", label.key(), label.value()));
+                Some((labels.collect(), count))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn every_request_sent_is_counted_by_family_and_outcome() {
+    let http = FakeHttp::default();
+    http.reply(503, &json!({})).fail(HttpError::Timeout);
+    let (origin, counts, budget) = (
+        ApiOrigin::github(),
+        RequestCounts::default(),
+        OpenBudget::default(),
+    );
+    let api = ApiClient::new(&http, &origin, &counts, &budget);
+
+    let mut counted = counters("vk.watch.requests.total", || async {
+        drop(api.get("/rate_limit", &installation_token()).await);
+        drop(
+            api.graphql(&installation_token(), &json!({ "query": "{}" }))
+                .await,
+        );
+    })
+    .await;
+    counted.sort();
+
+    let labels = |family: &str, outcome: &str, class: &str| {
+        vec![
+            format!("family={family}"),
+            format!("outcome={outcome}"),
+            format!("status_class={class}"),
+        ]
+    };
+    assert_eq!(
+        counted,
+        [
+            (labels("graphql", "timeout", "none"), 1),
+            (labels("rest", "response", "5xx"), 1)
+        ],
+        "each request is counted once, with only bounded labels"
+    );
+}
+
+#[tokio::test]
+async fn a_deferral_is_counted_by_its_reason() {
+    let http = FakeHttp::default();
+    let (origin, counts) = (ApiOrigin::github(), RequestCounts::default());
+    let budget = ClosedBudget(DeferralReason::Busy);
+    let api = ApiClient::new(&http, &origin, &counts, &budget);
+
+    let counted = counters("vk.watch.requests.deferred.total", || async {
+        drop(api.get("/rate_limit", &installation_token()).await);
+    })
+    .await;
+
+    assert_eq!(
+        counted,
+        [(vec!["reason=quota_busy".to_owned()], 1)],
+        "a request the shared budget holds back is counted by why"
     );
 }

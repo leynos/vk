@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
+use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
 use fd_lock::RwLock;
 use ortho_config::EnvSource;
@@ -80,6 +81,27 @@ impl LedgerStore {
             })
             .map(|state| state.join("vk"));
         Self { directory }
+    }
+
+    /// Answer `query` from the ledger without locking, writing, or creating
+    /// anything.
+    ///
+    /// A writer replaces the ledger by renaming a whole file over it, so a
+    /// reader without the lock still sees one complete ledger.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`StoreError`] when the ledger exists but cannot be read.
+    pub(crate) fn peek<T>(&self, query: impl FnOnce(&Ledger) -> T) -> Result<T, StoreError> {
+        let path = self
+            .directory
+            .as_ref()
+            .ok_or(StoreError::NoStateDirectory)?;
+        match Dir::open_ambient_dir(path, ambient_authority()) {
+            Ok(directory) => read(&directory).map(|ledger| query(&ledger)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(query(&Ledger::default())),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Read the ledger, apply `change`, and write it back, all under the

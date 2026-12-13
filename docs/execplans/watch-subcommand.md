@@ -883,6 +883,27 @@ test lines.
   no verification read follows an overtaken one covers the property instead.
   Date/Author: 2026-12-13, implementing agent.
 
+- D42. Decision (2026-12-13, pre-merge checks of pull request 464). Asking
+  whether an account lacks the Event Streams preview is now a query:
+  `LedgerStore::peek` reads the ledger without the lock and creates nothing,
+  and both `StreamCapability` methods return the `StoreError`, so the listener
+  decides (and logs at `warn`) that an unreadable ledger means "ask GitHub".
+  Lock-free reading is sound because a writer renames a whole file over the
+  ledger. `asking_neither_locks_nor_writes_the_ledger` fails against the old
+  locked rewrite. `ApiClient::send` now runs each request in a `watch_request`
+  span and records it through `http::record_request`, which counts and times it
+  by `family`, `outcome`, and `status_class` (reusing `resolve::status_class`);
+  deferrals are counted by `reason`. Both are tested through `ApiClient` with a
+  local `DebuggingRecorder`. The developers' guide names the behavioural
+  scenarios and the metrics; the v0.6.0 migration guide signposts `vk watch` and
+  `vk context --json`. Not repaired, with reasons given on the pull request:
+  `plan` converting `WatchArgs` (it is the validation boundary from arguments
+  to the domain plan, and the policy enums are plain value types), the serde
+  derives in `budget::model` (the ledger is that model's persisted form,
+  versioned by `LEDGER_VERSION`), and the path and I/O kind in `AuthError`
+  (operators need both, and neither is secret). Date/Author: 2026-12-13,
+  implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1366,3 +1387,6 @@ the reducer, verdict, and output modules are pure.
   and snapshot reads), and the files budget now stands at its limit of 175.
 - 2026-12-13: recorded D41, the third group of formal-review repairs (tests
   and documentation); documentation stands at 1,479 of 1,500 net lines.
+- 2026-12-13: recorded D42, the pre-merge-check repairs (a read-only stream
+  capability query and watch request metrics); documentation stands at 1,494 of
+  1,500 net lines.
