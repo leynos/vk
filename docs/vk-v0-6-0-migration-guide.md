@@ -57,7 +57,7 @@ installation, and never reads the personal token; see
 [Watch CI for a pull request](users-guide.md#watch-ci-for-a-pull-request).
 `vk context --json` describes the commands to an agent; see
 [Describe the commands to an agent](users-guide.md#describe-the-commands-to-an-agent).
-Existing commands and configuration are unaffected.
+Adopting them requires no change beyond those described above.
 
 ## Verification
 

@@ -10,6 +10,7 @@ use crate::watch::api::Secret;
 use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::watch::clock::Clock;
 use crate::watch::reducer::FetchFailure;
+use crate::watch::telemetry;
 
 /// The latest a token is renewed before it expires.
 const RENEWAL_MARGIN: Duration = Duration::from_mins(5);
@@ -77,17 +78,26 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
     /// GitHub could not be reached, otherwise as access denied.
     pub(crate) async fn current(&self) -> Result<Secret, FetchFailure> {
         if self.renewal_due_in().is_zero() {
-            let renewed =
-                self.provider.installation_token(self.scope).await.map_err(
-                    |error| match error {
-                        AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
-                        error if error.is_retryable() => FetchFailure::Transient,
-                        _ => FetchFailure::AccessDenied,
-                    },
-                )?;
+            let renewed = self.provider.installation_token(self.scope).await;
+            telemetry::record_token_renewal(renewal_outcome(renewed.as_ref().err()));
+            let renewed = renewed.map_err(|error| match error {
+                AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
+                error if error.is_retryable() => FetchFailure::Transient,
+                _ => FetchFailure::AccessDenied,
+            })?;
             self.credential.replace(renewed);
         }
         Ok(self.credential.borrow().token.clone())
+    }
+}
+
+/// How a renewal ended, as a metric label.
+const fn renewal_outcome(error: Option<&AuthError>) -> &'static str {
+    match error {
+        None => "renewed",
+        Some(AuthError::Deferred(_)) => "deferred",
+        Some(error) if error.is_retryable() => "transient",
+        Some(_) => "denied",
     }
 }
 
@@ -104,6 +114,7 @@ mod tests {
     use crate::watch::budget::DeferralReason;
     use crate::watch::clock::fake::FakeClock;
     use crate::watch::reducer::FetchFailure;
+    use crate::watch::telemetry::counters;
 
     /// What asking for the current token produced.
     struct Asked {
@@ -195,5 +206,36 @@ mod tests {
             Err(expected),
             "an expiring token is never used after a failed renewal"
         );
+    }
+
+    #[rstest]
+    #[case::renewed(None, "renewed")]
+    #[case::unavailable(Some(AuthError::Unavailable), "transient")]
+    #[case::rejected(Some(AuthError::AppRejected), "denied")]
+    #[case::deferred(Some(AuthError::Deferred(DeferralReason::Reserve)), "deferred")]
+    #[tokio::test]
+    async fn each_renewal_is_counted_by_outcome(
+        #[case] error: Option<AuthError>,
+        #[case] outcome: &str,
+    ) {
+        let provider = error.map_or_else(
+            || FakeProvider::issuing("ghs_renewed"),
+            FakeProvider::failing,
+        );
+        let counted = counters("vk.watch.token.renewals.total", || ask(120, provider)).await;
+        assert_eq!(
+            counted,
+            [(vec![format!("outcome={outcome}")], 1)],
+            "a renewal is counted once, by how it ended"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_token_still_fresh_is_not_counted_as_renewed() {
+        let counted = counters("vk.watch.token.renewals.total", || {
+            ask(3600, FakeProvider::issuing("ghs_renewed"))
+        })
+        .await;
+        assert!(counted.is_empty(), "no renewal took place: {counted:?}");
     }
 }

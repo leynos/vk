@@ -120,8 +120,10 @@ that exercises the behaviour:
   workflow behaviour.
 - End-to-end tests under `tests/e2e/` for externally observable workflows.
 - Snapshot tests where output format consistency matters.
-- Behavioural scenarios in `tests/features/*.feature`, bound by `rstest-bdd`
-  step definitions in `tests/watch_bdd.rs` and `tests/watch_bdd/`.
+- Behavioural scenarios, written in Gherkin in `tests/features/*.feature` and
+  bound by `rstest-bdd` and `rstest-bdd-macros` step definitions in
+  `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
+  what a user of the binary observes, such as an exit code or a document.
 
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
@@ -279,18 +281,27 @@ Rules that hold across these modules:
   names some limits only in the body, in a 403 message or a GraphQL error of an
   answer with status 200, so it reads both, and `ApiClient::send` settles the
   resulting pause with the ledger before any caller decodes the reply.
-- Every request is admitted by `budget::Budget` inside `api::ApiClient::send`
-  and settled there with the response's rate headers; nothing else reserves or
-  settles, and no code sends through `HttpPort` directly. A `Secret` knows
-  whose allowance it draws on, so a new call site cannot charge the wrong one.
-  `budget::model` is pure and owns the rules (`INV-budget`); `budget::store`
-  owns the lock and the file; `FileBudget` only joins them. A request that is
-  not admitted surfaces as `ApiError::Deferred`, and the reducer waits it out as
+- Every request is admitted by `budget::Budget` inside `api::ApiClient` (in
+  `send`, or `open_stream` for the event stream) and settled there with the
+  response's rate headers; nothing else reserves or settles, and no code sends
+  through `HttpPort` or `StreamPort` directly. A `Secret` knows whose allowance
+  it draws on, so a new call site cannot charge the wrong one. `budget::model`
+  is pure and owns the rules (`INV-budget`); `budget::store` owns the lock and
+  the file; `FileBudget` only joins them. A request that is not admitted
+  surfaces as `ApiError::Deferred`, and the reducer waits it out as
   `Blocking::Deferred`. Tests use `budget::fake`.
-- `http::record_request`, called only from `ApiClient::send`, counts
-  `vk.watch.requests.total` and times `vk.watch.request.duration.seconds` by
-  `family`, `outcome`, and `status_class`; `vk.watch.requests.deferred.total`
-  counts deferrals by `reason`. Labels are fixed classes, never paths or tokens.
+- `watch::telemetry` owns every watch metric; its labels are fixed classes,
+  never paths, tokens, or raw errors, and it installs no recorder. `ApiClient`
+  times each request and stream opening with a `RequestRecord`, which records
+  `vk.watch.requests.total` and `vk.watch.request.duration.seconds` by `family`
+  (`rest`, `graphql`, `stream`), `outcome`, and `status_class` once, as
+  `cancelled` if the request is dropped. Deferrals (`reason`), rate-limited
+  responses, stream signals (in `observe`), and token renewals (in
+  `snapshot::Tokens`) have counters. The `vk` binary installs no recorder
+  either, so they cost nothing until an embedder does; each also emits a
+  `debug` event, shown with `RUST_LOG=vk::watch::telemetry=debug`. Tests
+  capture them with `telemetry::counters`, which installs a recorder local to
+  the test.
 - An event is a reason to read and nothing else. `stream::Listener` sends the
   driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
   parses a payload; `reducer/stream.rs` owns what they mean, including

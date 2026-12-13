@@ -18,6 +18,7 @@ use super::reducer::{
     StreamSignal, Ticket, Transport, WatchState,
 };
 use super::snapshot::{Snapshot, SnapshotSource};
+use super::telemetry;
 
 /// Shortest pause between safety reads while an event stream is attached.
 pub(crate) const SAFETY_MIN: Duration = Duration::from_secs(240);
@@ -249,6 +250,9 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
     fn feed(&mut self, input: Input) {
         if matches!(input, Input::TickElapsed) {
             self.tick_at = None;
+        }
+        if let Input::Stream(signal) = input {
+            telemetry::record_stream_signal(signal);
         }
         self.attachments += u32::from(matches!(input, Input::Stream(StreamSignal::Attached)));
         self.queue = self.state.step(input).into();

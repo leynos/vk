@@ -1,17 +1,19 @@
 //! Tests for origin validation, credential redaction, and budget
 //! admission of every request.
 
-use std::future::Future;
+use futures::FutureExt;
+use http::{Request, Response};
+use hyper::body::Bytes;
 
-use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use rstest::rstest;
 use serde_json::json;
 
 use super::{ApiClient, ApiError, ApiOrigin, OriginError, RequestCounts, Secret};
 use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
 use crate::watch::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::FakeHttp;
+use crate::watch::http::fake::{FakeBody, FakeHttp};
+use crate::watch::http::{HttpError, HttpPort};
+use crate::watch::telemetry::counters;
 
 #[rstest]
 #[case::github("https://api.github.com")]
@@ -219,29 +221,6 @@ async fn a_limit_named_in_a_body_reaches_the_budget_as_a_pause() {
     );
 }
 
-/// Labels and value of every counter named `name` that `run` records.
-async fn counters<F: Future>(name: &str, run: impl FnOnce() -> F) -> Vec<(Vec<String>, u64)> {
-    let recorder = DebuggingRecorder::new();
-    let snapshotter = recorder.snapshotter();
-    {
-        let _recording = metrics::set_default_local_recorder(&recorder);
-        run().await;
-    }
-    let counted = snapshotter.snapshot().into_vec().into_iter();
-    counted
-        .filter_map(|(key, _, _, value)| match value {
-            DebugValue::Counter(count) if key.key().name() == name => {
-                let labels = key
-                    .key()
-                    .labels()
-                    .map(|label| format!("{}={}", label.key(), label.value()));
-                Some((labels.collect(), count))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn every_request_sent_is_counted_by_family_and_outcome() {
     let http = FakeHttp::default();
@@ -296,5 +275,107 @@ async fn a_deferral_is_counted_by_its_reason() {
         counted,
         [(vec!["reason=quota_busy".to_owned()], 1)],
         "a request the shared budget holds back is counted by why"
+    );
+}
+
+#[tokio::test]
+async fn every_stream_opening_is_counted_like_a_request() {
+    let http = FakeHttp::default();
+    http.stream(FakeBody::silent(&[]))
+        .refuse_stream(403, &json!({}));
+    let (origin, counts, budget) = (
+        ApiOrigin::github(),
+        RequestCounts::default(),
+        OpenBudget::default(),
+    );
+    let api = ApiClient::new(&http, &origin, &counts, &budget);
+
+    let mut counted = counters("vk.watch.requests.total", || async {
+        for _ in 0..3 {
+            drop(api.open_stream("/events", &installation_token()).await);
+        }
+    })
+    .await;
+    counted.sort();
+
+    let labels = |outcome: &str, class: &str| {
+        vec![
+            "family=stream".to_owned(),
+            format!("outcome={outcome}"),
+            format!("status_class={class}"),
+        ]
+    };
+    assert_eq!(
+        counted,
+        [
+            (labels("response", "4xx"), 1),
+            (labels("stream", "none"), 1),
+            (labels("transport", "none"), 1),
+        ],
+        "an opened stream, a refusal, and a failure are each counted once"
+    );
+}
+
+/// A transport whose requests never finish.
+struct Stalled;
+
+impl HttpPort for Stalled {
+    async fn send(&self, _request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test]
+async fn a_request_abandoned_in_flight_is_counted_once_as_cancelled() {
+    let (origin, counts, budget) = (
+        ApiOrigin::github(),
+        RequestCounts::default(),
+        OpenBudget::default(),
+    );
+    let api = ApiClient::new(&Stalled, &origin, &counts, &budget);
+
+    let counted = counters("vk.watch.requests.total", || async {
+        let abandoned = api.get("/rate_limit", &installation_token()).now_or_never();
+        assert!(
+            abandoned.is_none(),
+            "the stalled request must still be in flight"
+        );
+    })
+    .await;
+
+    assert_eq!(
+        counted,
+        [(
+            vec![
+                "family=rest".to_owned(),
+                "outcome=cancelled".to_owned(),
+                "status_class=none".to_owned()
+            ],
+            1
+        )],
+        "a request dropped before it ends is still counted, once"
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limited_response_is_counted() {
+    let http = FakeHttp::default();
+    http.reply_with(403, &[("retry-after", "30")], &json!({}));
+    let (origin, counts, budget) = (
+        ApiOrigin::github(),
+        RequestCounts::default(),
+        OpenBudget::default(),
+    );
+    let api = ApiClient::new(&http, &origin, &counts, &budget);
+
+    let counted = counters("vk.watch.requests.rate_limited.total", || async {
+        drop(api.get("/rate_limit", &installation_token()).await);
+    })
+    .await;
+
+    assert_eq!(
+        counted,
+        [(vec!["family=rest".to_owned()], 1)],
+        "a response that asks the watch to stay away is counted"
     );
 }

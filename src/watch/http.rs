@@ -8,7 +8,7 @@
 //! [`StreamPort`] is the same seam for the one long-lived response, the
 //! event stream, whose body is read as it arrives instead of collected.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full, Limited};
@@ -17,15 +17,8 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use metrics::{counter, histogram};
 use thiserror::Error;
 
-use crate::api::status_class;
-
-/// Metric counting watch requests sent, by family and outcome.
-const REQUEST_COUNT: &str = "vk.watch.requests.total";
-/// Metric recording how long each watch request took, in seconds.
-const REQUEST_DURATION: &str = "vk.watch.request.duration.seconds";
 /// Largest response body collected for one short request (one MiB).
 const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 /// Deadline for one short request, covering connection and body.
@@ -45,27 +38,15 @@ pub(crate) enum HttpError {
     BodyTooLarge,
 }
 
-/// Count and time one request sent for `family`, labelled by fixed classes
-/// only, so no path, repository, or credential reaches a metric.
-pub(crate) fn record_request(
-    family: &'static str,
-    outcome: &Result<Response<Bytes>, HttpError>,
-    started: Instant,
-) {
-    let (ended, status_class) = match outcome {
-        Ok(response) => ("response", status_class(response.status().as_u16())),
-        Err(HttpError::Timeout) => ("timeout", "none"),
-        Err(HttpError::Transport) => ("transport", "none"),
-        Err(HttpError::BodyTooLarge) => ("body_too_large", "none"),
-    };
-    let labels = [
-        ("family", family),
-        ("outcome", ended),
-        ("status_class", status_class),
-    ];
-    counter!(REQUEST_COUNT, &labels).increment(1);
-    histogram!(REQUEST_DURATION, &labels).record(started.elapsed().as_secs_f64());
-    tracing::debug!(family, outcome = ended, status_class, "request finished");
+impl HttpError {
+    /// Stable name used as a metric label.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::Transport => "transport",
+            Self::BodyTooLarge => "body_too_large",
+        }
+    }
 }
 
 /// Sends one bounded request and collects its response.

@@ -937,6 +937,33 @@ test lines.
   ten repositories found no commit with two suites of one workflow, so the
   tests use recorded shapes. Date/Author: 2026-12-13, implementing agent.
 
+- D45. Decision (2026-12-13, CodeRabbit's answer to the pre-merge
+  reconciliation). Watch telemetry moved into an inline `watch::telemetry`
+  module in `src/watch/mod.rs`, because the files budget is at its limit and
+  `http.rs` at its line limit. A `RequestRecord` times each request and stream
+  opening and records it exactly once, as `cancelled` when the future is
+  dropped first. Stream openings are now counted under family `stream`.
+  Counters were added for rate-limited responses, stream signals (recorded in
+  the driver's `feed`, the one point every signal passes), and token renewals
+  by outcome. Each record also emits a `debug` event; the binary installs no
+  metrics recorder, as for the existing REST and GraphQL metrics. The
+  developers' guide no longer says that every request crosses `send`, and names
+  Gherkin, `rstest-bdd-macros`, and when to add a scenario. The migration guide
+  no longer says configuration is unaffected, which contradicted its own
+  sections. Domain Architecture stays an accepted design decision, as
+  CodeRabbit recommended. Date/Author: 2026-12-13, implementing agent.
+
+- D46. Decision (2026-12-13, CodeRabbit's follow-up on the latest-suite
+  repair, discussion r4901341216). GitHub may return a check run whose
+  `databaseId` is null. Such a run used to lose its suite identity as well, so
+  an older suite's success escaped the superseded-suite filter. The identity
+  now keeps the suite whenever it is known and holds the run number as an
+  `Option`. The suite alone decides supersession; only numbered runs take part
+  in rerun ordering, because an unnumbered run cannot be ordered against
+  another. Regression test:
+  `a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence`.
+  Date/Author: 2026-12-13, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1428,3 +1455,6 @@ the reducer, verdict, and output modules are pure.
   feature build, and the stream and run documentation).
 - 2026-12-13: recorded D44, judging only the latest check suite of each
   workflow.
+- 2026-12-13: recorded D45, watch telemetry for stream openings, cancelled
+  requests, rate limits, stream signals, and token renewals.
+- 2026-12-13: recorded D46, superseded-suite filtering for unnumbered runs.

@@ -5,21 +5,19 @@
 //! response or an event is never given a credential.
 
 use std::cell::Cell;
-use std::time::Instant;
 
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use http::{HeaderValue, Method, Request, Response};
 use hyper::body::Bytes;
-use metrics::counter;
 use thiserror::Error;
 use tracing::Instrument;
 use url::{Host, Url};
 
-use super::budget::{Account, Bucket, Budget, Deferral, Family, Reservation, rate_report};
-use super::http::{HttpError, HttpPort, Opened, StreamPort, record_request};
-
-/// Metric counting requests the shared budget held back, by reason.
-const DEFERRAL_COUNT: &str = "vk.watch.requests.deferred.total";
+use super::budget::{
+    Account, Bucket, Budget, Deferral, Family, RateReport, Reservation, rate_report,
+};
+use super::http::{HttpError, HttpPort, Opened, StreamPort};
+use super::telemetry::{self, RequestRecord};
 
 /// The production API origin.
 const GITHUB_API_ORIGIN: &str = "https://api.github.com";
@@ -300,24 +298,32 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         family: Family,
     ) -> Result<Response<Bytes>, ApiError> {
         let reservation = self.admit(Bucket { account, family }).await?;
-        let started = Instant::now();
+        let record = RequestRecord::start(family.as_str());
         let span = tracing::debug_span!("watch_request", family = family.as_str());
         let outcome = self.http.send(request).instrument(span).await;
-        record_request(family.as_str(), &outcome, started);
+        let (ended, status) = match &outcome {
+            Ok(response) => ("response", Some(response.status().as_u16())),
+            Err(error) => (error.as_str(), None),
+        };
+        record.finish(ended, status);
         let report = outcome.as_ref().ok().map(rate_report);
-        self.budget.settle(reservation, report.as_ref());
+        self.settle(reservation, report.as_ref(), family.as_str());
         Ok(outcome?)
+    }
+
+    /// Settle `reservation` with what its response reported, counting a
+    /// response of `family` that asked the watch to stay away.
+    fn settle(&self, reservation: Reservation, report: Option<&RateReport>, family: &'static str) {
+        if report.is_some_and(|report| report.pause.is_some()) {
+            telemetry::record_rate_limited(family);
+        }
+        self.budget.settle(reservation, report);
     }
 
     /// Reserve one request against `bucket` and count it as sent.
     async fn admit(&self, bucket: Bucket) -> Result<Reservation, ApiError> {
         let reservation = self.budget.reserve(bucket).await.map_err(|deferral| {
-            tracing::debug!(
-                reason = deferral.reason.as_str(),
-                until = ?deferral.until,
-                "request deferred by the shared budget"
-            );
-            counter!(DEFERRAL_COUNT, "reason" => deferral.reason.as_str()).increment(1);
+            telemetry::record_deferral(deferral.reason.as_str());
             ApiError::Deferred(deferral)
         })?;
         let counter = match bucket.family {
@@ -371,13 +377,20 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
             family: Family::Rest,
         };
         let reservation = self.admit(bucket).await?;
-        let outcome = self.http.open(request).await;
+        let record = RequestRecord::start("stream");
+        let span = tracing::debug_span!("watch_request", family = "stream");
+        let outcome = self.http.open(request).instrument(span).await;
         // Only a refusal is a whole response whose headers can be read.
-        let report = match &outcome {
-            Ok(Opened::Refused(response)) => Some(rate_report(response)),
-            Ok(Opened::Stream(_)) | Err(_) => None,
+        let (report, ended, status) = match &outcome {
+            Ok(Opened::Refused(response)) => {
+                let status = Some(response.status().as_u16());
+                (Some(rate_report(response)), "response", status)
+            }
+            Ok(Opened::Stream(_)) => (None, "stream", None),
+            Err(error) => (None, error.as_str(), None),
         };
-        self.budget.settle(reservation, report.as_ref());
+        record.finish(ended, status);
+        self.settle(reservation, report.as_ref(), "stream");
         Ok(outcome?)
     }
 }

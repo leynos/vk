@@ -15,6 +15,7 @@ use crate::watch::reducer::{
     Outcome, Progress, Stop, StreamLoss, StreamPolicy, StreamSignal, Transport, Verdict,
 };
 use crate::watch::snapshot::{CheckState, Snapshot};
+use crate::watch::telemetry::counters;
 
 /// Delivers each signal once the source has been asked for a number of reads.
 struct ScriptedHints<'a> {
@@ -284,5 +285,32 @@ async fn attachments_after_the_first_are_counted_as_reconnects() {
     assert_eq!(
         observed.observation.reconnects, 2,
         "the first attachment is not a reconnect; the two after it are"
+    );
+}
+
+#[tokio::test]
+async fn every_stream_signal_the_driver_hears_is_counted() {
+    let source = ScriptedSource::new(vec![Answer::Now(Ok(waiting()))], Ok(passing()));
+
+    let mut counted = counters("vk.watch.stream.signals.total", || {
+        observe_with(
+            &source,
+            StreamPolicy::Preferred,
+            &[(0, StreamSignal::Attached), (1, StreamSignal::Hint)],
+        )
+    })
+    .await;
+    counted.sort();
+
+    assert_eq!(
+        counted,
+        [
+            (
+                vec!["signal=attached".to_owned(), "reason=none".to_owned()],
+                1
+            ),
+            (vec!["signal=hint".to_owned(), "reason=none".to_owned()], 1),
+        ],
+        "each signal is counted once, with only bounded labels"
     );
 }
