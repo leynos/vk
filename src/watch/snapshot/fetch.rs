@@ -68,8 +68,9 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
 }
 
 /// A check run's place in its suite: which suite, which check, and the run's
-/// identifier, which a rerun's newer run exceeds.
-type RunIdentity = (u64, String, u64);
+/// identifier, which a rerun's newer run exceeds. GitHub may omit the last;
+/// the suite alone still decides whether the run is superseded.
+type RunIdentity = (u64, String, Option<u64>);
 
 /// Convert one wire context into a check record, with the identity of a run
 /// that a rerun could replace.
@@ -85,9 +86,7 @@ fn record(context: Option<RollupNode>) -> (Option<RunIdentity>, CheckRecord) {
             check_suite,
         }) => {
             let suite_id = check_suite.as_ref().and_then(|suite| suite.database_id);
-            let identity = suite_id
-                .zip(database_id)
-                .map(|(suite, run)| (suite, name.clone(), run));
+            let identity = suite_id.map(|suite| (suite, name.clone(), database_id));
             let app = check_suite.and_then(|suite| suite.app);
             let check = CheckRecord {
                 name,
@@ -206,16 +205,20 @@ fn current_runs(
     superseded: &HashSet<u64>,
 ) -> Vec<CheckRecord> {
     let mut newest: HashMap<(u64, &str), u64> = HashMap::new();
-    for (suite, name, run) in read.iter().filter_map(|(identity, _)| identity.as_ref()) {
+    let numbered = read.iter().filter_map(|(identity, _)| identity.as_ref());
+    for (suite, name, run) in numbered.filter_map(|(suite, name, run)| Some((suite, name, (*run)?)))
+    {
         let latest = newest.entry((*suite, name.as_str())).or_default();
-        *latest = (*latest).max(*run);
+        *latest = (*latest).max(run);
     }
     let is_current = |identity: &Option<RunIdentity>| {
         identity.as_ref().is_none_or(|(suite, name, run)| {
             !superseded.contains(suite)
-                && newest
-                    .get(&(*suite, name.as_str()))
-                    .is_none_or(|latest| run >= latest)
+                && run.is_none_or(|run| {
+                    newest
+                        .get(&(*suite, name.as_str()))
+                        .is_none_or(|latest| run >= *latest)
+                })
         })
     };
     let current: Vec<bool> = read

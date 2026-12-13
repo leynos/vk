@@ -198,3 +198,25 @@ async fn a_suite_list_beyond_its_bound_is_incomplete() {
         "an unseen suite could be the latest of a workflow"
     );
 }
+
+#[tokio::test]
+async fn a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence() {
+    let http = FakeHttp::default();
+    let mut run = run_in_suite(7, 3, "build", Some("SUCCESS"));
+    run.as_object_mut()
+        .expect("fixture is an object")
+        .insert("databaseId".to_owned(), Value::Null);
+    let suites = [
+        (3, 50, "2026-12-13T10:00:00Z"),
+        (4, 50, "2026-12-13T11:00:00Z"),
+    ];
+    http.reply(200, &page_with_suites(&json!([run]), &suites, suites.len()));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    assert!(
+        snapshot.checks.is_empty(),
+        "an older suite's success answers nothing, whether or not its run is numbered: {:?}",
+        snapshot.checks
+    );
+}
