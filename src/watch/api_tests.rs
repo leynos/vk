@@ -2,8 +2,6 @@
 //! admission of every request.
 
 use futures::FutureExt;
-use http::{Request, Response};
-use hyper::body::Bytes;
 
 use rstest::rstest;
 use serde_json::json;
@@ -11,9 +9,9 @@ use serde_json::json;
 use super::{ApiClient, ApiError, ApiOrigin, OriginError, RequestCounts, Secret};
 use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
 use crate::watch::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
-use crate::watch::http::fake::{FakeBody, FakeHttp};
-use crate::watch::http::{HttpError, HttpPort};
-use crate::watch::telemetry::counters;
+use crate::watch::http::HttpError;
+use crate::watch::http::fake::{FakeBody, FakeHttp, Stalled};
+use crate::watch::telemetry::recorded;
 
 #[rstest]
 #[case::github("https://api.github.com")]
@@ -221,18 +219,43 @@ async fn a_limit_named_in_a_body_reaches_the_budget_as_a_pause() {
     );
 }
 
-#[tokio::test]
-async fn every_request_sent_is_counted_by_family_and_outcome() {
-    let http = FakeHttp::default();
-    http.reply(503, &json!({})).fail(HttpError::Timeout);
-    let (origin, counts, budget) = (
+/// Which series of a request's metrics a test reads.
+#[derive(Clone, Copy, Debug)]
+enum Series {
+    Count,
+    Duration,
+}
+
+impl Series {
+    /// The metric's name.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Count => "vk.watch.requests.total",
+            Self::Duration => "vk.watch.request.duration.seconds",
+        }
+    }
+}
+
+/// What an `ApiClient` with an open budget borrows: origin, counts, budget.
+fn client_parts() -> (ApiOrigin, RequestCounts, OpenBudget) {
+    (
         ApiOrigin::github(),
         RequestCounts::default(),
         OpenBudget::default(),
-    );
+    )
+}
+
+#[rstest]
+#[tokio::test]
+async fn every_request_sent_is_counted_by_family_and_outcome(
+    #[values(Series::Count, Series::Duration)] series: Series,
+) {
+    let http = FakeHttp::default();
+    http.reply(503, &json!({})).fail(HttpError::Timeout);
+    let (origin, counts, budget) = client_parts();
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    let mut counted = counters("vk.watch.requests.total", || async {
+    let mut counted = recorded(series.name(), || async {
         drop(api.get("/rate_limit", &installation_token()).await);
         drop(
             api.graphql(&installation_token(), &json!({ "query": "{}" }))
@@ -266,7 +289,7 @@ async fn a_deferral_is_counted_by_its_reason() {
     let budget = ClosedBudget(DeferralReason::Busy);
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    let counted = counters("vk.watch.requests.deferred.total", || async {
+    let counted = recorded("vk.watch.requests.deferred.total", || async {
         drop(api.get("/rate_limit", &installation_token()).await);
     })
     .await;
@@ -278,19 +301,18 @@ async fn a_deferral_is_counted_by_its_reason() {
     );
 }
 
+#[rstest]
 #[tokio::test]
-async fn every_stream_opening_is_counted_like_a_request() {
+async fn every_stream_opening_is_counted_like_a_request(
+    #[values(Series::Count, Series::Duration)] series: Series,
+) {
     let http = FakeHttp::default();
     http.stream(FakeBody::silent(&[]))
         .refuse_stream(403, &json!({}));
-    let (origin, counts, budget) = (
-        ApiOrigin::github(),
-        RequestCounts::default(),
-        OpenBudget::default(),
-    );
+    let (origin, counts, budget) = client_parts();
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    let mut counted = counters("vk.watch.requests.total", || async {
+    let mut counted = recorded(series.name(), || async {
         for _ in 0..3 {
             drop(api.open_stream("/events", &installation_token()).await);
         }
@@ -316,30 +338,23 @@ async fn every_stream_opening_is_counted_like_a_request() {
     );
 }
 
-/// A transport whose requests never finish.
-struct Stalled;
-
-impl HttpPort for Stalled {
-    async fn send(&self, _request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
-        std::future::pending().await
-    }
-}
-
+#[rstest]
 #[tokio::test]
-async fn a_request_abandoned_in_flight_is_counted_once_as_cancelled() {
-    let (origin, counts, budget) = (
-        ApiOrigin::github(),
-        RequestCounts::default(),
-        OpenBudget::default(),
-    );
+async fn a_request_abandoned_in_flight_is_counted_once_as_cancelled(
+    #[values(Series::Count, Series::Duration)] series: Series,
+    #[values(false, true)] is_stream: bool,
+) {
+    let (origin, counts, budget) = client_parts();
     let api = ApiClient::new(&Stalled, &origin, &counts, &budget);
 
-    let counted = counters("vk.watch.requests.total", || async {
-        let abandoned = api.get("/rate_limit", &installation_token()).now_or_never();
-        assert!(
-            abandoned.is_none(),
-            "the stalled request must still be in flight"
-        );
+    let counted = recorded(series.name(), || async {
+        let token = installation_token();
+        let is_abandoned = if is_stream {
+            api.open_stream("/events", &token).now_or_never().is_none()
+        } else {
+            api.get("/rate_limit", &token).now_or_never().is_none()
+        };
+        assert!(is_abandoned, "the stalled request must still be in flight");
     })
     .await;
 
@@ -347,7 +362,7 @@ async fn a_request_abandoned_in_flight_is_counted_once_as_cancelled() {
         counted,
         [(
             vec![
-                "family=rest".to_owned(),
+                format!("family={}", if is_stream { "stream" } else { "rest" }),
                 "outcome=cancelled".to_owned(),
                 "status_class=none".to_owned()
             ],
@@ -361,14 +376,10 @@ async fn a_request_abandoned_in_flight_is_counted_once_as_cancelled() {
 async fn a_rate_limited_response_is_counted() {
     let http = FakeHttp::default();
     http.reply_with(403, &[("retry-after", "30")], &json!({}));
-    let (origin, counts, budget) = (
-        ApiOrigin::github(),
-        RequestCounts::default(),
-        OpenBudget::default(),
-    );
+    let (origin, counts, budget) = client_parts();
     let api = ApiClient::new(&http, &origin, &counts, &budget);
 
-    let counted = counters("vk.watch.requests.rate_limited.total", || async {
+    let counted = recorded("vk.watch.requests.rate_limited.total", || async {
         drop(api.get("/rate_limit", &installation_token()).await);
     })
     .await;

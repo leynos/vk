@@ -251,11 +251,23 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
         if matches!(input, Input::TickElapsed) {
             self.tick_at = None;
         }
-        if let Input::Stream(signal) = input {
+        let signal = match &input {
+            Input::Stream(signal) => Some(*signal),
+            _ => None,
+        };
+        if let Some(signal) = signal {
             telemetry::record_stream_signal(signal);
         }
-        self.attachments += u32::from(matches!(input, Input::Stream(StreamSignal::Attached)));
-        self.queue = self.state.step(input).into();
+        self.attachments += u32::from(signal == Some(StreamSignal::Attached));
+        let effects = self.state.step(input);
+        // A required stream ends the watch instead of falling back.
+        let has_ended = effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Finish(_)));
+        if let (Some(StreamSignal::Unavailable(loss)), false) = (signal, has_ended) {
+            telemetry::record_stream_fallback(loss, self.attachments);
+        }
+        self.queue = effects.into();
     }
 }
 

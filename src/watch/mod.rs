@@ -42,7 +42,7 @@ pub(crate) mod telemetry {
     #[cfg(test)]
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
-    use super::reducer::StreamSignal;
+    use super::reducer::{StreamLoss, StreamSignal};
     use crate::api::status_class;
 
     /// Requests sent, by family, outcome, and status class.
@@ -55,6 +55,12 @@ pub(crate) mod telemetry {
     const RATE_LIMITED_COUNT: &str = "vk.watch.requests.rate_limited.total";
     /// Event-stream signals the observation heard, by signal and reason.
     const STREAM_SIGNAL_COUNT: &str = "vk.watch.stream.signals.total";
+    /// Pauses while another request held the shared allowance.
+    const BUSY_WAIT_COUNT: &str = "vk.watch.budget.busy_waits.total";
+    /// Cooldowns GitHub asked for, by whether the ledger kept them.
+    const COOLDOWN_COUNT: &str = "vk.watch.budget.cooldowns.total";
+    /// Falls back to polling after the event stream was given up, by reason.
+    const STREAM_FALLBACK_COUNT: &str = "vk.watch.stream.fallbacks.total";
     /// Installation-token renewals, by outcome.
     const TOKEN_RENEWAL_COUNT: &str = "vk.watch.token.renewals.total";
 
@@ -132,16 +138,44 @@ pub(crate) mod telemetry {
         tracing::debug!(signal = kind, reason, "event stream signal");
     }
 
+    /// Count one pause, the `attempt`th, while the allowance was busy.
+    pub(crate) fn record_busy_wait(attempt: u32) {
+        counter!(BUSY_WAIT_COUNT).increment(1);
+        tracing::debug!(attempt, "shared allowance busy; waiting");
+    }
+
+    /// Count a cooldown and whether the ledger recorded it.
+    pub(crate) fn record_cooldown(is_recorded: bool) {
+        let outcome = if is_recorded {
+            "recorded"
+        } else {
+            "ledger_unavailable"
+        };
+        counter!(COOLDOWN_COUNT, "outcome" => outcome).increment(1);
+        tracing::debug!(outcome, "cooldown settled with the shared ledger");
+    }
+
+    /// Count a fall back to polling after `loss`, `attachments` attachments in.
+    pub(crate) fn record_stream_fallback(loss: StreamLoss, attachments: u32) {
+        counter!(STREAM_FALLBACK_COUNT, "reason" => loss.as_str()).increment(1);
+        tracing::debug!(
+            reason = loss.as_str(),
+            attachments,
+            "event stream given up; polling"
+        );
+    }
+
     /// Count an installation-token renewal that ended in `outcome`.
     pub(crate) fn record_token_renewal(outcome: &'static str) {
         counter!(TOKEN_RENEWAL_COUNT, "outcome" => outcome).increment(1);
         tracing::debug!(outcome, "installation token renewal");
     }
 
-    /// Test support: the labels and value of every counter named `name`
-    /// that `run` records, captured by a recorder local to the test.
+    /// Test support: the labels of every series named `name` that `run`
+    /// records, with a counter's value or a histogram's number of samples,
+    /// captured by a recorder local to the test.
     #[cfg(test)]
-    pub(crate) async fn counters<F: Future>(
+    pub(crate) async fn recorded<F: Future>(
         name: &str,
         run: impl FnOnce() -> F,
     ) -> Vec<(Vec<String>, u64)> {
@@ -154,15 +188,23 @@ pub(crate) mod telemetry {
         let counted = snapshotter.snapshot().into_vec().into_iter();
         counted
             .filter_map(|(key, _, _, value)| match value {
-                DebugValue::Counter(count) if key.key().name() == name => {
-                    let labels = key
-                        .key()
-                        .labels()
-                        .map(|label| format!("{}={}", label.key(), label.value()));
-                    Some((labels.collect(), count))
-                }
-                _ => None,
+                _ if key.key().name() != name => None,
+                DebugValue::Counter(count) => Some((labels_of(&key), count)),
+                DebugValue::Histogram(samples) => Some((
+                    labels_of(&key),
+                    u64::try_from(samples.len()).unwrap_or(u64::MAX),
+                )),
+                DebugValue::Gauge(_) => None,
             })
+            .collect()
+    }
+
+    /// Test support: `key`'s labels as `name=value` strings.
+    #[cfg(test)]
+    fn labels_of(key: &metrics_util::CompositeKey) -> Vec<String> {
+        key.key()
+            .labels()
+            .map(|label| format!("{}={}", label.key(), label.value()))
             .collect()
     }
 }

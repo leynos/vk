@@ -296,12 +296,12 @@ Rules that hold across these modules:
   `vk.watch.requests.total` and `vk.watch.request.duration.seconds` by `family`
   (`rest`, `graphql`, `stream`), `outcome`, and `status_class` once, as
   `cancelled` if the request is dropped. Deferrals (`reason`), rate-limited
-  responses, stream signals (in `observe`), and token renewals (in
-  `snapshot::Tokens`) have counters. The `vk` binary installs no recorder
-  either, so they cost nothing until an embedder does; each also emits a
-  `debug` event, shown with `RUST_LOG=vk::watch::telemetry=debug`. Tests
-  capture them with `telemetry::counters`, which installs a recorder local to
-  the test.
+  responses, cooldowns the ledger kept, busy waits, stream signals and
+  fallbacks to polling (in `observe`), and token renewals have counters. The
+  `vk` binary installs no recorder either, so metrics are collected only where
+  an embedder installs one; the clock is still read and a `debug` event is
+  emitted for each, shown with `RUST_LOG=vk::watch::telemetry=debug`. Tests
+  capture both counters and histogram samples with `telemetry::recorded`.
 - An event is a reason to read and nothing else. `stream::Listener` sends the
   driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
   parses a payload; `reducer/stream.rs` owns what they mean, including

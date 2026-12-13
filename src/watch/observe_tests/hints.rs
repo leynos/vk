@@ -15,7 +15,7 @@ use crate::watch::reducer::{
     Outcome, Progress, Stop, StreamLoss, StreamPolicy, StreamSignal, Transport, Verdict,
 };
 use crate::watch::snapshot::{CheckState, Snapshot};
-use crate::watch::telemetry::counters;
+use crate::watch::telemetry::recorded;
 
 /// Delivers each signal once the source has been asked for a number of reads.
 struct ScriptedHints<'a> {
@@ -292,7 +292,7 @@ async fn attachments_after_the_first_are_counted_as_reconnects() {
 async fn every_stream_signal_the_driver_hears_is_counted() {
     let source = ScriptedSource::new(vec![Answer::Now(Ok(waiting()))], Ok(passing()));
 
-    let mut counted = counters("vk.watch.stream.signals.total", || {
+    let mut counted = recorded("vk.watch.stream.signals.total", || {
         observe_with(
             &source,
             StreamPolicy::Preferred,
@@ -312,5 +312,27 @@ async fn every_stream_signal_the_driver_hears_is_counted() {
             (vec!["signal=hint".to_owned(), "reason=none".to_owned()], 1),
         ],
         "each signal is counted once, with only bounded labels"
+    );
+}
+
+#[rstest]
+#[case::preferred_falls_back(StreamPolicy::Preferred, vec![(vec!["reason=event_streams_not_enabled".to_owned()], 1)])]
+#[case::required_ends_instead(StreamPolicy::Required, vec![])]
+#[tokio::test]
+async fn only_a_watch_that_goes_on_polling_counts_a_fallback(
+    #[case] policy: StreamPolicy,
+    #[case] expected: Vec<(Vec<String>, u64)>,
+) {
+    let source = ScriptedSource::new(vec![Answer::Now(Ok(waiting()))], Ok(passing()));
+    let script = [(0, StreamSignal::Unavailable(StreamLoss::NotEnabled))];
+
+    let counted = recorded("vk.watch.stream.fallbacks.total", || {
+        observe_with(&source, policy, &script)
+    })
+    .await;
+
+    assert_eq!(
+        counted, expected,
+        "a stream given up is a fallback only if polling follows"
     );
 }

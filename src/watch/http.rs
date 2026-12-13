@@ -375,4 +375,21 @@ pub(crate) mod fake {
             })
         }
     }
+
+    /// A transport whose requests and stream openings never finish.
+    pub(crate) struct Stalled;
+
+    impl HttpPort for Stalled {
+        async fn send(&self, _request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
+            std::future::pending().await
+        }
+    }
+
+    impl StreamPort for Stalled {
+        type Body = FakeBody;
+
+        async fn open(&self, _request: Request<Bytes>) -> Result<Opened<FakeBody>, HttpError> {
+            std::future::pending().await
+        }
+    }
 }

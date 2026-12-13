@@ -964,6 +964,22 @@ test lines.
   `a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence`.
   Date/Author: 2026-12-13, implementing agent.
 
+- D47. Decision (2026-12-13, CodeRabbit's second answer on the pre-merge
+  reconciliation, issuecomment-7682746079). Added
+  `vk.watch.budget.busy_waits.total` (each pause while the shared allowance is
+  busy), `vk.watch.budget.cooldowns.total{outcome}` (whether the ledger kept a
+  cooldown a response asked for, distinct from the rate-limited response
+  itself), and `vk.watch.stream.fallbacks.total{reason}` (counted in the driver
+  only when the watch goes on polling, not when a required stream ends it; the
+  debug event carries the attachment count). The test helper became
+  `telemetry::recorded`, which also counts histogram samples, so request and
+  stream-opening tests now assert one duration sample per attempt, including a
+  cancelled stream opening. The developers' guide no longer claims zero
+  overhead without a recorder. The migration guide separates existing
+  configuration, which needs no change, from the GitHub App, host
+  configuration, and key that `vk watch` needs. Date/Author: 2026-12-13,
+  implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1458,3 +1474,4 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D45, watch telemetry for stream openings, cancelled
   requests, rate limits, stream signals, and token renewals.
 - 2026-12-13: recorded D46, superseded-suite filtering for unnumbered runs.
+- 2026-12-13: recorded D47, budget, cooldown, and fallback telemetry.

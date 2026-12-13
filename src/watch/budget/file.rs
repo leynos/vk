@@ -13,6 +13,7 @@ use super::{
 };
 use crate::watch::clock::Clock;
 use crate::watch::http::REQUEST_TIMEOUT;
+use crate::watch::telemetry;
 
 /// Most requests in flight at once against one allowance.
 const MAX_IN_FLIGHT: usize = 4;
@@ -166,6 +167,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
                     if deferral.reason == DeferralReason::Busy && attempts < BUSY_ATTEMPTS =>
                 {
                     attempts += 1;
+                    telemetry::record_busy_wait(attempts);
                     let pause = self.clock.jitter(BUSY_PAUSE_MIN, BUSY_PAUSE_MAX);
                     self.clock.sleep(pause).await;
                 }
@@ -205,6 +207,12 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
                 .or_insert_with(Allowance::default)
                 .settle(&reservation.lease_id, observed.as_ref(), now);
         });
+        if observed
+            .as_ref()
+            .is_some_and(|seen| seen.cooldown_until.is_some())
+        {
+            telemetry::record_cooldown(settled.is_ok());
+        }
         if let Err(error) = settled {
             // The reservation stays in the ledger and is charged when it
             // expires, which is the safe reading of an unknown outcome.

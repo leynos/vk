@@ -114,7 +114,7 @@ mod tests {
     use crate::watch::budget::DeferralReason;
     use crate::watch::clock::fake::FakeClock;
     use crate::watch::reducer::FetchFailure;
-    use crate::watch::telemetry::counters;
+    use crate::watch::telemetry::recorded;
 
     /// What asking for the current token produced.
     struct Asked {
@@ -222,7 +222,7 @@ mod tests {
             || FakeProvider::issuing("ghs_renewed"),
             FakeProvider::failing,
         );
-        let counted = counters("vk.watch.token.renewals.total", || ask(120, provider)).await;
+        let counted = recorded("vk.watch.token.renewals.total", || ask(120, provider)).await;
         assert_eq!(
             counted,
             [(vec![format!("outcome={outcome}")], 1)],
@@ -232,7 +232,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_token_still_fresh_is_not_counted_as_renewed() {
-        let counted = counters("vk.watch.token.renewals.total", || {
+        let counted = recorded("vk.watch.token.renewals.total", || {
             ask(3600, FakeProvider::issuing("ghs_renewed"))
         })
         .await;

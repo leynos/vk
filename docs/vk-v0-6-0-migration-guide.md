@@ -50,14 +50,16 @@ Windows drive-relative selector such as `C:selected.toml`, or a selector that
 still has no absolute drive after anchoring, is rejected instead of resolving
 against process state.
 
-## New commands need no migration
+## New commands leave existing configuration alone
 
 `vk watch` waits for a pull request's or workflow run's checks as a GitHub App
 installation, and never reads the personal token; see
 [Watch CI for a pull request](users-guide.md#watch-ci-for-a-pull-request).
 `vk context --json` describes the commands to an agent; see
 [Describe the commands to an agent](users-guide.md#describe-the-commands-to-an-agent).
-Adopting them requires no change beyond those described above.
+Existing configuration needs no change beyond those described above, but
+`vk watch` needs new setup: a GitHub App, its host configuration, and the App's
+private key; see [Set up the GitHub App](users-guide.md#set-up-the-github-app).
 
 ## Verification
 
