@@ -1004,13 +1004,24 @@ test lines.
   transcript fails it. Domain Architecture is again answered with CodeRabbit's
   own earlier disposition (issuecomment-7682209264: "accepted design decision…
   I do not recommend the declined refactor here"); the refactor would also
-  breach the files tolerance (175, already reached). The new Unit Architecture
-  items are answered with rationale rather than changed: `Tokens::current` is a
-  read-through cache whose renewal and error mapping stay in one place, where a
-  two-step renew-then-read protocol would couple four callers to a temporal
-  order; the request timer measures real latency, which an injected fake clock
-  would not; and `ApiClient`, the one place every request crosses, owns its
-  request telemetry. Date/Author: 2026-12-14, implementing agent.
+  breach the files tolerance (175, already reached). Unit Architecture is
+  handled in D50. Date/Author: 2026-12-14, implementing agent.
+
+- D50. Decision (2026-12-14, the Unit Architecture error row of review
+  6324902842). `Tokens::current` renewed and replaced the credential inside
+  what read as a query, against the repository's command/query rule. It is now
+  `renew_if_due` (a command that renews when due, counts the outcome, and maps
+  the error) and `token` (a pure read). The four callers (`snapshot::fetch`,
+  `snapshot::run`, `policy`, `stream::listener`) renew first and then read. Test
+  `reading_the_token_never_renews_it` proves the read calls no provider. The
+  remaining items of that row are answered with reasons, not changed.
+  `ApiClient`'s `get`, `post`, and `graphql` are documented as sends, and the
+  type's documentation says each is admitted against the shared budget;
+  admission and settlement are already separate steps (`admit`, `settle`). The
+  request timer measures real latency for a histogram, which an injected
+  logical clock would make zero. Moving request telemetry to each caller would
+  spread one concern across every call site, where `ApiClient` is the one
+  boundary every request crosses. Date/Author: 2026-12-14, implementing agent.
 
 ## Outcomes & retrospective
 
@@ -1509,4 +1520,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D47, budget, cooldown, and fallback telemetry.
 - 2026-12-13: recorded D48, fallbacks counted from transport changes.
 - 2026-12-14: recorded D49, suites across pages, unreadable suites,
+- 2026-12-14: recorded D50, `Tokens` split into a command and a query.
   plain-output test.

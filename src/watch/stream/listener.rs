@@ -295,7 +295,8 @@ where
         &self,
         subscription: &mut Option<SubscriptionId>,
     ) -> Result<Attached<H::Body>, Ended> {
-        let token = self.tokens.current().await.map_err(without_token)?;
+        self.tokens.renew_if_due().await.map_err(without_token)?;
+        let token = self.tokens.token();
         // Read with nothing awaited since the token was taken, so that the
         // deadline is this token's and nobody else's.
         let renew_at = self.clock.elapsed() + self.tokens.renewal_due_in();

@@ -64,10 +64,16 @@ impl<'a, C: Clock, P> Tokens<'a, C, P> {
         let renew_at = self.credential.borrow().expires_at - margin;
         (renew_at - self.clock.now()).to_std().unwrap_or_default()
     }
+
+    /// The token held now. It never renews: call `renew_if_due` first.
+    pub(crate) fn token(&self) -> Secret {
+        self.credential.borrow().token.clone()
+    }
 }
 
 impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
-    /// The token to read with, renewed first when it is close to expiry.
+    /// Replace the held token when it is close to expiry, and count how the
+    /// renewal ended. Read the token afterwards with `token`.
     ///
     /// Renewal never extends the watch deadline; it only keeps reads
     /// authenticated.
@@ -76,18 +82,19 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
     ///
     /// Returns how the read fails when a due renewal does: transiently when
     /// GitHub could not be reached, otherwise as access denied.
-    pub(crate) async fn current(&self) -> Result<Secret, FetchFailure> {
-        if self.renewal_due_in().is_zero() {
-            let renewed = self.provider.installation_token(self.scope).await;
-            telemetry::record_token_renewal(renewal_outcome(renewed.as_ref().err()));
-            let renewed = renewed.map_err(|error| match error {
-                AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
-                error if error.is_retryable() => FetchFailure::Transient,
-                _ => FetchFailure::AccessDenied,
-            })?;
-            self.credential.replace(renewed);
+    pub(crate) async fn renew_if_due(&self) -> Result<(), FetchFailure> {
+        if !self.renewal_due_in().is_zero() {
+            return Ok(());
         }
-        Ok(self.credential.borrow().token.clone())
+        let renewed = self.provider.installation_token(self.scope).await;
+        telemetry::record_token_renewal(renewal_outcome(renewed.as_ref().err()));
+        let renewed = renewed.map_err(|error| match error {
+            AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
+            error if error.is_retryable() => FetchFailure::Transient,
+            _ => FetchFailure::AccessDenied,
+        })?;
+        self.credential.replace(renewed);
+        Ok(())
     }
 }
 
@@ -139,7 +146,10 @@ mod tests {
         };
         let held = credential("ghs_first", expiry_seconds);
         let tokens = Tokens::new(clock, &provider, scope, held);
-        let token = tokens.current().await;
+        let token = match tokens.renew_if_due().await {
+            Ok(()) => Ok(tokens.token()),
+            Err(failure) => Err(failure),
+        };
         Asked {
             token,
             renewals: provider.calls.get(),
@@ -237,5 +247,25 @@ mod tests {
         })
         .await;
         assert!(counted.is_empty(), "no renewal took place: {counted:?}");
+    }
+
+    #[tokio::test]
+    async fn reading_the_token_never_renews_it() {
+        let provider = FakeProvider::issuing("ghs_renewed");
+        let scope = TokenScope {
+            owner: "octo",
+            repo: "widgets",
+            permissions: PULL_REQUEST_PERMISSIONS,
+        };
+        let clock = FakeClock::new();
+        let tokens = Tokens::new(&clock, &provider, scope, credential("ghs_first", -1));
+
+        let token = tokens.token();
+
+        assert_eq!(
+            (token, provider.calls.get()),
+            (Secret::installation_token("ghs_first".to_owned(), 42), 0),
+            "the read returns the token held, even when it is due, and asks nobody"
+        );
     }
 }

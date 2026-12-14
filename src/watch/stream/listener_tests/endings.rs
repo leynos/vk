@@ -283,7 +283,7 @@ async fn a_stream_keeps_the_renewal_deadline_of_the_token_that_opened_it() {
         // A snapshot read of the same pull request renews the shared token
         // before the listener next looks at it.
         rig.clock.advance(Duration::from_secs(31));
-        let renewed = rig.tokens.current().await;
+        let renewed = rig.tokens.renew_if_due().await.map(|()| rig.tokens.token());
         let next = rig.listener.next_chunk(&mut attached).await;
         (renewed, next.map(|_| ()))
     })
