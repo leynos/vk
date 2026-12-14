@@ -129,7 +129,12 @@ async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
 }
 
 /// A page whose head commit lists `suites` of `total` as its check suites.
-fn page_with_suites(nodes: &Value, suites: &[(u64, u64, &str)], total: usize) -> Value {
+fn page_with_suites(
+    nodes: &Value,
+    suites: &[(u64, u64, &str)],
+    total: usize,
+    next: Option<&str>,
+) -> Value {
     let suites: Vec<Value> = suites
         .iter()
         .map(|(id, workflow, created_at)| {
@@ -139,7 +144,7 @@ fn page_with_suites(nodes: &Value, suites: &[(u64, u64, &str)], total: usize) ->
             })
         })
         .collect();
-    let mut body = page(HEAD, HEAD, nodes, None);
+    let mut body = page(HEAD, HEAD, nodes, next);
     body.pointer_mut("/data/repository/pullRequest/commits/nodes/0/commit")
         .and_then(Value::as_object_mut)
         .expect("fixture has a head commit")
@@ -171,7 +176,7 @@ async fn only_the_latest_suite_of_a_workflow_is_evidence(
 ) {
     let http = FakeHttp::default();
     let nodes = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
-    http.reply(200, &page_with_suites(&nodes, suites, suites.len()));
+    http.reply(200, &page_with_suites(&nodes, suites, suites.len(), None));
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
@@ -188,7 +193,7 @@ async fn a_suite_list_beyond_its_bound_is_incomplete() {
     let http = FakeHttp::default();
     let nodes = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
     let suites = [(3, 50, "2026-12-13T10:00:00Z")];
-    http.reply(200, &page_with_suites(&nodes, &suites, 101));
+    http.reply(200, &page_with_suites(&nodes, &suites, 101, None));
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
@@ -210,7 +215,10 @@ async fn a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence() {
         (3, 50, "2026-12-13T10:00:00Z"),
         (4, 50, "2026-12-13T11:00:00Z"),
     ];
-    http.reply(200, &page_with_suites(&json!([run]), &suites, suites.len()));
+    http.reply(
+        200,
+        &page_with_suites(&json!([run]), &suites, suites.len(), None),
+    );
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
@@ -218,5 +226,65 @@ async fn a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence() {
         snapshot.checks.is_empty(),
         "an older suite's success answers nothing, whether or not its run is numbered: {:?}",
         snapshot.checks
+    );
+}
+
+#[rstest]
+#[case::listed_in_full(2, Completeness::Complete, Some(vec!["lint"]))]
+#[case::list_truncated(101, Completeness::Incomplete(IncompleteReason::CollectionLimit), None)]
+#[tokio::test]
+async fn a_newer_suite_seen_only_on_a_later_page_supersedes_earlier_evidence(
+    #[case] second_total: usize,
+    #[case] completeness: Completeness,
+    #[case] names: Option<Vec<&str>>,
+) {
+    let http = FakeHttp::default();
+    let older = [(3, 50, "2026-12-13T10:00:00Z")];
+    let both = [
+        (3, 50, "2026-12-13T10:00:00Z"),
+        (4, 50, "2026-12-13T11:00:00Z"),
+    ];
+    let first = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
+    let second = json!([run_in_suite(8, 4, "lint", Some("SUCCESS"))]);
+    http.reply(200, &page_with_suites(&first, &older, 1, Some("c1")))
+        .reply(200, &page_with_suites(&second, &both, second_total, None));
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    // An incomplete read is never a verdict, so only a complete one's checks matter.
+    let read: Vec<&str> = snapshot
+        .checks
+        .iter()
+        .map(|check| check.name.as_str())
+        .collect();
+    assert_eq!(
+        (names.as_ref().map(|_| read.clone()), snapshot.completeness),
+        (names.clone(), completeness),
+        "suite 4 supersedes suite 3 although only page 2 lists it"
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_suite_makes_the_read_incomplete() {
+    let http = FakeHttp::default();
+    let suites = [(3, 50, "2026-12-13T10:00:00Z")];
+    let mut body = page_with_suites(
+        &json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]),
+        &suites,
+        2,
+        None,
+    );
+    body.pointer_mut("/data/repository/pullRequest/commits/nodes/0/commit/checkSuites/nodes")
+        .and_then(Value::as_array_mut)
+        .expect("fixture lists suites")
+        .push(Value::Null);
+    http.reply(200, &body);
+
+    let snapshot = fetch(&http).await.result.expect("snapshot is read");
+
+    assert_eq!(
+        snapshot.completeness,
+        Completeness::Incomplete(IncompleteReason::CollectionLimit),
+        "an unreadable suite could be the newest of its workflow"
     );
 }

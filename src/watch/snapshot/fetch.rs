@@ -150,7 +150,7 @@ fn workflow_order(suite: &Suite) -> Option<WorkflowOrder> {
 
 /// The suites of the commit `page` reads that a newer suite of the same
 /// workflow follows, or `None` when the commit has suites the page did not
-/// list, one of which could be the newest.
+/// list or could not read, one of which could be the newest.
 ///
 /// GitHub judges a required check by the latest suite of its workflow, so a
 /// run in an older suite answers nothing, even when the newer suite has not
@@ -163,12 +163,8 @@ fn superseded_suites(page: &PullRequest) -> Option<HashSet<u64>> {
     if suites.total_count > suites.nodes.len() {
         return None;
     }
-    let ordered: Vec<WorkflowOrder> = suites
-        .nodes
-        .iter()
-        .flatten()
-        .filter_map(workflow_order)
-        .collect();
+    let readable: Option<Vec<&Suite>> = suites.nodes.iter().map(Option::as_ref).collect();
+    let ordered: Vec<WorkflowOrder> = readable?.into_iter().filter_map(workflow_order).collect();
     let mut latest: HashMap<u64, (DateTime<Utc>, u64)> = HashMap::new();
     for (workflow, order) in &ordered {
         let newest = latest.entry(*workflow).or_insert(*order);
@@ -360,7 +356,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             sha: first.base_ref_oid.clone(),
         };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
-        let superseded = superseded_suites(&first);
+        let mut superseded = Some(HashSet::new());
         let mut read = Vec::new();
         let mut page = first;
         let mut is_first_page = true;
@@ -370,6 +366,10 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
                 head_sha: &head_sha,
                 base: &base,
             };
+            // Each page lists the suites anew; one may have begun since the last.
+            superseded = superseded
+                .zip(superseded_suites(&page))
+                .map(|(seen, more)| &seen | &more);
             let step = match take(page, subject, is_first_page, &mut read)? {
                 Step::Next(cursor) => admit(cursor, read.len(), &mut cursors)?,
                 end @ Step::End(_) => end,

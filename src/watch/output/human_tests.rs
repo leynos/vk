@@ -172,10 +172,14 @@ fn a_failed_summary_links_failures_and_counts_the_hidden_ones() {
 }
 
 #[rstest]
-fn a_plain_summary_is_words_only(#[values(Verdict::Satisfied, Verdict::Failed)] verdict: Verdict) {
+#[case::satisfied(Verdict::Satisfied, &["CI satisfied for 1234567890ab:"])]
+#[case::failed(Verdict::Failed, &["CI failed for 1234567890ab:", "lint"])]
+fn a_plain_summary_is_words_only(#[case] verdict: Verdict, #[case] said: &[&str]) {
     let checks = ["lint", "test"].map(|name| check(name, CheckState::Failure));
     let shown = render_in(Style::PLAIN, verdict, &snapshot(checks.to_vec()), 1);
-    assert!(shown.is_ascii(), "--plain leaves no symbol: {shown}");
+    let is_plain = shown.is_ascii() && !shown.contains('\x1b');
+    let says_it = said.iter().all(|text| shown.contains(text));
+    assert!(is_plain && says_it, "plain words, no symbols: {shown}");
 }
 
 #[test]
@@ -230,12 +234,8 @@ fn a_run_summary_names_the_attempt_and_counts_its_jobs() {
         check("build", CheckState::Success),
         check("lint", CheckState::Failure),
     ];
-    let rendered = render(
-        Verdict::Satisfied,
-        &run_snapshot(CheckState::Success, jobs),
-        10,
-        false,
-    );
+    let snapshot = run_snapshot(CheckState::Success, jobs);
+    let rendered = render(Verdict::Satisfied, &snapshot, 10, false);
     assert_eq!(
         rendered,
         concat!(
@@ -249,12 +249,8 @@ fn a_run_summary_names_the_attempt_and_counts_its_jobs() {
 #[test]
 fn a_run_that_failed_without_a_failed_job_points_at_the_run() {
     let jobs = vec![check("build", CheckState::Success)];
-    let rendered = render(
-        Verdict::Failed,
-        &run_snapshot(CheckState::Failure, jobs),
-        10,
-        false,
-    );
+    let snapshot = run_snapshot(CheckState::Failure, jobs);
+    let rendered = render(Verdict::Failed, &snapshot, 10, false);
     assert!(
         rendered.ends_with("  ✖ CI  https://github.com/octo/widgets/actions/runs/42\n"),
         "the run itself explains the failure when no job does: {rendered}"

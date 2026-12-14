@@ -993,6 +993,25 @@ test lines.
   in a table (documentation budget 1,499 of 1,500). Date/Author: 2026-12-13,
   implementing agent.
 
+- D49. Decision (2026-12-14, CodeRabbit review 6324902842 on 2eabd9c, three
+  inline findings and two re-flagged pre-merge rows). Each page of the checks
+  read lists the commit's suites again, and a suite can begin between pages, so
+  the superseded set is now the union over every page, and any page whose list
+  is truncated makes the read incomplete. A null suite entry also makes the
+  list unreadable, because the missing suite could be the newest of its
+  workflow. The plain-transcript test now requires the headline (and the failed
+  check's name) and rejects escape sequences, so an empty or coloured
+  transcript fails it. Domain Architecture is again answered with CodeRabbit's
+  own earlier disposition (issuecomment-7682209264: "accepted design decision…
+  I do not recommend the declined refactor here"); the refactor would also
+  breach the files tolerance (175, already reached). The new Unit Architecture
+  items are answered with rationale rather than changed: `Tokens::current` is a
+  read-through cache whose renewal and error mapping stay in one place, where a
+  two-step renew-then-read protocol would couple four callers to a temporal
+  order; the request timer measures real latency, which an injected fake clock
+  would not; and `ApiClient`, the one place every request crosses, owns its
+  request telemetry. Date/Author: 2026-12-14, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1489,3 +1508,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D46, superseded-suite filtering for unnumbered runs.
 - 2026-12-13: recorded D47, budget, cooldown, and fallback telemetry.
 - 2026-12-13: recorded D48, fallbacks counted from transport changes.
+- 2026-12-14: recorded D49, suites across pages, unreadable suites,
+  plain-output test.
