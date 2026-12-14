@@ -123,6 +123,10 @@ pub(crate) trait Budget {
 
     /// Record how an admitted request ended; `report` is `None` when no
     /// response arrived.
+    ///
+    /// Settling returns no error: the request has already been sent, and
+    /// its caller has nothing to undo. Each implementation decides what an
+    /// unrecordable outcome costs; see [`FileBudget`].
     fn settle(&self, reservation: Reservation, report: Option<&RateReport>);
 }
 

@@ -197,6 +197,9 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
         Box::pin(self.reserve_when_free(bucket))
     }
 
+    /// When the ledger cannot be updated, the failure is logged at `warn`
+    /// and the reservation stays in the ledger, to be charged as spent when
+    /// its lease expires: the safe reading of an unknown outcome.
     fn settle(&self, reservation: Reservation, report: Option<&RateReport>) {
         let now = self.clock.now();
         let observed = report.map(|report| observed(report, now));
