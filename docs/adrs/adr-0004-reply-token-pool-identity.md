@@ -6,7 +6,7 @@ Proposed.
 
 ## Date
 
-2026-12-12.
+2026-12-14.
 
 ## Context and problem statement
 
@@ -22,7 +22,8 @@ the allowance that account's reviews need. The operator's agent skills already
 route manual comments through a pool of other accounts: the file
 `~/.local/share/github-tokens` holds one token per line, a shell helper draws
 one at random for each comment, refuses a token that authenticates as the
-lifecycle account, and never tries a second token.
+lifecycle account, and never tries a second token. `vk reply` departs from that
+single-file layout, as the decision outcome records.
 
 The question is which identity `vk reply` posts as, how it obtains the
 credential, and how it knows that the credential is not the lifecycle
@@ -48,7 +49,7 @@ numbered 004 so that the two do not collide.
 | A. The personal token                     | The lifecycle account  | No                             | None                        |
 | B. Run the existing shell helper          | A pool account         | Yes                            | None                        |
 | C. A GitHub App installation, as `watch`  | The App's bot identity | Unknown                        | Register and install an App |
-| D. Read the pool in-process (recommended) | A pool account         | Yes                            | One host-file key           |
+| D. Read the pool in-process (recommended) | A pool account         | Yes                            | A `[reply]` table           |
 
 _Table 1: Posting identities compared._
 
@@ -58,28 +59,35 @@ reply come from one bot account, so all conversations would share one allowance
 again, and whether CodeRabbit converses with another bot at all is not
 established.
 
-For option D, the lifecycle login has to come from somewhere. Running
-`gh api user`, parsing `gh`'s private `hosts.yml`, and asking GitHub who the
-personal token belongs to were each considered; the design document's §7
-compares them.
+For option D, the lifecycle login has to come from somewhere. Parsing `gh`'s
+private `hosts.yml`, and asking GitHub who the personal token belongs to, are
+rejected. The design document's §7 compares the four sources. `gh api user`,
+run with the token variables removed, is the default, and a `lifecycle_login`
+key in the configuration overrides it.
 
 ## Decision outcome / proposed direction
 
 Adopt option D.
 
-- The pool is the regular file `$HOME/.local/share/github-tokens` unless
-  trusted host configuration names another path. It is read through a directory
-  capability, must be at most 64 KiB, and on Unix must grant no access to group
-  or others.
-- A record is a non-blank line that does not begin with `#`. A malformed
-  record invalidates the pool; an empty pool is an error.
-- One record is drawn uniformly at random per invocation, before any network
-  request. No second record is ever drawn.
-- The lifecycle login is the `lifecycle_login` key of
-  `~/.config/vk/reply-host.toml`. It is not read from the environment, the
-  command line, or `[cmds.reply]`, and there is no fallback when it is absent.
-- Before anything else is sent, `GET /user` with the drawn token must succeed
-  and return a login that differs, without regard to case, from the lifecycle
+- The pool is the list of token files named by `github_token_files` in the
+  `[reply]` table of `$XDG_CONFIG_HOME/vk/config.toml`, else
+  `$HOME/.config/vk/config.toml`. An entry is an absolute path or starts with
+  `~/`. Each file is read through a directory capability, must hold exactly one
+  token, must be at most 64 KiB, and on Unix must grant no access to group or
+  others. The configuration file is subject to the same mode rule.
+- A token file's content, after surrounding whitespace is removed, is one
+  record: non-empty, ASCII, free of whitespace and control characters, and at
+  most 255 bytes. Every listed file is validated before the draw. A malformed
+  or unreadable file, or an empty list, is an error.
+- One entry is drawn uniformly at random per invocation, before any network
+  request. No second entry is ever drawn.
+- The lifecycle login is the `lifecycle_login` key of `[reply]` when that key is
+  set. Otherwise it is the output of `gh api user --jq .login`, run with
+  `GH_TOKEN` and `GITHUB_TOKEN` removed from its environment. A failure of that
+  lookup, or a login that does not match the pattern, stops the command. The
+  login is not read from the environment or the command line.
+- Before the target is read, `GET /user` with the drawn token must succeed and
+  return a login that differs, without regard to case, from the lifecycle
   login. Otherwise nothing is posted.
 - The same token performs the target read, the single write, and the
   read-back. No personal token is read; `--github-token` with `reply` is a
@@ -89,7 +97,7 @@ Adopt option D.
 - The token is held in a type whose `Debug` output is redacted, and appears
   in no diagnostic, log event, metric label, snapshot, or transcript.
   Diagnostics also omit the pool's and the lifecycle account's logins.
-- The API origin comes from host configuration alone, so that no environment
+- The API origin comes from the `[reply]` table alone, so that no environment
   variable can direct a pool token elsewhere.
 
 ## Goals and non-goals
@@ -105,25 +113,33 @@ Adopt option D.
 
 ## Known risks and limitations
 
-- The check is a deny-list of one login. A stale `lifecycle_login` weakens it
-  to "not the old account". An allow-list of pool logins would be stronger but
-  would put account names in configuration and diverge from the shell helper.
+- The check is a deny-list of one login. The `gh` default follows the account
+  that `gh` is logged in as. A stale `lifecycle_login` override weakens the
+  check to "not the old account". An allow-list of pool logins would be
+  stronger but would put account names in configuration and diverge from the
+  shell helper.
+- The `gh` default depends on `gh` being present, logged in, and not shadowed on
+  `PATH`. On a host where it is not, `vk reply` refuses to post until
+  `lifecycle_login` is set.
 - The shell helper makes no permission check on the pool file, so a pool that
   works there may be refused here until its mode is narrowed.
 - An invocation that fails for a rate limit can be rerun by its caller, and a
   rerun draws again. Within one process the no-rotation rule is enforced;
-  across processes it is the caller's obligation unless a host-wide cooldown is
-  added later.
+  across processes it is the caller's obligation, and no host-wide cooldown is
+  provided (design §17).
 - A same-user process can read the pool directly. This decision governs what
   `vk reply` does, not what such a process can do.
 - The behaviour against GitHub will be established by tests against a local
   stand-in for its API and one operator-run probe.
 
-## Outstanding decisions
+## Resolved decisions
 
-- Whether `gh api user` should be a fallback source for the lifecycle login
-  when the host file does not supply it.
-- Whether an over-permissive pool file is refused or only warned about.
-- Whether a host-wide cooldown after a rate-limit response belongs in the
-  first release.
-- Whether this record keeps the number 004 if it merges before ADR 003.
+The repository owner resolved the four questions that this record previously
+listed as outstanding, on 14 December 2026.
+
+- `gh api user` is the default source for the lifecycle login, and a
+  `lifecycle_login` key in `[reply]` overrides it.
+- An over-permissive token file, or `config.toml`, is refused, not warned about.
+- A host-wide cooldown after a rate-limit response is not needed, and is not
+  part of this decision.
+- This record keeps the number 004.

@@ -1,7 +1,7 @@
 # VK reply: pool-routed replies to pull request comments
 
 **Status:** proposed; nothing in this document is implemented  
-**Date:** 12 December 2026  
+**Date:** 14 December 2026  
 **Audience:** VK implementors, reviewers, and host operators  
 **Inspected VK revision:** `e1db96069505c20bb48bfe938586a19613f74631`  
 **Takes precedence:** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) for
@@ -65,18 +65,20 @@ The command does not:
 - request, repeat, or resume a formal review. Those remain with the managed
   review queue, and `vk reply` adds no review keyword to any message;
 - wait for, fetch, or classify the response. It emits what a reader needs to
-  find one (§6);
+  find one, and no follow-up command that does so is planned (§6);
 - resolve a review thread. Resolution stays with `vk resolve` and the
   caller's own token (§13);
 - create a comment that answers nothing, edit or delete a comment, or submit
   a review;
 - decide whether a reply is warranted, truthful, or authorized. The caller
   establishes that before invoking the command;
-- manage the pool. It never adds, removes, validates in bulk, or enumerates
-  pool accounts;
+- enforce a host-wide cooldown across invocations (§17);
+- manage the pool. It never adds or removes a token file, and it never probes a
+  pool account over the network. The listed files are read and validated
+  locally before the draw (§7);
 - defend against a hostile process running as the same operating-system user.
-  The pool file and the host configuration are readable and writable by such a
-  process whatever this command does.
+  The token files and `config.toml` are readable and writable by such a process
+  whatever this command does.
 
 ## 3. Verified starting point
 
@@ -129,21 +131,29 @@ dropped and the thread is resolved regardless.
 
 ### The token pool as the skills define it
 
-The pool is the regular file `~/.local/share/github-tokens`: one raw token per
-non-blank line, with full-line `#` comments ignored. The reference helper draws
-one record with `shuf`, reads the lifecycle account from the stored `gh` login
-with `GH_TOKEN` and `GITHUB_TOKEN` removed, verifies the drawn token's login,
-refuses a token that authenticates as the lifecycle account, posts once, and
-prints the comment URL. It fails closed when the pool, the lifecycle account,
-or the token's identity cannot be established, never tries another token, never
-prints or logs a token, and writes bounded diagnostics that omit credentials,
-bodies, account names, and raw GitHub error text. The contract also requires
-the caller to read back the posted comment and its author, which the helper
-leaves to its caller.[^1]
+The skills define the pool as the regular file `~/.local/share/github-tokens`:
+one raw token per non-blank line, with full-line `#` comments ignored. The
+reference helper draws one record with `shuf`, reads the lifecycle account from
+the stored `gh` login with `GH_TOKEN` and `GITHUB_TOKEN` removed, verifies the
+drawn token's login, refuses a token that authenticates as the lifecycle
+account, posts once, and prints the comment URL. It fails closed when the pool,
+the lifecycle account, or the token's identity cannot be established, never
+tries another token, never prints or logs a token, and writes bounded
+diagnostics that omit credentials, bodies, account names, and raw GitHub error
+text. The contract also requires the caller to read back the posted comment and
+its author, which the helper leaves to its caller.[^1]
 
-The pool file and everything under `~/.config/vk/` were deliberately not opened
-while preparing this design. The file's present mode, size, and number of
-records are therefore unknown (§18, question 2).
+`vk reply` does not use that single-file layout. It follows comenq's
+list-of-files shape instead: the `[reply]` table of `config.toml` names one
+token file per pool entry, and each file holds exactly one token (§10). The
+draw, the lifecycle refusal, and the fail-closed rules carry over; the layout
+does not.
+
+The skills' pool file and everything under `~/.config/vk/` were deliberately
+not opened while preparing this design. The present mode, size, and number of
+records of any real token file are therefore unknown. §7 refuses a token file
+that group or others can read, so an operator may need to narrow a file's mode
+before `vk reply` uses it.
 
 ### Not on `main`
 
@@ -273,6 +283,9 @@ in this command (§7). `--transcript` with `reply` is also a usage error,
 because the transcript writer was built for GraphQL payloads and has no
 contract for pool-authenticated REST traffic.
 
+The `--timeout` deadline also covers the `gh` child of the lifecycle lookup
+(§7), which is killed when the deadline expires.
+
 `--dry-run` still draws a token and performs the identity checks and the target
 read, because the mention and the bot decision depend on the target's author.
 It makes no write. A dry run that should avoid the pool altogether is not
@@ -373,6 +386,9 @@ _Table 5: Exit classes of `vk reply`._
 Class 5 takes precedence over every other class whenever a `POST` was sent and
 not confirmed either way. A deadline or an interruption that arrives after the
 write was sent therefore reports class 5, not 8 or 130.
+
+The pool and lifecycle codes in §7 are class 3. The configuration codes,
+`invalid_configuration` and `config_too_permissive`, are class 2.
 
 The numbering follows the watch classes where they coincide: 2 for usage, 3 for
 authentication, 8 for a timeout, and 130 for an interruption.[^4] That differs
@@ -536,9 +552,9 @@ the comment is, and knowing it grants nothing.
 
 ### Finding the response later
 
-`vk reply` does not wait. A later reader, whether an agent, a script, or a
-future `vk` command, finds the response as follows, which is the procedure the
-skills already describe for the echoed `Assessment-ID`.[^7]
+`vk reply` does not wait. An agent or a script that needs the response finds it
+as follows, which is the procedure the skills already describe for the echoed
+`Assessment-ID`.[^7]
 
 1. List the discussion's comments updated since one second before
    `reply.created_at`. Use that server timestamp; never the local clock.
@@ -577,79 +593,119 @@ is the caller's responsibility.
 [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) records the decision.
 This section gives the mechanics.
 
-### Reading the pool
+### Reading the configuration and token files
 
-The pool path defaults to `$HOME/.local/share/github-tokens`, the literal path
-the skills use; `XDG_DATA_HOME` is deliberately not consulted, so that the two
-implementations cannot disagree about which file is the pool. The host
-configuration may name another path (§10).
+The `[reply]` table of the default configuration file names the token files
+(§10). `vk reply` reads that table and every listed file on each invocation,
+validates all of them, and only then draws. Validating every file, not just the
+one drawn, keeps a broken file a deterministic failure rather than one that
+appears only when it happens to be drawn.
 
-The file is opened through a `cap_std` directory capability on its parent, as
-`src/fs_access.rs` does for every user-supplied path, and the checks are made
-on the open handle so that the file checked is the file read:
+Each entry must be an absolute path or start with `~/`. An entry that starts
+with `~/` is expanded against the home directory that `HOME` supplies through
+the injected environment. `~user/` is not expanded, and a relative path is
+rejected with `invalid_configuration`. Nothing is resolved against the working
+directory.
+
+The configuration file and each token file are opened through a `cap_std`
+directory capability on their parent, as `src/fs_access.rs` does for every
+user-supplied path, and the checks are made on the open handle so that the file
+checked is the file read:
 
 - it is a regular file. `cap_std` refuses a symbolic link that leaves the
-  opened directory;
+  opened directory. A token file that is missing or cannot be opened is
+  `token_pool_unreadable` (class 3). A configuration file that is missing or
+  cannot be opened leaves no `[reply]` table, which is `invalid_configuration`;
 - on Unix, no group or other permission bit is set. A wider mode stops the
-  command with `token_pool_too_permissive` and a message that names the mode
-  and the remedy, and nothing is read. This is stricter than the shell helper,
-  which makes no such check, and matches the private-key rule adopted for
-  `watch`;[^4]
-- it is at most 64 KiB, read through a bounded reader.
+  command before anything is read from the file: `config_too_permissive` for
+  `config.toml`, and `token_pool_too_permissive` for a token file. The message
+  names the mode and the remedy, `chmod 600`, and gives the entry's position in
+  the list rather than its path. This is stricter than the shell helper, which
+  makes no such check, and matches the private-key rule adopted for `watch`;[^4]
+- it is at most 64 KiB, read through a bounded reader. A longer token file is
+  `token_pool_invalid`, and a longer configuration file is
+  `invalid_configuration`.
 
 If the watch branch has merged, its `read_private_file` helper is that reader
 and is reused unchanged. Otherwise `reply` adds the equivalent to
-`src/fs_access.rs`, the one module permitted to acquire ambient authority.
+`src/fs_access.rs`, the one module permitted to acquire ambient authority. The
+`[reply]` table is parsed from the bytes that this reader returned, so the file
+checked is the file parsed.
 
-Parsing matches the helper: a trailing carriage return is removed from each
-line, lines that are empty or all whitespace are skipped, and lines whose first
-non-blank character is `#` are skipped. Each remaining line is one record. A
-record that contains whitespace, a control character, or a non-ASCII byte, or
-is longer than 255 bytes, makes the whole pool invalid (`token_pool_invalid`),
-and the message gives the line count but never a line number's content. The
-helper rejects a malformed record only when it happens to draw it; rejecting at
-parse time makes the failure deterministic rather than intermittent. A pool
-with no records is `token_pool_empty`.
+Unlike the skills' pool, a token file has no comment lines: `#` has no special
+meaning in it. A trailing carriage return is removed, and surrounding
+whitespace is removed from the whole content. What remains must be one record:
+at least one byte, ASCII, free of whitespace and control characters, and at
+most 255 bytes long. Then:
+
+- a file that is empty, or holds only whitespace, is `token_pool_empty`;
+- a file that holds more than one record, or any byte outside that record
+  shape, is `token_pool_invalid`.
+
+The diagnostic gives the entry's position in the list and never the path, the
+token, or a line's content. An empty `github_token_files` list is
+`token_pool_empty`. A missing `github_token_files` key, a value that is not a
+list of strings, or an unknown key in `[reply]` is `invalid_configuration`.
 
 ### Drawing one token
 
-One record is chosen uniformly at random, with the index taken from the
-operating system's random source through the `rand` crate, which is in the lock
-file only as a transitive dependency and would become a direct one. A token
-listed twice is twice as likely to be drawn, as with `shuf`. The index source
-is an injected port so that tests choose the record.
+One entry is chosen uniformly at random from the validated list, with the index
+taken from the operating system's random source through the `rand` crate, which
+is in the lock file only as a transitive dependency and would become a direct
+one. An entry listed twice is twice as likely to be drawn, as with `shuf`.
+Duplicate paths are not rejected. Two different files that hold the same token
+are not detected. The index source is an injected port so that tests choose the
+entry.
 
-The draw happens once, after local validation and before the first network
-request. The buffer holding the file and every record not drawn are cleared and
-dropped immediately afterwards.
+The draw happens once, after validation and before the first network request.
+The lifecycle lookup follows it. Every token that was read but not drawn is
+cleared and dropped immediately afterwards.
 
 ### Establishing the lifecycle identity
 
 The pool token must not authenticate as the lifecycle account, so the command
-needs that account's login. Four sources were considered.
+needs that account's login before the preflight. Four sources were considered,
+and Table 7 compares them.
 
-| Option                                              | Network or process cost           | Fails when                                            | Assessment                                                          |
-| --------------------------------------------------- | --------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------- |
-| A. Run `gh api user` with the token variables unset | One child process and one request | `gh` is absent, logged out, or shadowed on `PATH`     | Faithful to the helper, but a subprocess and an ambient executable. |
-| B. Parse `gh`'s `hosts.yml`                         | None                              | The private file format or the keyring layout changes | Reads another tool's private state, which may hold a token.         |
-| C. Ask GitHub who `vk`'s personal token is          | One request                       | The environment token is itself a stray pool token    | The helper removes those variables precisely because of that risk.  |
-| D. Read the login from trusted host configuration   | None                              | The file is missing or stale                          | Deterministic, testable, and no ambient authority. Recommended.     |
+| Option                                              | Network or process cost           | Fails when                                            | Assessment                                                                   |
+| --------------------------------------------------- | --------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------- |
+| A. Run `gh api user` with the token variables unset | One child process and one request | `gh` is absent, logged out, or shadowed on `PATH`     | Default source. Its failures stop the command.                               |
+| B. Parse `gh`'s `hosts.yml`                         | None                              | The private file format or the keyring layout changes | Rejected. Reads another tool's private state, which may hold a token.        |
+| C. Ask GitHub who `vk`'s personal token is          | One request                       | The environment token is itself a stray pool token    | Rejected. The helper removes those variables precisely because of that risk. |
+| D. Read the login from `[reply]` in `config.toml`   | None                              | The value is stale                                    | Override. Deterministic and testable; used in place of option A when set.    |
 
 _Table 7: Sources for the lifecycle login._
 
-Option D is recommended. The operator records the login once in
-`reply-host.toml` (§10), for example from the output of
-`gh api user --jq .login`. The value must match `[A-Za-z0-9_-]{1,100}`. When
-the key or the file is missing the command stops with
-`lifecycle_identity_unavailable`; a malformed value is
-`invalid_lifecycle_login`. There is no fallback to another source, and the
-value is not read from the environment, the command line, or `[cmds.reply]`,
-for the same reason that `watch` keeps its App identity out of those layers.
+Option A is the default source, and option D is an override. When the
+`lifecycle_login` key of `[reply]` is set, its value is the login, and no `gh`
+process is started. The override is read from the configuration file alone. It
+is not taken from the environment, the command line, or `[cmds.reply]`, for the
+same reason that `watch` keeps its App identity out of those layers.
 
-The cost is one line of host set-up that the shell helper does not need, and a
-login that can go stale if the operator changes accounts. A stale value weakens
-the check to "not the old account" and is the operator's to correct; question 1
-in §18 offers option A as a fallback for hosts that prefer it.
+When the key is absent, the command runs `gh api user --jq .login` as a child
+process, with `GH_TOKEN` and `GITHUB_TOKEN` removed from the child's
+environment. Removing them means that a token in either variable, which may be
+a stray pool token, cannot answer for the lifecycle account. One trailing line
+feed is removed from the output, which is read through a bounded reader of 1
+KiB. The child is bounded by the invocation's deadline (§4) and is killed when
+that deadline expires. Its standard error is neither echoed nor recorded.
+
+The login must match `[A-Za-z0-9_-]{1,100}`. Any failure stops the command
+before any request is made with the pool token:
+
+- `gh` is absent, logged out, exits with a non-zero status, or produces empty or
+  non-UTF-8 output: `lifecycle_identity_unavailable`;
+- the output, or the configured value, does not match the pattern, including the
+  output `null`: `invalid_lifecycle_login`.
+
+Both codes are class 3. The `gh` default depends on an executable found through
+`PATH` and on `gh` being logged in as the lifecycle account. On a host where
+either is missing, `vk reply` cannot post until `lifecycle_login` is set.
+
+A stale override weakens the check to "not the old account", and keeping it
+current is the operator's job. The `gh` default follows whichever account `gh`
+is logged in as, so it needs no maintenance after an account change. Its
+trade-off is the ambient executable that option A carries.
 
 ### Identity preflight
 
@@ -675,13 +731,13 @@ account is reported as a pool configuration problem, not worked around.
 
 ### The credential type
 
-The drawn token lives in a `PoolToken` newtype with a private field. It
-implements neither `Display`, `Serialize`, `Deserialize`, nor `Clone`; its
-`Debug` output is the constant `PoolToken(<redacted>)`; it is cleared on drop;
-and its one accessor is used by the request builder alone, which marks the
-`Authorization` header value sensitive. If the watch branch has merged, its
-redacting `Secret` type is moved to a shared module and extended rather than
-duplicated.
+The pool holds classic personal access tokens (§8). The drawn token lives in a
+`PoolToken` newtype with a private field. It implements neither `Display`,
+`Serialize`, `Deserialize`, nor `Clone`; its `Debug` output is the constant
+`PoolToken(<redacted>)`; it is cleared on drop; and its one accessor is used by
+the request builder alone, which marks the `Authorization` header value
+sensitive. If the watch branch has merged, its redacting `Secret` type is moved
+to a shared module and extended rather than duplicated.
 
 Because the client is in-process, a token never appears in an argument vector
 or an environment variable, which the shell helper can only approximate by
@@ -692,8 +748,8 @@ scoping variables to a child.
 ### Requests
 
 Every request uses the drawn pool token, the REST API version header
-`2022-11-28` that `resolve` already pins, and the origin from host
-configuration.
+`2022-11-28` that `resolve` already pins, and the origin from the `[reply]`
+table (§10).
 
 | Step            | Request                                                              | Purpose                                                     |
 | --------------- | -------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -707,12 +763,15 @@ configuration.
 
 _Table 9: REST requests, in order.[^3] [^5]_
 
-An ordinary reply is four requests. The whole operation runs in this order:
+An ordinary reply is four REST requests. The `gh` lookup of §7 is a child
+process rather than a REST request, and it is not counted. The whole operation
+runs in this order:
 
 1. Parse the reference and the options; validate the body. No file outside
    the body source has been opened.
-2. Load host configuration; read and parse the pool; draw one token.
-3. Preflight the token's identity.
+2. Read the `[reply]` table, validate every listed token file, and draw one
+   token. No network request has been made.
+3. Resolve the lifecycle login (§7), then preflight the token's identity.
 4. Read the target and check that it belongs to the named pull request or
    issue.
 5. Compose the message.
@@ -728,17 +787,11 @@ than after.
 
 ### Token permissions
 
-A pool token needs to read the repository and create comments in it:
-
-- a classic token needs `public_repo` for public repositories or `repo` for
-  private ones, as the existing token guide states for reading;
-- a fine-grained token needs Metadata: read, and Pull requests: write for a
-  review-thread reply, which `docs/vk-design.md` already states for the
-  `resolve` reply path. A top-level comment needs Issues: write, or Pull
-  requests: write when the conversation is a pull request's. The fine-grained
-  permissions for the issue-comment and single-comment read endpoints were not
-  visible in the reference pages consulted and are to be confirmed;
-- `GET /user` needs no additional permission.
+The pool holds classic personal access tokens. A classic token needs
+`public_repo` for public repositories or `repo` for private ones, which covers
+the reads and the comment write that the pool token makes. `GET /user` needs no
+scope for a classic token. Fine-grained tokens are not the supported flavour,
+and their permissions are not recorded here.
 
 The pool account must also be allowed to comment at all: a locked conversation,
 a repository interaction limit, or a block produces a 403 that is reported as
@@ -761,8 +814,8 @@ After a rate-limit response the command stops. It does not draw another token,
 does not wait and retry, and does not fall back to any other identity.
 `retryable` is `true` only in the sense that the same request may succeed after
 the advised delay; the users' guide will state that rerunning sooner is
-identity cycling, which the pool contract forbids. A host-wide cooldown that
-would enforce this across invocations is deferred (§18, question 4).
+identity cycling, which the pool contract forbids. No host-wide cooldown across
+invocations is part of this design (§17).
 
 CodeRabbit's own conversation limit is not an HTTP failure. It arrives, if at
 all, as the text of the bot's response, which this command does not read.
@@ -802,8 +855,10 @@ must inspect it rather than post again.
 A `POST` is not idempotent, and GitHub offers no idempotency key for comments.
 The identifier in the message is the substitute. Every message carries exactly
 one: in the visible trailer when a response is requested, otherwise in the
-hidden marker `<!-- vk-reply:<UUID> -->` on the last line. The marker is an
-HTML comment, which GitHub stores but does not render.
+hidden marker `<!-- vk-reply:<UUID> -->` on the last line. This is decided:
+every reply without a visible trailer carries the hidden marker, so that every
+reply can be checked for duplicates. The marker is an HTML comment, which
+GitHub stores but does not render.
 
 ### Within one invocation
 
@@ -867,34 +922,49 @@ The corresponding environment variables are `VK_CMDS_REPLY_JSON` and so on. The
 reference, the body sources, `--tracking-id`, and `--dry-run` are marked so
 that they are never read from a file or the environment.
 
-Identity settings are a separate trust boundary and live in a host file outside
-every worktree, following the pattern `watch` established:[^4]
+Identity settings are a separate trust boundary. They live in a `[reply]` table
+of the default configuration file, not in `[cmds.reply]`:
 
 ```toml
-# $XDG_CONFIG_HOME/vk/reply-host.toml, else $HOME/.config/vk/reply-host.toml
-lifecycle_login = "octocat"
-# token_pool_path = "/home/octocat/.local/share/github-tokens"
+# $XDG_CONFIG_HOME/vk/config.toml, else $HOME/.config/vk/config.toml
+[reply]
+github_token_files = [
+    "~/.config/vk/tokens/alpha",
+    "~/.config/vk/tokens/bravo",
+]
+# Optional; when absent, `gh api user` supplies the lifecycle login.
+# lifecycle_login = "octocat"
 # api_origin = "https://api.github.com"
 ```
 
-| Key               | Default                            | Rule                                                         |
-| ----------------- | ---------------------------------- | ------------------------------------------------------------ |
-| `lifecycle_login` | None; required                     | Login pattern; compared case-insensitively.                  |
-| `token_pool_path` | `$HOME/.local/share/github-tokens` | Absolute, or relative to the host file's directory.          |
-| `api_origin`      | `https://api.github.com`           | `https` only, except `http` on a loopback address for tests. |
+| Key                  | Default                  | Rule                                                          |
+| -------------------- | ------------------------ | ------------------------------------------------------------- |
+| `github_token_files` | None; required           | Non-empty list of token files. Absolute, or starts with `~/`. |
+| `lifecycle_login`    | None; `gh` supplies it   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.      |
+| `api_origin`         | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.  |
 
-_Table 11: Keys of the reply host configuration. Unknown keys are rejected._
+_Table 11: Keys of the `[reply]` table. Unknown keys in it are rejected._
 
-`VK_REPLY_HOST_CONFIG` names another host file, which is how tests supply a
-temporary pool and a loopback origin. `GITHUB_API_URL`, which `resolve`
-honours, is not read by `reply`: an environment variable must not be able to
-send a pool token to another origin. `HOME`, `XDG_CONFIG_HOME`, and
-`VK_REPLY_HOST_CONFIG` are read through an injected `ortho_config::EnvSource`,
-with `ProcessEnv` supplied only at the composition root and `MapEnv` in tests,
-and the file is loaded with `ortho_config::load_config_file_as_chain` as the
-watch host file is.
+A path in `github_token_files` that starts with `~/` is expanded against the
+home directory that `HOME` supplies through the injected environment. No other
+form of `~` is expanded, and a relative path is rejected (§7).
 
-Whether the two host files should become one is question 5 in §18.
+The `[reply]` table is read from the default file only. `VK_CONFIG_PATH` and
+`--config-path` select the file for the ordinary settings in `[cmds.reply]`,
+but they do not move this table, so a selected file cannot redirect the pool or
+the lifecycle login. The `[reply]` table is deserialized from the bytes that
+the checked reader of §7 returned, so the file checked is the file parsed. The
+settings in `[cmds.reply]` still come through `ortho_config` from the selected
+chain. Whether `ortho_config` accepts a top-level `[reply]` table beside
+`[cmds.<name>]` is to be confirmed (§15).
+
+Tests choose a configuration by setting `HOME` or `XDG_CONFIG_HOME` in the
+child process's environment with `Command::env`, or by injecting a `MapEnv`
+in-process. `GITHUB_API_URL`, which `resolve` honours, is not read by `reply`:
+an environment variable must not be able to send a pool token to another origin.
+`HOME` and `XDG_CONFIG_HOME` are read through an injected
+`ortho_config::EnvSource`, with `ProcessEnv` supplied only at the composition
+root and `MapEnv` in tests.
 
 ## 11. Observability
 
@@ -902,7 +972,9 @@ One `tracing` span covers the invocation and one child span covers each stage:
 `pool_read`, `token_selection`, `lifecycle_identity`, `identity_preflight`,
 `target_read`, `duplicate_check`, `post`, and `read_back`. The middle four
 names are the helper's, so existing log habits carry over. Spans are attached
-with `Instrument::instrument`, never held across an await.
+with `Instrument::instrument`, never held across an await. `pool_read` covers
+the `[reply]` table and every listed token file, and `lifecycle_identity`
+covers the `lifecycle_login` override or the `gh` child.
 
 | Field                                                 | Value                                                       |
 | ----------------------------------------------------- | ----------------------------------------------------------- |
@@ -919,12 +991,13 @@ with `Instrument::instrument`, never held across an await.
 
 _Table 12: Fields permitted on reply events._
 
-Nothing else is recorded. In particular, no event carries a token or any
-fragment of one, the pool's or the lifecycle account's login, the target
-author's login, the body, its length, or a hash of it, a raw GitHub error
-message, or the tracking identifier. The identifier is public in the comment
-and is in the result document; keeping it out of logs keeps logs from becoming
-a second place where requests can be correlated with accounts.
+Nothing else is recorded, and the output and standard error of the `gh` child
+are never recorded. In particular, no event carries a token or any fragment of
+one, the pool's or the lifecycle account's login, the target author's login,
+the body, its length, or a hash of it, a raw GitHub error message, or the
+tracking identifier. The identifier is public in the comment and is in the
+result document; keeping it out of logs keeps logs from becoming a second place
+where requests can be correlated with accounts.
 
 Metrics follow the precedent of `src/resolve/rest_metrics.rs`:
 `vk_reply_attempts_total`, labelled by `surface` and a closed `outcome` set, and
@@ -941,13 +1014,18 @@ operational collection path is claimed.
   redacting type, sent only in an `Authorization` header to one validated
   origin, and cleared on drop. They are never in an argument vector, an
   environment variable, a log, a diagnostic, a snapshot, or a transcript.
-- **Origin pinning.** The origin comes from host configuration alone. The
+- **Origin pinning.** The origin comes from the `[reply]` table alone. The
   octocrab client must not forward the header to another origin on a redirect;
   that behaviour is to be confirmed and, if it cannot be, redirects are
   disabled or the request is sent through `vk`'s own transport.
-- **Fail closed.** A missing, over-permissive, empty, or malformed pool; a
-  missing lifecycle login; an unverifiable identity; and an unclassifiable
-  author each stop the command before any write.
+- **Fail closed.** A missing, over-permissive, empty, or malformed token file or
+  configuration file; a lifecycle login that cannot be established; an
+  unverifiable identity; and an unclassifiable author each stop the command
+  before any write.
+- **Lifecycle lookup.** The `gh` child runs with `GH_TOKEN` and `GITHUB_TOKEN`
+  removed, is bounded by the deadline, and is found through `PATH` like any
+  other executable. A shadowed `gh` is the ambient authority that §2 excludes.
+  Its output is validated before use and never echoed.
 - **No identity cycling.** One draw per invocation, no rotation after any
   failure, and no fallback to a personal token, which the command refuses to
   accept at all.
@@ -1002,7 +1080,7 @@ grouped by concern and with every file under 400 lines:
 | `body`        | Bounded reading and validation of the three body sources.                     |
 | `compose`     | Pure message composition, bot classification, and the tracking identifier.    |
 | `pool`        | Pool parsing, the draw port, `PoolToken`, and identity preflight.             |
-| `host_config` | The trusted host file.                                                        |
+| `host_config` | The `[reply]` table.                                                          |
 | `api`         | A narrow port trait for the seven requests, with an octocrab adapter.         |
 | `outcome`     | Error classification, `write_state`, exit classes, and the diagnostic type.   |
 | `output`      | Human and JSON rendering.                                                     |
@@ -1019,11 +1097,11 @@ for REST and as `resolve` does, so that status and header handling stay in
 which is what makes the single-write invariant hold beneath the command. The
 GraphQL client, with its five-attempt retry, is not used by `reply` at all.
 
-The ports that tests replace are the environment, the pool draw, the identifier
-source, the clock, and the API. None of them is speculative: each is needed by
-a test named in §15. New dependencies are `uuid` and a direct `rand`, plus
-`rstest-bdd` as a development dependency, which the repository's instructions
-call for but which no test uses yet.
+The ports that tests replace are the environment, the pool draw, the lifecycle
+login source, the identifier source, the clock, and the API. None of them is
+speculative: each is needed by a test named in §15. New dependencies are `uuid`
+and a direct `rand`, plus `rstest-bdd` as a development dependency, which the
+repository's instructions call for but which no test uses yet.
 
 ## 15. Verification plan
 
@@ -1035,8 +1113,17 @@ call for but which no test uses yet.
   bounded reader stopping on an endless stream.
 - Classification: Table 6 as a parameterized table, including unknown `type`
   values.
-- Pool parsing: comments, blank lines, carriage returns, an invalid record,
-  an empty pool, and a file with group-read permission.
+- Token-file parsing: surrounding whitespace, a blank file, a file holding two
+  records, a non-ASCII or over-long record, a duplicated entry, an empty list,
+  a missing file, and a file with group-read permission.
+- Configuration: the `~/` and relative-path rules, a missing
+  `github_token_files`, an unknown key, and a `config.toml` with group-read
+  permission.
+- Lifecycle login: the override, which must not start `gh`; the `gh` default,
+  whose child must not see `GH_TOKEN` or `GITHUB_TOKEN`; and each failure
+  (absent, logged out, non-zero exit, empty output, `null`, and a value that
+  fails the pattern), which must stop before any request with a pool token. The
+  seam is a `mockall` double of the lookup, so no test runs a real `gh`.
 - Preflight and write classification: Tables 8 and 10, driven through a
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
@@ -1048,8 +1135,10 @@ call for but which no test uses yet.
 Plausible wrong implementations the tests must reject include: comparing logins
 case-sensitively; mentioning `coderabbitai[bot]` with its suffix; replying to
 the referenced comment rather than the thread's first; drawing a second token
-after a 403; treating a 404 from the write as success; and reading standard
-input when no source was named.
+after a 403; treating a 404 from the write as success; reading standard input
+when no source was named; starting `gh` when `lifecycle_login` is set; a child
+that inherits `GITHUB_TOKEN`; accepting a relative token path; and drawing
+before every file has been validated.
 
 ### Property tests
 
@@ -1069,21 +1158,23 @@ change only when the contract does.
 ### Behavioural tests with `rstest-bdd`
 
 Scenarios run the built binary with `assert_cmd` against a stub GitHub on a
-loopback address, with a temporary host file and pool supplied through
-`Command::env`. The stub records every request, with its `Authorization` header
-reduced to which test token it was, and can answer any request with a chosen
-status, a delay, or a dropped connection.
+loopback address, with a temporary `HOME` holding `config.toml` and the token
+files, and a fake `gh` script first on `PATH`, all supplied through
+`Command::env`. The fake `gh` records the environment it receives, and no
+scenario runs a real `gh`. The stub records every request, with its
+`Authorization` header reduced to which test token it was, and can answer any
+request with a chosen status, a delay, or a dropped connection.
 
 ```gherkin
 Feature: Replying through the comment-token pool
 
   Background:
     Given a token pool holding tokens for "pool-one" and "pool-two"
-    And the lifecycle login is "octocat"
     And a stub GitHub serving pull request 123 of "acme/widgets"
 
   Scenario: Replying to a bot's top-level comment
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received exactly one POST to the issue-comments route
     And the posted body starts with "@coderabbitai https://github.com/acme/widgets/pull/123#issuecomment-4001"
@@ -1093,6 +1184,7 @@ Feature: Replying through the comment-token pool
 
   Scenario: Replying to a person's top-level comment
     Given issue comment 4002 by "mona" of type "User"
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4002" with the body "Thanks."
     Then the posted body starts with "@mona https://github.com/acme/widgets/pull/123#issuecomment-4002"
     And the posted body contains no Tracking-ID line
@@ -1100,12 +1192,14 @@ Feature: Replying through the comment-token pool
 
   Scenario: Replying inside a review thread from a later comment
     Given review comment 5002 that replies to review comment 5001
+    And the lifecycle login is "octocat"
     When I run vk reply for "#discussion_r5002" with the body "Fixed."
     Then the stub received exactly one POST to the replies route of comment 5001
     And the posted body does not start with "@"
 
   Scenario: A pool token that is the lifecycle account
     Given every pool token authenticates as "Octocat"
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received no POST
     And the diagnostic code is "unexpected_owner_identity"
@@ -1113,6 +1207,7 @@ Feature: Replying through the comment-token pool
 
   Scenario: No rotation after a rate limit
     Given the stub answers the comment POST with 403 and a retry-after of 60
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received exactly one POST
     And every request carried the same pool token
@@ -1121,6 +1216,7 @@ Feature: Replying through the comment-token pool
 
   Scenario: An ambiguous write that had landed
     Given the stub stores the comment and then drops the connection
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received exactly one POST
     And the result document reports the stored comment
@@ -1128,17 +1224,47 @@ Feature: Replying through the comment-token pool
 
   Scenario: Rerunning with a tracking id that was already posted
     Given the discussion already holds the composed reply for tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
+    And the lifecycle login is "octocat"
     When I rerun vk reply with that tracking id and the same body
     Then the stub received no POST
     And the result document is marked deduplicated
 
-  Scenario: A pool file that other users can read
-    Given the token pool has mode 0644
+  Scenario: A token file that other users can read
+    Given token file 2 has mode 0644
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received no request
     And the diagnostic code is "token_pool_too_permissive"
+    And the exit code is 3
+
+  Scenario: The configuration file that other users can read
+    Given the configuration file has mode 0644
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received no request
+    And the diagnostic code is "config_too_permissive"
+    And the exit code is 2
+
+  Scenario: The gh lookup supplies the lifecycle login
+    Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the configuration names no lifecycle login
+    And the fake gh api user reports "octocat"
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the fake gh saw neither GH_TOKEN nor GITHUB_TOKEN
+    And the stub received exactly one POST
+    And the exit code is 0
+
+  Scenario: The gh lookup fails
+    Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the configuration names no lifecycle login
+    And the fake gh api user exits with status 1
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received no request
+    And the diagnostic code is "lifecycle_identity_unavailable"
+    And the exit code is 3
 
   Scenario: Secrets stay out of every stream
+    Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the lifecycle login is "octocat"
     When I run vk reply for "#issuecomment-4001" with RUST_LOG set to trace
     Then neither output stream contains a pool token
     And neither output stream contains "octocat"
@@ -1149,19 +1275,27 @@ permits in feature files.
 
 ### What is not tested here
 
-No test posts to GitHub. The questions in §18 that need GitHub itself are
-answered by a short operator-run probe against a scratch repository, recorded
-in the ExecPlan, before the feature is documented as supported.
+No test posts to GitHub. The facts that need GitHub itself are answered by a
+short operator-run probe against a scratch repository, recorded in the
+ExecPlan, before the feature is documented as supported. Three facts about
+GitHub are to be confirmed by that probe: the status returned when the reply
+route is given a reply's identifier; that `in_reply_to_id` always names a
+thread's first comment; and the `user` shape for deleted, mannequin, and
+app-mediated authors. One fact about octocrab is also to be confirmed: that it
+does not forward `Authorization` across origins on a redirect. Whether
+`ortho_config` accepts a `[reply]` table beside `[cmds.<name>]` is to be
+confirmed by a unit test against the loader (§10).
 
 ## 16. Documentation impacts
 
 - **Users' guide:** a "Reply to a comment" section covering the reference
   forms, the body sources with the quoting advice, the message shape for each
-  target kind, the result document, the exit classes, the pool and host-file
-  set-up with the required file mode, and the plain statements that the reply
-  is public, is posted by a pool account, and is never retried.
-- **GitHub token guide:** the permissions a pool token needs, distinct from
-  the read token the other commands use.
+  target kind, the result document, the exit classes, the `[reply]` table, the
+  token-file set-up with the required file mode, the `gh` requirement when
+  `lifecycle_login` is absent, and the plain statements that the reply is
+  public, is posted by a pool account, and is never retried.
+- **GitHub token guide:** the classic-token scope a pool token needs (§8),
+  distinct from the read token the other commands use.
 - **`docs/vk-design.md`:** a pointer to this document from the user-experience
   list, and the `resolve --message` deprecation when that step is taken.
 - **Developers' guide:** the `rstest-bdd` conventions and the stub GitHub
@@ -1206,48 +1340,35 @@ in the ExecPlan, before the feature is documented as supported.
   third meaning for codes 2 and 3 once `watch` merges. The `class` field, not
   the number, is the stable discriminator for machine callers either way.
 - **Wait for the response in the same command.** It would make a write
-  command long-running and mix two failure domains. A separate observer is the
-  better shape (§18, question 6).
+  command long-running and mix two failure domains. Finding the response is
+  left to the reader's procedure in §6, and no separate observer is planned.
+- **A host-wide cooldown after a rate limit.** Rejected for now. A state file
+  shared by every invocation on the host would let one account's limit pause
+  all of them. Each invocation enforces the no-cycling rule for itself (§8),
+  and no later release is promised.
 
-## 18. Open questions
+## 18. Resolved questions
 
-Each question carries the recommendation this design assumes.
+The repository owner answered the eight questions that earlier revisions of
+this section listed, on 14 December 2026. Each answer is recorded in the
+section named against it.
 
-1. **Lifecycle login source.** Recommended: the host file alone (option D).
-   The alternative is to fall back to `gh api user`, with the token variables
-   removed, when the key is absent, which keeps hosts working with no set-up at
-   the cost of a subprocess. Which is preferred?
-2. **Pool file mode.** Recommended: refuse a pool that group or others can
-   read. The pool's present mode was not inspected; if it is wider than `0600`,
-   `vk reply` will refuse it until the operator runs `chmod 600`. Is refusal,
-   rather than a warning, acceptable?
-3. **Hidden marker.** Recommended: add `<!-- vk-reply:<UUID> -->` to every
-   reply without a visible trailer, so that every reply can be checked for
-   duplicates. Is an invisible addition to each comment acceptable?
-4. **Host-wide cooldown.** Recommended: defer. A small state file could make
-   every `vk reply` on the host refuse to post until a reported `retry-after`
-   has passed, which would enforce the no-cycling rule across invocations but
-   would let one account's limit pause all of them. Is that wanted in the first
-   release?
-5. **One host file or two.** Recommended: a separate `reply-host.toml` now,
-   and a merge with `watch-host.toml` only after both commands exist. Is a
-   single `host.toml` preferred from the start?
-6. **Awaiting the response.** Recommended: out of scope, with a later
-   read-only command, or a `watch` target, that implements §6's reader
-   procedure. Is that follow-up wanted?
-7. **ADR number.** The ADR is numbered 004 because 003 is taken on the
-   unmerged watch branch. If `reply` is to merge first and the gap is
-   unwelcome, renumber before merging.
-8. **Pool token flavour.** Are the pool's tokens classic or fine-grained? The
-   permission text in the users' guide, and whether `GET /user` needs any
-   grant, depend on it.
-
-Four facts about GitHub are to be confirmed by the probe in §15: the status
-returned when the reply route is given a reply's identifier; that
-`in_reply_to_id` always names a thread's first comment; the `user` shape for
-deleted, mannequin, and app-mediated authors; and the fine-grained permissions
-for the issue-comment endpoints. One fact about octocrab is to be confirmed:
-that it does not forward `Authorization` across origins on a redirect.
+- **Lifecycle login source.** `gh api user`, run with `GH_TOKEN` and
+  `GITHUB_TOKEN` removed, is the source. A `lifecycle_login` key in the
+  `[reply]` table overrides it (§7, §10).
+- **Pool file mode.** A token file, or `config.toml`, that group or others can
+  read is refused, not warned about (§7).
+- **Hidden marker.** Every reply without a visible trailer carries
+  `<!-- vk-reply:<UUID> -->` (§9).
+- **Host-wide cooldown.** Not needed. It is a rejected alternative for now, and
+  no later release is promised (§17).
+- **Configuration.** The pool is the `github_token_files` list under `[reply]`
+  in `config.toml`, following comenq. There is no `reply-host.toml` (§10).
+- **Awaiting the response.** Out of scope, with no follow-up planned. The reader
+  procedure stays in §6 (§2, §6).
+- **ADR number.** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) keeps
+  its number, because 003 is held by the unmerged watch branch.
+- **Pool token flavour.** The pool holds classic personal access tokens (§8).
 
 ## 19. Implementation outline
 
@@ -1262,8 +1383,9 @@ to GitHub.
    as pure functions, with property tests and snapshots. Acceptance: every rule
    in §5 has a snapshot and a semantic assertion.
 3. **Pool and identity.** Add the private-file reader (or adopt the watch
-   one), pool parsing, the draw port, `PoolToken`, the host file, and preflight
-   against a mocked API port. Acceptance: Table 8 and the redaction tests pass.
+   one), the `[reply]` reader, token-file parsing, the draw port, the lifecycle
+   login source, `PoolToken`, and preflight against a mocked API port.
+   Acceptance: Table 8, the lifecycle tests, and the redaction tests pass.
 4. **API adapter and pipeline.** Add the octocrab adapter, the pipeline in
    §8, classification, verification, and reconciliation. Acceptance: the
    ordering tests pass, including "never more than one `POST`".
@@ -1275,12 +1397,11 @@ to GitHub.
 7. **Documentation and probe.** Update the documents in §16, run the
    operator probe, and replace each "to be confirmed" here with what was
    observed.
-8. **Follow-ups, each separately decided.** Deprecate `resolve --message`
-   (§13), the host-wide cooldown, and the response observer.
+8. **Follow-up, decided separately.** Deprecate `resolve --message` (§13).
 
-Decision gates: step 3 does not start until questions 1 and 2 are answered, and
-step 7's probe must complete before the users' guide describes the command as
-supported.
+Decision gate: the lifecycle login source and the pool file mode, which gated
+step 3, are settled in §18. Step 7's probe must complete before the users'
+guide describes the command as supported.
 
 [^1]: The `pr-babysitting` skill as installed on the operator's host on 12
     December 2026: the sections "Manual-comment identity contract" and
