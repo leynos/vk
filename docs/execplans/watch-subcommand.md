@@ -1032,6 +1032,19 @@ test lines.
   in-memory PEM whose body is `SEQUENCE { INTEGER 0 }`; no file is written.
   Date/Author: 2026-12-14, implementing agent.
 
+- D52. Decision (2026-12-14, hosted `build-test` on 3ee22a8). The coverage
+  run was killed at its 1800-second cargo budget because
+  `summary::tests::print_comments_banner_propagates_io_errors` hung. The test
+  forked the multithreaded test harness and took the stdout lock in the child,
+  which deadlocks when another thread, or the coverage runtime, holds a lock at
+  the fork. This branch's hundreds of concurrent tests make that likelier. The
+  test predates the branch, and `write_banner_propagates_io_errors` already
+  proves the same propagation through `ErrorWriter` without a fork, so the
+  forking test is removed rather than retried. It was the only user of the
+  `libc` and `serial_test` dev-dependencies, which go with it. AGENTS.md
+  already rejects `serial_test` as a way to serialize tests. Date/Author:
+  2026-12-14, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1531,4 +1544,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-14: recorded D49, suites across pages, unreadable suites,
 - 2026-12-14: recorded D50, `Tokens` split into a command and a query.
 - 2026-12-14: recorded D51, a key that cannot sign now fails at load.
+- 2026-12-14: recorded D52, the forking banner test removed after a CI hang.
   plain-output test.
