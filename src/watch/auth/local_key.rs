@@ -46,7 +46,23 @@ pub(crate) fn load_signing_key(path: &Path) -> Result<EncodingKey, AuthError> {
             mode,
         },
     })?;
-    EncodingKey::from_rsa_pem(pem.as_bytes()).map_err(|_| AuthError::KeyInvalid { path: shown() })
+    parse_signing_key(&pem).ok_or_else(|| AuthError::KeyInvalid { path: shown() })
+}
+
+/// Parse PEM text as the App's RSA signing key, or `None` when it is not one.
+///
+/// The parser trusts an `RSA PRIVATE KEY` header without reading the body,
+/// so the key signs one throwaway JWT here: a bad key then fails at load,
+/// naming its path, rather than at the first request.
+fn parse_signing_key(pem: &str) -> Option<EncodingKey> {
+    let key = EncodingKey::from_rsa_pem(pem.as_bytes()).ok()?;
+    let probe = AppClaims {
+        iat: 0,
+        exp: 0,
+        iss: "",
+    };
+    encode(&Header::new(Algorithm::RS256), &probe, &key).ok()?;
+    Some(key)
 }
 
 /// Claims of the App JWT.

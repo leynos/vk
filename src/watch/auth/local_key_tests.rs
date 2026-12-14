@@ -10,7 +10,7 @@ use rstest::{fixture, rstest};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{LocalKeyProvider, load_signing_key};
+use super::{LocalKeyProvider, load_signing_key, parse_signing_key};
 use crate::fs_access::{read_to_string, write_string};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
@@ -282,6 +282,23 @@ fn a_file_that_is_not_a_key_is_rejected_without_quoting_it() {
     assert!(
         !error.to_string().contains("hunter2"),
         "file content must not be quoted: {error}"
+    );
+}
+
+#[test]
+fn an_rsa_header_over_a_body_that_cannot_sign_is_rejected() {
+    // The DER body is SEQUENCE { INTEGER 0 }: well-formed, but no key.
+    let pem = concat!(
+        "-----BEGIN RSA PRIVATE KEY-----\n",
+        "MAMCAQA=\n",
+        "-----END RSA PRIVATE KEY-----\n"
+    );
+
+    let parsed = parse_signing_key(pem);
+
+    assert!(
+        parsed.is_none(),
+        "a body that cannot sign must fail at load, not at the first signature"
     );
 }
 

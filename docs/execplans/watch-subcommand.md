@@ -1023,6 +1023,15 @@ test lines.
   spread one concern across every call site, where `ApiClient` is the one
   boundary every request crosses. Date/Author: 2026-12-14, implementing agent.
 
+- D51. Decision (2026-12-14, CodeRabbit thread r4901341225, with the user's
+  approval of an in-memory test). `EncodingKey::from_rsa_pem` trusts an
+  `RSA PRIVATE KEY` header without reading the body, so a key that cannot sign
+  passed load and failed at the first request. `parse_signing_key` now signs
+  one throwaway JWT, and a failure is `KeyInvalid` naming the path, at load.
+  Test `an_rsa_header_over_a_body_that_cannot_sign_is_rejected` parses an
+  in-memory PEM whose body is `SEQUENCE { INTEGER 0 }`; no file is written.
+  Date/Author: 2026-12-14, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1521,4 +1530,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D48, fallbacks counted from transport changes.
 - 2026-12-14: recorded D49, suites across pages, unreadable suites,
 - 2026-12-14: recorded D50, `Tokens` split into a command and a query.
+- 2026-12-14: recorded D51, a key that cannot sign now fails at load.
   plain-output test.
