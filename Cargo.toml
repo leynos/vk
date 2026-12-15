@@ -96,7 +96,7 @@ serde_norway = "0.9"
 cap-std = { version = "4.0", features = ["fs_utf8"] }
 camino = "1.2"
 tempfile = "3.22.0"
-rstest = "0.28.0"
+rstest = "0.29.1"
 # Behavioural tests bind Gherkin scenarios to `rstest` fixtures (AGENTS.md).
 rstest-bdd = "0.6.0"
 rstest-bdd-macros = "0.6.0"
