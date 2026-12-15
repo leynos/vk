@@ -730,12 +730,19 @@ every spelling of all of those variables removed — `HTTPS_PROXY` and
 `https_proxy`, `HTTP_PROXY` and `http_proxy`, `ALL_PROXY` and `all_proxy`,
 `NO_PROXY` and `no_proxy`, `SSL_CERT_FILE` and `SSL_CERT_DIR` — so `gh`
 connects directly and validates against the system roots. Removing only the
-upper-case names would leave Go free to use a lower-case proxy instead. Proxy
-support for the lookup is not offered: the request carries the lifecycle
-credential to whatever host the proxy names, and obtaining proxy settings from
-a trusted source would need a second configuration layer this design does not
-otherwise require. A host with no direct egress must use `lifecycle_login`,
-which needs no child process at all.
+upper-case names would leave Go free to use a lower-case proxy instead.
+
+Proxy support for the lookup is not offered, and the condition for it is worth
+stating precisely. An HTTPS request through a proxy is tunnelled: Go sends a
+`CONNECT` to the proxy and then runs TLS with the target inside that tunnel, so
+the `Authorization` header stays encrypted end to end. A proxy can read the
+lifecycle credential only when it presents a certificate that `gh` trusts, and
+because the child validates against the system roots, that includes any
+certificate issued by one of them. The risk is therefore a proxy paired with a
+trust root the environment supplies, which is why both are removed. Obtaining
+proxy settings from a trusted source would need a second configuration layer
+this design does not otherwise require, so a host with no direct egress must use
+`lifecycle_login`, which needs no child process at all.
 
 Because the directory is now fixed to the account that runs `vk`, the remaining
 trust question is whether that directory's active account is the lifecycle
