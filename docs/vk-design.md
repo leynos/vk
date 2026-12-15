@@ -309,7 +309,7 @@ flowchart TD
     CHECK_REF -->|Yes| PARSE_REF{Parse reference}
 
     PARSE_REF -->|"#discussion_r..."| FRAG_ONLY[Fragment-only reference]
-    PARSE_REF -->|"owner/repo#N" or URL| FULL_REF[Full reference]
+    PARSE_REF -->|"owner/repo#N or URL"| FULL_REF[Full reference]
     PARSE_REF -->|"N"| NUMBER_ONLY[Number only]
 
     AUTO --> SET_NO_FRAG[fragment = None]
