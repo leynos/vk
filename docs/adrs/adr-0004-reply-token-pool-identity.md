@@ -92,14 +92,15 @@ Adopt option D.
   selectors is what fixes the configuration directory: with only
   `XDG_CONFIG_HOME` removed, `gh` would still fall back to `$HOME/.config/gh`,
   so an inherited `HOME` would choose the account. The proxy and trust-root
-  variables (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`,
-  `SSL_CERT_FILE`, and `SSL_CERT_DIR`) are removed as well, so an inherited
-  proxy paired with an inherited certificate root cannot read the credential
-  and answer with a login of its choosing. Proxy support for the lookup is
-  deliberately not offered; a host without direct egress must use
-  `lifecycle_login`. A failure of that lookup, or a login that does not match
-  the pattern, stops the command. The login is not read from the environment or
-  the command line.
+  variables (`HTTPS_PROXY`/`https_proxy`, `HTTP_PROXY`/`http_proxy`,
+  `ALL_PROXY`/`all_proxy`, `NO_PROXY`/`no_proxy`, `SSL_CERT_FILE`, and
+  `SSL_CERT_DIR`) are removed as well, so an inherited proxy paired with an
+  inherited certificate root cannot read the credential and answer with a login
+  of its choosing. Both spellings are listed because Go honours either. Proxy
+  support for the lookup is deliberately not offered; a host without direct
+  egress must use `lifecycle_login`. A failure of that lookup, or a login that
+  does not match the pattern, stops the command. The login is not read from the
+  environment or the command line.
 - The `gh` lookup is trusted only when the active `gh` account on `github.com`
   is the lifecycle account the operator intends. `gh auth switch` can change
   that account at any time, so a `gh` that is active as a pool account would

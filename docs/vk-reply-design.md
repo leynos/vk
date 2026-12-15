@@ -721,17 +721,21 @@ in it is trusted, which removes the independent check.
 
 The network path needs the same care as the environment. The lookup is one HTTP
 request made by `gh`, and Go's standard client honours `HTTPS_PROXY`,
-`HTTP_PROXY`, `ALL_PROXY`, and the `NO_PROXY` family, while `SSL_CERT_FILE` and
-`SSL_CERT_DIR` can replace the certificate roots it trusts. An inherited proxy
-paired with an inherited trust root could therefore read the child's credential
-and answer with a login of its choosing, which the trust assertion would then
-accept. The child is run with all of those variables removed, so `gh` connects
-directly and validates against the system roots. Proxy support for the lookup
-is not offered: the request carries the lifecycle credential to whatever host
-the proxy names, and obtaining proxy settings from a trusted source would need
-a second configuration layer this design does not otherwise require. A host
-with no direct egress must use `lifecycle_login`, which needs no child process
-at all.
+`HTTP_PROXY`, `ALL_PROXY`, and the `NO_PROXY` family, each in both upper and
+lower case, while `SSL_CERT_FILE` and `SSL_CERT_DIR` can replace the
+certificate roots it trusts. An inherited proxy paired with an inherited trust
+root could therefore read the child's credential and answer with a login of its
+choosing, which the trust assertion would then accept. The child is run with
+every spelling of all of those variables removed — `HTTPS_PROXY` and
+`https_proxy`, `HTTP_PROXY` and `http_proxy`, `ALL_PROXY` and `all_proxy`,
+`NO_PROXY` and `no_proxy`, `SSL_CERT_FILE` and `SSL_CERT_DIR` — so `gh`
+connects directly and validates against the system roots. Removing only the
+upper-case names would leave Go free to use a lower-case proxy instead. Proxy
+support for the lookup is not offered: the request carries the lifecycle
+credential to whatever host the proxy names, and obtaining proxy settings from
+a trusted source would need a second configuration layer this design does not
+otherwise require. A host with no direct egress must use `lifecycle_login`,
+which needs no child process at all.
 
 Because the directory is now fixed to the account that runs `vk`, the remaining
 trust question is whether that directory's active account is the lifecycle
@@ -1464,9 +1468,11 @@ The "gh lookup" scenario names two groups rather than listing every variable in
 the step, so the steps stay within the line-length limit. The token, host, and
 directory variables are `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`,
 `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, and `XDG_CONFIG_HOME`; the proxy and
-trust-root variables are `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`,
+trust-root variables are `HTTPS_PROXY` and `https_proxy`, `HTTP_PROXY` and
+`http_proxy`, `ALL_PROXY` and `all_proxy`, `NO_PROXY` and `no_proxy`,
 `SSL_CERT_FILE`, and `SSL_CERT_DIR`. A step fixture that fails if the child
-sees any of them keeps the grouping honest.
+sees any of them keeps the grouping honest, and the lower-case proxy names are
+included because Go honours them as well.
 
 ### What is not tested here
 
