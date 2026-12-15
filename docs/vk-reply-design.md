@@ -190,7 +190,9 @@ vk reply "https://github.com/OWNER/REPO/pull/123#discussion_r2345678901" \
 Fixed in `a1b2c3d`: the bound is now checked before the read.
 EOF
 
-# Show the exact message without posting or touching the pool.
+# Show the exact message without posting. This still draws a pool token and
+# performs the identity checks and the target read, so it spends that
+# account's rate limit; only the POST is skipped.
 vk reply "123#issuecomment-4567890123" --repo OWNER/REPO \
   --message 'Thanks, applied.' --dry-run
 ```
@@ -355,12 +357,11 @@ a stable `code`, `exit_code`, `retryable`, a safe `message`, `write_state`,
 and, when applicable, `tracking_id`, `retry_after_seconds`, and `reply_url`.
 `write_state` is the field a caller must read before doing anything else:
 
-| `write_state` | Meaning                                                                          |
-| ------------- | -------------------------------------------------------------------------------- |
-| `not_posted`  | No reply was stored: no `POST` was sent, or GitHub definitely refused it.        |
-| `absent`      | A `POST` was sent, failed, and the discussion was then read and lacks the reply. |
-| `unknown`     | A `POST` was sent and its effect could not be established.                       |
-| `posted`      | The reply exists, but a later step failed.                                       |
+| `write_state` | Meaning                                                                   |
+| ------------- | ------------------------------------------------------------------------- |
+| `not_posted`  | No reply was stored: no `POST` was sent, or GitHub definitely refused it. |
+| `unknown`     | A `POST` was sent and its effect could not be established.                |
+| `posted`      | The reply exists, but a later step failed.                                |
 
 _Table 4: What a diagnostic says about the write._
 
@@ -378,7 +379,7 @@ Readers ignore unknown optional fields and treat an unknown `class` or
 | 4    | `target_unavailable`   | The target comment does not exist, belongs elsewhere, or its author cannot be mentioned.                                        |
 | 5    | `outcome_unverified`   | A write was sent and is `unknown`, or the reply is `posted` but failed verification.                                            |
 | 6    | `rate_limited`         | GitHub refused a request for rate reasons; `retry_after_seconds` is given when GitHub supplied it.                              |
-| 7    | `upstream_unavailable` | A network failure or 5xx with the write `not_posted` or confirmed `absent`.                                                     |
+| 7    | `upstream_unavailable` | A network failure or 5xx with the write `not_posted`.                                                                           |
 | 8    | `timeout`              | The overall deadline expired with no write outstanding.                                                                         |
 | 130  | `interrupted`          | The caller cancelled the invocation.                                                                                            |
 
@@ -544,9 +545,11 @@ caller always receives it:
 
 - in `tracking.id` of the result document, with `response_requested` and
   `placement`;
-- in `tracking_id` of every diagnostic produced after the identifier exists,
-  so that a caller holding an ambiguous result can rerun with it;
-- on the second line of human output when a response was requested.
+- in `tracking_id` of every diagnostic produced after the identifier exists, so
+  that a caller holding an ambiguous result can rerun with it;
+- on the second line of human output, whether or not a response was requested,
+  because a reply without a visible trailer still carries the hidden marker and
+  its identifier is the only way to find or deduplicate it later.
 
 The identifier is not a secret and not a capability. It is public as soon as
 the comment is, and knowing it grants nothing.
@@ -560,7 +563,10 @@ as follows, which is the procedure the skills already describe for the echoed
 1. List the discussion's comments updated since one second before
    `reply.created_at`. Use that server timestamp; never the local clock.
 2. Keep comments whose author is the target's author by `author_id` and
-   login, as the API reports them. Exclude `reply.author`.
+   login, as the API reports them. Exclude the reply itself by
+   `reply.comment_id`, not by author: §5 permits the target's author to be the
+   drawn pool account, and excluding that author would discard the very
+   response being sought.
 3. Among those, a comment whose body contains the identifier is the
    correlated response. Compare identifiers, `updated_at`, and body hashes
    across polls, because an acknowledgement can be edited into the answer.
@@ -682,13 +688,19 @@ process is started. The override is read from the configuration file alone. It
 is not taken from the environment, the command line, or `[cmds.reply]`, for the
 same reason that `watch` keeps its App identity out of those layers.
 
-When the key is absent, the command runs `gh api user --jq .login` as a child
-process, with `GH_TOKEN` and `GITHUB_TOKEN` removed from the child's
-environment. Removing them means that a token in either variable, which may be
-a stray pool token, cannot answer for the lifecycle account. One trailing line
-feed is removed from the output, which is read through a bounded reader of 1
-KiB. The child is bounded by the invocation's deadline (§4) and is killed when
-that deadline expires. Its standard error is neither echoed nor recorded.
+When the key is absent, the command runs
+`gh api user --jq .login --hostname github.com` as a child process, with
+`GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, and `GH_ENTERPRISE_TOKEN` removed from
+the child's environment. Removing the token variables means that a token in
+either, which may be a stray pool token, cannot answer for the lifecycle
+account. Removing `GH_HOST` and passing `--hostname github.com` means the
+answer always describes the host that is posted to: a `GH_HOST` that selected
+an Enterprise host would otherwise let the child report that host's active
+login while the correct `github.com` lifecycle account went uncompared, and a
+drawn lifecycle token would then pass the preflight. One trailing line feed is
+removed from the output, which is read through a bounded reader of 1 KiB. The
+child is bounded by the invocation's deadline (§4) and is killed when that
+deadline expires. Its standard error is neither echoed nor recorded.
 
 The login must match `[A-Za-z0-9_-]{1,100}`. Any failure stops the command
 before any request is made with the pool token:
@@ -696,16 +708,43 @@ before any request is made with the pool token:
 - `gh` is absent, logged out, exits with a non-zero status, or produces empty or
   non-UTF-8 output: `lifecycle_identity_unavailable`;
 - the output, or the configured value, does not match the pattern, including the
-  output `null`: `invalid_lifecycle_login`.
+  output `null`: `invalid_lifecycle_login`;
+- `lifecycle_login` is absent and `trust_gh_lifecycle_account` is not `true`,
+  so the active `gh` account cannot be established as the lifecycle account:
+  `lifecycle_identity_untrusted`.
 
-Both codes are class 3. The `gh` default depends on an executable found through
-`PATH` and on `gh` being logged in as the lifecycle account. On a host where
-either is missing, `vk reply` cannot post until `lifecycle_login` is set.
+Those three codes are class 3. The `gh` default depends on an executable found
+through `PATH` and on `gh` being logged in as the lifecycle account. On a host
+where either is missing, `vk reply` cannot post until `lifecycle_login` is set.
+
+`gh auth switch` can change the active `github.com` account at any time, so a
+`gh` answer alone cannot show that the active account is the lifecycle account.
+If the operator has switched `gh` to a pool account, the lookup reports that
+pool account's login while the real lifecycle account goes uncompared, and a
+drawn lifecycle token would then pass the preflight — precisely the write the
+pool exists to prevent.
+
+The command therefore accepts the `gh` answer only when the operator has
+asserted, in the trusted `[reply]` table, that the active `github.com` account
+is the lifecycle account:
+
+```toml
+[reply]
+trust_gh_lifecycle_account = true
+```
+
+When `lifecycle_login` is set it is used and no `gh` process runs. When it is
+absent and `trust_gh_lifecycle_account` is not `true`, the command stops with
+`lifecycle_identity_untrusted` (class 3) before the preflight, because it
+cannot attribute the login it would compare. The assertion is read from the
+configuration file alone; neither the environment nor the command line can set
+it, since either could be controlled by the same process the rule defends
+against.
 
 A stale override weakens the check to "not the old account", and keeping it
-current is the operator's job. The `gh` default follows whichever account `gh`
-is logged in as, so it needs no maintenance after an account change. Its
-trade-off is the ambient executable that option A carries.
+current is the operator's job. The trust assertion trades that for a standing
+claim that can be falsified by a later `gh auth switch`; an unattended host
+should prefer `lifecycle_login`, which needs no such claim.
 
 ### Identity preflight
 
@@ -870,19 +909,29 @@ and looks for the identifier.
 
 - Found, with a body equal to the composed message: the write landed. The
   command verifies that comment as in §8 and exits 0.
-- Not found: class 7, `write_state` `absent`, `retryable` `true`. GitHub may
-  still be applying the write, so this is evidence rather than proof, and the
-  diagnostic says so.
-- The read itself fails, or its pages exceed the bound: class 5,
-  `write_state` `unknown`.
+- Not found: class 5, code `write_outcome_unknown`, `write_state` `unknown`,
+  `retryable` `false`. GitHub may still be applying the write, so an empty read
+  is not evidence that the first `POST` failed. Calling the empty read
+  `not_posted` would invite the caller to rerun, and a rerun that also finds
+  nothing would send a second `POST` before the first lands, leaving two
+  comments. The outcome therefore stays unknown until the first write is known
+  not to have landed.
+- The read itself fails, or its pages exceed the bound: class 5, code
+  `write_outcome_unknown`, `write_state` `unknown`.
 
 A connection failure before any byte of the request was sent is `not_posted`,
-class 7. The command never sends the `POST` a second time.
+class 7, because then the first write provably never started. The command never
+sends the `POST` a second time, and the diagnostic names the safe recovery: the
+caller waits long enough for any in-flight write to land, reruns with
+`--tracking-id` and the same body, and lets the across-invocation check below
+find the earlier reply instead of posting a second one. Only that check, which
+searches the whole discussion, can distinguish a landed write from one that
+never happened.
 
 ### Across invocations
 
-A caller holding `write_state` `absent` or `unknown` reruns the same command
-with `--tracking-id <UUID>`. Before the write, the command then lists the whole
+A caller holding `write_state` `unknown` reruns the same command with
+`--tracking-id <UUID>`. Before the write, the command then lists the whole
 discussion, up to 20 pages of 100 comments, and looks for the identifier:
 
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
@@ -959,8 +1008,10 @@ github_token_files = [
     "~/.config/vk/tokens/alpha",
     "~/.config/vk/tokens/bravo",
 ]
-# Optional; when absent, `gh api user` supplies the lifecycle login.
+# Optional; when absent, `gh api user` supplies the lifecycle login only if
+# `trust_gh_lifecycle_account` is also true.
 # lifecycle_login = "octocat"
+# trust_gh_lifecycle_account = false
 # api_origin = "https://api.github.com"
 ```
 
@@ -1147,10 +1198,13 @@ and a direct `rand`. The behavioural tests use the `rstest-bdd` and
   `github_token_files`, an unknown key, and a `config.toml` with group-read
   permission.
 - Lifecycle login: the override, which must not start `gh`; the `gh` default,
-  whose child must not see `GH_TOKEN` or `GITHUB_TOKEN`; and each failure
-  (absent, logged out, non-zero exit, empty output, `null`, and a value that
-  fails the pattern), which must stop before any request with a pool token. The
-  seam is a `mockall` double of the lookup, so no test runs a real `gh`.
+  whose child must not see `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, or
+  `GH_ENTERPRISE_TOKEN` and must be given `--hostname github.com`; the
+  untrusted case, where the key is absent and the trust assertion is not set,
+  which must stop without starting `gh`; and each failure (absent, logged out,
+  non-zero exit, empty output, `null`, and a value that fails the pattern),
+  which must stop before any request with a pool token. The seam is a `mockall`
+  double of the lookup, so no test runs a real `gh`.
 - Preflight and write classification: Tables 8 and 10, driven through a
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
@@ -1252,6 +1306,15 @@ Feature: Replying through the comment-token pool
     And the result document reports the stored comment
     And the exit code is 0
 
+  Scenario: An ambiguous write the reconciliation could not find
+    Given the stub drops the connection and stores nothing
+    And the lifecycle login is "octocat"
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received exactly one POST
+    And the diagnostic code is "write_outcome_unknown"
+    And the diagnostic gives retryable false
+    And the exit code is 5
+
   Scenario: Rerunning with a tracking id that was already posted
     Given the discussion already holds the composed reply for tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
     And the lifecycle login is "octocat"
@@ -1294,19 +1357,31 @@ Feature: Replying through the comment-token pool
   Scenario: The gh lookup supplies the lifecycle login
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
     And the configuration names no lifecycle login
+    And the configuration trusts the gh lifecycle account
     And the fake gh api user reports "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the fake gh saw neither GH_TOKEN nor GITHUB_TOKEN
+    And the fake gh was told the host is "github.com"
     And the stub received exactly one POST
     And the exit code is 0
 
   Scenario: The gh lookup fails
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
     And the configuration names no lifecycle login
+    And the configuration trusts the gh lifecycle account
     And the fake gh api user exits with status 1
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the stub received no request
     And the diagnostic code is "lifecycle_identity_unavailable"
+    And the exit code is 3
+
+  Scenario: The active gh account is not vouched for
+    Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the configuration names no lifecycle login
+    When I run vk reply for "#issuecomment-4001" with the body "Applied."
+    Then the stub received no request
+    And no gh process was started
+    And the diagnostic code is "lifecycle_identity_untrusted"
     And the exit code is 3
 
   Scenario: Secrets stay out of every stream

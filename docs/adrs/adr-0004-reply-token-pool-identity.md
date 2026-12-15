@@ -81,10 +81,22 @@ Adopt option D.
 - One entry is drawn uniformly at random per invocation, before any network
   request. No second entry is ever drawn.
 - The lifecycle login is the `lifecycle_login` key of `[reply]` when that key is
-  set. Otherwise it is the output of `gh api user --jq .login`, run with
-  `GH_TOKEN` and `GITHUB_TOKEN` removed from its environment. A failure of that
-  lookup, or a login that does not match the pattern, stops the command. The
-  login is not read from the environment or the command line.
+  set. Otherwise it is the output of `gh api user --jq .login` for the
+  `github.com` host, run with `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, and
+  `GH_ENTERPRISE_TOKEN` removed from its environment and with
+  `--hostname github.com` given explicitly, so that neither an inherited host
+  setting nor an enterprise token can supply a login for a different account. A
+  failure of that lookup, or a login that does not match the pattern, stops the
+  command. The login is not read from the environment or the command line.
+- The `gh` lookup is trusted only when the active `gh` account on `github.com`
+  is the lifecycle account the operator intends. `gh auth switch` can change
+  that account at any time, so a `gh` that is active as a pool account would
+  report the pool account's login while the real lifecycle account goes
+  uncompared, and a drawn lifecycle token would then pass the preflight. The
+  command therefore requires the trusted `lifecycle_login` key, or the trusted
+  `trust_gh_lifecycle_account` assertion in the same `[reply]` table; when
+  neither is present it stops rather than comparing two logins it cannot
+  attribute.
 - Before the target is read, `GET /user` with the drawn token must succeed and
   return a login that differs, without regard to case, from the lifecycle
   login. Otherwise nothing is posted.
@@ -112,11 +124,15 @@ Adopt option D.
 
 ## Known risks and limitations
 
-- The check is a deny-list of one login. The `gh` default follows the account
-  that `gh` is logged in as. A stale `lifecycle_login` override weakens the
-  check to "not the old account". An allow-list of pool logins would be
-  stronger but would put account names in configuration and diverge from the
-  shell helper.
+- The check is a deny-list of one login. A stale `lifecycle_login` override
+  weakens the check to "not the old account". An allow-list of pool logins
+  would be stronger but would put account names in configuration and diverge
+  from the shell helper.
+- The `gh` default follows whichever account `gh` is logged in as, and
+  `gh auth switch` can change it at any time, so it is accepted only together
+  with the trusted `trust_gh_lifecycle_account` assertion. A host that relies
+  on it keeps a standing claim that a later switch can falsify; setting
+  `lifecycle_login` removes the claim and the ambiguity together.
 - The `gh` default depends on `gh` being present, logged in, and not shadowed on
   `PATH`. On a host where it is not, `vk reply` refuses to post until
   `lifecycle_login` is set.
@@ -137,7 +153,9 @@ The repository owner resolved the four questions that this record previously
 listed as outstanding, on 14 December 2026.
 
 - `gh api user` is the default source for the lifecycle login, and a
-  `lifecycle_login` key in `[reply]` overrides it.
+  `lifecycle_login` key in `[reply]` overrides it. Because the active `gh`
+  account can be switched, the `gh` answer is used only when the same table sets
+  `trust_gh_lifecycle_account = true`.
 - An over-permissive token file, or `config.toml`, is refused, not warned about.
 - A host-wide cooldown after a rate-limit response is not needed, and is not
   part of this decision.
