@@ -1045,6 +1045,27 @@ test lines.
   already rejects `serial_test` as a way to serialize tests. Date/Author:
   2026-12-14, implementing agent.
 
+- D53. Decision (2026-12-14, CodeRabbit review 6338419641 on a44c894, three
+  inline findings). D50's command/query split left callers pairing
+  `renew_if_due` with `token` by hand in three places, where forgetting the
+  first silently reads a stale token. A `Tokens::fresh` command now renews when
+  due and returns the token, and every caller uses it; `token` stays the pure
+  read. The renewal error mapping also folded every non-retryable `AuthError`
+  into `AccessDenied`, so a local signing fault or an unexpected GitHub reply
+  told the user to check repository access and lost the cause. A new
+  `FetchFailure::Signing` (with `Stop::Signing` and code `signing_failed`, exit
+  3) keeps key and signing faults distinct, `Protocol` keeps its own class, and
+  only `AppRejected`, `NotInstalled`, and `PermissionsUnavailable` map to
+  `AccessDenied`; the mapping is exhaustive so a new `AuthError` cannot be
+  folded in by accident. The renewal metric gains `signing` and `protocol`
+  outcomes. The later-page supersession test gains a control case (suite 4
+  absent from both pages) that keeps `build` and `lint`, so it does not pass by
+  a blanket drop. The documentation tolerance was already at 1,511 net lines
+  and the files tolerance at 175 before this round; the review-mandated
+  user-facing note on `signing_failed` and the metric table bring documentation
+  to 1,514, all counted toward the existing overrun rather than a new one.
+  Dates/Author: 2026-12-14, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1541,8 +1562,10 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-13: recorded D46, superseded-suite filtering for unnumbered runs.
 - 2026-12-13: recorded D47, budget, cooldown, and fallback telemetry.
 - 2026-12-13: recorded D48, fallbacks counted from transport changes.
-- 2026-12-14: recorded D49, suites across pages, unreadable suites,
+- 2026-12-14: recorded D49, suites across pages, unreadable suites, and the
+  plain-output test.
 - 2026-12-14: recorded D50, `Tokens` split into a command and a query.
 - 2026-12-14: recorded D51, a key that cannot sign now fails at load.
 - 2026-12-14: recorded D52, the forking banner test removed after a CI hang.
-  plain-output test.
+- 2026-12-14: recorded D53, a `Tokens::fresh` command and distinct signing
+  and protocol failures, from the fourth review of pull request 464.

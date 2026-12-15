@@ -230,8 +230,7 @@ fn job_record(job: JobReply) -> CheckRecord {
 
 impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_, H, C, P> {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
-        self.tokens.renew_if_due().await?;
-        let token = self.tokens.token();
+        let token = self.tokens.fresh().await?;
         let run: RunReply = self.get(&self.run_path(), &token).await?;
         let identity = (
             run.run_attempt,

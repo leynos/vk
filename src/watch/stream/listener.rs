@@ -165,9 +165,10 @@ fn without_token(failure: FetchFailure) -> Ended {
     match failure {
         FetchFailure::Deferred(_) => Refusal::retry(StreamLoss::Deferred).into(),
         FetchFailure::Transient => Refusal::retry(StreamLoss::Disconnected).into(),
-        // Reading a token never fails for want of a policy; the last two are
+        // Reading a token never fails for want of a policy; the last three are
         // named only so that a new failure cannot be forgotten here.
         FetchFailure::AccessDenied
+        | FetchFailure::Signing
         | FetchFailure::Protocol
         | FetchFailure::Requirements(_)
         | FetchFailure::NoRequiredChecks => Ended::Final(StreamLoss::Forbidden),
@@ -295,8 +296,7 @@ where
         &self,
         subscription: &mut Option<SubscriptionId>,
     ) -> Result<Attached<H::Body>, Ended> {
-        self.tokens.renew_if_due().await.map_err(without_token)?;
-        let token = self.tokens.token();
+        let token = self.tokens.fresh().await.map_err(without_token)?;
         // Read with nothing awaited since the token was taken, so that the
         // deadline is this token's and nobody else's.
         let renew_at = self.clock.elapsed() + self.tokens.renewal_due_in();

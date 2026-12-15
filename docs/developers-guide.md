@@ -341,17 +341,17 @@ Rules that hold across these modules:
 A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
 `response`, `stream`, `timeout`, `transport`, `body_too_large`, or `cancelled`.
 
-| Metric                                 | Labels                                                   |
-| -------------------------------------- | -------------------------------------------------------- |
-| `vk.watch.requests.total`              | `family`, `outcome`, `status_class`                      |
-| `vk.watch.request.duration.seconds`    | `family`, `outcome`, `status_class`                      |
-| `vk.watch.requests.deferred.total`     | `reason`                                                 |
-| `vk.watch.requests.rate_limited.total` | `family`                                                 |
-| `vk.watch.budget.busy_waits.total`     | none                                                     |
-| `vk.watch.budget.cooldowns.total`      | `outcome` (`recorded`, `ledger_unavailable`)             |
-| `vk.watch.stream.signals.total`        | `signal`, `reason`                                       |
-| `vk.watch.stream.fallbacks.total`      | `reason`                                                 |
-| `vk.watch.token.renewals.total`        | `outcome` (`renewed`, `transient`, `denied`, `deferred`) |
+| Metric                                 | Labels                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------- |
+| `vk.watch.requests.total`              | `family`, `outcome`, `status_class`                                             |
+| `vk.watch.request.duration.seconds`    | `family`, `outcome`, `status_class`                                             |
+| `vk.watch.requests.deferred.total`     | `reason`                                                                        |
+| `vk.watch.requests.rate_limited.total` | `family`                                                                        |
+| `vk.watch.budget.busy_waits.total`     | none                                                                            |
+| `vk.watch.budget.cooldowns.total`      | `outcome` (`recorded`, `ledger_unavailable`)                                    |
+| `vk.watch.stream.signals.total`        | `signal`, `reason`                                                              |
+| `vk.watch.stream.fallbacks.total`      | `reason`                                                                        |
+| `vk.watch.token.renewals.total`        | `outcome` (`renewed`, `transient`, `denied`, `signing`, `protocol`, `deferred`) |
 
 _Table 1: Watch metrics and their labels._
 

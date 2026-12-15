@@ -348,8 +348,7 @@ const fn without_rollup(is_first_page: bool) -> Completeness {
 
 impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshots<'_, H, C, P> {
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
-        self.tokens.renew_if_due().await?;
-        let token = self.tokens.token();
+        let token = self.tokens.fresh().await?;
         let first = self.page(&token, None).await?;
         let head_sha = first.head_ref_oid.clone();
         let base = Base {

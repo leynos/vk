@@ -313,7 +313,10 @@ app_id = 123456
 
 The App's private key is read from `github-app.pem` in the same directory. The
 key file must be readable by its owner only (`chmod 600`); `vk watch` refuses a
-key that other users can read or write.
+key that other users can read or write. A key that cannot be parsed or used to
+sign ends the watch with exit code 3 and the code `signing_failed`, which names
+the key rather than the repository access; a token GitHub refuses, or an
+installation that cannot read the target, is `access_denied` instead.
 
 Table: Keys of `watch-host.toml`.
 

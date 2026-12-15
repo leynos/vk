@@ -91,8 +91,7 @@ where
 
     /// Read the policy for `base` from GitHub and remember it.
     async fn refreshed(&self, base: &Base) -> Result<Vec<Requirement>, FetchFailure> {
-        self.tokens.renew_if_due().await?;
-        let token = self.tokens.token();
+        let token = self.tokens.fresh().await?;
         let requirements = read(&self.api, &token, self.target, &base.ref_name).await?;
         if requirements.is_empty() {
             return Err(FetchFailure::NoRequiredChecks);

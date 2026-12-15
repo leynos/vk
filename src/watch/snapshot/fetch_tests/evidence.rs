@@ -229,25 +229,45 @@ async fn a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence() {
     );
 }
 
+/// A newer workflow suite that only the second page lists, and how the read
+/// ends. `second_suites` is what page 2 alone says the head commit's suites
+/// are; the control case leaves suite 4 out of it to show that `build` survives
+/// when nothing supersedes it.
 #[rstest]
-#[case::listed_in_full(2, Completeness::Complete, Some(vec!["lint"]))]
-#[case::list_truncated(101, Completeness::Incomplete(IncompleteReason::CollectionLimit), None)]
+#[case::listed_in_full(
+    &[(3, 50, "2026-12-13T10:00:00Z"), (4, 50, "2026-12-13T11:00:00Z")],
+    2,
+    Completeness::Complete,
+    Some(vec!["lint"])
+)]
+#[case::list_truncated(
+    &[(3, 50, "2026-12-13T10:00:00Z"), (4, 50, "2026-12-13T11:00:00Z")],
+    101,
+    Completeness::Incomplete(IncompleteReason::CollectionLimit),
+    None
+)]
+#[case::newer_suite_absent_from_both_pages(
+    &[(3, 50, "2026-12-13T10:00:00Z")],
+    1,
+    Completeness::Complete,
+    Some(vec!["build", "lint"])
+)]
 #[tokio::test]
 async fn a_newer_suite_seen_only_on_a_later_page_supersedes_earlier_evidence(
+    #[case] second_suites: &[(u64, u64, &str)],
     #[case] second_total: usize,
     #[case] completeness: Completeness,
     #[case] names: Option<Vec<&str>>,
 ) {
     let http = FakeHttp::default();
     let older = [(3, 50, "2026-12-13T10:00:00Z")];
-    let both = [
-        (3, 50, "2026-12-13T10:00:00Z"),
-        (4, 50, "2026-12-13T11:00:00Z"),
-    ];
     let first = json!([run_in_suite(7, 3, "build", Some("SUCCESS"))]);
     let second = json!([run_in_suite(8, 4, "lint", Some("SUCCESS"))]);
     http.reply(200, &page_with_suites(&first, &older, 1, Some("c1")))
-        .reply(200, &page_with_suites(&second, &both, second_total, None));
+        .reply(
+            200,
+            &page_with_suites(&second, second_suites, second_total, None),
+        );
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
@@ -260,7 +280,7 @@ async fn a_newer_suite_seen_only_on_a_later_page_supersedes_earlier_evidence(
     assert_eq!(
         (names.as_ref().map(|_| read.clone()), snapshot.completeness),
         (names.clone(), completeness),
-        "suite 4 supersedes suite 3 although only page 2 lists it"
+        "suite 4 supersedes suite 3 only when a page lists it"
     );
 }
 

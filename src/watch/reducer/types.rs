@@ -33,6 +33,11 @@ pub(crate) enum FetchFailure {
     Transient,
     /// The credential cannot read the target.
     AccessDenied,
+    /// The credential could not be used: the key is unreadable, invalid, or
+    /// unable to sign. Distinct from [`Self::AccessDenied`], which is about
+    /// what the installation may read rather than whether it can authenticate
+    /// at all.
+    Signing,
     /// The response was not the expected shape.
     Protocol,
     /// The shared request budget did not admit the read; nothing was sent.
@@ -288,6 +293,9 @@ pub(crate) enum Stop {
     EvidenceIncomplete(IncompleteReason),
     /// The credential cannot read the target.
     AccessDenied,
+    /// The credential cannot be used: the key is unreadable, invalid, or
+    /// cannot sign.
+    Signing,
     /// GitHub answered in an unexpected shape.
     Protocol,
     /// An event stream was required and cannot be had.

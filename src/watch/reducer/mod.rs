@@ -301,6 +301,7 @@ impl WatchState {
             FetchFailure::Transient => self.wait(Blocking::UpstreamUnavailable),
             FetchFailure::Deferred(reason) => self.wait(Blocking::Deferred(reason)),
             FetchFailure::AccessDenied => self.finish(Outcome::Stopped(Stop::AccessDenied)),
+            FetchFailure::Signing => self.finish(Outcome::Stopped(Stop::Signing)),
             FetchFailure::Protocol => self.finish(Outcome::Stopped(Stop::Protocol)),
             FetchFailure::Requirements(loss) => {
                 self.finish(Outcome::Stopped(Stop::RequirementsUnavailable(loss)))

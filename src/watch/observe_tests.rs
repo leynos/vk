@@ -326,6 +326,7 @@ async fn a_transient_failure_is_retried_after_a_pause() {
 
 #[rstest]
 #[case::denied(FetchFailure::AccessDenied, Stop::AccessDenied)]
+#[case::signing(FetchFailure::Signing, Stop::Signing)]
 #[case::protocol(FetchFailure::Protocol, Stop::Protocol)]
 #[tokio::test]
 async fn a_permanent_failure_stops_without_retrying(

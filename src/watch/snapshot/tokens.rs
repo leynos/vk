@@ -65,15 +65,19 @@ impl<'a, C: Clock, P> Tokens<'a, C, P> {
         (renew_at - self.clock.now()).to_std().unwrap_or_default()
     }
 
-    /// The token held now. It never renews: call `renew_if_due` first.
+    /// The token held now. It never renews: call `fresh` when the token may
+    /// be due.
     pub(crate) fn token(&self) -> Secret {
         self.credential.borrow().token.clone()
     }
 }
 
 impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
-    /// Replace the held token when it is close to expiry, and count how the
-    /// renewal ended. Read the token afterwards with `token`.
+    /// Renew the token when it is due, then return it.
+    ///
+    /// This is the command callers should use: it renews and reads in one
+    /// step, so a caller cannot forget the renewal and then read a stale
+    /// token, which `token` alone cannot reveal.
     ///
     /// Renewal never extends the watch deadline; it only keeps reads
     /// authenticated.
@@ -81,20 +85,49 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
     /// # Errors
     ///
     /// Returns how the read fails when a due renewal does: transiently when
-    /// GitHub could not be reached, otherwise as access denied.
-    pub(crate) async fn renew_if_due(&self) -> Result<(), FetchFailure> {
+    /// GitHub could not be reached, deferred when the shared budget held the
+    /// request back, and by its own cause when the key or the answer is
+    /// unusable.
+    pub(crate) async fn fresh(&self) -> Result<Secret, FetchFailure> {
+        self.renew_if_due().await?;
+        Ok(self.token())
+    }
+
+    /// Replace the held token when it is close to expiry, and count how the
+    /// renewal ended. Read the token afterwards with `fresh`, or with
+    /// `token` once no renewal is due.
+    async fn renew_if_due(&self) -> Result<(), FetchFailure> {
         if !self.renewal_due_in().is_zero() {
             return Ok(());
         }
         let renewed = self.provider.installation_token(self.scope).await;
         telemetry::record_token_renewal(renewal_outcome(renewed.as_ref().err()));
-        let renewed = renewed.map_err(|error| match error {
-            AuthError::Deferred(reason) => FetchFailure::Deferred(reason),
-            error if error.is_retryable() => FetchFailure::Transient,
-            _ => FetchFailure::AccessDenied,
-        })?;
+        let renewed = renewed.map_err(|error| fetch_failure(&error))?;
         self.credential.replace(renewed);
         Ok(())
+    }
+}
+
+/// Classify a credential fault by where it lies.
+///
+/// An access denial means the installation cannot read the target; a signing
+/// fault means the key or the request could not be used; a protocol fault
+/// means GitHub answered in a shape that was not expected. Each is kept
+/// distinct so the diagnostic names the real cause, and the match is
+/// exhaustive so a new [`AuthError`] cannot be folded into "access denied" by
+/// accident.
+fn fetch_failure(error: &AuthError) -> FetchFailure {
+    match error {
+        AuthError::Deferred(reason) => FetchFailure::Deferred(*reason),
+        AuthError::Unavailable => FetchFailure::Transient,
+        AuthError::KeyUnreadable { .. }
+        | AuthError::KeyTooPermissive { .. }
+        | AuthError::KeyInvalid { .. }
+        | AuthError::Signing => FetchFailure::Signing,
+        AuthError::Protocol => FetchFailure::Protocol,
+        AuthError::AppRejected
+        | AuthError::NotInstalled { .. }
+        | AuthError::PermissionsUnavailable { .. } => FetchFailure::AccessDenied,
     }
 }
 
@@ -103,8 +136,19 @@ const fn renewal_outcome(error: Option<&AuthError>) -> &'static str {
     match error {
         None => "renewed",
         Some(AuthError::Deferred(_)) => "deferred",
-        Some(error) if error.is_retryable() => "transient",
-        Some(_) => "denied",
+        Some(AuthError::Unavailable) => "transient",
+        Some(
+            AuthError::KeyUnreadable { .. }
+            | AuthError::KeyTooPermissive { .. }
+            | AuthError::KeyInvalid { .. }
+            | AuthError::Signing,
+        ) => "signing",
+        Some(AuthError::Protocol) => "protocol",
+        Some(
+            AuthError::AppRejected
+            | AuthError::NotInstalled { .. }
+            | AuthError::PermissionsUnavailable { .. },
+        ) => "denied",
     }
 }
 
@@ -146,10 +190,7 @@ mod tests {
         };
         let held = credential("ghs_first", expiry_seconds);
         let tokens = Tokens::new(clock, &provider, scope, held);
-        let token = match tokens.renew_if_due().await {
-            Ok(()) => Ok(tokens.token()),
-            Err(failure) => Err(failure),
-        };
+        let token = tokens.fresh().await;
         Asked {
             token,
             renewals: provider.calls.get(),
@@ -201,6 +242,16 @@ mod tests {
     #[rstest]
     #[case::unavailable(AuthError::Unavailable, FetchFailure::Transient)]
     #[case::rejected(AuthError::AppRejected, FetchFailure::AccessDenied)]
+    #[case::not_installed(
+        AuthError::NotInstalled { owner: "octo".to_owned(), repo: "widgets".to_owned() },
+        FetchFailure::AccessDenied
+    )]
+    #[case::signing(AuthError::Signing, FetchFailure::Signing)]
+    #[case::key_invalid(
+        AuthError::KeyInvalid { path: "app.pem".to_owned() },
+        FetchFailure::Signing
+    )]
+    #[case::protocol(AuthError::Protocol, FetchFailure::Protocol)]
     #[case::deferred(
         AuthError::Deferred(DeferralReason::Reserve),
         FetchFailure::Deferred(DeferralReason::Reserve)
@@ -222,6 +273,9 @@ mod tests {
     #[case::renewed(None, "renewed")]
     #[case::unavailable(Some(AuthError::Unavailable), "transient")]
     #[case::rejected(Some(AuthError::AppRejected), "denied")]
+    #[case::signing(Some(AuthError::Signing), "signing")]
+    #[case::key_invalid(Some(AuthError::KeyInvalid { path: "app.pem".to_owned() }), "signing")]
+    #[case::protocol(Some(AuthError::Protocol), "protocol")]
     #[case::deferred(Some(AuthError::Deferred(DeferralReason::Reserve)), "deferred")]
     #[tokio::test]
     async fn each_renewal_is_counted_by_outcome(
