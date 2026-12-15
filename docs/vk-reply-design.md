@@ -885,24 +885,51 @@ A caller holding `write_state` `absent` or `unknown` reruns the same command
 with `--tracking-id <UUID>`. Before the write, the command then lists the whole
 discussion, up to 20 pages of 100 comments, and looks for the identifier:
 
-- no comment contains it: post, as usual;
-- a comment contains it and its body equals the message this invocation
-  composed: exit 0 with `deduplicated` `true` and that comment as `reply`. The
-  author is reported as found and is not compared with this run's drawn
-  account, which may differ from the earlier run's;
-- a comment contains it with a different body: stop with
-  `tracking_id_conflict` (class 2). The identifier has been used for another
-  message, or copied;
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
-  and post nothing.
+  and post nothing;
+- some comment both carries the identifier and has a body equal to the message
+  this invocation composed, and is in the intended place: exit 0 with
+  `deduplicated` `true` and that comment as `reply`. The author is reported as
+  found and is not compared with this run's drawn account, which may differ
+  from the earlier run's;
+- no comment carries the identifier, or every comment that carries it has a
+  different body or is in another place: see below;
+- otherwise, some comment carries the identifier but no comment is both an
+  exact match and correctly placed: stop with `tracking_id_conflict` (class 2).
+
+An exact match takes precedence over every other carrier of the identifier.
+When a bot answers a tracking request, the discussion holds both the original
+reply and the bot's response, which quotes the identifier in a different body.
+Only the original is an exact match, so a rerun reports `deduplicated` rather
+than a conflict. The search therefore resolves an exact match wherever one
+exists and reports a conflict only when none does.
+
+#### Where a duplicate may sit
+
+An issue-comment reply is placed by the discussion it belongs to, so an exact
+match anywhere in that discussion is the earlier reply. An inline reply is not:
+the composed message for a thread carries no thread identifier, because the
+marker is the only generated part (see §5), so the body alone cannot say which
+thread a comment belongs to.
+
+For an inline reply, an exact match counts only when the candidate is in the
+same thread as the target: its `in_reply_to_id` names the target, or the
+candidate is itself the target's thread root. This is the same relation §8
+verifies after a write. A match that carries the identifier and the composed
+body but belongs to another thread on the same pull request is not this
+invocation's earlier reply, so the result is `tracking_id_conflict` rather than
+`deduplicated`; posting would either duplicate across threads or claim success
+for a thread that has no reply.
 
 The full listing has no time bound, because the caller does not know when the
 earlier attempt ran and the local clock is not trusted for this purpose.
 
 An identifier appearing anywhere in the discussion implies that the original
 message was posted at some time, since the identifier is published only by
-posting it. A copy by another author therefore cannot cause a duplicate; at
-worst it causes the conflict stop above.
+posting it. A copy by another author therefore cannot cause a duplicate; it can
+only cause the conflict stop above, unless the copy is itself an exact match in
+the intended place, in which case the earlier reply is indistinguishable from
+it and either may be reported.
 
 ## 10. Configuration
 
@@ -1128,6 +1155,9 @@ and a direct `rand`. The behavioural tests use the `rstest-bdd` and
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
   no token text.
+- Duplicate matching: an exact match wins over a bot's echo of the identifier;
+  a conflict is reported only when no exact match exists; and an inline exact
+  match in another thread is a conflict rather than a deduplication.
 - Pipeline ordering: no API call precedes a successful draw; no write follows
   a failed preflight, a target mismatch, or a found duplicate; and no test
   observes more than one `POST`.
@@ -1228,6 +1258,23 @@ Feature: Replying through the comment-token pool
     When I rerun vk reply with that tracking id and the same body
     Then the stub received no POST
     And the result document is marked deduplicated
+
+  Scenario: A bot echoed the tracking id with a different body
+    Given the discussion already holds the composed reply for tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
+    And a bot echoed tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a" in another comment
+    And the lifecycle login is "octocat"
+    When I rerun vk reply with that tracking id and the same body
+    Then the stub received no POST
+    And the result document is marked deduplicated
+
+  Scenario: An inline duplicate belongs to another thread
+    Given review thread 5001 already holds the composed reply for tracking id "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
+    And the target is the first comment of review thread 5002
+    And the lifecycle login is "octocat"
+    When I rerun vk reply for review thread 5002 with that tracking id and the same body
+    Then the stub received no POST
+    And the diagnostic code is "tracking_id_conflict"
+    And the exit code is 2
 
   Scenario: A token file that other users can read
     Given token file 2 has mode 0644
