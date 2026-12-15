@@ -697,10 +697,26 @@ account. Removing `GH_HOST` and passing `--hostname github.com` means the
 answer always describes the host that is posted to: a `GH_HOST` that selected
 an Enterprise host would otherwise let the child report that host's active
 login while the correct `github.com` lifecycle account went uncompared, and a
-drawn lifecycle token would then pass the preflight. One trailing line feed is
-removed from the output, which is read through a bounded reader of 1 KiB. The
-child is bounded by the invocation's deadline (§4) and is killed when that
-deadline expires. Its standard error is neither echoed nor recorded.
+drawn lifecycle token would then pass the preflight.
+
+The configuration directory matters for the same reason. `GH_CONFIG_DIR` names
+it, and when that is unset `XDG_CONFIG_HOME` selects the default, so an
+inherited value could point the child at a directory holding a pool account and
+make the trust assertion pass for the wrong login. The child is therefore run
+with `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` removed, so `gh` reads the directory
+of the operating-system account that runs `vk` — the same directory the
+operator's trust assertion is about. A `[reply]` key to pin the directory was
+considered and rejected: it would let the same configuration file both name the
+directory and assert that the account in it is trusted, which removes the
+independent check. An operator who authenticates `gh` in a custom XDG directory
+therefore finds the lookup fails closed, and must either set `lifecycle_login`
+or move that `gh` state to the default directory; the command never falls back
+to an inherited directory.
+
+One trailing line feed is removed from the output, which is read through a
+bounded reader of 1 KiB. The child is bounded by the invocation's deadline (§4)
+and is killed when that deadline expires. Its standard error is neither echoed
+nor recorded.
 
 The login must match `[A-Za-z0-9_-]{1,100}`. Any failure stops the command
 before any request is made with the pool token:
@@ -961,14 +977,15 @@ the composed message for a thread carries no thread identifier, because the
 marker is the only generated part (see §5), so the body alone cannot say which
 thread a comment belongs to.
 
-For an inline reply, an exact match counts only when the candidate is in the
-same thread as the target: its `in_reply_to_id` names the target, or the
-candidate is itself the target's thread root. This is the same relation §8
-verifies after a write. A match that carries the identifier and the composed
-body but belongs to another thread on the same pull request is not this
-invocation's earlier reply, so the result is `tracking_id_conflict` rather than
-`deduplicated`; posting would either duplicate across threads or claim success
-for a thread that has no reply.
+For an inline reply, an exact match counts only when the candidate is a reply
+to the target root: its `in_reply_to_id` names that root. This is the same
+relation §8 verifies after a write. The root itself does not count, even when
+it carries the identifier and the composed body, because it is not a reply and
+reporting `deduplicated` would claim that a reply exists where the thread has
+none. A match that carries the identifier and the composed body but is the
+root, or belongs to another thread on the same pull request, is therefore not
+this invocation's earlier reply, and the result is `tracking_id_conflict`
+rather than `deduplicated`.
 
 The full listing has no time bound, because the caller does not know when the
 earlier attempt ran and the local clock is not trusted for this purpose.
@@ -1015,11 +1032,12 @@ github_token_files = [
 # api_origin = "https://api.github.com"
 ```
 
-| Key                  | Default                  | Rule                                                          |
-| -------------------- | ------------------------ | ------------------------------------------------------------- |
-| `github_token_files` | None; required           | Non-empty list of token files. Absolute, or starts with `~/`. |
-| `lifecycle_login`    | None; `gh` supplies it   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.      |
-| `api_origin`         | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.  |
+| Key                          | Default                  | Rule                                                                                                                                |
+| ---------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `github_token_files`         | None; required           | Non-empty list of token files. Absolute, or starts with `~/`.                                                                       |
+| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                            |
+| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error. |
+| `api_origin`                 | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.                                                                        |
 
 _Table 11: Keys of the `[reply]` table. Unknown keys in it are rejected._
 
@@ -1197,14 +1215,13 @@ and a direct `rand`. The behavioural tests use the `rstest-bdd` and
 - Configuration: the `~/` and relative-path rules, a missing
   `github_token_files`, an unknown key, and a `config.toml` with group-read
   permission.
-- Lifecycle login: the override, which must not start `gh`; the `gh` default,
-  whose child must not see `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, or
-  `GH_ENTERPRISE_TOKEN` and must be given `--hostname github.com`; the
-  untrusted case, where the key is absent and the trust assertion is not set,
-  which must stop without starting `gh`; and each failure (absent, logged out,
-  non-zero exit, empty output, `null`, and a value that fails the pattern),
-  which must stop before any request with a pool token. The seam is a `mockall`
-  double of the lookup, so no test runs a real `gh`.
+- Lifecycle login: the override, which must not start `gh`; the untrusted case,
+  where the key is absent and the trust assertion is not set, which must stop
+  without starting `gh`; and each failure (absent, logged out, non-zero exit,
+  empty output, `null`, and a value that fails the pattern), which must stop
+  before any request with a pool token. The seam is a `mockall` double of the
+  lookup, so no unit test runs a real `gh`. The child's environment is asserted
+  by the behavioural scenario below, which is the only test that starts one.
 - Preflight and write classification: Tables 8 and 10, driven through a
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
@@ -1356,11 +1373,12 @@ Feature: Replying through the comment-token pool
 
   Scenario: The gh lookup supplies the lifecycle login
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
+    And the parent environment sets GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, and XDG_CONFIG_HOME
     And the configuration names no lifecycle login
     And the configuration trusts the gh lifecycle account
     And the fake gh api user reports "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
-    Then the fake gh saw neither GH_TOKEN nor GITHUB_TOKEN
+    Then the fake gh saw none of GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, or XDG_CONFIG_HOME
     And the fake gh was told the host is "github.com"
     And the stub received exactly one POST
     And the exit code is 0

@@ -82,12 +82,16 @@ Adopt option D.
   request. No second entry is ever drawn.
 - The lifecycle login is the `lifecycle_login` key of `[reply]` when that key is
   set. Otherwise it is the output of `gh api user --jq .login` for the
-  `github.com` host, run with `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, and
-  `GH_ENTERPRISE_TOKEN` removed from its environment and with
-  `--hostname github.com` given explicitly, so that neither an inherited host
-  setting nor an enterprise token can supply a login for a different account. A
-  failure of that lookup, or a login that does not match the pattern, stops the
-  command. The login is not read from the environment or the command line.
+  `github.com` host, run with `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`,
+  `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, and `XDG_CONFIG_HOME` removed from
+  its environment and with `--hostname github.com` given explicitly. Removing
+  the first four means that neither a token nor an inherited host setting can
+  supply a login for a different account; removing the last two means `gh`
+  reads the configuration directory of the operating-system account that runs
+  `vk`, so the login belongs to the directory the trust assertion describes
+  rather than one an inherited variable selected. A failure of that lookup, or
+  a login that does not match the pattern, stops the command. The login is not
+  read from the environment or the command line.
 - The `gh` lookup is trusted only when the active `gh` account on `github.com`
   is the lifecycle account the operator intends. `gh auth switch` can change
   that account at any time, so a `gh` that is active as a pool account would
