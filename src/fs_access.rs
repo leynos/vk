@@ -4,10 +4,13 @@
 //! `FETCH_HEAD` lives, so neither path is known to be beneath a directory this
 //! program already holds. Each helper opens the path's parent directory as a
 //! [`Dir`] and acts on the file name beneath it, so file access goes through a
-//! directory capability rather than `std::fs`. This is the one production
-//! module that calls `ambient_authority`; integration-test helpers in
-//! `tests/support/capfs.rs` call it too. The helper does not confine a path to a
-//! preselected root: it acquires authority over whichever parent it is given.
+//! directory capability rather than `std::fs`. This is the main production
+//! caller of `ambient_authority`, with one exception: `BudgetStore::peek` in
+//! `watch/budget/store.rs` opens the ledger directory directly so a reader
+//! without the lock sees one complete ledger. Integration-test helpers in
+//! `tests/support/capfs.rs` and the quota tests call it too. The helper does
+//! not confine a path to a preselected root: it acquires authority over
+//! whichever parent it is given.
 //!
 //! One behaviour differs from `std::fs`: `cap-std` resolves symlinks within the
 //! opened directory and refuses one whose target escapes it, including an

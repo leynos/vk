@@ -212,13 +212,18 @@ and the quota ledger in `watch/budget/store.rs`, which opens its state
 directory with `open_owned_dir`. `read_private_file` checks the permission bits
 on the open handle and refuses a file that group or other users can reach, so
 the file read is the file checked. Each helper opens the path's parent as a
-`cap_std::fs::Dir` and acts on the file name beneath it. `fs_access` is the one
-production module that calls `ambient_authority`, because the transcript path
+`cap_std::fs::Dir` and acts on the file name beneath it. `fs_access` is the
+main production caller of `ambient_authority`, because the transcript path
 comes from the command line and Git reports where `FETCH_HEAD` lives; it does
-not confine a path to a preselected root. Integration tests call
-`ambient_authority` too, through `tests/support/capfs.rs`, whose helper returns
-`io::Result` instead of panicking. `cap-std` is a regular dependency (it was
-already a dev-dependency).
+not confine a path to a preselected root. One watch read bypasses it:
+`BudgetStore::peek` in `src/watch/budget/store.rs` opens the state directory
+with `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
+without the lock sees one complete ledger, and that read does not pass through
+`fs_access`. Integration tests call `ambient_authority` through
+`tests/support/capfs.rs`, whose helper returns `io::Result` instead of
+panicking, and also directly in the quota tests that build a sandbox directory
+(`tests/watch_bdd/quota.rs` and `tests/watch_observe/quota.rs`). `cap-std` is a
+regular dependency (it was already a dev-dependency).
 
 `cap-std` resolves symlinks within the opened directory and refuses one whose
 target escapes it, including an absolute target, which `std::fs` would follow.
