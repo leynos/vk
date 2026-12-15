@@ -84,12 +84,14 @@ Adopt option D.
   set. Otherwise it is the output of `gh api user --jq .login` for the
   `github.com` host, run with `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`,
   `GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, and `XDG_CONFIG_HOME` removed from
-  its environment and with `--hostname github.com` given explicitly. Removing
-  the first four means that neither a token nor an inherited host setting can
-  supply a login for a different account; removing the last two means `gh`
-  reads the configuration directory of the operating-system account that runs
-  `vk`, so the login belongs to the directory the trust assertion describes
-  rather than one an inherited variable selected. A failure of that lookup, or
+  its environment, with `HOME` set to the home directory of the account that
+  runs `vk` as read from the password database, and with
+  `--hostname github.com` given explicitly. Removing the first four means that
+  neither a token nor an inherited host setting can supply a login for a
+  different account. Overriding rather than merely removing the directory
+  selectors is what fixes the configuration directory: with only
+  `XDG_CONFIG_HOME` removed, `gh` would still fall back to `$HOME/.config/gh`,
+  so an inherited `HOME` would choose the account. A failure of that lookup, or
   a login that does not match the pattern, stops the command. The login is not
   read from the environment or the command line.
 - The `gh` lookup is trusted only when the active `gh` account on `github.com`

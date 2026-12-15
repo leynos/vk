@@ -700,18 +700,35 @@ login while the correct `github.com` lifecycle account went uncompared, and a
 drawn lifecycle token would then pass the preflight.
 
 The configuration directory matters for the same reason. `GH_CONFIG_DIR` names
-it, and when that is unset `XDG_CONFIG_HOME` selects the default, so an
-inherited value could point the child at a directory holding a pool account and
-make the trust assertion pass for the wrong login. The child is therefore run
-with `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` removed, so `gh` reads the directory
-of the operating-system account that runs `vk` — the same directory the
-operator's trust assertion is about. A `[reply]` key to pin the directory was
-considered and rejected: it would let the same configuration file both name the
-directory and assert that the account in it is trusted, which removes the
-independent check. An operator who authenticates `gh` in a custom XDG directory
-therefore finds the lookup fails closed, and must either set `lifecycle_login`
-or move that `gh` state to the default directory; the command never falls back
-to an inherited directory.
+it; when that is unset, `XDG_CONFIG_HOME` selects `$XDG_CONFIG_HOME/gh`, and
+when that too is unset `gh` falls back to `$HOME/.config/gh`. An inherited
+value of any of the three could point the child at a directory holding a pool
+account and make the trust assertion pass for the wrong login.
+
+The child is therefore run with `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` removed
+and with `HOME` set to the home directory of the operating-system account that
+runs `vk`, resolved from the password database rather than from the inherited
+environment. `gh` then reads that account's own `gh` configuration whatever the
+caller's environment says. Setting `HOME` rather than merely removing the other
+two is what closes the fallback: with only `XDG_CONFIG_HOME` removed, an
+inherited `HOME` would still choose the directory. The same rule covers the
+Windows fallback, `%AppData%\GitHub CLI`, which the command reaches only
+through the same account.
+
+A `[reply]` key to pin the directory was considered and rejected: it would let
+the same configuration file both name the directory and assert that the account
+in it is trusted, which removes the independent check.
+
+Because the directory is now fixed to the account that runs `vk`, the remaining
+trust question is whether that directory's active account is the lifecycle
+account. The `trust_gh_lifecycle_account` assertion is exactly that claim, and
+it is the deciding check: when it is false, or absent, the command stops rather
+than using the answer. A lifecycle login found in the resolved directory still
+passes the preflight only if that assertion wrongly says the directory's
+account is the lifecycle account, which is the residual risk the ADR records.
+An operator whose `gh` lives in a custom XDG directory finds that directory
+ignored; they must either set `lifecycle_login` or authenticate `gh` in the
+default directory of the account that runs `vk`.
 
 One trailing line feed is removed from the output, which is read through a
 bounded reader of 1 KiB. The child is bounded by the invocation's deadline (§4)
@@ -984,8 +1001,13 @@ it carries the identifier and the composed body, because it is not a reply and
 reporting `deduplicated` would claim that a reply exists where the thread has
 none. A match that carries the identifier and the composed body but is the
 root, or belongs to another thread on the same pull request, is therefore not
-this invocation's earlier reply, and the result is `tracking_id_conflict`
-rather than `deduplicated`.
+this invocation's earlier reply.
+
+Exact-match precedence still applies: a correctly placed reply in the target
+thread makes the result `deduplicated` even when the root or another thread
+also carries a matching comment. Only when no correctly placed exact match
+exists does a misplaced match, or the root, produce `tracking_id_conflict`.
+That is the same rule the bullet list states, applied to placement.
 
 The full listing has no time bound, because the caller does not know when the
 earlier attempt ran and the local clock is not trusted for this purpose.
@@ -1217,11 +1239,13 @@ and a direct `rand`. The behavioural tests use the `rstest-bdd` and
   permission.
 - Lifecycle login: the override, which must not start `gh`; the untrusted case,
   where the key is absent and the trust assertion is not set, which must stop
-  without starting `gh`; and each failure (absent, logged out, non-zero exit,
-  empty output, `null`, and a value that fails the pattern), which must stop
-  before any request with a pool token. The seam is a `mockall` double of the
-  lookup, so no unit test runs a real `gh`. The child's environment is asserted
-  by the behavioural scenario below, which is the only test that starts one.
+  without starting `gh`; the home directory, which must come from the password
+  database rather than the inherited `HOME`; and each failure (absent, logged
+  out, non-zero exit, empty output, `null`, and a value that fails the
+  pattern), which must stop before any request with a pool token. The seam is a
+  `mockall` double of the lookup, so no unit test runs a real `gh`. The child's
+  environment is asserted by the behavioural scenario below, which is the only
+  test that starts one.
 - Preflight and write classification: Tables 8 and 10, driven through a
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
@@ -1374,11 +1398,13 @@ Feature: Replying through the comment-token pool
   Scenario: The gh lookup supplies the lifecycle login
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
     And the parent environment sets GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, and XDG_CONFIG_HOME
+    And the parent HOME is "/home/poolaccount"
     And the configuration names no lifecycle login
     And the configuration trusts the gh lifecycle account
     And the fake gh api user reports "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
     Then the fake gh saw none of GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, or XDG_CONFIG_HOME
+    And the fake gh saw HOME "/home/vkoperator"
     And the fake gh was told the host is "github.com"
     And the stub received exactly one POST
     And the exit code is 0
