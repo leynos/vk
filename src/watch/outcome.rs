@@ -44,16 +44,8 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
                 reason.as_str()
             ),
         ),
-        Stop::AccessDenied => Diagnostic::new(
-            DiagnosticClass::Authentication,
-            "access_denied",
-            "the App installation cannot read the target or its checks",
-        ),
-        Stop::Signing => Diagnostic::new(
-            DiagnosticClass::Authentication,
-            "signing_failed",
-            "the App private key could not be read or used to sign",
-        ),
+        Stop::AccessDenied => access_denied(),
+        Stop::Signing => signing_failed(),
         Stop::Protocol => unavailable(
             "unexpected_response",
             "GitHub returned a response vk could not interpret",
@@ -86,6 +78,24 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
 /// A stop because the revision under observation was replaced.
 fn superseded(code: &'static str, message: String) -> Diagnostic {
     Diagnostic::new(DiagnosticClass::Superseded, code, message)
+}
+
+/// The installation cannot read the target or its checks.
+fn access_denied() -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticClass::Authentication,
+        "access_denied",
+        "the App installation cannot read the target or its checks",
+    )
+}
+
+/// The App private key could not be read or used to sign.
+fn signing_failed() -> Diagnostic {
+    Diagnostic::new(
+        DiagnosticClass::Authentication,
+        "signing_failed",
+        "the App private key could not be read or used to sign",
+    )
 }
 
 /// A stop because GitHub's answers could not establish a verdict.
