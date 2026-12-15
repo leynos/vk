@@ -13,7 +13,15 @@ clap = { version = "4.5.47", features = ["derive"] }
 serde = { version = "1.0.196", features = ["derive"] }
 serde_json = "1.0.113"
 serde_path_to_error = "0.1.17"
-tokio = { version = "1.36.0", features = ["rt-multi-thread", "macros", "time"] }
+# `signal` lets `vk watch` turn Ctrl-C and SIGTERM into a cancelled
+# observation with its own exit code instead of an abrupt death.
+tokio = { version = "1.36.0", features = [
+    "rt-multi-thread",
+    "macros",
+    "time",
+    "signal",
+    "sync",
+] }
 termimad = "0.35.1"
 thiserror = "2.0.16"
 url = "2.5.0"
@@ -21,6 +29,7 @@ regex = "1.10.3"
 # File access for user-supplied paths goes through a directory capability
 # (see `src/fs_access.rs`); the crate is already in the lock file.
 cap-std = "4.0"
+fd-lock = "4.0.4"
 diffy = "0.5.1"
 chrono = { version = "0.4.42", features = ["serde", "clock"] }
 graphql_client = "0.16"
@@ -87,11 +96,15 @@ serde_norway = "0.9"
 cap-std = { version = "4.0", features = ["fs_utf8"] }
 camino = "1.2"
 tempfile = "3.22.0"
-serial_test = "3.2.0"
 rstest = "0.28.0"
+# Behavioural tests bind Gherkin scenarios to `rstest` fixtures (AGENTS.md).
+rstest-bdd = "0.6.0"
+rstest-bdd-macros = "0.6.0"
 assert_cmd = "2.0"
 third-wheel = "0.6"
-tokio = { version = "1.36.0", features = ["full"] }
+# `test-util` adds the paused clock several async tests need; `full` does
+# not include it.
+tokio = { version = "1.36.0", features = ["full", "test-util"] }
 serde_json = "1.0"
 predicates = "3.1"
 mockall = "0.15.0"
@@ -101,9 +114,6 @@ insta = { version = "1.43", features = ["redactions"] }
 metrics-util = { version = "0.20.4", features = ["debugging"] }
 proptest = "1.11.0"
 trybuild = "1.0.116"
-
-[target.'cfg(unix)'.dev-dependencies]
-libc = "0.2"
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }-v{ version }{ archive-suffix }"

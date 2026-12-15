@@ -1,0 +1,62 @@
+//! Classify what GitHub answered before anything is decoded from it.
+
+use http::{Response, StatusCode};
+use hyper::body::Bytes;
+
+use crate::watch::api::ApiError;
+use crate::watch::budget::is_rate_limited;
+use crate::watch::http::HttpError;
+use crate::watch::reducer::FetchFailure;
+
+/// Return what GitHub answered, whatever its status, once a later request
+/// could not do better.
+///
+/// A caller that reads a refusal differently from [`usable`], as the policy
+/// reader does, classifies the status itself.
+///
+/// # Errors
+///
+/// Returns a transient failure for a timeout, a server error, or a rate
+/// limit; a deferral when the request was not admitted; and a protocol
+/// failure when the request or its reply was malformed.
+pub(crate) fn answered(
+    response: Result<Response<Bytes>, ApiError>,
+) -> Result<Response<Bytes>, FetchFailure> {
+    let response = response.map_err(|error| match error {
+        ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
+        ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
+            FetchFailure::Protocol
+        }
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
+    })?;
+    if is_rate_limited(&response) || response.status().is_server_error() {
+        return Err(FetchFailure::Transient);
+    }
+    Ok(response)
+}
+
+/// Return the response when GitHub answered successfully.
+///
+/// # Errors
+///
+/// Returns how the read fails otherwise: as [`answered`] does, as access
+/// denied when the credential cannot read the resource, and as a protocol
+/// failure for anything unexpected.
+pub(super) fn usable(
+    response: Result<Response<Bytes>, ApiError>,
+) -> Result<Response<Bytes>, FetchFailure> {
+    let response = answered(response)?;
+    match response.status() {
+        StatusCode::OK => Ok(response),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
+            Err(FetchFailure::AccessDenied)
+        }
+        status => {
+            tracing::debug!(
+                status = status.as_u16(),
+                "GitHub answered with an unexpected status"
+            );
+            Err(FetchFailure::Protocol)
+        }
+    }
+}

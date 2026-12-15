@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "invalid_target",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "target must be a canonical https://github.com/OWNER/REPO/pull/NUMBER or https://github.com/OWNER/REPO/actions/runs/ID URL",
+  "retryable": false,
+  "schema_version": "1"
+}

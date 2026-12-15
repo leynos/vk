@@ -21,9 +21,11 @@ listing.
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── resolve/
-│   └── review_threads/
+│   ├── review_threads/
+│   └── watch/
 ├── tests/
 │   ├── e2e/
+│   ├── features/
 │   ├── fixtures/
 │   ├── snapshots/
 │   ├── support/
@@ -48,6 +50,8 @@ _Figure 1: Compact repository tree for contributor orientation._
   `graphql_client` codegen validates against it at compile time. See
   [graphql/README.md](../graphql/README.md).
 - `src/`: Rust source code for the `vk` library and command-line application.
+- `src/agent_context.rs`: The `vk context` document, assembled from the
+  `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
@@ -58,8 +62,12 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/resolve/`: Review-thread resolution through GraphQL and optional REST
   paths.
 - `src/review_threads/`: Review-thread domain modelling and related behaviour.
+- `src/watch/`: The `vk watch` observer: GitHub App authentication, the
+  observation state machine, and its output documents.
 - `tests/`: Integration, command-line, end-to-end, and regression tests.
 - `tests/e2e/`: End-to-end tests that exercise externally observable workflows.
+- `tests/features/`: Gherkin feature files bound by `rstest-bdd` step
+  definitions in `tests/`.
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.

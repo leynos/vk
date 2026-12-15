@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "invalid_expect_head",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "--expect-head requires a full 40-character hexadecimal commit SHA",
+  "retryable": false,
+  "schema_version": "1"
+}

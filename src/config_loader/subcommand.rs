@@ -12,7 +12,7 @@
 //! Without a selector the upstream loader remains in charge, so automatic
 //! discovery and its diagnostics are unchanged.
 
-use crate::cli_args::{IssueArgs, PrArgs, ResolveArgs};
+use crate::cli_args::{IssueArgs, PrArgs, ResolveArgs, WatchArgs};
 use clap::CommandFactory;
 use ortho_config::figment::Figment;
 use ortho_config::{
@@ -53,7 +53,7 @@ macro_rules! impl_merge_layers {
     };
 }
 
-impl_merge_layers!(PrArgs, IssueArgs, ResolveArgs);
+impl_merge_layers!(PrArgs, IssueArgs, ResolveArgs, WatchArgs);
 
 /// Resolve the explicit selector for the process environment.
 ///

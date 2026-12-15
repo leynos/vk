@@ -8,6 +8,10 @@ use clap::Parser;
 use ortho_config::OrthoConfig;
 use serde::{Deserialize, Serialize};
 
+pub mod watch;
+
+pub use watch::{TransportPolicy, WatchArgs};
+
 /// Global options that apply to every sub-command (e.g. `--repo`).
 #[derive(Parser, Deserialize, Serialize, Default, Debug, OrthoConfig, Clone)]
 #[ortho_config(prefix = "VK")]
@@ -129,6 +133,15 @@ impl Default for ResolveArgs {
             message: None,
         }
     }
+}
+
+/// Parameters accepted by the `context` sub-command.
+#[derive(clap::Args, Deserialize, Serialize, Debug, Clone, Default)]
+pub struct ContextArgs {
+    /// Write the document on one line instead of indenting it.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    pub json: bool,
 }
 
 #[cfg(test)]

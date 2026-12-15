@@ -1,0 +1,78 @@
+# One page of the checks and commit statuses for a pull request's head commit,
+# with the identity needed to bind the evidence to a revision. `vk watch`
+# pages through `contexts` until the collection is complete or its bound is
+# reached; `rateLimit` feeds the quota accounting. Run and suite identifiers
+# let a rerun's newer run replace the older; the test merge commit's rollup
+# shows whether GitHub requires statuses the head cannot answer for. The
+# commit's check suites name each workflow's latest suite, the only one GitHub
+# judges.
+query WatchPrChecks($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      headRefOid
+      baseRefName
+      baseRefOid
+      potentialMergeCommit {
+        statusCheckRollup {
+          state
+        }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            checkSuites(first: 100) {
+              totalCount
+              nodes {
+                databaseId
+                createdAt
+                workflowRun {
+                  workflow {
+                    databaseId
+                  }
+                }
+              }
+            }
+            statusCheckRollup {
+              contexts(first: 100, after: $cursor) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  __typename
+                  ... on CheckRun {
+                    databaseId
+                    name
+                    status
+                    conclusion
+                    isRequired(pullRequestNumber: $number)
+                    detailsUrl
+                    checkSuite {
+                      databaseId
+                      app {
+                        slug
+                        databaseId
+                      }
+                    }
+                  }
+                  ... on StatusContext {
+                    context
+                    state
+                    isRequired(pullRequestNumber: $number)
+                    targetUrl
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit {
+    cost
+    remaining
+  }
+}

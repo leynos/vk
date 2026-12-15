@@ -1,0 +1,11 @@
+---
+source: tests/watch_observe/run.rs
+expression: run.stdout
+---
+Watching https://github.com/leynos/example/actions/runs/42
+Revision 111111111111, attempt 2
+Jobs: 1 satisfied, 0 failed, 1 pending
+Waiting: the run is still in progress
+Jobs: 1 satisfied, 1 failed, 0 pending
+Waiting: the run finished; confirming with a final read
+✔ CI satisfied for 111111111111, attempt 2: 1 satisfied, 1 failed, 0 pending (jobs of the run; read 0s ago)

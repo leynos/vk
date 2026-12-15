@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "missing_required_argument",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "missing required argument: <PR-URL>",
+  "retryable": false,
+  "schema_version": "1"
+}

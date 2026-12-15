@@ -2,12 +2,17 @@
 //!
 //! The command line accepts a transcript path and Git reports where
 //! `FETCH_HEAD` lives, so neither path is known to be beneath a directory this
-//! program already holds. Each helper opens the path's parent directory as a
-//! [`Dir`] and acts on the file name beneath it, so file access goes through a
-//! directory capability rather than `std::fs`. This is the one production
-//! module that calls `ambient_authority`; integration-test helpers in
-//! `tests/support/capfs.rs` call it too. The helper does not confine a path to a
-//! preselected root: it acquires authority over whichever parent it is given.
+//! program already holds. `create_file`, `read_to_string`, and
+//! `read_private_file` open the path's parent directory as a [`Dir`] and act on
+//! the file name beneath it, so file access goes through a directory capability
+//! rather than `std::fs`; `open_owned_dir` instead creates the supplied
+//! directory and opens it directly. This is the main production caller of
+//! `ambient_authority`, with one exception: `LedgerStore::peek` in
+//! `watch/budget/store.rs` opens the ledger directory directly so a reader
+//! without the lock sees one complete ledger. Integration-test helpers in
+//! `tests/support/capfs.rs` and the quota tests call it too. The helpers do not
+//! confine a path to a preselected root: each acquires authority over whichever
+//! parent it is given.
 //!
 //! One behaviour differs from `std::fs`: `cap-std` resolves symlinks within the
 //! opened directory and refuses one whose target escapes it, including an
@@ -41,6 +46,26 @@ fn open_parent(parent: &Path) -> io::Result<Dir> {
     Dir::open_ambient_dir(parent, ambient_authority())
 }
 
+/// Create `path` and any missing parents, and open it as a directory.
+///
+/// For a directory this program owns outright, such as its state directory:
+/// the caller then reaches every file through the returned capability.
+///
+/// # Errors
+///
+/// Returns the I/O error when the directory cannot be created or opened.
+///
+/// # Examples
+///
+/// ```ignore
+/// let state = open_owned_dir(Path::new("/home/me/.local/state/vk"))?;
+/// let ledger = state.open("watch-ledger.json")?;
+/// ```
+pub(crate) fn open_owned_dir(path: &Path) -> io::Result<Dir> {
+    Dir::create_ambient_dir_all(path, ambient_authority())?;
+    Dir::open_ambient_dir(path, ambient_authority())
+}
+
 /// Create (or truncate) the file at `path` for writing.
 ///
 /// # Errors
@@ -67,6 +92,94 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     Ok(contents)
 }
 
+/// Largest private file read into memory; a PEM-encoded key is a few KiB.
+const MAX_PRIVATE_FILE_BYTES: u64 = 64 * 1024;
+
+/// Why a private file was not read.
+#[derive(Debug)]
+pub(crate) enum PrivateFileError {
+    /// The file could not be opened or read, or is implausibly large.
+    Io(io::Error),
+    /// Users other than the owner can read or write the file.
+    TooPermissive {
+        /// Permission bits found on the file.
+        mode: u32,
+    },
+}
+
+impl From<io::Error> for PrivateFileError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// Read a secret file, refusing one that other users can reach.
+///
+/// The check is made on the open handle, so the file that is read is the file
+/// that was checked. On platforms without Unix permission bits the check is
+/// skipped.
+///
+/// # Errors
+///
+/// Returns [`PrivateFileError::TooPermissive`] when any group or other
+/// permission bit is set, and [`PrivateFileError::Io`] for I/O failures,
+/// invalid UTF-8, or a file larger than 64 KiB.
+pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError> {
+    let (parent, name) = parent_and_name(path)?;
+    let file = open_parent(parent)?.open(name)?;
+    let metadata = file.metadata()?;
+    if let Some(mode) = shared_access_mode(&metadata) {
+        return Err(PrivateFileError::TooPermissive { mode });
+    }
+    if metadata.len() > MAX_PRIVATE_FILE_BYTES {
+        return Err(too_large());
+    }
+    // Read one byte past the limit so a file that grows after the metadata
+    // check is still caught: `take` alone would silently truncate it.
+    let mut contents = String::new();
+    let mut bounded = file.take(MAX_PRIVATE_FILE_BYTES + 1);
+    bounded.read_to_string(&mut contents)?;
+    if contents.len() as u64 > MAX_PRIVATE_FILE_BYTES {
+        return Err(too_large());
+    }
+    Ok(contents)
+}
+
+/// The error for a private file that is larger than [`MAX_PRIVATE_FILE_BYTES`].
+fn too_large() -> PrivateFileError {
+    io::Error::new(io::ErrorKind::InvalidData, "private file is too large").into()
+}
+
+/// The permission bits of a file that group or other users can access.
+#[cfg(unix)]
+fn shared_access_mode(metadata: &cap_std::fs::Metadata) -> Option<u32> {
+    use cap_std::fs::PermissionsExt;
+
+    let mode = metadata.permissions().mode() & 0o777;
+    (mode & 0o077 != 0).then_some(mode)
+}
+
+/// Platforms without Unix permission bits have nothing to check.
+#[cfg(not(unix))]
+fn shared_access_mode(_metadata: &cap_std::fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// Set the Unix permission bits of the file at `path`.
+///
+/// Test-only: fixtures need owner-only and deliberately open files.
+///
+/// # Errors
+///
+/// Returns the I/O error when the file cannot be opened or changed.
+#[cfg(all(test, unix))]
+pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use cap_std::fs::{Permissions, PermissionsExt};
+
+    let (parent, name) = parent_and_name(path)?;
+    open_parent(parent)?.set_permissions(name, Permissions::from_mode(mode))
+}
+
 /// Write `contents` to the file at `path`, creating or truncating it.
 ///
 /// Test-only convenience over [`create_file`].
@@ -88,7 +201,10 @@ mod tests {
     use std::io::{ErrorKind, Write};
     use std::path::Path;
 
-    use super::{create_file, parent_and_name, read_to_string, write_string};
+    use super::{
+        MAX_PRIVATE_FILE_BYTES, PrivateFileError, create_file, parent_and_name, read_private_file,
+        read_to_string, write_string,
+    };
 
     #[test]
     fn a_file_round_trips_through_its_parent_directory() {
@@ -195,5 +311,47 @@ mod tests {
         // `cap-std` treats an absolute symlink target as leaving the opened
         // directory, which `std::fs` would follow. The restriction is intended.
         assert!(read_to_string(&link).is_err());
+    }
+
+    #[test]
+    fn a_private_file_at_the_limit_is_read() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("key.pem");
+        let body = "a".repeat(private_file_limit());
+        write_with_private_mode(&path, body.as_bytes());
+
+        assert_eq!(
+            read_private_file(&path).expect("read at the limit"),
+            body,
+            "a file exactly at the limit is not rejected"
+        );
+    }
+
+    #[test]
+    fn a_private_file_past_the_limit_is_rejected() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("key.pem");
+        // One byte over the limit: the metadata check catches it.
+        write_with_private_mode(&path, &vec![b'a'; private_file_limit() + 1]);
+
+        assert!(
+            matches!(read_private_file(&path), Err(PrivateFileError::Io(_))),
+            "a file over 64 KiB is refused"
+        );
+    }
+
+    /// The private-file size limit as a `usize`, for building test bodies.
+    fn private_file_limit() -> usize {
+        usize::try_from(MAX_PRIVATE_FILE_BYTES).expect("64 KiB fits in a usize")
+    }
+
+    /// Write `bytes` to `path` and set owner-only permissions where the
+    /// platform has them, so the permission check does not fail the read.
+    fn write_with_private_mode(path: &Path, bytes: &[u8]) {
+        let mut file = create_file(path).expect("create");
+        file.write_all(bytes).expect("write");
+        drop(file);
+        #[cfg(unix)]
+        super::set_mode(path, 0o600).expect("chmod 600");
     }
 }

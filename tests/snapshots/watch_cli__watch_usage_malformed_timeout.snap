@@ -1,0 +1,13 @@
+---
+source: tests/watch_cli.rs
+expression: pretty
+---
+{
+  "class": "usage",
+  "code": "invalid_timeout",
+  "exit_code": 2,
+  "kind": "vk.watch.diagnostic",
+  "message": "--timeout: duration must be terms such as 90s, 45m, or 2h (units: ms, s, m, h)",
+  "retryable": false,
+  "schema_version": "1"
+}

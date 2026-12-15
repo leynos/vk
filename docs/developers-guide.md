@@ -120,6 +120,10 @@ that exercises the behaviour:
   workflow behaviour.
 - End-to-end tests under `tests/e2e/` for externally observable workflows.
 - Snapshot tests where output format consistency matters.
+- Behavioural scenarios, written in Gherkin in `tests/features/*.feature` and
+  bound by `rstest-bdd` and `rstest-bdd-macros` step definitions in
+  `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
+  what a user of the binary observes, such as an exit code or a document.
 
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
@@ -200,22 +204,201 @@ developer document.
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
-reaches files only through `src/fs_access.rs` (`create_file` and
-`read_to_string`), whose permitted callers are the GraphQL client's transcript
-writer and the `FETCH_HEAD` reader in `ref_parser/git.rs`. Each helper opens
-the path's parent as a `cap_std::fs::Dir` and acts on the file name beneath it.
-`fs_access` is the one production module that calls `ambient_authority`,
-because the transcript path comes from the command line and Git reports where
-`FETCH_HEAD` lives; it does not confine a path to a preselected root.
-Integration tests call `ambient_authority` too, through
+reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
+`read_private_file`, and `open_owned_dir`), whose permitted callers are the
+GraphQL client's transcript writer, the `FETCH_HEAD` reader in
+`ref_parser/git.rs`, the `vk watch` key loader in `watch/auth/local_key.rs`,
+and the quota ledger in `watch/budget/store.rs`, which creates and opens its
+state directory with `open_owned_dir`. On Unix, `read_private_file` checks the
+permission bits on the open handle and refuses a file that group or other users
+can reach, so the file read is the file checked; platforms without Unix
+permission bits skip that check. `create_file`, `read_to_string`, and
+`read_private_file` open the path's parent as a `cap_std::fs::Dir` and act on
+the file name beneath it, while `open_owned_dir` creates the supplied directory
+(if needed) and opens that directory itself rather than a parent. `fs_access`
+is the main production caller of `ambient_authority`, because the transcript
+path comes from the command line and Git reports where `FETCH_HEAD` lives; it
+does not confine a path to a preselected root. One watch read bypasses it:
+`LedgerStore::peek` in `src/watch/budget/store.rs` opens the state directory
+with `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
+without the lock sees one complete ledger, and that read does not pass through
+`fs_access`. Integration tests call `ambient_authority` through
 `tests/support/capfs.rs`, whose helper returns `io::Result` instead of
-panicking. `cap-std` is a regular dependency (it was already a dev-dependency).
+panicking, and also directly in the quota tests that build a sandbox directory
+(`tests/watch_bdd/quota.rs` and `tests/watch_observe/quota.rs`). `cap-std` is a
+regular dependency (it was already a dev-dependency).
 
 `cap-std` resolves symlinks within the opened directory and refuses one whose
 target escapes it, including an absolute target, which `std::fs` would follow.
 A transcript path or `FETCH_HEAD` that is itself such a symlink therefore
 fails, and the callers handle that like any other I/O error. The restriction is
 intentional, and a test records it.
+
+### Watch observer
+
+`vk watch` lives under [src/watch/](../src/watch/) and is deliberately separate
+from the rest of the program: it authenticates as a GitHub App installation,
+owns its own HTTP port, and never reads a personal token. Its design is
+[VK watch design](vk-watch-design.md).
+
+Table: Ownership within `src/watch/`.
+
+| Module                        | Owns                                                                                       |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
+| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
+| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
+| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
+| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
+| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
+| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
+| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
+| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
+| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
+| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
+| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
+| `output`                      | Result documents, diagnostics, and the human transcript.                                   |
+
+Rules that hold across these modules:
+
+- The reducer decides; adapters do. A change to when a verdict is published
+  belongs in `reducer` and must keep
+  `verdicts_rest_only_on_verified_complete_evidence` passing. That property is
+  checked for non-vacuity by `generated_sequences_reach_every_material_class`.
+- A credential is attached only to a URL that `api::ApiClient` builds from the
+  validated origin. A URL taken from a response is never authenticated.
+- `api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must not reach
+  logs, diagnostics, or snapshots.
+- Time comes from `clock::Clock`. Tests use `clock::fake::FakeClock`, which
+  advances only when something sleeps on it, so no watch unit test waits.
+- Unknown values from GitHub become `CheckState::Unknown`, which can never
+  contribute to a passing verdict. The GraphQL response is decoded into the
+  hand-written shapes in `snapshot/wire.rs` for that reason; the
+  `graphql_client` derive there validates the query against the vendored schema
+  and supplies its variables.
+- Every snapshot reader takes its token from `snapshot::Tokens`, which the
+  session builds, and passes each reply through `snapshot::response::usable`
+  before decoding it. A new reader uses both instead of repeating renewal or
+  status classification. `auth::TokenScope` names the repository and the read
+  permissions a target needs, and a target asks for nothing more. `Tokens`
+  renews five minutes before expiry plus up to a minute of jitter drawn once
+  for each invocation. Anything that keeps a connection open asks
+  `renewal_due_in` when it opens the connection and keeps that deadline,
+  because another reader may renew the shared token first.
+- `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
+  names some limits only in the body, in a 403 message or a GraphQL error of an
+  answer with status 200, so it reads both, and `ApiClient::send` settles the
+  resulting pause with the ledger before any caller decodes the reply.
+- Every request is admitted by `budget::Budget` inside `api::ApiClient` (in
+  `send`, or `open_stream` for the event stream) and settled there with the
+  response's rate headers; nothing else reserves or settles, and no code sends
+  through `HttpPort` or `StreamPort` directly. A `Secret` knows whose allowance
+  it draws on, so a new call site cannot charge the wrong one. `budget::model`
+  is pure and owns the rules (`INV-budget`); `budget::store` owns the lock and
+  the file; `FileBudget` only joins them. A request that is not admitted
+  surfaces as `ApiError::Deferred`, and the reducer waits it out as
+  `Blocking::Deferred`. Tests use `budget::fake`.
+- `watch::telemetry` owns every watch metric, listed in the table below. Labels
+  are fixed classes, never paths, tokens, or raw errors. A `RequestRecord`
+  records each request or stream opening once, as `cancelled` if it is dropped.
+  Neither the library nor the `vk` binary installs a recorder, so metrics are
+  collected only where an embedder installs one; the clock is still read and a
+  `debug` event is emitted for each, shown with
+  `RUST_LOG=vk::watch::telemetry=debug`. Tests capture counters and histogram
+  samples with `telemetry::recorded`.
+- An event is a reason to read and nothing else. `stream::Listener` sends the
+  driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
+  parses a payload; `reducer/stream.rs` owns what they mean, including
+  `INV-dirty`: a read overtaken by a hint or a change of stream status never
+  decides and is repeated. `an_overtaken_read_never_decides` checks it, and
+  `generated_sequences_overtake_verifications_and_reach_verdicts` checks that
+  the property is not vacuous. The Event Streams protocol is a preview: keep
+  every fact about it inside `stream`.
+- Ports added for the stream, each with one production implementation and one
+  fake, and no other permitted use: `http::StreamPort` and `http::Chunks` (a
+  response body read as it arrives; reached only through
+  `ApiClient::open_stream`, so a stream request is admitted and counted like
+  any other), `observe::Hints` (what the driver listens to beside its read;
+  `NoHints` when polling), and `budget::StreamCapability` (the one-hour "not
+  enrolled" finding, kept in the ledger file by `FileBudget`). `stream::beside`
+  runs the listener in the session's task and drops it when the observation
+  ends; it is not a general task spawner.
+- A subscription identifier is validated by `SubscriptionId` before it is
+  placed in a path, and the stream address is built from it. `events_url` in a
+  reply is never used.
+- `--required` changes what a snapshot holds, not how a verdict is reached.
+  `policy::RequiredSnapshots` wraps the pull request's snapshot source and
+  replaces each snapshot's checks with `policy::select` of them: the records a
+  requirement asks for, plus one pending `expected` record for each requirement
+  nothing answers. The reducer and `verdict::evaluate` are unchanged.
+  `policy::read` establishes the requirements from rulesets and from classic
+  branch protection; a refusal of either is `FetchFailure::Requirements`, never
+  an empty policy, and only the two exact messages in `NOT_REQUIRED` let a
+  `404` mean "nothing required". The wrapper reads the policy again whenever a
+  snapshot could decide, when the base changes, and after five minutes, so no
+  verdict rests on a remembered policy. The wrapper is for pull request targets
+  only and is composed in `session`. `snapshot::answered` is the shared first
+  step of classifying a reply, for callers that read a refusal differently from
+  `snapshot::response::usable`.
+- A name taken from a reply is checked before it is placed in a request path:
+  `policy::read::branch_path` refuses dot and empty segments and
+  percent-encodes the rest.
+- Options whose capability is not implemented are refused in
+  `entry::refuse_unavailable_capabilities` before any credential is used.
+
+A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
+`response`, `stream`, `timeout`, `transport`, `body_too_large`, or `cancelled`.
+
+| Metric                                 | Labels                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------- |
+| `vk.watch.requests.total`              | `family`, `outcome`, `status_class`                                             |
+| `vk.watch.request.duration.seconds`    | `family`, `outcome`, `status_class`                                             |
+| `vk.watch.requests.deferred.total`     | `reason`                                                                        |
+| `vk.watch.requests.rate_limited.total` | `family`                                                                        |
+| `vk.watch.budget.busy_waits.total`     | none                                                                            |
+| `vk.watch.budget.cooldowns.total`      | `outcome` (`recorded`, `ledger_unavailable`)                                    |
+| `vk.watch.stream.signals.total`        | `signal`, `reason`                                                              |
+| `vk.watch.stream.fallbacks.total`      | `reason`                                                                        |
+| `vk.watch.token.renewals.total`        | `outcome` (`renewed`, `transient`, `denied`, `signing`, `protocol`, `deferred`) |
+
+_Table 1: Watch metrics and their labels._
+
+Process tests run the real binary against `tests/support/watch/stub_github.rs`,
+a loopback stand-in for the requests a watch makes. Unscripted, it answers as
+an account outside the Event Streams preview does; `stream_events` enrols it
+and scripts when the first stream sends an event or hangs up, counted in checks
+reads so that no test sleeps. A listening watch polls only every few minutes,
+so stream tests set a deadline far shorter than that. Its base branch requires
+nothing until `with_policy` gives it a ruleset or branch protection, or
+withholds the permission to read them. The sandbox in
+`tests/support/watch/mod.rs` clears the environment and uses a temporary home,
+so a developer's token or host configuration cannot leak into a test. The key
+pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it
+authenticates nothing and must never be replaced by a real key. Git does not
+preserve owner-only permissions, so tests copy the private half to a temporary
+file with mode `0600` before loading it.
+
+### Agent context
+
+`src/agent_context.rs` assembles the document `vk context` writes. Inputs come
+from the built `clap` command, and behaviour, renderer, and output claims from
+the `OrthoConfigDocs` metadata of each argument struct, carried into
+`ortho_config::agent_context` types through their shared serialized form.
+`declarations()` pairs each command with its metadata, its examples, and the
+defaults it applies to options the grammar leaves absent until configuration is
+merged. `the_defaults_described_for_watch_are_the_ones_it_applies` fails when a
+declared default is not the one the command uses.
+
+- A new subcommand needs an entry in `declarations()`; without one the context
+  cannot be assembled and `every_command_is_declared` fails.
+- Declare a claim on the argument struct with `#[ortho_config(...)]`, never in
+  the adapter, and only when a test shows the command honours it. A command
+  that declares no output gets none.
+- Add an exit class to `WatchArgs` when adding a `DiagnosticClass`; a test
+  compares the two.
+- The module is an interim adapter owned by `main`: nothing else may call it.
+  Replace it when an OrthoConfig release generates the document, including
+  positional operands, from the derive alone.
 
 ### REST resolve client
 
@@ -433,7 +616,7 @@ nothing does.
 `markdown_is_linted_only_through_the_pinned_action` checks both directions: the
 action is pinned to the commit `21c1be1b93ad9ed58fa840aacc3f279cde2a72ff`, and
 no step invokes the linter from a shell. The commit matters because the
-previous pin, `4580e161`, is the *annotated tag object* for v24.2.0. A tag
+previous pin, `4580e161`, is the _annotated tag object_ for v24.2.0. A tag
 object's SHA is immutable, so the old pin was not unsafe, but it is not a
 commit, and the estate's rule asks for the commit the tag points at. The shell
 direction matters because a `run:` invocation takes whatever linter version the
@@ -500,7 +683,7 @@ from the last three green pull-request runs and the last green push run:
 | `unstable-rest-resolve` | 2         | 238, 291, 440 |
 | `coverage-upload`       | 3         | 184           |
 
-*Table 1: Measured queue and run times per job before the move.*
+_Table 2: Measured queue and run times per job before the move._
 
 Two things follow. There is no queueing to relieve here, so the case for the
 move is consistency and the fork-fallback shape rather than contention. And the
