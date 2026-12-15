@@ -317,7 +317,7 @@ mod tests {
     fn a_private_file_at_the_limit_is_read() {
         let dir = tempfile::tempdir().expect("temporary directory");
         let path = dir.path().join("key.pem");
-        let body = "a".repeat(MAX_PRIVATE_FILE_BYTES as usize);
+        let body = "a".repeat(private_file_limit());
         write_with_private_mode(&path, body.as_bytes());
 
         assert_eq!(
@@ -332,12 +332,17 @@ mod tests {
         let dir = tempfile::tempdir().expect("temporary directory");
         let path = dir.path().join("key.pem");
         // One byte over the limit: the metadata check catches it.
-        write_with_private_mode(&path, &vec![b'a'; MAX_PRIVATE_FILE_BYTES as usize + 1]);
+        write_with_private_mode(&path, &vec![b'a'; private_file_limit() + 1]);
 
         assert!(
             matches!(read_private_file(&path), Err(PrivateFileError::Io(_))),
             "a file over 64 KiB is refused"
         );
+    }
+
+    /// The private-file size limit as a `usize`, for building test bodies.
+    fn private_file_limit() -> usize {
+        usize::try_from(MAX_PRIVATE_FILE_BYTES).expect("64 KiB fits in a usize")
     }
 
     /// Write `bytes` to `path` and set owner-only permissions where the
