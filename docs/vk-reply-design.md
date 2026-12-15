@@ -719,6 +719,20 @@ A `[reply]` key to pin the directory was considered and rejected: it would let
 the same configuration file both name the directory and assert that the account
 in it is trusted, which removes the independent check.
 
+The network path needs the same care as the environment. The lookup is one HTTP
+request made by `gh`, and Go's standard client honours `HTTPS_PROXY`,
+`HTTP_PROXY`, `ALL_PROXY`, and the `NO_PROXY` family, while `SSL_CERT_FILE` and
+`SSL_CERT_DIR` can replace the certificate roots it trusts. An inherited proxy
+paired with an inherited trust root could therefore read the child's credential
+and answer with a login of its choosing, which the trust assertion would then
+accept. The child is run with all of those variables removed, so `gh` connects
+directly and validates against the system roots. Proxy support for the lookup
+is not offered: the request carries the lifecycle credential to whatever host
+the proxy names, and obtaining proxy settings from a trusted source would need
+a second configuration layer this design does not otherwise require. A host
+with no direct egress must use `lifecycle_login`, which needs no child process
+at all.
+
 Because the directory is now fixed to the account that runs `vk`, the remaining
 trust question is whether that directory's active account is the lifecycle
 account. The `trust_gh_lifecycle_account` assertion is exactly that claim, and
@@ -1243,13 +1257,14 @@ and a direct `rand`. The behavioural tests use the `rstest-bdd` and
   permission.
 - Lifecycle login: the override, which must not start `gh`; the untrusted case,
   where the key is absent and the trust assertion is not set, which must stop
-  without starting `gh`; the home directory, which must come from the password
-  database rather than the inherited `HOME`; and each failure (absent, logged
-  out, non-zero exit, empty output, `null`, and a value that fails the
-  pattern), which must stop before any request with a pool token. The seam is a
-  `mockall` double of the lookup, so no unit test runs a real `gh`. The child's
-  environment is asserted by the behavioural scenario below, which is the only
-  test that starts one.
+  without starting `gh`; the home and proxy variables, which the child must
+  take from the account rather than the inherited environment; and each failure
+  (absent, logged out, non-zero exit, empty output, `null`, and a value that
+  fails the pattern), which must stop before any request with a pool token. The
+  seam is a `mockall` double of the lookup, so no unit test runs a real `gh`.
+  The child's environment is asserted by the behavioural scenario below, which
+  is the only test that starts one; it derives the expected home from the
+  password database rather than hard-coding a machine path.
 - Preflight and write classification: Tables 8 and 10, driven through a
   `mockall` implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
@@ -1401,14 +1416,16 @@ Feature: Replying through the comment-token pool
 
   Scenario: The gh lookup supplies the lifecycle login
     Given issue comment 4001 by "coderabbitai[bot]" of type "Bot"
-    And the parent environment sets GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, and XDG_CONFIG_HOME
-    And the parent HOME is "/home/poolaccount"
+    And the parent environment sets the token, host, and directory variables
+    And the parent environment sets the proxy and trust-root variables
+    And the parent HOME is a temporary directory that is not the test account's home
     And the configuration names no lifecycle login
     And the configuration trusts the gh lifecycle account
     And the fake gh api user reports "octocat"
     When I run vk reply for "#issuecomment-4001" with the body "Applied."
-    Then the fake gh saw none of GH_TOKEN, GITHUB_TOKEN, GH_HOST, GH_ENTERPRISE_TOKEN, GH_CONFIG_DIR, or XDG_CONFIG_HOME
-    And the fake gh saw HOME "/home/vkoperator"
+    Then the fake gh saw none of the token, host, or directory variables
+    And the fake gh saw none of the proxy or trust-root variables
+    And the fake gh saw HOME equal to the executing account's home from the password database
     And the fake gh was told the host is "github.com"
     And the stub received exactly one POST
     And the exit code is 0
@@ -1442,6 +1459,14 @@ Feature: Replying through the comment-token pool
 
 The scenarios use first-person steps, which the repository's Markdown guidance
 permits in feature files.
+
+The "gh lookup" scenario names two groups rather than listing every variable in
+the step, so the steps stay within the line-length limit. The token, host, and
+directory variables are `GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`,
+`GH_ENTERPRISE_TOKEN`, `GH_CONFIG_DIR`, and `XDG_CONFIG_HOME`; the proxy and
+trust-root variables are `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY`,
+`SSL_CERT_FILE`, and `SSL_CERT_DIR`. A step fixture that fails if the child
+sees any of them keeps the grouping honest.
 
 ### What is not tested here
 
