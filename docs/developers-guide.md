@@ -204,7 +204,7 @@ developer document.
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
-reaches files only through `src/fs_access.rs` (`create_file`, `read_to_string`,
+reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
 `read_private_file`, and `open_owned_dir`), whose permitted callers are the
 GraphQL client's transcript writer, the `FETCH_HEAD` reader in
 `ref_parser/git.rs`, the `vk watch` key loader in `watch/auth/local_key.rs`,
@@ -216,7 +216,7 @@ the file read is the file checked. Each helper opens the path's parent as a
 main production caller of `ambient_authority`, because the transcript path
 comes from the command line and Git reports where `FETCH_HEAD` lives; it does
 not confine a path to a preselected root. One watch read bypasses it:
-`BudgetStore::peek` in `src/watch/budget/store.rs` opens the state directory
+`LedgerStore::peek` in `src/watch/budget/store.rs` opens the state directory
 with `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
 without the lock sees one complete ledger, and that read does not pass through
 `fs_access`. Integration tests call `ambient_authority` through
