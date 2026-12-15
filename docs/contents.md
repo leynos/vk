@@ -49,7 +49,7 @@
 - [ADR 004: Reply token-pool identity](adrs/adr-0004-reply-token-pool-identity.md):
   Records the proposed decision that `vk reply` posts through one randomly
   drawn comment-token pool credential, never the lifecycle account, and never a
-  second token. Number 003 is reserved by the unmerged watch branch.
+  second token.
 
 ## Migration guides
 

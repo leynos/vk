@@ -3,7 +3,7 @@
 **Status:** proposed; nothing in this document is implemented  
 **Date:** 14 December 2026  
 **Audience:** VK implementors, reviewers, and host operators  
-**Inspected VK revision:** `e1db96069505c20bb48bfe938586a19613f74631`  
+**Inspected VK revision:** `101744e6d1146933c913cac2c4f8311f814cc4ac`  
 **Takes precedence:** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) for
 the posting identity, and
 [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) for the choice of
@@ -88,10 +88,12 @@ marked "to be confirmed".
 
 ### Existing commands
 
-The public command enumeration contains `pr`, `issue`, and `resolve`. A failed
-command prints `Error: <message>` to standard error and exits with 2 for a
-missing token, 3 for a review comment that cannot be found, and 1 otherwise.
-There is no machine-readable output and no `reply` command.[^2]
+The public command enumeration contains `pr`, `issue`, `resolve`, `watch`, and
+`context`. A failed command prints `Error: <message>` to standard error and
+exits with 2 for a missing token, 3 for a review comment that cannot be found,
+and 1 otherwise; `watch` uses its own classes, listed under §4. `watch` and
+`context` emit machine-readable output, and `context` describes the whole
+command tree as JSON. There is no `reply` command.[^2]
 
 References are parsed in `src/ref_parser/`. A URL must have the host
 `github.com` and a path of `owner/repo/<segment>/<number>`, with `pull` or
@@ -155,14 +157,13 @@ records of any real token file are therefore unknown. §7 refuses a token file
 that group or others can read, so an operator may need to narrow a file's mode
 before `vk reply` uses it.
 
-### Not on `main`
+### Already on `main`
 
-A `watch` command and a `context` command exist on the unmerged
-`watch-subcommand` branch, with a design, an ADR numbered 003, a redacting
-credential type, a private-file reader that refuses group or other access, a
-trusted host-configuration file, and a diagnostic type with named exit
-classes.[^4] This design is written against `main` and says where it would
-reuse those pieces if they land first.
+The `watch` and `context` commands are on `main`, with a design, an ADR
+numbered 003, a redacting credential type, a private-file reader that refuses
+group or other access, a trusted host-configuration file, and a diagnostic type
+with named exit classes.[^4] This design says where `reply` reuses those pieces
+rather than reimplementing them.
 
 ## 4. Public command contract
 
@@ -397,9 +398,9 @@ missing comment. Those commands are not renumbered. The alternative of keeping
 their numbering for `reply` is recorded in §17.
 
 Usage and configuration failures use machine framing when `--json` was given,
-including failures before command dispatch. If the watch branch has merged, its
-grammar-aware early output-mode decision is reused; otherwise `reply` needs the
-same small mechanism and should introduce it where `watch` can adopt it.
+including failures before command dispatch. `reply` reuses the grammar-aware
+early output-mode decision that `watch` introduced, `src/watch/early_mode.rs`,
+rather than adding a second mechanism.
 
 ## 5. Message composition
 
@@ -626,11 +627,10 @@ checked is the file read:
   `token_pool_invalid`, and a longer configuration file is
   `invalid_configuration`.
 
-If the watch branch has merged, its `read_private_file` helper is that reader
-and is reused unchanged. Otherwise `reply` adds the equivalent to
-`src/fs_access.rs`, the one module permitted to acquire ambient authority. The
-`[reply]` table is parsed from the bytes that this reader returned, so the file
-checked is the file parsed.
+`watch` already provides that reader as `fs_access::read_private_file`, the one
+module permitted to acquire ambient authority, and `reply` reuses it unchanged.
+The `[reply]` table is parsed from the bytes that this reader returned, so the
+file checked is the file parsed.
 
 Unlike the skills' pool, a token file has no comment lines: `#` has no special
 meaning in it. A trailing carriage return is removed, and surrounding
@@ -736,8 +736,8 @@ The pool holds classic personal access tokens (§8). The drawn token lives in a
 `Serialize`, `Deserialize`, nor `Clone`; its `Debug` output is the constant
 `PoolToken(<redacted>)`; it is cleared on drop; and its one accessor is used by
 the request builder alone, which marks the `Authorization` header value
-sensitive. If the watch branch has merged, its redacting `Secret` type is moved
-to a shared module and extended rather than duplicated.
+sensitive. `watch` already has a redacting `Secret` type in `src/watch/api.rs`;
+it is moved to a shared module and extended rather than duplicated.
 
 Because the client is in-process, a token never appears in an argument vector
 or an environment variable, which the shell helper can only approximate by
@@ -1100,8 +1100,8 @@ GraphQL client, with its five-attempt retry, is not used by `reply` at all.
 The ports that tests replace are the environment, the pool draw, the lifecycle
 login source, the identifier source, the clock, and the API. None of them is
 speculative: each is needed by a test named in §15. New dependencies are `uuid`
-and a direct `rand`, plus `rstest-bdd` as a development dependency, which the
-repository's instructions call for but which no test uses yet.
+and a direct `rand`. The behavioural tests use the `rstest-bdd` and
+`rstest-bdd-macros` development dependencies that `watch` already introduced.
 
 ## 15. Verification plan
 
@@ -1301,9 +1301,9 @@ confirmed by a unit test against the loader (§10).
 - **Developers' guide:** the `rstest-bdd` conventions and the stub GitHub
   harness, since both are new to the repository.
 - **Repository layout:** `src/reply/` and the feature-file directory.
-- **Agent context:** if `vk context` has merged, `reply` declares its inputs,
-  its JSON output, its exit classes, that it is non-interactive, and that it
-  has a remote write effect. A command with a write effect must not inherit a
+- **Agent context:** `reply` declares its inputs, its JSON output, its exit
+  classes, that it is non-interactive, and that it has a remote write effect in
+  the `vk context` document. A command with a write effect must not inherit a
   read-only claim, and the context tests that compare the document with the
   parser must cover it.
 - **Skills:** the `pr-babysitting` posting helper and its reference pages can
@@ -1337,8 +1337,8 @@ confirmed by a unit test against the loader (§10).
   They need node identifiers the references do not carry, the client beneath
   them retries, and bot logins differ between the two APIs.
 - **Keep the exit numbering of `resolve`.** It would give `reply` a
-  third meaning for codes 2 and 3 once `watch` merges. The `class` field, not
-  the number, is the stable discriminator for machine callers either way.
+  third meaning for codes 2 and 3 alongside `watch`. The `class` field, not the
+  number, is the stable discriminator for machine callers either way.
 - **Wait for the response in the same command.** It would make a write
   command long-running and mix two failure domains. Finding the response is
   left to the reader's procedure in §6, and no separate observer is planned.
@@ -1367,7 +1367,7 @@ section named against it.
 - **Awaiting the response.** Out of scope, with no follow-up planned. The reader
   procedure stays in §6 (§2, §6).
 - **ADR number.** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) keeps
-  its number, because 003 is held by the unmerged watch branch.
+  its number, because 003 is held by `watch`.
 - **Pool token flavour.** The pool holds classic personal access tokens (§8).
 
 ## 19. Implementation outline
@@ -1411,21 +1411,21 @@ guide describes the command as supported.
     the same contract for manual comments.
 
 [^2]: VK at the inspected revision:
-    [`src/main.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/main.rs),
-    [`src/cli_args.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/cli_args.rs),
-    [`src/commands.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/commands.rs),
-    [`src/ref_parser/`](https://github.com/leynos/vk/tree/e1db96069505c20bb48bfe938586a19613f74631/src/ref_parser),
-    [`src/resolve/rest.rs`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/src/resolve/rest.rs),
+    [`src/main.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/main.rs),
+    [`src/cli_args.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/cli_args.rs),
+    [`src/commands.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/commands.rs),
+    [`src/ref_parser/`](https://github.com/leynos/vk/tree/101744e6d1146933c913cac2c4f8311f814cc4ac/src/ref_parser),
+    [`src/resolve/rest.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/resolve/rest.rs),
     and
-    [`Cargo.toml`](https://github.com/leynos/vk/blob/e1db96069505c20bb48bfe938586a19613f74631/Cargo.toml).
+    [`Cargo.toml`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/Cargo.toml).
 
 [^3]: GitHub Docs,
     [REST API endpoints for pull request review comments](https://docs.github.com/en/rest/pulls/comments),
     consulted 12 December 2026.
 
 [^4]: The watch design, `docs/vk-watch-design.md`, and
-    `docs/adrs/adr-0003-watch-app-authentication.md`, on the unmerged branch
-    `watch-subcommand` at commit `5863a04`.
+    `docs/adrs/adr-0003-watch-app-authentication.md`, both on `main` at commit
+    `a26a206`.
 
 [^5]: GitHub Docs,
     [REST API endpoints for issue comments](https://docs.github.com/en/rest/issues/comments),

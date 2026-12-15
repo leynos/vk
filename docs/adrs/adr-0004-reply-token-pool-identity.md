@@ -27,9 +27,8 @@ single-file layout, as the decision outcome records.
 
 The question is which identity `vk reply` posts as, how it obtains the
 credential, and how it knows that the credential is not the lifecycle
-account's. ADR 003, on the unmerged `watch-subcommand` branch, answers the
-corresponding question for `vk watch` with a GitHub App; this record is
-numbered 004 so that the two do not collide.
+account's. ADR 003 answers the corresponding question for `vk watch` with a
+GitHub App; this record is numbered 004 so that the two do not collide.
 
 ## Decision drivers
 
