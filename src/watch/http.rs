@@ -20,7 +20,7 @@ use hyper_util::rt::TokioExecutor;
 use thiserror::Error;
 
 /// Largest response body collected for one short request (one MiB).
-const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 /// Deadline for one short request, covering connection and body.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -393,3 +393,7 @@ pub(crate) mod fake {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod tests;
