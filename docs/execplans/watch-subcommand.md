@@ -1080,6 +1080,15 @@ test lines.
   predate this work; the second is unrelated to it. Date/Author: 2026-12-15,
   implementing agent.
 
+- D55. Decision (2026-12-15, CodeRabbit's re-review of the ambient-authority
+  doc). The developers' guide and the `fs_access` module doc said `fs_access`
+  is the only production caller of `ambient_authority` and that tests reach it
+  only through `tests/support/capfs.rs`. Both were wrong for a change already
+  on this branch: `LedgerStore::peek` opens the ledger directory directly, and
+  the quota tests build a sandbox directory directly. Both descriptions are
+  corrected and name the real type (`LedgerStore`, not `BudgetStore`) and the
+  real test files. Date/Author: 2026-12-15, implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1585,3 +1594,5 @@ the reducer, verdict, and output modules are pure.
   and protocol failures, from the fourth review of pull request 464.
 - 2026-12-15: recorded D54, the CodeScene method-length fix and the Mermaid
   label fix the `nixie` gate required.
+- 2026-12-15: recorded D55, correcting the ambient-authority description in the
+  developers' guide and `fs_access` module doc.
