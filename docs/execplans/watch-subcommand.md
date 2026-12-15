@@ -1066,6 +1066,20 @@ test lines.
   to 1,514, all counted toward the existing overrun rather than a new one.
   Dates/Author: 2026-12-14, implementing agent.
 
+- D54. Decision (2026-12-15, hosted CodeScene on `3f52a49`, and the stop
+  hook's `nixie` gate). Two out-of-scope infrastructure findings surfaced once
+  the review fixes were pushed, and each is fixed rather than suppressed.
+  First, adding the `Stop::Signing` arm pushed `stop_diagnostic` to CodeScene's
+  70-line Large Method threshold; the two credential-fault diagnostics,
+  `access_denied` and `signing_failed`, move into small helpers, each match arm
+  becomes one line, and the function drops to 62 lines with the file at 10.00.
+  Second, `make nixie` failed on `docs/vk-design.md`: the reference-parsing
+  flowchart labelled an edge `|"owner/repo#N" or URL|`, quoting only the
+  identifier, so the newer merman-cli read the `#` in `or URL` as a structural
+  character. The label is now quoted whole (`|"owner/repo#N or URL"|`). Both
+  predate this work; the second is unrelated to it. Date/Author: 2026-12-15,
+  implementing agent.
+
 ## Outcomes & retrospective
 
 `vk watch <URL>` exists for pull requests and workflow runs. It authenticates
@@ -1569,3 +1583,5 @@ the reducer, verdict, and output modules are pure.
 - 2026-12-14: recorded D52, the forking banner test removed after a CI hang.
 - 2026-12-14: recorded D53, a `Tokens::fresh` command and distinct signing
   and protocol failures, from the fourth review of pull request 464.
+- 2026-12-15: recorded D54, the CodeScene method-length fix and the Mermaid
+  label fix the `nixie` gate required.
