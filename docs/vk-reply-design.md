@@ -995,13 +995,17 @@ marker is the only generated part (see §5), so the body alone cannot say which
 thread a comment belongs to.
 
 For an inline reply, an exact match counts only when the candidate is a reply
-to the target root: its `in_reply_to_id` names that root. This is the same
-relation §8 verifies after a write. The root itself does not count, even when
-it carries the identifier and the composed body, because it is not a reply and
-reporting `deduplicated` would claim that a reply exists where the thread has
-none. A match that carries the identifier and the composed body but is the
-root, or belongs to another thread on the same pull request, is therefore not
-this invocation's earlier reply.
+to the thread root: its `in_reply_to_id` names `target.root_comment_id`. That
+is deliberate rather than `target.comment_id`: the reference may name a later
+comment in the thread, and §5 resolves the write target to the thread's first
+comment, so the reply is always attached to the root and the candidate must
+name the same comment. This is the same relation §8 verifies after a write.
+
+The root itself does not count, even when it carries the identifier and the
+composed body, because it is not a reply and reporting `deduplicated` would
+claim that a reply exists where the thread has none. A match that carries the
+identifier and the composed body but is the root, or belongs to another thread
+on the same pull request, is therefore not this invocation's earlier reply.
 
 Exact-match precedence still applies: a correctly placed reply in the target
 thread makes the result `deduplicated` even when the root or another thread
