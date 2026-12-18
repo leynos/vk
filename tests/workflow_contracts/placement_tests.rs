@@ -72,6 +72,7 @@ fn a_paid_label_in_a_sequence_is_in_use() -> Result<(), WorkflowError> {
 #[rstest]
 #[case::fallback(FALLBACK, true)]
 #[case::bare_label("ubicloud-standard-2", false)]
+#[case::hosted_outright("ubuntu-latest", true)]
 #[case::wrong_field(
     "${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubicloud-standard-2' }}",
     false
