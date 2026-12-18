@@ -119,6 +119,21 @@ fn a_pull_request_lane_must_fall_back_for_a_fork(
 }
 
 #[test]
+fn a_hosted_label_inside_a_runner_group_is_not_hosted() -> Result<(), WorkflowError> {
+    // The group can hold any runner, so a pull-request lane that names one
+    // still owes the fork fallback, and an API-bound lane may not use it.
+    let grouped = workflow(
+        "pull_request",
+        "j",
+        "    runs-on: {group: shared, labels: ubuntu-latest}\n",
+    )?;
+    assert!(fork_fallback_fault(only_job(&grouped)).is_some());
+    let plain = workflow("pull_request", "j", "    runs-on: ubuntu-latest\n")?;
+    assert!(fork_fallback_fault(only_job(&plain)).is_none());
+    Ok(())
+}
+
+#[test]
 fn a_trunk_lane_reverted_to_a_hosted_runner_is_refused() -> Result<(), WorkflowError> {
     let hosted = [workflow("push", "build", "    runs-on: ubuntu-latest\n")?];
     let paid = [workflow(

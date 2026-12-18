@@ -79,7 +79,14 @@ fn is_api_bound(workflow: &Workflow) -> bool {
 }
 
 /// Return whether every label a job can reach is GitHub-hosted.
+///
+/// A `group` mapping that names a runner group is never hosted, whatever labels
+/// it carries: the group can hold any runner, so its labels narrow the choice
+/// without proving where the job runs.
 fn is_github_hosted(job: &Job) -> bool {
+    if matches!(job.runs_on, RunnerSelection::Group { group: Some(_), .. }) {
+        return false;
+    }
     let labels = job.runs_on.labels();
     !labels.is_empty()
         && labels
