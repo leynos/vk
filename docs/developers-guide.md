@@ -643,8 +643,8 @@ runner at all. A pull request Dependabot opened takes the hosted arm too:
 hosted minutes cost nothing on a public repository, and Dependabot opens many
 pull requests, which therefore build cold. The guard tests the pull request's
 author, not `github.actor`, because the actor is whoever triggered the run, so
-a person pushing to a Dependabot branch would flip the runner. Both lanes in
-`coverage.yml` therefore choose:
+a person pushing to a Dependabot branch would flip the runner. The `build-test`
+lane in `coverage.yml` therefore chooses:
 
 ```yaml
     runs-on: >-
@@ -652,6 +652,11 @@ a person pushing to a Dependabot branch would flip the runner. Both lanes in
       || github.event.pull_request.user.login == 'dependabot[bot]')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
 ```
+
+The `unstable-rest-resolve` lane names `ubuntu-latest` outright. It has no
+cache step, so it needs nothing only Ubicloud provides, and a lane that can
+reach no paid runner leaves a fork nothing to fall back from. It stays a
+required check under the same name.
 
 The continuation sits at the same indent as the first line of the scalar. A
 continuation indented one level deeper keeps its line break, and GitHub
@@ -677,11 +682,10 @@ failure mode on a per-minute one.
 The values are sized from measured work rather than chosen. Taken on 2026-09-17
 from the last three green pull-request runs and the last green push run:
 
-| Job                     | Queue (s) | Run (s)       |
-| ----------------------- | --------- | ------------- |
-| `build-test`            | 2         | 237, 302, 420 |
-| `unstable-rest-resolve` | 2         | 238, 291, 440 |
-| `coverage-upload`       | 3         | 184           |
+| Job               | Queue (s) | Run (s)       |
+| ----------------- | --------- | ------------- |
+| `build-test`      | 2         | 237, 302, 420 |
+| `coverage-upload` | 3         | 184           |
 
 _Table 2: Measured queue and run times per job before the move._
 

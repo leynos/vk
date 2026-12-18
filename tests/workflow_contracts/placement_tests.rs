@@ -72,6 +72,7 @@ fn a_paid_label_in_a_sequence_is_in_use() -> Result<(), WorkflowError> {
 #[rstest]
 #[case::fallback(FALLBACK, true)]
 #[case::bare_label("ubicloud-standard-2", false)]
+#[case::hosted_outright("ubuntu-latest", true)]
 #[case::wrong_field(
     "${{ github.event_name == 'push' && 'ubuntu-latest' || 'ubicloud-standard-2' }}",
     false
@@ -114,6 +115,21 @@ fn a_pull_request_lane_must_fall_back_for_a_fork(
         &format!("    runs-on: \"{runs_on}\"\n"),
     )?;
     assert_eq!(fork_fallback_fault(only_job(&lane)).is_none(), is_valid);
+    Ok(())
+}
+
+#[test]
+fn a_hosted_label_inside_a_runner_group_is_not_hosted() -> Result<(), WorkflowError> {
+    // The group can hold any runner, so a pull-request lane that names one
+    // still owes the fork fallback, and an API-bound lane may not use it.
+    let grouped = workflow(
+        "pull_request",
+        "j",
+        "    runs-on: {group: shared, labels: ubuntu-latest}\n",
+    )?;
+    assert!(fork_fallback_fault(only_job(&grouped)).is_some());
+    let plain = workflow("pull_request", "j", "    runs-on: ubuntu-latest\n")?;
+    assert!(fork_fallback_fault(only_job(&plain)).is_none());
     Ok(())
 }
 

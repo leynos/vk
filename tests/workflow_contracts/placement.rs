@@ -38,7 +38,6 @@ pub(crate) const UBICLOUD_LABEL: &str = "ubicloud-standard-2";
 /// | job | queue | run |
 /// | --- | --- | --- |
 /// | `build-test` | 2 | 237, 302, 420 |
-/// | `unstable-rest-resolve` | 2 | 238, 291, 440 |
 /// | `coverage-upload` | 3 | 184 |
 /// | `build` | 3, 2, 4 | 151, 131, 141 |
 /// | `release` | 2, 2, 4 | 10, 9, 5 |
@@ -48,9 +47,8 @@ pub(crate) const UBICLOUD_LABEL: &str = "ubicloud-standard-2";
 /// handful of times a year, so there is no distribution to size against and
 /// nothing is spent by leaving headroom, whereas a ceiling cancelling a
 /// release build is expensive in a way no other lane here is.
-pub(crate) const CEILING_BOUNDS: [(&str, u64, u64); 5] = [
+pub(crate) const CEILING_BOUNDS: [(&str, u64, u64); 4] = [
     ("build-test", 15, 45),
-    ("unstable-rest-resolve", 15, 45),
     ("coverage-upload", 10, 45),
     ("build", 8, 45),
     ("release", 5, 30),
@@ -81,7 +79,14 @@ fn is_api_bound(workflow: &Workflow) -> bool {
 }
 
 /// Return whether every label a job can reach is GitHub-hosted.
+///
+/// A `group` mapping that names a runner group is never hosted, whatever labels
+/// it carries: the group can hold any runner, so its labels narrow the choice
+/// without proving where the job runs.
 fn is_github_hosted(job: &Job) -> bool {
+    if matches!(job.runs_on, RunnerSelection::Group { group: Some(_), .. }) {
+        return false;
+    }
     let labels = job.runs_on.labels();
     !labels.is_empty()
         && labels
@@ -115,6 +120,11 @@ fn squeezed(text: &str) -> String {
 
 /// Return why one pull-request lane's selection is wrong, if it is.
 pub(crate) fn fork_fallback_fault(job: &Job) -> Option<String> {
+    // A lane that names only hosted runners leaves a fork's pull request a
+    // runner to take, so there is nothing to fall back from.
+    if is_github_hosted(job) {
+        return None;
+    }
     let RunnerSelection::Expression { raw, arms } = &job.runs_on else {
         return Some(format!(
             "{} names {} outright; a fork's pull request would find no runner",
