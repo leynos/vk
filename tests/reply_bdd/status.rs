@@ -1,0 +1,93 @@
+//! Classify real HTTP failures at the executable boundary, including ambiguous writes.
+
+use rstest::rstest;
+use serde_json::json;
+
+use super::sandbox;
+
+/// The same response can mean different things before and after dispatch.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// Identity lookup is the very first request.
+    Preflight,
+    /// The target exists and the command has sent one POST.
+    Post,
+}
+
+impl Phase {
+    /// Stub script prefix for the selected route.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Preflight => "preflight",
+            Self::Post => "post",
+        }
+    }
+
+    /// Expected writes, reads and reconciliation in their exact order.
+    fn routes(self, ambiguous: bool) -> Vec<&'static str> {
+        let mut routes = vec!["GET /user"];
+        if matches!(self, Self::Post) {
+            routes.push("GET /repos/acme/widgets/issues/comments/4002");
+            routes.push("POST /repos/acme/widgets/issues/123/comments");
+        }
+        if ambiguous {
+            routes.push("GET /repos/acme/widgets/issues/123/comments");
+        }
+        routes
+    }
+}
+
+#[rstest]
+#[case::unauthenticated(Phase::Preflight, "401", (3, "authentication_failed"))]
+#[case::write_unauthenticated(Phase::Post, "401", (3, "authentication_failed"))]
+#[case::forbidden(Phase::Preflight, "403", (3, "permission_denied"))]
+#[case::write_forbidden(Phase::Post, "403", (3, "permission_denied"))]
+#[case::primary_limit(Phase::Preflight, "403 remaining", (6, "rate_limited"))]
+#[case::write_primary_limit(Phase::Post, "403 remaining", (6, "rate_limited"))]
+#[case::secondary_limit(Phase::Preflight, "403 message", (6, "rate_limited"))]
+#[case::write_secondary_limit(Phase::Post, "403 message", (6, "rate_limited"))]
+#[case::too_many_requests(Phase::Preflight, "429", (6, "rate_limited"))]
+#[case::write_too_many_requests(Phase::Post, "429", (6, "rate_limited"))]
+#[case::gone(Phase::Post, "410", (4, "target_gone"))]
+#[case::validation(Phase::Post, "422", (1, "rejected"))]
+#[case::unavailable_before_write(Phase::Preflight, "503", (7, "server_error"))]
+#[case::unavailable_after_write(Phase::Post, "503", (5, "write_outcome_unknown"))]
+#[case::gateway_timeout(Phase::Post, "504", (5, "write_outcome_unknown"))]
+fn status_depends_on_dispatch(
+    #[case] phase: Phase,
+    #[case] response: &str,
+    #[case] expected: (i32, &str),
+) -> std::io::Result<()> {
+    let (exit, code) = expected;
+    let case = format!("{} status {response}", phase.prefix());
+    let result = sandbox::run(&case, "issuecomment-4002", false)?;
+    let ambiguous = exit == 5;
+    let state = if ambiguous { "unknown" } else { "not_posted" };
+    assert_eq!(
+        result.record.routes,
+        phase.routes(ambiguous),
+        "unexpected requests for {case}"
+    );
+    assert_eq!(result.code, exit, "unexpected process status for {case}");
+    let document = result.document;
+    assert_eq!(
+        document.get("code"),
+        Some(&json!(code)),
+        "wrong reason for {case}"
+    );
+    assert_eq!(
+        document.get("write_state"),
+        Some(&json!(state)),
+        "wrong write state for {case}"
+    );
+    assert_eq!(
+        document.get("retryable"),
+        Some(&json!(exit == 6)),
+        "wrong retry advice for {case}"
+    );
+    assert!(
+        !document.to_string().contains("fixture-detail"),
+        "upstream prose must stay private for {case}"
+    );
+    Ok(())
+}

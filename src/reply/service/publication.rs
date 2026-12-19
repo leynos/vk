@@ -1,7 +1,49 @@
 //! Duplicate placement, single dispatch and independent read-back verification.
 
 use super::{ApiComment, Comment, CommentKind, Failure, ReplyApi, RunInput, stage};
+use std::cell::Cell;
 use tokio::time::Instant;
+
+/// Observable write phases independent of parsing the POST response body.
+pub(crate) struct PostAttempt<'a> {
+    /// The one composed message authorized for this request.
+    pub(crate) body: &'a str,
+    /// Stays available to the caller when cancellation drops the future.
+    phase: Cell<PostPhase>,
+}
+
+/// Last observed stage of the one attempted write.
+#[derive(Clone, Copy)]
+enum PostPhase {
+    /// The write future has not been polled.
+    Idle,
+    /// The transport may have sent request bytes.
+    Dispatched,
+    /// GitHub returned HTTP 201.
+    Created,
+}
+
+impl<'a> PostAttempt<'a> {
+    /// Start before the POST future is first polled.
+    fn new(body: &'a str) -> Self {
+        Self {
+            body,
+            phase: Cell::new(PostPhase::Idle),
+        }
+    }
+    /// The HTTP request future has started and may have sent bytes.
+    pub(crate) fn dispatched(&self) {
+        self.phase.set(PostPhase::Dispatched);
+    }
+    /// GitHub returned HTTP 201, so a comment is known to exist.
+    pub(crate) fn created(&self) {
+        self.phase.set(PostPhase::Created);
+    }
+    /// Snapshot the phase when a timeout or interruption cancels the future.
+    fn phase(&self) -> PostPhase {
+        self.phase.get()
+    }
+}
 
 /// Stable expectations shared by duplicate detection, posting and verification.
 pub(super) struct Intent<'a> {
@@ -34,6 +76,7 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         recent: bool,
+        required_writer: Option<&str>,
     ) -> Result<Option<ApiComment>, Failure> {
         let listing = api.list(&self.input.reference, self.target.number, recent);
         let comments = stage(self.input.deadline, "duplicate_check", listing)
@@ -44,7 +87,10 @@ impl Intent<'_> {
             })?;
         let mut conflict = false;
         for candidate in comments {
-            if self.matches(&candidate.comment) {
+            if self.matches(&candidate.comment)
+                && required_writer
+                    .is_none_or(|login| candidate.comment.author.eq_ignore_ascii_case(login))
+            {
                 return Ok(Some(candidate));
             }
             conflict |= candidate.comment.body.contains(&self.input.tracking_id);
@@ -61,16 +107,22 @@ impl Intent<'_> {
         if Instant::now() >= self.input.deadline {
             return Err(Failure::new("timeout", "deadline_exceeded", 8));
         }
-        let write = api.post(&self.input.reference, self.target, self.body);
-        let posted = match stage(self.input.deadline, "post", write).await {
+        let attempt = PostAttempt::new(self.body);
+        let write = api.post(&self.input.reference, self.target, &attempt);
+        let result = post_stage(
+            self.input.deadline,
+            &attempt,
+            write,
+            crate::watch::cancellation(),
+        )
+        .await?;
+        let posted = match result {
             Ok(posted) => posted,
-            Err(error) if matches!(error.exit_code, 8 | 130) => return Err(unknown()),
             Err(error) if error.write_state == "unknown" => self
-                .lookup(api, true)
+                .lookup(api, true, Some(self.login))
                 .await
                 .ok()
                 .flatten()
-                .filter(|found| found.comment.author.eq_ignore_ascii_case(self.login))
                 .ok_or_else(unknown)?,
             Err(error) => return Err(error),
         };
@@ -102,4 +154,28 @@ impl Intent<'_> {
 /// An empty reconciliation response cannot establish that a write failed.
 fn unknown() -> Failure {
     Failure::unverified("write_outcome_unknown", "unknown")
+}
+
+/// Preserve the last known write phase when a stage loses its future.
+fn classify_cancel(attempt: &PostAttempt<'_>, error: Failure) -> Failure {
+    match attempt.phase() {
+        PostPhase::Idle => error,
+        PostPhase::Created => Failure::unverified("post_response_invalid", "posted"),
+        PostPhase::Dispatched => unknown(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Bound the write while preserving whether its future was polled and whether 201 arrived.
+async fn post_stage<T>(
+    deadline: Instant,
+    attempt: &PostAttempt<'_>,
+    write: impl Future<Output = Result<T, Failure>>,
+    cancellation: impl Future<Output = ()>,
+) -> Result<Result<T, Failure>, Failure> {
+    super::bounded(deadline, "post", write, cancellation)
+        .await
+        .map_err(|error| classify_cancel(attempt, error))
 }

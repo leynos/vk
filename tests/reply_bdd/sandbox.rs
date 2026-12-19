@@ -177,7 +177,7 @@ fn prepare(dir: &Dir, case: &str, origin: &str) -> io::Result<Command> {
 }
 
 /// Make every file private before the executable can open it.
-fn write(dir: &Dir, file: &str, body: &str, mode: u32) -> io::Result<()> {
+pub(super) fn write(dir: &Dir, file: &str, body: &str, mode: u32) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = mode;
     dir.write(file, body)?;

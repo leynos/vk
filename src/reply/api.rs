@@ -1,6 +1,6 @@
 //! GitHub REST adapter for the reply use case.
 
-use super::service::{ApiComment, ReplyApi};
+use super::service::{ApiComment, PostAttempt, ReplyApi};
 use super::{Comment, CommentKind, Failure, Reference};
 use http::header::{ACCEPT, HeaderName};
 use octocrab::Octocrab;
@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 mod parse;
 mod response;
 
-use parse::{parse_comment, string_field};
+use parse::{created_at, parse_comment, string_field};
 use response::parse_response;
 use std::{
     sync::{
@@ -95,12 +95,14 @@ impl ReplyHttpApi {
     }
 
     /// Send the sole write and preserve uncertainty after dispatch.
-    async fn post_json(&self, route: &str, body: &str) -> Result<Value, Failure> {
+    async fn post_json(&self, route: &str, attempt: &PostAttempt<'_>) -> Result<Value, Failure> {
+        attempt.dispatched();
         self.requests.fetch_add(1, Ordering::Relaxed);
         let deadline = tokio::time::Instant::now() + self.timeout;
         let response = tokio::time::timeout_at(
             deadline,
-            self.client._post(route, Some(&json!({"body": body}))),
+            self.client
+                ._post(route, Some(&json!({"body": attempt.body}))),
         )
         .await
         .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))?
@@ -109,6 +111,9 @@ impl ReplyHttpApi {
             return Err(Failure::unverified("write_outcome_unknown", "unknown"));
         }
         let is_created = response.status().as_u16() == 201;
+        if is_created {
+            attempt.created();
+        }
         if response.status().is_success() && !is_created {
             return Err(Failure::unverified("unexpected_post_status", "unknown"));
         }
@@ -193,10 +198,7 @@ impl ReplyApi for ReplyHttpApi {
                 .as_array()
                 .ok_or_else(|| Failure::unverified("duplicate_check_incomplete", "not_posted"))?;
             for value in array {
-                comments.push(ApiComment {
-                    comment: parse_comment(value, reference)?,
-                    created_at: string_field(value, "created_at").unwrap_or_default(),
-                });
+                comments.push(stored_comment(value, reference)?);
             }
             if array.len() < 100 {
                 return Ok(comments);
@@ -213,7 +215,7 @@ impl ReplyApi for ReplyHttpApi {
         &self,
         reference: &Reference,
         target: &Comment,
-        body: &str,
+        attempt: &PostAttempt<'_>,
     ) -> Result<ApiComment, Failure> {
         let route = if reference.kind == CommentKind::Issue {
             format!(
@@ -228,21 +230,16 @@ impl ReplyApi for ReplyHttpApi {
                 target.root_id()
             )
         };
-        let response = self.post_json(&route, body).await?;
-        let created_at = string_field(&response, "created_at").unwrap_or_default();
+        let response = self.post_json(&route, attempt).await?;
         let reply_url = string_field(&response, "html_url").filter(|url| {
             super::parse_reference(url, None.into()).is_ok_and(|parsed| {
                 parsed.repository == reference.repository && parsed.kind == reference.kind
             })
         });
-        let comment = parse_comment(&response, reference).map_err(|_| {
+        stored_comment(&response, reference).map_err(|_| {
             let mut failure = Failure::unverified("post_response_invalid", "posted");
             failure.reply_url = reply_url;
             failure
-        })?;
-        Ok(ApiComment {
-            comment,
-            created_at,
         })
     }
 
@@ -250,11 +247,16 @@ impl ReplyApi for ReplyHttpApi {
     async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure> {
         let route = target_route(reference, id);
         let response = self.get(&route).await?;
-        Ok(ApiComment {
-            created_at: string_field(&response, "created_at").unwrap_or_default(),
-            comment: parse_comment(&response, reference)?,
-        })
+        stored_comment(&response, reference)
     }
+}
+
+/// Every reply returned to the caller needs a timestamp for response searches.
+fn stored_comment(value: &Value, reference: &Reference) -> Result<ApiComment, Failure> {
+    Ok(ApiComment {
+        created_at: created_at(value)?,
+        comment: parse_comment(value, reference)?,
+    })
 }
 
 /// Select the appropriate comment lookup endpoint.

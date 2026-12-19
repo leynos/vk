@@ -6,6 +6,9 @@ use super::{
 use proptest::prelude::*;
 use rstest::rstest;
 
+mod composition;
+mod diagnostics;
+
 #[rstest]
 #[case("https://github.com/acme/tool/pull/12#discussion_r42", Some(12), 42)]
 #[case("12#issuecomment-43", Some(12), 43)]
@@ -70,6 +73,8 @@ fn composes_bot_reply_with_mention_and_tracking_request() {
 #[case("ghost", "User")]
 #[case("", "User")]
 #[case("mona", "Mannequin")]
+#[case("mona", "Organization")]
+#[case("mona", "Unexpected")]
 #[case("mona example", "User")]
 fn refuses_unmentionable_issue_authors(#[case] author: &str, #[case] author_type: &str) {
     let comment = Comment {

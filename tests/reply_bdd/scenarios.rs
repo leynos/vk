@@ -172,3 +172,11 @@ fn misplaced_read_back(world: RefCell<World>) {
 fn stalled_post(world: RefCell<World>) {
     drop(world);
 }
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Require a timestamp on the verified reply"
+)]
+fn missing_timestamp(world: RefCell<World>) {
+    drop(world);
+}

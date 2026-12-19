@@ -159,7 +159,16 @@ revert cannot retract an already published comment.
   lint, tests, Markdown and diagram validation passed locally. The PR retains
   hosted validation, assessment and merge evidence.
 
+- [x] 2026-12-19. Addressed the five findings from the
+  [draft assessment](https://github.com/leynos/vk/pull/473#issuecomment-7874461495)
+  with tests for cancellation boundaries, reconciliation authors, timestamps,
+  trace collection and the additional verification cases.
+
 ## Surprises & discoveries
+
+The first hosted coverage run exposed contention in the existing ledger test.
+It now permits bounded lock deferrals while requiring all 100 writes. The next
+hosted run passed both required jobs.
 
 The existing watch command already provides behaviour-test infrastructure. The
 reply scenarios reuse that infrastructure. The isolated child test exposed

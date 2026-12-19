@@ -99,6 +99,9 @@ impl Github {
             .map_err(io::Error::other)?
             .to_bytes();
         let reply = self.record_and_respond(&parts, &bytes)?;
+        if self.case == "a stalled identity" {
+            return std::future::pending().await;
+        }
         if self.case == "a stalled POST" && reply.status() == 201 {
             return std::future::pending().await;
         }
@@ -139,7 +142,11 @@ impl Github {
             "/repos/acme/widgets/issues/comments/6001" => self.stored(body, None),
             "/repos/acme/widgets/pulls/comments/6001" => self.stored(body, Some(5001)),
             ISSUE if self.case == "a stored write and a disconnect" => {
-                json!([comment(6001, "writer", None, body)])
+                // A different account copied the body before reconciliation.
+                json!([
+                    comment(6002, "other", None, body),
+                    comment(6001, "writer", None, body)
+                ])
             }
             ISSUE => json!([]),
             "/repos/acme/widgets/pulls/123/comments" if self.case == "an incomplete listing" => {
@@ -154,6 +161,13 @@ impl Github {
     /// Alter only the independent read so the POST still appears successful.
     fn stored(&self, body: &str, root: Option<u64>) -> Value {
         match self.case.as_str() {
+            "a missing server timestamp" => {
+                let mut stored = comment(6001, "writer", root, body);
+                if let Some(fields) = stored.as_object_mut() {
+                    fields.remove("created_at");
+                }
+                stored
+            }
             "an altered read-back" => comment(6001, "writer", root, "Changed."),
             "a misplaced read-back" => comment(6001, "writer", Some(5000), body),
             _ => comment(6001, "writer", root, body),
@@ -162,6 +176,9 @@ impl Github {
 
     /// Supply a mismatched identity or a redirect before the target read.
     fn identity(&self) -> io::Result<Reply> {
+        if let Some(status) = self.case.strip_prefix("preflight status ") {
+            return scripted_failure(status);
+        }
         if self.case == "a redirect" {
             return Response::builder()
                 .status(307)
@@ -191,6 +208,9 @@ impl Github {
 
     /// A dropped connection has no HTTP status or body for the caller to trust.
     fn post(&self, path: &str, body: &str) -> io::Result<Reply> {
+        if let Some(status) = self.case.strip_prefix("post status ") {
+            return scripted_failure(status);
+        }
         match self.case.as_str() {
             "a target deleted just before posting" => {
                 return response(404, &json!({"message":"Not Found"}));
@@ -248,4 +268,22 @@ fn comment(id: u64, login: &str, root: Option<u64>, body: &str) -> Value {
         }
     }
     data
+}
+
+/// Exercise status classification independently of GitHub error prose.
+fn scripted_failure(script: &str) -> io::Result<Reply> {
+    let (status, signal) = script.split_once(' ').unwrap_or((script, ""));
+    let status = status.parse::<u16>().map_err(io::Error::other)?;
+    let message = if signal == "message" {
+        "secondary RATE LIMIT, fixture-detail"
+    } else {
+        "fixture-detail"
+    };
+    let mut reply = response(status, &json!({"message": message}))?;
+    if signal == "remaining" {
+        reply
+            .headers_mut()
+            .insert("x-ratelimit-remaining", http::HeaderValue::from_static("0"));
+    }
+    Ok(reply)
 }

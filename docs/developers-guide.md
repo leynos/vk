@@ -856,6 +856,14 @@ This also means the optional REST path in `resolve` no longer uses
 operating-system certificate roots. Unix private-file and body readers open the
 parent capability and reject non-regular handles.
 
+The service owns `PostAttempt` for the lifetime of one attempted write. The
+adapter records dispatch on first poll and creation on HTTP 201 before reading
+the response body. Cancellation consults this state even when the transport
+future is dropped. Keep it local to the invocation. For tracing, use
+`VK_REPLY_TRACE=1` in human mode. The executable tests check stage names,
+redaction and JSON isolation. Unix signal tests wait for the loopback service
+to receive a specific request before sending `SIGTERM` to the owned child.
+
 Run `cargo test --test reply_cli` for early failures and
 `cargo test --test reply_bdd` for executable scenarios. The latter binds
 `tests/features/reply.feature` with `rstest-bdd` and supplies private fixture

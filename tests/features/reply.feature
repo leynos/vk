@@ -127,3 +127,9 @@ Feature: Reply as one verified dedicated account
     When I reply to "issuecomment-4002"
     Then the command exits 5 after 1 write
     And the diagnostic reports "write_outcome_unknown" and "unknown"
+
+  Scenario: Require a timestamp on the verified reply
+    Given a conversation with "a missing server timestamp"
+    When I reply to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the diagnostic reports "read_back_failed" and "posted"

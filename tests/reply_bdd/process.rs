@@ -1,0 +1,191 @@
+//! Observe the real process at the signal, tracing and human output boundaries.
+
+use std::io;
+use std::net::TcpListener;
+use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use cap_std::fs::Dir;
+#[cfg(unix)]
+use rstest::rstest;
+use tokio::process::{Child, Command};
+use tokio::time::timeout;
+
+use super::github::{self, Record};
+use super::sandbox::write;
+
+/// Keep the temporary home alive until the child exits.
+struct Run {
+    /// Synthetic settings and credential files.
+    _home: tempfile::TempDir,
+    /// The executable, automatically killed on a failed assertion.
+    child: Child,
+    /// Requests logged before the loopback handler stalls.
+    #[cfg(unix)]
+    record: Arc<Mutex<Record>>,
+}
+
+impl Run {
+    /// Each test owns a single-thread runtime that drops the server at teardown.
+    fn start(case: &str, args: &[&str]) -> io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let address = listener.local_addr()?;
+        let home = tempfile::tempdir()?;
+        let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
+        dir.create_dir("vk")?;
+        write(&dir, "token", github::CREDENTIAL, 0o600)?;
+        let config = format!(
+            "[reply]\ngithub_token_file='~/token'\nlifecycle_login='octocat'\napi_origin='http://{address}'\n"
+        );
+        write(&dir, "vk/config.toml", &config, 0o600)?;
+        let record = Arc::new(Mutex::new(Record::default()));
+        tokio::spawn(github::serve(
+            listener,
+            String::new(),
+            case.into(),
+            Arc::clone(&record),
+        ));
+        let child = Command::new(env!("CARGO_BIN_EXE_vk"))
+            .env_clear()
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("VK_REPLY_TRACE", "1")
+            .env("RUST_LOG", "trace")
+            .args([
+                "reply",
+                "123#issuecomment-4002",
+                "--repo",
+                "acme/widgets",
+                "-m",
+                "Private body.",
+                "--tracking-id",
+                github::PREVIOUS,
+            ])
+            .args(args)
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        Ok(Self {
+            _home: home,
+            child,
+            #[cfg(unix)]
+            record,
+        })
+    }
+
+    /// Wait for a specific observed request, without guessing startup latency.
+    #[cfg(unix)]
+    async fn interrupt_at(&self, route: &str) -> Result<(), Box<dyn std::error::Error>> {
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        timeout(Duration::from_secs(5), async {
+            while !self.saw(route) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        let pid = self.child.id().ok_or("child exited before the signal")?;
+        kill(Pid::from_raw(i32::try_from(pid)?), Signal::SIGTERM)?;
+        Ok(())
+    }
+
+    /// Read a single observation without holding the mutex across a wait.
+    #[cfg(unix)]
+    fn saw(&self, route: &str) -> bool {
+        self.record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .routes
+            .iter()
+            .any(|seen| seen == route)
+    }
+
+    /// Never let a broken cancellation path strand the test process.
+    async fn finish(self) -> io::Result<Output> {
+        timeout(Duration::from_secs(10), self.child.wait_with_output()).await?
+    }
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case("a stalled identity", "GET /user", 130, "not_posted")]
+#[case(
+    "a stalled POST",
+    "POST /repos/acme/widgets/issues/123/comments",
+    5,
+    "unknown"
+)]
+#[tokio::test]
+async fn interruption_preserves_dispatch(
+    #[case] case: &str,
+    #[case] route: &str,
+    #[case] exit: i32,
+    #[case] state: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let run = Run::start(case, &["--json"])?;
+    run.interrupt_at(route).await?;
+    let output = run.finish().await?;
+    assert_eq!(
+        output.status.code(),
+        Some(exit),
+        "incorrect exit after SIGTERM"
+    );
+    assert!(output.stdout.is_empty(), "an interruption cannot succeed");
+    let document: serde_json::Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(
+        document
+            .get("write_state")
+            .and_then(serde_json::Value::as_str),
+        Some(state),
+        "wrong state at {route}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
+    let run = Run::start("human preview", &["--dry-run"])?;
+    let output = run.finish().await?;
+    assert!(output.status.success(), "preview should succeed");
+    let trace = String::from_utf8(output.stderr)?;
+    for field in ["run_id", "identity_preflight", "target_read", "preview"] {
+        assert!(trace.contains(field), "trace should contain {field}");
+    }
+    for private in [
+        github::PREVIOUS,
+        github::CREDENTIAL,
+        "Private body.",
+        "mona",
+        "octocat",
+        "writer",
+    ] {
+        assert!(!trace.contains(private), "trace exposed a private field");
+    }
+    insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
+    issue_comment https://github.com/acme/widgets/pull/123#issuecomment-4002
+    ---
+    @mona https://github.com/acme/widgets/pull/123#issuecomment-4002
+
+    Private body.
+
+    <!-- vk-reply:6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a -->
+    ---
+    Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
+    ");
+    Ok(())
+}
+
+#[tokio::test]
+async fn human_verified_reply() -> Result<(), Box<dyn std::error::Error>> {
+    let run = Run::start("human write", &[])?;
+    let output = run.finish().await?;
+    assert!(output.status.success(), "verified write should succeed");
+    insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
+    https://github.com/acme/widgets/pull/123#issuecomment-6001
+    Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
+    ");
+    Ok(())
+}

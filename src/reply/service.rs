@@ -4,6 +4,7 @@ use super::{Comment, CommentKind, ComposeOptions, Failure, Reference, compose_me
 mod output;
 mod publication;
 use publication::Intent;
+pub(crate) use publication::PostAttempt;
 #[cfg(test)]
 mod tests;
 
@@ -57,7 +58,7 @@ pub(crate) trait ReplyApi {
         &self,
         reference: &Reference,
         target: &Comment,
-        body: &str,
+        attempt: &PostAttempt<'_>,
     ) -> Result<ApiComment, Failure>;
     /// Read the stored representation independently of the POST.
     async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure>;
@@ -70,13 +71,24 @@ async fn stage<T>(
     name: &'static str,
     operation: impl Future<Output = Result<T, Failure>>,
 ) -> Result<T, Failure> {
+    bounded(deadline, name, operation, crate::watch::cancellation()).await?
+}
+
+/// Separate cancellation from an operation's own result so that only a
+/// transport failure can trigger a reconciliation request.
+async fn bounded<T>(
+    deadline: Instant,
+    name: &'static str,
+    operation: impl Future<Output = T>,
+    cancellation: impl Future<Output = ()>,
+) -> Result<T, Failure> {
     let started = Instant::now();
     let result = async {
         tokio::select! {
             biased;
             () = tokio::time::sleep_until(deadline) => Err(Failure::new("timeout", "deadline_exceeded", 8)),
-            () = crate::watch::cancellation() => Err(Failure::new("interrupted", "interrupted", 130)),
-            result = operation => result,
+            () = cancellation => Err(Failure::new("interrupted", "interrupted", 130)),
+            result = operation => Ok(result),
         }
     }.instrument(tracing::info_span!("reply_stage", stage = name)).await;
     metrics::histogram!("vk_reply_stage_duration_seconds", "stage" => name)
@@ -145,7 +157,7 @@ async fn execute(
         login: &login,
     };
     if input.explicit_tracking_id
-        && let Some(found) = intent.lookup(api, false).await?
+        && let Some(found) = intent.lookup(api, false, None).await?
     {
         return Ok(result.verified(found, true));
     }

@@ -103,3 +103,34 @@ fn parse_root_id(value: &Value) -> Result<Option<u64>, Failure> {
 pub(super) fn string_field(value: &Value, field: &str) -> Option<String> {
     value.get(field).and_then(Value::as_str).map(str::to_owned)
 }
+
+/// Require a usable server timestamp for response searches and result framing.
+pub(super) fn created_at(value: &Value) -> Result<String, Failure> {
+    let timestamp = string_field(value, "created_at")
+        .ok_or_else(|| Failure::new("upstream_unavailable", "invalid_created_at", 7))?;
+    chrono::DateTime::parse_from_rfc3339(&timestamp)
+        .map_err(|_| Failure::new("upstream_unavailable", "invalid_created_at", 7))?;
+    Ok(timestamp)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Server timestamp validation needed for response correlation.
+
+    use super::created_at;
+    use rstest::rstest;
+    use serde_json::{Value, json};
+
+    #[rstest]
+    #[case(json!({}), false)]
+    #[case(json!({"created_at": ""}), false)]
+    #[case(json!({"created_at": "tomorrow"}), false)]
+    #[case(json!({"created_at": "2026-12-12T10:11:12Z"}), true)]
+    fn requires_parseable_server_timestamp(#[case] value: Value, #[case] accepted: bool) {
+        assert_eq!(
+            created_at(&value).is_ok(),
+            accepted,
+            "a verified reply needs a usable GitHub creation time"
+        );
+    }
+}

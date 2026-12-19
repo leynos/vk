@@ -237,6 +237,10 @@ hidden marker carries the ID. The command prints the URL and tracking ID. It
 never waits for a response. The default deadline is 60 seconds, with a maximum
 `--timeout 10m`.
 
+Set `VK_REPLY_TRACE=1` for stage timings and the outcome on stderr in human
+mode. This enables only the command's own events. JSON mode always suppresses
+tracing, even with `RUST_LOG=trace`.
+
 With `--json`, stdout contains one `vk.reply.result` with target, reply,
 tracking, verification, duplicate status and request count, or one
 `vk.reply.preview` with the composed message. Failures produce one

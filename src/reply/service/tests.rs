@@ -34,7 +34,7 @@ impl ReplyApi for Refused {
         &self,
         _: &Reference,
         _: &Comment,
-        _: &str,
+        _: &PostAttempt<'_>,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
         std::future::ready(Err(Failure::new("failed", "unexpected_request", 1)))
     }

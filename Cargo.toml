@@ -88,6 +88,9 @@ toml = "1.1"
 nix = { version = "0.30", features = ["user"] }
 libc = "0.2"
 
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.30", features = ["signal"] }
+
 [features]
 default = ["toml"]
 toml = ["ortho_config/toml"]

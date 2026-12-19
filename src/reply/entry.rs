@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use ortho_config::ProcessEnv;
+use ortho_config::{EnvSource, ProcessEnv};
 use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -38,11 +38,7 @@ pub(crate) async fn run_reply(
     };
     let json = prefs.json;
     if !json {
-        // Avoid exposing HTTP library internals even when RUST_LOG requests trace.
-        tracing_subscriber::fmt()
-            .with_env_filter("vk::reply=warn")
-            .with_writer(io::stderr)
-            .init();
+        init_tracing(env);
     }
     let run_id = Uuid::new_v4().simple().to_string();
     let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id.chars().take(16).collect::<String>());
@@ -53,6 +49,23 @@ pub(crate) async fn run_reply(
         Ok(result) => render(json, &result).map_or(1, |()| 0),
         Err(error) => report(json, &error),
     }
+}
+
+/// Only reply-owned spans may reach stderr, even with a broad `RUST_LOG`.
+fn init_tracing(env: &impl EnvSource) {
+    use tracing_subscriber::fmt::format::FmtSpan;
+    let enabled = env.get("VK_REPLY_TRACE").is_some_and(|value| value == "1");
+    let (filter, events) = if enabled {
+        ("vk::reply=info", FmtSpan::CLOSE)
+    } else {
+        ("vk::reply=warn", FmtSpan::NONE)
+    };
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_span_events(events)
+        .with_ansi(false)
+        .with_writer(io::stderr)
+        .init();
 }
 
 /// Merge only ordinary preferences. The validated source and target always come from argv.

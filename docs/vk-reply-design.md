@@ -877,14 +877,20 @@ GitHub stores but does not render.
 
 ### Within one invocation
 
-When the write ends without a definite answer, that is a 5xx, a timeout, or a
-connection that broke after the request was sent, the command makes one
-reconciliation read: it lists the discussion's comments updated since sixty
-seconds before the `Date` header of the target read, which is a server time,
-and looks for the identifier.
+Cancellation or expiry of the overall deadline stops work immediately. Before
+dispatch the result is `not_posted`. Once the request starts it is `unknown`.
+Receipt of HTTP 201 establishes `posted` even if decoding is interrupted. A
+verified reply must carry a valid RFC 3339 `created_at` for response searches.
 
-- Found, with a body equal to the composed message: the write landed. The
-  command verifies that comment as in §8 and exits 0.
+When the write ends without a definite answer, that is a 5xx, a request
+timeout, or a connection that broke after the request was sent, the command
+makes one reconciliation read: it lists the discussion's comments updated since
+sixty seconds before the `Date` header of the target read, which is a server
+time, and looks for the identifier.
+
+- The command scans for the composed message in the intended place from the
+  authenticated writer, skipping earlier copies from other accounts. It
+  verifies the matching comment as in §8 and exits 0.
 - Not found: class 5, code `write_outcome_unknown`, `write_state` `unknown`,
   `retryable` `false`. GitHub may still be applying the write, so an empty read
   is not evidence that the first `POST` failed. Calling the empty read
@@ -1028,6 +1034,10 @@ origin. `HOME` and `XDG_CONFIG_HOME` are read through an injected
 root and `MapEnv` in tests.
 
 ## 11. Observability
+
+Human mode with `VK_REPLY_TRACE=1` records reply span closures on stderr. The
+subscriber admits only the `vk::reply` target prefix. JSON mode installs no
+subscriber, preserving the single-document protocol.
 
 One `tracing` span covers the invocation and one child span covers each stage:
 `credential_read`, `lifecycle_identity`, `identity_preflight`, `target_read`,

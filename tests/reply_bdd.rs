@@ -8,10 +8,14 @@ use serde_json::{Value, json};
 
 #[path = "reply_bdd/github.rs"]
 mod github;
+#[path = "reply_bdd/process.rs"]
+mod process;
 #[path = "reply_bdd/sandbox.rs"]
 mod sandbox;
 #[path = "reply_bdd/scenarios.rs"]
 mod scenarios;
+#[path = "reply_bdd/status.rs"]
+mod status;
 
 /// Each scenario owns its provider script and outcome.
 #[derive(Default)]
