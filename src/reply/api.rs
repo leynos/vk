@@ -53,12 +53,12 @@ fn server_time(headers: &http::HeaderMap) -> Option<SystemTime> {
     httpdate::parse_http_date(headers.get(http::header::DATE)?.to_str().ok()?).ok()
 }
 
-/// Include the minute before the target read, allowing for server clock skew.
+/// Format the cutoff selected by the service without altering the window.
 fn listing_since(listing: Listing) -> String {
     let Listing::Recent(date) = listing else {
         return String::new();
     };
-    let start = chrono::DateTime::<chrono::Utc>::from(date) - chrono::Duration::seconds(60);
+    let start = chrono::DateTime::<chrono::Utc>::from(date);
     format!(
         "&since={}",
         start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -206,7 +206,7 @@ impl ReplyApi for ReplyHttpApi {
     ) -> Result<Vec<ApiComment>, Failure> {
         let mut comments = Vec::new();
         let since = listing_since(listing);
-        for page in 1..=20 {
+        for page in 1..=super::service::MAX_PAGES {
             let route = if reference.kind == CommentKind::Issue {
                 format!(
                     "/repos/{}/issues/{number}/comments?per_page=100&page={page}{since}",

@@ -270,6 +270,13 @@ impl Github {
 
     /// A dropped connection has no HTTP status or body for the caller to trust.
     fn post(&self, path: &str, body: &str) -> io::Result<Reply> {
+        if self.case == "post status 303" {
+            return Response::builder()
+                .status(303)
+                .header("location", &self.destination)
+                .body(complete(Bytes::new()))
+                .map_err(io::Error::other);
+        }
         if let Some(status) = self.case.strip_prefix("post status ") {
             return scripted_failure(status);
         }

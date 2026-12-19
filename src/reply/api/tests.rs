@@ -20,7 +20,7 @@ async fn deadline_uses_injected_monotonic_time() {
 }
 
 #[test]
-fn recovery_listing_uses_server_time_with_one_minute_overlap() {
+fn recovery_listing_formats_the_supplied_cutoff() {
     let mut headers = http::HeaderMap::new();
     headers.insert(
         http::header::DATE,
@@ -29,8 +29,8 @@ fn recovery_listing_uses_server_time_with_one_minute_overlap() {
     let anchor = server_time(&headers).expect("valid HTTP date");
     assert_eq!(
         listing_since(Listing::Recent(anchor)),
-        "&since=2026-12-12T10:10:12Z",
-        "reconciliation overlaps the server anchor by sixty seconds"
+        "&since=2026-12-12T10:11:12Z",
+        "the adapter must not apply the skew allowance again"
     );
     assert_eq!(
         listing_since(Listing::All),

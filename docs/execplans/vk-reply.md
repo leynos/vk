@@ -203,6 +203,12 @@ revert cannot retract an already published comment.
   reports the coincidence independently. Pre-merge checks also prompted
   injected time sources, typed server times and distinct recovery signals.
 
+- [x] 2026-12-19. All ten inline findings were confirmed resolved. The
+  [next assessment](https://github.com/leynos/vk/pull/473#issuecomment-7876924890)
+  showed that a blocked warning could consume the preview budget. Optional
+  output now follows delivery and observes cancellation. Pre-merge checks
+  prompted fallible checkout discovery and a service-owned recovery window.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

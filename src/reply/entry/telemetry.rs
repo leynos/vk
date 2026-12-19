@@ -42,21 +42,45 @@ pub(super) fn start(json: bool, env: &impl EnvSource) -> Option<Trace> {
     Some(Trace { buffer, metrics })
 }
 
-impl Trace {
-    /// For example, omit optional timing data if delivery used the whole budget.
-    pub(super) fn finish(self, limit: Instant) {
-        emit_metrics(&self.metrics);
-        if let Ok(mut bytes) = self.buffer.0.lock() {
-            let data = std::mem::take(&mut *bytes);
-            drop(bytes);
-            send(
-                data,
-                limit
-                    .saturating_duration_since(Instant::now())
-                    .min(STDERR_GRACE),
-            );
+/// Optional output follows the result. A full stderr must never turn a
+/// delivered preview into an output failure or delay an interrupted command.
+pub(super) async fn finish(
+    trace: Option<Trace>,
+    same_author: bool,
+    limit: Instant,
+    cancel: &super::Cancel,
+) {
+    let mut bytes = Vec::new();
+    if same_author {
+        bytes.extend_from_slice(
+            b"Warning: the posting account also wrote the target comment. Check the reference.\n",
+        );
+    }
+    if let Some(trace) = trace {
+        emit_metrics(&trace.metrics);
+        if let Ok(mut buffer) = trace.buffer.0.lock() {
+            bytes.append(&mut *buffer);
         }
     }
+    if bytes.is_empty() {
+        return;
+    }
+    let deadline = limit.min(Instant::now() + STDERR_GRACE);
+    tokio::select! {
+        biased;
+        () = cancel.clone() => {}
+        () = tokio::time::sleep_until(deadline) => {}
+        () = write_optional(bytes) => {}
+    }
+}
+
+/// Detached OS threads release stalled descriptors when the command exits.
+async fn write_optional(bytes: Vec<u8>) {
+    let (done, receiver) = tokio::sync::oneshot::channel();
+    write_stderr(bytes, move || {
+        let _ = done.send(());
+    });
+    let _ = receiver.await;
 }
 
 /// Forward only known reply measurements and closed stage labels.
@@ -105,31 +129,11 @@ impl Write for Buffer {
 
 /// Give even a timeout diagnostic one short chance to reach the caller.
 pub(super) fn diagnose(bytes: Vec<u8>) {
-    send(bytes, STDERR_GRACE);
-}
-
-/// The OS releases a blocked descriptor on exit. A runtime-owned worker
-/// would instead force shutdown to wait indefinitely for the reader.
-fn send(bytes: Vec<u8>, budget: Duration) {
-    if budget.is_zero() || bytes.is_empty() {
-        return;
-    }
     let (done, receiver) = mpsc::sync_channel(1);
-    let worker = std::thread::Builder::new().spawn(move || {
-        let _ = io::stderr().lock().write_all(&bytes);
+    write_stderr(bytes, move || {
         let _ = done.send(());
     });
-    if worker.is_ok() {
-        let _ = receiver.recv_timeout(budget);
-    }
-}
-
-/// Give the caller a chance to spot a mistaken reference without revealing identities.
-pub(super) fn warn_same_author() {
-    diagnose(
-        b"Warning: the posting account also wrote the target comment. Check the reference.\n"
-            .to_vec(),
-    );
+    let _ = receiver.recv_timeout(STDERR_GRACE);
 }
 
 /// Keep uncertain writes separate from known acceptances and refusals.
@@ -137,11 +141,42 @@ pub(super) fn record_attempt(
     kind: super::CommentKind,
     result: &Result<crate::reply::service::Completion, super::Failure>,
 ) {
+    let recovery = match result {
+        Ok(reply) => reply.reconciliation,
+        Err(error) => error.reconciliation,
+    };
+    if let Some(outcome) = recovery {
+        tracing::info!(stage = "reconciliation", outcome, "reply reconciliation");
+    }
     let surface = match kind {
         super::CommentKind::Issue => "issue_comment",
         super::CommentKind::Inline => "inline_reply",
     };
-    let (outcome, write_state) = match result {
+    let (outcome, write_state) = classify(result);
+    metrics::counter!("vk_reply_attempts_total", "surface" => surface, "outcome" => outcome)
+        .increment(1);
+    tracing::info!(
+        surface,
+        outcome,
+        write_state,
+        stage = "completion",
+        "reply finished"
+    );
+}
+
+/// If thread creation fails, dropping the completion sender releases the receiver.
+fn write_stderr(bytes: Vec<u8>, complete: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = io::stderr().lock().write_all(&bytes);
+        complete();
+    });
+}
+
+/// Use a closed set of recovery states to keep the metric cardinality bounded.
+fn classify(
+    result: &Result<crate::reply::service::Completion, super::Failure>,
+) -> (&'static str, &'static str) {
+    match result {
         Ok(completion) if completion.deduplicated => ("deduplicated", "not_posted"),
         Ok(completion) if completion.preview.is_some() => ("preview", "not_posted"),
         Ok(_) => ("posted", "posted"),
@@ -154,14 +189,5 @@ pub(super) fn record_attempt(
             (outcome, error.write_state)
         }
         Err(error) => (error.class, error.write_state),
-    };
-    metrics::counter!("vk_reply_attempts_total", "surface" => surface, "outcome" => outcome)
-        .increment(1);
-    tracing::info!(
-        surface,
-        outcome,
-        write_state,
-        stage = "completion",
-        "reply finished"
-    );
+    }
 }

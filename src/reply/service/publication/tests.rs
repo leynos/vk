@@ -22,7 +22,6 @@ impl Stages for InterruptBeforePoll {
     ) -> impl Future<Output = Result<T, Failure>> {
         ready(Err(Failure::new("interrupted", "interrupted")))
     }
-    fn reconciliation(&self, _: &'static str) {}
 }
 
 /// Poll the write once, then simulate cancellation while it is pending.
@@ -41,7 +40,6 @@ impl Stages for InterruptAfterPoll {
         })
         .await
     }
-    fn reconciliation(&self, _: &'static str) {}
 }
 
 /// Cancellation selected before the write future is first polled.
@@ -68,7 +66,7 @@ async fn cancellation_between_stages_keeps_post_unpolled() {
     let cancel = runtime::cancellation(async move {
         let _ = receive.await;
     });
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
     stages
         .stage("target_read", ready(Ok::<(), Failure>(())))
         .await
@@ -166,18 +164,20 @@ async fn missing_date_blocks_recent_reconciliation() {
         target: &target,
         body: "Fixed.\n\n<!-- vk-reply:abc -->",
         login: "writer",
-        server_date: None,
+        observed_at: None,
     };
     let adapter = MissingAnchor {
         listings: Cell::new(0),
         retry_after_seconds: None,
     };
     let cancel = never_cancel();
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
     let result = intent.publish(&adapter, &stages).await;
-    assert!(
-        matches!(result, Err(error) if error.code == "write_outcome_unknown"
-            && error.write_state == "unknown"),
+    assert_eq!(
+        result
+            .err()
+            .map(|e| (e.code, e.write_state, e.reconciliation)),
+        Some(("write_outcome_unknown", "unknown", Some("failed"))),
         "missing Date cannot establish whether the write landed"
     );
     assert_eq!(
@@ -197,14 +197,14 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
         target: &target,
         body: "Fixed.\n\n<!-- vk-reply:abc -->",
         login: "writer",
-        server_date: Some(std::time::UNIX_EPOCH),
+        observed_at: Some(std::time::UNIX_EPOCH),
     };
     let adapter = MissingAnchor {
         listings: Cell::new(0),
         retry_after_seconds: Some(60),
     };
     let cancel = never_cancel();
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
     let failure = intent
         .publish(&adapter, &stages)
         .await
@@ -216,6 +216,11 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
     );
     assert_eq!(failure.write_state, "unknown", "no second post is safe");
     assert_eq!(failure.retry_after_seconds, Some(60), "retain retry hint");
+    assert_eq!(
+        failure.reconciliation,
+        Some("failed"),
+        "record failed recovery"
+    );
     assert_eq!(adapter.listings.get(), 1, "attempt one recovery lookup");
 }
 
@@ -367,7 +372,7 @@ proptest! {
         let intent = Intent {
             input: &input, target: &target,
             body: "Fixed.\n\n<!-- vk-reply:abc -->",
-            login: "writer", server_date: None,
+            login: "writer", observed_at: None,
         };
         let mut ranked: Vec<_> = order.into_iter()
             .zip(candidates(is_inline, include_original))

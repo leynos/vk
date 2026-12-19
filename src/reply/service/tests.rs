@@ -1,7 +1,11 @@
 //! Verify the domain workflow with injected effects and no runtime dependencies.
 
 use super::*;
-use std::{cell::Cell, future::Future, time::SystemTime};
+use std::{
+    cell::Cell,
+    future::Future,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 /// Immediately run effects without introducing a clock or cancellation source.
 struct DirectStages;
@@ -14,13 +18,13 @@ impl Stages for DirectStages {
     ) -> Result<T, Failure> {
         Ok(operation.await)
     }
-    fn reconciliation(&self, _: &'static str) {}
 }
 
 /// Count effects after target discovery to prove preview has no write path.
 struct PreviewApi {
     posts: Cell<u32>,
     listings: Cell<u32>,
+    author: &'static str,
 }
 
 impl ReplyApi for PreviewApi {
@@ -36,7 +40,7 @@ impl ReplyApi for PreviewApi {
                 id: 42,
                 number: 12,
                 url: "https://github.com/acme/tool/issues/12#issuecomment-42".into(),
-                author: "mona".into(),
+                author: self.author.into(),
                 author_id: Some(17),
                 author_type: super::super::core::AuthorKind::User,
                 kind: CommentKind::Issue,
@@ -79,6 +83,7 @@ async fn dry_run_never_posts() {
     let api = PreviewApi {
         posts: Cell::new(0),
         listings: Cell::new(0),
+        author: "mona",
     };
     let input = RunInput {
         reference: Reference {
@@ -109,4 +114,58 @@ async fn dry_run_never_posts() {
     );
     assert_eq!(api.posts.get(), 0, "preview must not dispatch a POST");
     assert_eq!(api.listings.get(), 0, "preview must not list duplicates");
+}
+
+/// The domain computes the sixty-second recovery allowance without HTTP.
+#[rstest::rstest]
+#[case(120, 60)]
+#[case(30, -30)]
+fn reconciliation_cutoff_precedes_observation(#[case] observed: u64, #[case] expected: i64) {
+    let observation = UNIX_EPOCH + Duration::from_secs(observed);
+    let cutoff = recent_since(observation);
+    let expected_time = if expected >= 0 {
+        UNIX_EPOCH + Duration::from_secs(expected.unsigned_abs())
+    } else {
+        UNIX_EPOCH - Duration::from_secs(expected.unsigned_abs())
+    };
+    assert_eq!(
+        cutoff, expected_time,
+        "recovery cutoff must precede observation by sixty seconds"
+    );
+}
+
+/// Same-author information stays observable after a later failure.
+#[tokio::test]
+async fn same_author_is_returned_after_target_read() {
+    let api = PreviewApi {
+        posts: Cell::new(0),
+        listings: Cell::new(0),
+        author: "writer",
+    };
+    let input = RunInput {
+        reference: Reference {
+            repository: "acme/tool".into(),
+            number: Some(12),
+            comment_id: 42,
+            kind: CommentKind::Issue,
+        },
+        body: "Example".into(),
+        tracking_id: "abc".into(),
+        explicit_tracking_id: true,
+        options: ComposeOptions::default(),
+        dry_run: false,
+    };
+    let failure = run(&api, input, "owner", &DirectStages)
+        .await
+        .err()
+        .expect("duplicate lookup should fail after target discovery");
+    assert!(
+        failure.author_is_reply_author,
+        "failure must preserve same-author fact"
+    );
+    assert_eq!(
+        api.listings.get(),
+        1,
+        "failure must occur after target read"
+    );
 }

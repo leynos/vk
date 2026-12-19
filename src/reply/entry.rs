@@ -1,6 +1,7 @@
 //! Join CLI-only write inputs, layered preferences and trusted host settings.
 
 pub(crate) mod diagnostic;
+mod discovery;
 pub(crate) mod output;
 mod preferences;
 mod presentation;
@@ -24,7 +25,7 @@ use uuid::Uuid;
 
 use super::{CommentKind, Failure, ReplyHttpApi, ReplyResult, RunInput, host_config};
 use crate::cli_args::{GlobalArgs, ReplyArgs};
-use crate::{fs_access, ref_parser, watch};
+use crate::{fs_access, watch};
 
 /// Report a grammar error without echoing arguments (including message text).
 pub(crate) fn usage(json: bool) -> u8 {
@@ -39,6 +40,7 @@ pub(crate) async fn run_reply(
     env: &ProcessEnv,
 ) -> u8 {
     let effects = Effects {
+        discover: || Box::pin(discovery::repository()),
         clock: Clock {
             now: Instant::now,
             wall: std::time::SystemTime::now,
@@ -51,8 +53,13 @@ pub(crate) async fn run_reply(
     execute(cli, global, config_path, effects).await
 }
 
-/// The binary entry point supplies the only process-wide effects.
+/// Git is needed only for a valid short reference without an explicit repository.
+type Discover = fn() -> futures::future::BoxFuture<'static, Result<Option<String>, Failure>>;
+
+/// Runtime adapters and sources selected by the binary entry point.
 struct Effects<'a> {
+    /// Fallible, bounded checkout discovery.
+    discover: Discover,
     /// Request deadline and rate-limit observation sources.
     clock: Clock,
     /// Shared listener retained until final delivery.
@@ -107,12 +114,16 @@ async fn execute(
     )
     .instrument(span)
     .await;
+    let same_author = match &result {
+        Ok(reply) => reply.target.author_is_reply_author,
+        Err(error) => error.failure.author_is_reply_author,
+    };
     let status = match result {
         Ok(result) => deliver(json, result, limit, cancel).await,
         Err(error) => presentation::write_diagnostic(json, &error.diagnostic(&run_id)),
     };
-    if let Some(trace) = trace {
-        trace.finish(limit);
+    if !json {
+        telemetry::finish(trace, same_author, limit, cancel).await;
     }
     status
 }
@@ -136,7 +147,6 @@ async fn invoke(
     effects: &Effects<'_>,
 ) -> Result<ReplyResult, CommandFailure> {
     let cancel = &effects.cancel;
-    let json = invocation.prefs.json;
     let global = &invocation.global;
     if global.github_token.is_some() || global.transcript.is_some() {
         return Err(Failure::usage("incompatible_option").into());
@@ -148,23 +158,31 @@ async fn invoke(
         () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout").into()),
         result = prepare(invocation, deadline, effects) => result?,
     };
-    let warn = if json {
-        || {}
-    } else {
-        telemetry::warn_same_author
-    };
-    let stages = runtime::Stages::new(deadline, cancel, warn);
+    let stages = runtime::Stages::new(deadline, cancel);
     let surface = input.reference.kind;
     let result = super::run(&api, input, &lifecycle, &stages).await;
     telemetry::record_attempt(surface, &result);
     Ok(ReplyResult::from_completion(result?, api.requests()))
 }
 
-/// Resolve short references without looking up the current branch.
-fn repository() -> Option<String> {
-    ref_parser::repo_from_fetch_head_impl(None)
-        .or_else(|| ref_parser::repo_from_origin_impl(None))
-        .map(|repo| format!("{}/{}", repo.owner, repo.name))
+/// Parse first so an invalid reference cannot launch Git or mask a grammar error.
+async fn resolve_reference(
+    command: &Invocation,
+    discover: Discover,
+) -> Result<super::Reference, Failure> {
+    let default = command
+        .cli
+        .repo
+        .as_deref()
+        .or(command.global.repo.as_deref());
+    let reference = &command.cli.reference;
+    match super::parse_reference(reference, default.into()) {
+        Err(error) if error.code == "repository_unavailable" => {
+            let repo = discover().await?;
+            super::parse_reference(reference, repo.as_deref().into())
+        }
+        result => result,
+    }
 }
 
 /// Read the body and Git metadata outside the asynchronous executor.
@@ -175,7 +193,8 @@ async fn prepare(
 ) -> Result<(RunInput, ReplyHttpApi, String), CommandFailure> {
     let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
     let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
-    let input = tokio::task::spawn_blocking(move || inputs(command))
+    let reference = resolve_reference(&command, effects.discover).await?;
+    let input = tokio::task::spawn_blocking(move || inputs(command, reference))
         .await
         .map_err(|_| Failure::new("failed", "input_unavailable"))??;
     let credentials = host_config::load(effects.env, deadline)
@@ -204,20 +223,13 @@ fn host_failure(error: &host_config::HostError) -> CommandFailure {
 }
 
 /// Extract caller-supplied values independently of file and environment preferences.
-fn inputs(command: Invocation) -> Result<RunInput, Failure> {
+fn inputs(command: Invocation, reference: super::Reference) -> Result<RunInput, Failure> {
     let Invocation {
         cli,
         prefs,
-        global,
         generate,
+        ..
     } = command;
-    let repo = global.repo;
-    let default_repo = cli.repo.or(repo).or_else(|| {
-        (!cli.reference.starts_with("https://"))
-            .then(repository)
-            .flatten()
-    });
-    let reference = super::parse_reference(&cli.reference, default_repo.as_deref().into())?;
     if prefs.mention && reference.kind == CommentKind::Issue {
         return Err(Failure::usage("invalid_mention"));
     }

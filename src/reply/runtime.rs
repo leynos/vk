@@ -24,18 +24,12 @@ pub(crate) struct Stages<'a> {
     deadline: Instant,
     /// One latched termination listener for the invocation.
     cancel: &'a Cancel,
-    /// Safe, process-bound warning emitter supplied by the composition root.
-    warn: fn(),
 }
 
 impl<'a> Stages<'a> {
     /// Bind an invocation budget and termination listener to its stages.
-    pub(crate) fn new(deadline: Instant, cancel: &'a Cancel, warn: fn()) -> Self {
-        Self {
-            deadline,
-            cancel,
-            warn,
-        }
+    pub(crate) fn new(deadline: Instant, cancel: &'a Cancel) -> Self {
+        Self { deadline, cancel }
     }
 }
 
@@ -47,20 +41,19 @@ impl service::Stages for Stages<'_> {
         operation: impl Future<Output = T>,
     ) -> Result<T, Failure> {
         let started = Instant::now();
+        if name == "reconciliation" {
+            tracing::info!(
+                stage = "reconciliation",
+                outcome = "started",
+                "reply reconciliation"
+            );
+        }
         let result = bounded(self.deadline, operation, self.cancel.clone())
             .instrument(tracing::info_span!("reply_stage", stage = name))
             .await;
         metrics::histogram!("vk_reply_stage_duration_seconds", "stage" => name)
             .record(started.elapsed().as_secs_f64());
         result
-    }
-
-    fn reconciliation(&self, outcome: &'static str) {
-        tracing::info!(stage = "reconciliation", outcome, "reply reconciliation");
-    }
-
-    fn same_author(&self) {
-        (self.warn)();
     }
 }
 

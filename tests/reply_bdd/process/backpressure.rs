@@ -108,3 +108,28 @@ async fn stalled_preview_reader_receives_only_a_json_prefix()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn blocked_self_warning_cannot_consume_preview_budget()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (peer, stderr) = unavailable_stream(true)?;
+    let peer = peer.ok_or("the blocked peer must stay alive")?;
+    let run = Run::with_streams(
+        "same author",
+        &["--dry-run", "--timeout", "100ms"],
+        Stdio::piped(),
+        stderr,
+    )?;
+    let output = timeout(WATCHDOG, run.finish()).await??;
+    drop(peer);
+    assert!(
+        output.status.success(),
+        "a blocked warning cannot change preview status: {:?}",
+        output.status
+    );
+    assert!(
+        String::from_utf8(output.stdout)?.contains("@writer "),
+        "the completed preview must reach stdout before the warning"
+    );
+    Ok(())
+}

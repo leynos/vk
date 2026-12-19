@@ -2,6 +2,7 @@
 
 use super::{
     ApiComment, Comment, Failure, Intent, Listing, PostAttempt, ReplyApi, Stages, post_stage,
+    recent_since,
 };
 
 impl Intent<'_> {
@@ -10,39 +11,46 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         stages: &impl Stages,
-    ) -> Result<ApiComment, Failure> {
+    ) -> Result<(ApiComment, Option<&'static str>), Failure> {
         let attempt = PostAttempt::new(self.body);
         let write = api.post(&self.input.reference, self.target, &attempt);
         let result = post_stage(stages, &attempt, write).await?;
-        let posted = match result {
-            Ok(posted) => posted,
+        let (posted, reconciliation) = match result {
+            Ok(posted) => (posted, None),
             Err(error) if error.write_state == "unknown" => {
-                stages.reconciliation("started");
-                let date = self.server_date.ok_or_else(|| {
-                    stages.reconciliation("failed");
-                    unknown_with_retry(&error)
+                let observed_at = self.observed_at.ok_or_else(|| {
+                    let mut failure = unknown_with_retry(&error);
+                    failure.reconciliation = Some("failed");
+                    failure
                 })?;
-                match self.lookup(api, Listing::Recent(date), stages).await {
-                    Ok(Some(found)) => {
-                        stages.reconciliation("matched");
-                        found
-                    }
+                match self
+                    .lookup(api, Listing::Recent(recent_since(observed_at)), stages)
+                    .await
+                {
+                    Ok(Some(found)) => (found, Some("matched")),
                     Ok(None) => {
-                        stages.reconciliation("missing");
-                        return Err(unknown_with_retry(&error));
+                        let mut failure = unknown_with_retry(&error);
+                        failure.reconciliation = Some("missing");
+                        return Err(failure);
                     }
                     Err(recovery) => {
-                        stages.reconciliation("failed");
                         let mut failure = unknown_with_retry(&error);
                         failure.retry_after_seconds =
                             recovery.retry_after_seconds.or(failure.retry_after_seconds);
+                        failure.reconciliation = Some("failed");
                         return Err(failure);
                     }
                 }
             }
             Err(error) => return Err(error),
         };
-        self.verify(api, &posted.comment, stages).await
+        self.verify(api, &posted.comment, stages)
+            .await
+            .map(|stored| (stored, reconciliation))
+            .map_err(|mut failure| {
+                failure.reconciliation = reconciliation;
+                failure
+            })
     }
 
     /// A 201 or reconciled write stays posted even if verification is interrupted.

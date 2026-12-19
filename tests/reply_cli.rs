@@ -210,3 +210,22 @@ fn invalid_cli_timeout_precedes_selected_configuration() -> Result<(), Box<dyn s
     );
     Ok(())
 }
+
+#[test]
+fn failed_checkout_lookup_does_not_become_absence() -> Result<(), Box<dyn std::error::Error>> {
+    let empty = tempfile::tempdir()?;
+    let output = Command::new(env!("CARGO_BIN_EXE_vk"))
+        .env_clear()
+        .env("PATH", empty.path())
+        .env("HOME", empty.path())
+        .current_dir(empty.path())
+        .args(["reply", "#issuecomment-42", "--json", "-m", "Private body."])
+        .output()?;
+    let error = diagnostic(&output, 1)?;
+    assert_eq!(
+        error.get("code").ok_or("missing code")?,
+        "repository_discovery_failed",
+        "a missing Git process should be distinguishable from an unset origin"
+    );
+    Ok(())
+}

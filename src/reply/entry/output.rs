@@ -101,6 +101,7 @@ impl ReplyResult {
             author_is_reply_author,
             deduplicated,
             preview,
+            reconciliation: _,
         } = completion;
         let is_inline = target.kind == CommentKind::Inline;
         let is_preview = preview.is_some();

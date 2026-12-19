@@ -53,7 +53,8 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
     Some("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"),
     "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
 )]
-fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected: &str) {
+#[tokio::test]
+async fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected: &str) {
     let command = super::Invocation {
         cli: ReplyArgs {
             reference: "https://github.com/acme/widgets/pull/123#issuecomment-42".into(),
@@ -65,7 +66,10 @@ fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected:
         global: super::GlobalArgs::default(),
         generate: uuid::Uuid::nil,
     };
-    let input = super::inputs(command).expect("valid command");
+    let reference = super::resolve_reference(&command, failing_discovery)
+        .await
+        .expect("an absolute URL must bypass Git");
+    let input = super::inputs(command, reference).expect("valid command");
     assert_eq!(
         input.tracking_id, expected,
         "the caller takes precedence over generation"
@@ -96,5 +100,39 @@ async fn unverified_metrics_preserve_write_state(
             .iter()
             .any(|(labels, value)| *value > 0 && labels.iter().any(|label| label == expected)),
         "expected a positive attempt sample labelled {expected}"
+    );
+}
+
+/// Expose accidental Git lookups as deterministic failures.
+fn failing_discovery() -> futures::future::BoxFuture<'static, Result<Option<String>, super::Failure>>
+{
+    Box::pin(async { Err(super::Failure::new("failed", "repository_discovery_failed")) })
+}
+
+#[rstest::rstest]
+#[case("#issuecomment-42", None, Some("repository_discovery_failed"))]
+#[case("#issuecomment-42", Some("acme/widgets"), None)]
+#[case("#bad", None, Some("invalid_reference"))]
+#[tokio::test]
+async fn only_valid_short_references_need_git(
+    #[case] reference: &str,
+    #[case] repo: Option<&str>,
+    #[case] expected: Option<&str>,
+) {
+    let command = super::Invocation {
+        cli: ReplyArgs {
+            reference: reference.into(),
+            repo: repo.map(str::to_owned),
+            ..ReplyArgs::default()
+        },
+        prefs: ReplyArgs::default(),
+        global: super::GlobalArgs::default(),
+        generate: uuid::Uuid::nil,
+    };
+    let result = super::resolve_reference(&command, failing_discovery).await;
+    assert_eq!(
+        result.err().map(|error| error.code),
+        expected,
+        "wrong checkout dependency for {reference}"
     );
 }

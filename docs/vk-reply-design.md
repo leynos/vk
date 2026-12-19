@@ -1179,10 +1179,14 @@ credentials. The following modules live under `src/reply/`.
 
 _Table 13: Reply module responsibilities._
 
-The general reference parser supplies Git repository discovery. A distinct
-comment grammar retains the optional number and rejects unsupported fragments.
-Shared watch helpers provide duration parsing, cancellation and early output
-detection. Neither command delegates its application policy to the other.
+The injected Git adapter uses the general reference parser for remote names. It
+limits each Git output stream to 16 KiB and reads at most 1 MiB of `FETCH_HEAD`
+plus one overflow byte. Git failures and unreadable files stop discovery. Only
+absence or a complete file without a GitHub match permits fallback to the
+origin. A distinct comment grammar retains the optional number and rejects
+unsupported fragments. Shared watch helpers provide duration parsing,
+cancellation and early output detection. Neither command delegates its
+application policy to the other.
 
 [ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates the reply client
 from the native trust roots of `resolve`.[^9] The adapter uses the same Hyper
@@ -1201,6 +1205,11 @@ the deadline, and adds the request count to the result.
 A single shared cancellation future stays registered across all stages. The
 HTTP adapter uses `httpdate` to interpret date-valued retry headers. Only the
 decoded 403 message can supplement the header-based classification.
+
+The service computes the recovery cutoff by subtracting a minute from the
+observed time. The REST adapter formats the resulting instant. The visible
+`Tracking-ID:` trailer and hidden GitHub comment marker are the canonical
+tracking formats for this command.
 
 The service accepts a stage port. Its runtime adapter owns deadline and
 cancellation handling, duration observations and reconciliation events. The

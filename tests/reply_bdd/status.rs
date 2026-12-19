@@ -75,6 +75,15 @@ fn status_depends_on_dispatch(
     );
     assert_eq!(result.code, exit, "unexpected process status for {case}");
     let document = result.document;
+    assert!(!result.redirected, "never send credentials to Location");
+    if ambiguous {
+        assert!(
+            document
+                .get("tracking_id")
+                .is_some_and(serde_json::Value::is_string),
+            "unknown outcomes need a recovery ID"
+        );
+    }
     assert_eq!(
         document.get("code"),
         Some(&json!(code)),

@@ -1,7 +1,10 @@
 //! Orchestrate one reply and verify the remote result.
 
 use super::{Comment, CommentKind, ComposeOptions, Failure, Reference, compose_message};
-use std::{future::Future, time::SystemTime};
+use std::{
+    future::Future,
+    time::{Duration, SystemTime},
+};
 mod publication;
 use publication::Intent;
 pub(crate) use publication::PostAttempt;
@@ -25,12 +28,18 @@ pub(crate) trait Stages {
     ) -> Result<T, Failure> {
         self.bounded(name, operation).await?
     }
+}
 
-    /// Observe the bounded reconciliation decision without exposing telemetry to policy.
-    fn reconciliation(&self, outcome: &'static str);
+/// Maximum number of listing pages permitted before absence is inconclusive.
+pub(crate) const MAX_PAGES: u32 = 20;
+/// Server clock allowance when checking whether an uncertain write landed.
+const RECONCILIATION_SKEW: Duration = Duration::from_secs(60);
 
-    /// Report that the target and posting identity are the same.
-    fn same_author(&self) {}
+/// Start the bounded recovery search before the target observation.
+fn recent_since(observed_at: SystemTime) -> SystemTime {
+    observed_at
+        .checked_sub(RECONCILIATION_SKEW)
+        .unwrap_or(observed_at)
 }
 
 /// Domain facts established by a successful preview or verified write.
@@ -51,13 +60,21 @@ pub(crate) struct Completion {
     pub(crate) deduplicated: bool,
     /// Composed message for a preview, absent for a verified write.
     pub(crate) preview: Option<String>,
+    /// Outcome of a recovery listing when one was needed.
+    pub(crate) reconciliation: Option<&'static str>,
 }
 
 impl Completion {
     /// Attach the stored comment after read-back or duplicate verification.
-    fn verified(mut self, stored: ApiComment, deduplicated: bool) -> Self {
+    fn verified(
+        mut self,
+        stored: ApiComment,
+        deduplicated: bool,
+        reconciliation: Option<&'static str>,
+    ) -> Self {
         self.reply = Some(stored);
         self.deduplicated = deduplicated;
+        self.reconciliation = reconciliation;
         self
     }
 }
@@ -89,9 +106,9 @@ pub(crate) struct ApiComment {
 /// Scope of a complete discussion listing.
 #[derive(Clone, Copy)]
 pub(crate) enum Listing {
-    /// Search every page before deciding a tracking identifier is absent.
+    /// Search all eligible pages up to `MAX_PAGES`; exceeding it is inconclusive.
     All,
-    /// Search since the target response's server Date minus sixty seconds.
+    /// Search from the domain-computed observation cutoff.
     Recent(SystemTime),
 }
 
@@ -149,43 +166,49 @@ async fn execute(
     if login.eq_ignore_ascii_case(lifecycle) {
         return Err(Failure::authentication("unexpected_owner_identity"));
     }
-    let (target, server_date) = stages
+    let (target, observed_at) = stages
         .stage("target_read", api.target(&input.reference))
         .await?;
     if !super::core::matches_reference(&target, &input.reference) {
         return Err(Failure::target("target_mismatch"));
     }
-    if target.author.eq_ignore_ascii_case(&login) {
-        stages.same_author();
+    let author_is_reply_author = target.author.eq_ignore_ascii_case(&login);
+    let result = async {
+        let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
+        let result = Completion {
+            response_requested: super::core::should_request_response(&target, input.options.track),
+            author_is_reply_author,
+            target,
+            reply: None,
+            repository: input.reference.repository.clone(),
+            tracking_id: input.tracking_id.clone(),
+            deduplicated: false,
+            preview: input.dry_run.then(|| body.clone()),
+            reconciliation: None,
+        };
+        if input.dry_run {
+            return Ok(result);
+        }
+        let intent = Intent {
+            input,
+            target: &result.target,
+            body: &body,
+            login: &login,
+            observed_at,
+        };
+        // A supplied ID can identify an earlier attempt. A fresh random ID has no
+        // earlier placement to find, so listing it would add cost without safety.
+        if input.explicit_tracking_id
+            && let Some(found) = intent.lookup(api, Listing::All, stages).await?
+        {
+            return Ok(result.verified(found, true, None));
+        }
+        let (stored, reconciliation) = intent.publish(api, stages).await?;
+        Ok(result.verified(stored, false, reconciliation))
     }
-    let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
-    let result = Completion {
-        response_requested: super::core::should_request_response(&target, input.options.track),
-        author_is_reply_author: target.author.eq_ignore_ascii_case(&login),
-        target,
-        reply: None,
-        repository: input.reference.repository.clone(),
-        tracking_id: input.tracking_id.clone(),
-        deduplicated: false,
-        preview: input.dry_run.then(|| body.clone()),
-    };
-    if input.dry_run {
-        return Ok(result);
-    }
-    let intent = Intent {
-        input,
-        target: &result.target,
-        body: &body,
-        login: &login,
-        server_date,
-    };
-    // A supplied ID can identify an earlier attempt. A fresh random ID has no
-    // earlier placement to find, so listing it would add cost without safety.
-    if input.explicit_tracking_id
-        && let Some(found) = intent.lookup(api, Listing::All, stages).await?
-    {
-        return Ok(result.verified(found, true));
-    }
-    let stored = intent.publish(api, stages).await?;
-    Ok(result.verified(stored, false))
+    .await;
+    result.map_err(|mut failure: Failure| {
+        failure.author_is_reply_author = author_is_reply_author;
+        failure
+    })
 }

@@ -223,11 +223,13 @@ EOF_REPLY
 Use a GitHub pull request URL with either fragment or an issue URL with
 `#issuecomment-ID`. A short reference can omit the number. Quote bare fragments
 so the shell preserves the hash. Without `--repo`, short forms use Git's
-`FETCH_HEAD`, then `origin`. A supplied number must match the comment. Use
-exactly one of `-m 'Short text'` (`--message`) and `-F PATH` (`--body-file`).
-Only `-F -` reads stdin. A quoted here-document prevents shell expansion. The
-body must be non-blank UTF-8 of at most 60,000 bytes without NUL or reserved
-tracking markers. CRLF is normalized and trailing whitespace removed.
+`FETCH_HEAD`, then `origin`. If Git fails or the fetch record exceeds 1 MiB,
+supply `--repo` or use a full URL. A supplied number must match the comment.
+Use exactly one of `-m 'Short text'` (`--message`) and `-F PATH`
+(`--body-file`). Only `-F -` reads stdin. A quoted here-document prevents shell
+expansion. The body must be non-blank UTF-8 of at most 60,000 bytes without NUL
+or reserved tracking markers. CRLF is normalized and trailing whitespace
+removed.
 
 A conversation reply mentions the author and links to the original comment. A
 bot receives a request to quote the tracking ID. An inline reply goes to the
@@ -237,10 +239,11 @@ hidden marker carries the ID. The command prints the URL and tracking ID. It
 never waits for a response. The default deadline is 60 seconds, with a maximum
 `--timeout 10m`.
 
-Human mode warns if the posting account also wrote the target. JSON mode
-reports this in `target.author_is_reply_author`. By default the binary collects
-no reply metrics. A diagnostic's `Run-ID` (`run_id` in JSON), when available,
-identifies the invocation independently of the tracking ID.
+Human mode warns if the posting account also wrote the target. The warning
+follows the result and can be dropped on cancellation or deadline expiry. JSON
+mode reports this in `target.author_is_reply_author`. By default the binary
+collects no reply metrics. A diagnostic's `Run-ID` (`run_id` in JSON), when
+available, identifies the invocation independently of the tracking ID.
 
 Set `VK_REPLY_TRACE=1` for stage timings, attempt counts and the outcome on
 stderr in human mode. This enables only the command's own events. JSON mode

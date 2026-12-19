@@ -1,6 +1,8 @@
 //! Single dispatch, placement policy and independent read-back verification.
 
-use super::{ApiComment, Comment, CommentKind, Failure, Listing, ReplyApi, RunInput, Stages};
+use super::{
+    ApiComment, Comment, CommentKind, Failure, Listing, ReplyApi, RunInput, Stages, recent_since,
+};
 use std::time::SystemTime;
 mod attempt;
 mod policy;
@@ -20,8 +22,8 @@ pub(super) struct Intent<'a> {
     pub(super) body: &'a str,
     /// Expected writer for a new comment.
     pub(super) login: &'a str,
-    /// Date returned by the target read, needed only after an ambiguous write.
-    pub(super) server_date: Option<SystemTime>,
+    /// Neutral target observation time, needed only after an ambiguous write.
+    pub(super) observed_at: Option<SystemTime>,
 }
 
 #[cfg(test)]

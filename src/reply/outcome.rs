@@ -36,6 +36,10 @@ pub(crate) struct Details {
     pub(crate) reply_url: Option<String>,
     /// Suggested wait before retrying.
     pub(crate) retry_after_seconds: Option<u64>,
+    /// Whether the posting identity authored the target already read.
+    pub(crate) author_is_reply_author: bool,
+    /// Outcome of an attempted uncertain-write reconciliation.
+    pub(crate) reconciliation: Option<&'static str>,
 }
 
 impl Failure {
@@ -49,6 +53,8 @@ impl Failure {
             tracking_id: None,
             reply_url: None,
             retry_after_seconds: None,
+            author_is_reply_author: false,
+            reconciliation: None,
         }))
     }
     /// Report invalid caller input before any write.

@@ -847,6 +847,11 @@ subcommand merge. The checked host file independently supplies identity and
 origin. The shared early-mode scanner skips option values and decides whether a
 parse failure needs JSON.
 
+Use the injected repository lookup only after the parser has reported a valid
+short reference with no explicit repository. The reply-specific adapter
+preserves discovery failures so an unreadable fetch record cannot silently
+select a fork.
+
 The reply service owns the `ReplyApi` port. Only the REST adapter and tests
 implement it. Keep composition and duplicate placement independent of HTTP, and
 keep the only write in the service's dispatch path. Redirect and retry features
