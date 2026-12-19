@@ -111,3 +111,22 @@ fn stalled_created_body_keeps_posted_state() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+#[rstest]
+#[case("preflight status 403 stalled limit")]
+#[case("preflight status 429 stalled limit")]
+fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Result<()> {
+    let result = sandbox::run(case, "issuecomment-4002", false)?;
+    assert_eq!(
+        result.record.routes,
+        ["GET /user"],
+        "rate limit stops preflight"
+    );
+    assert_eq!(result.code, 6, "the headers establish a rate limit");
+    assert_eq!(
+        result.document.get("retry_after_seconds"),
+        Some(&json!(60)),
+        "keep the server's retry delay"
+    );
+    Ok(())
+}

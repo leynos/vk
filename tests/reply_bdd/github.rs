@@ -300,6 +300,13 @@ fn comment(id: u64, login: &str, root: Option<u64>, body: &str) -> Value {
 fn scripted_failure(script: &str) -> io::Result<Reply> {
     let (status, signal) = script.split_once(' ').unwrap_or((script, ""));
     let status = status.parse::<u16>().map_err(io::Error::other)?;
+    if signal == "stalled limit" {
+        let mut reply = partial(status, false)?;
+        reply
+            .headers_mut()
+            .insert("retry-after", http::HeaderValue::from_static("60"));
+        return Ok(reply);
+    }
     if matches!(signal, "truncated" | "stalled") {
         return partial(status, signal == "truncated");
     }

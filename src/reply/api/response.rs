@@ -70,10 +70,12 @@ where
 {
     let status = response.status();
     let headers = response.headers().clone();
-    if matches!(status.as_u16(), 401 | 404 | 410 | 422) {
-        return Err(
-            refusal(status, &headers, &[]).unwrap_or_else(|| Failure::new("failed", "rejected", 1))
-        );
+    // A 403 without rate headers is the only refusal whose body can
+    // change its classification. Do not spend the deadline on the others.
+    if let Some(failure) = refusal(status, &headers, &[])
+        .filter(|error| status != StatusCode::FORBIDDEN || error.retryable)
+    {
+        return Err(failure);
     }
     let body = match Limited::new(response.into_body(), 1_048_576)
         .collect()

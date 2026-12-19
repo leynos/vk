@@ -44,18 +44,40 @@ pub(crate) async fn run_reply(
     if !json {
         init_tracing(env);
     }
+    let limit = match deadline(start, &prefs) {
+        Ok(limit) => limit,
+        Err(error) => return report(json, &error),
+    };
     let run_id = Uuid::new_v4().simple().to_string();
     let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id.chars().take(16).collect::<String>());
-    let result = invoke(Invocation { cli, prefs, global }, start, env)
+    let result = invoke(Invocation { cli, prefs, global }, limit, env)
         .instrument(span)
         .await;
     match result {
-        Ok(result) => match render(json, &result) {
-            Ok(()) => 0,
-            Err(_) => report(json, &output_failure(result)),
-        },
+        Ok(result) => deliver(json, result, limit).await,
         Err(error) => report(json, &error),
     }
+}
+
+/// Keep the recovery fields outside the blocking writer. On failure the
+/// command exits immediately, releasing a stalled descriptor with the process.
+async fn deliver(json: bool, result: ReplyResult, limit: Instant) -> u8 {
+    let mut bytes = Vec::new();
+    if render(&mut bytes, json, &result).is_err() || Instant::now() >= limit {
+        return report(json, &output_failure(result));
+    }
+    let writer = tokio::task::spawn_blocking(move || {
+        let mut out = io::stdout().lock();
+        out.write_all(&bytes)?;
+        out.flush()
+    });
+    tokio::select! {
+        biased;
+        () = watch::cancellation() => {}
+        () = tokio::time::sleep_until(limit) => {}
+        written = writer => if matches!(written, Ok(Ok(()))) { return 0; },
+    }
+    report(json, &output_failure(result))
 }
 
 /// A broken output stream cannot undo a verified remote write. Keep its
@@ -141,14 +163,13 @@ struct Invocation {
 /// Validate every caller input before opening the dedicated token file.
 async fn invoke(
     invocation: Invocation,
-    start: Instant,
+    deadline: Instant,
     env: &ProcessEnv,
 ) -> Result<ReplyResult, Failure> {
-    let Invocation { prefs, global, .. } = &invocation;
+    let global = &invocation.global;
     if global.github_token.is_some() || global.transcript.is_some() {
         return Err(Failure::usage("incompatible_option"));
     }
-    let deadline = deadline(start, prefs)?;
 
     let (input, api, lifecycle) = tokio::select! {
         biased;
@@ -268,10 +289,9 @@ fn read_body(path: &Path) -> Result<String, Failure> {
 }
 
 /// Render the only stdout record. A hidden marker still needs a recovery ID.
-fn render(json: bool, result: &ReplyResult) -> io::Result<()> {
-    let mut out = io::stdout().lock();
+fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<()> {
     if json {
-        serde_json::to_writer(&mut out, result)?;
+        serde_json::to_writer(&mut *out, result)?;
         return writeln!(out);
     }
     if let Some(message) = &result.message {

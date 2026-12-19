@@ -170,6 +170,11 @@ revert cannot retract an already published comment.
   isolate certificate trust per
   [ADR 0005](../adrs/adr-0005-isolate-reply-transport.md).
 
+- [x] 2026-12-19. The
+  [third assessment](https://github.com/leynos/vk/pull/473#issuecomment-7875342217)
+  identified blocked stdout and stalled preflight responses. A full socket and
+  stalled 403 and 429 bodies reproduced all three failures before repair.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

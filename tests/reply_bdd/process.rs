@@ -195,14 +195,16 @@ async fn human_verified_reply() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(unix)]
 #[rstest]
-#[case::posted(false)]
-#[case::preview(true)]
+#[case::posted(false, false)]
+#[case::preview(true, false)]
+#[case::blocked(false, true)]
 #[tokio::test]
-async fn closed_stdout_preserves_recovery_fields(
+async fn unavailable_stdout_preserves_recovery_fields(
     #[case] preview: bool,
+    #[case] blocked: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use serde_json::Value;
-    let (args, state, url) = if preview {
+    let (mut args, state, url) = if preview {
         (vec!["--json", "--dry-run"], "not_posted", None)
     } else {
         (
@@ -211,9 +213,9 @@ async fn closed_stdout_preserves_recovery_fields(
             Some("https://github.com/acme/widgets/pull/123#issuecomment-6001"),
         )
     };
-    let (reader, writer) = io::pipe()?;
-    drop(reader);
-    let run = Run::with_stdout("closed stdout", &args, Stdio::from(writer))?;
+    args.extend(["--timeout", "1s"]);
+    let (_reader, writer) = unavailable_stdout(blocked)?;
+    let run = Run::with_stdout("unavailable stdout", &args, writer)?;
     let record = Arc::clone(&run.record);
     let output = run.finish().await?;
     assert_write_count(&record, !preview);
@@ -275,4 +277,33 @@ fn assert_write_count(record: &Mutex<Record>, posted: bool) {
         verified, posted,
         "a real write must reach read-back before output fails"
     );
+}
+
+/// A full, still-open stream forces a blocking write. Keep its peer alive
+/// through process exit, otherwise the test would only exercise a broken pipe.
+#[cfg(unix)]
+fn unavailable_stdout(
+    blocked: bool,
+) -> io::Result<(Option<std::os::unix::net::UnixStream>, Stdio)> {
+    use std::io::Write;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    let (reader, mut writer) = UnixStream::pair()?;
+    if blocked {
+        writer.set_nonblocking(true)?;
+        loop {
+            match writer.write(&[0; 4096]) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => return Err(error),
+            }
+        }
+        writer.set_nonblocking(false)?;
+    }
+    Ok((
+        blocked.then_some(reader),
+        Stdio::from(OwnedFd::from(writer)),
+    ))
 }

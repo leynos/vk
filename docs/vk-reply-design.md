@@ -261,9 +261,10 @@ The `--timeout` deadline also covers the `gh` child of the lifecycle lookup
 A preview still needs the posting identity and target author. It makes no write.
 
 The CLI timeout or the default bounds preference loading. A timeout from the
-merged configuration applies from the original start. A failed stdout write
-yields exit 1 and an `output_failed` diagnostic on stderr when possible,
-including the tracking ID and any verified reply URL and `posted` state.
+merged configuration applies from the original start through the stdout flush.
+A failed write or a reader that stalls until the deadline yields exit 1 and an
+`output_failed` diagnostic on stderr when possible, including the tracking ID
+and any verified reply URL and `posted` state.
 
 ### Human output
 
@@ -884,8 +885,10 @@ GitHub stores but does not render.
 
 Cancellation or expiry of the overall deadline stops work immediately. Before
 dispatch the result is `not_posted`. Once the request starts it is `unknown`.
-Receipt of HTTP 201 establishes `posted` even if decoding is interrupted. A
-verified reply must carry a valid RFC 3339 `created_at` for response searches.
+An HTTP refusal with a definite rate-limit signal retains its retry delay
+without waiting for the response body, including on preflight reads. Receipt of
+HTTP 201 establishes `posted` even if decoding is interrupted. A verified reply
+must carry a valid RFC 3339 `created_at` for response searches.
 
 When the write ends without a definite answer, that is a 5xx, a request
 timeout, or a connection that broke after the request was sent, the command
