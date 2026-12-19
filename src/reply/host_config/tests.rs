@@ -194,10 +194,15 @@ fn refuses_unsafe_origin(#[case] origin: &str) {
 #[case::too_long(&[b'x'; 101], Err("invalid_lifecycle_login"))]
 #[case::line(b"Name_1-2\n", Ok("Name_1-2"))]
 #[case::bare(b"Name_1-2", Ok("Name_1-2"))]
-fn parses_one_login(#[case] output: &[u8], #[case] expected: Result<&str, &str>) {
+#[tokio::test]
+async fn parses_one_login(#[case] output: &[u8], #[case] expected: Result<&str, &str>) {
+    let login = super::lifecycle::resolve(None, true, async || {
+        super::gh::parse_output(output).map(str::to_owned)
+    })
+    .await;
     assert_eq!(
-        super::lifecycle::parse_output(output),
-        expected,
+        login,
+        expected.map(str::to_owned),
         "accept one valid login with at most one trailing newline"
     );
 }
@@ -209,4 +214,42 @@ proptest::proptest! {
             proptest::prop_assert!(!record.chars().any(char::is_whitespace));
         }
     }
+}
+
+#[rstest]
+#[case::configured(Some("pinned"), true, Ok("pinned"))]
+#[case::invalid_override(Some("bad login"), true, Err("invalid_lifecycle_login"))]
+#[case::not_trusted(None, false, Err("lifecycle_identity_untrusted"))]
+#[tokio::test]
+async fn policy_skips_lookup(
+    #[case] configured: Option<&str>,
+    #[case] trusted: bool,
+    #[case] expected: Result<&str, &'static str>,
+) {
+    let result = super::lifecycle::resolve(configured.map(str::to_owned), trusted, async || {
+        panic!("an override or missing trust must prevent any lookup");
+    })
+    .await;
+    assert_eq!(
+        result,
+        expected.map(str::to_owned),
+        "unexpected identity policy result"
+    );
+}
+
+#[rstest]
+#[case::trusted(Ok("active"), Ok("active"))]
+#[case::malformed(Ok("null"), Err("invalid_lifecycle_login"))]
+#[case::missing(
+    Err("lifecycle_identity_unavailable"),
+    Err("lifecycle_identity_unavailable")
+)]
+#[case::expired(Err("timeout"), Err("timeout"))]
+#[tokio::test]
+async fn trusted_lookup_propagates_result(
+    #[case] answer: Result<&str, &'static str>,
+    #[case] expected: Result<&str, &'static str>,
+) {
+    let result = super::lifecycle::resolve(None, true, async || answer.map(str::to_owned)).await;
+    assert_eq!(result, expected.map(str::to_owned), "wrong lookup result");
 }

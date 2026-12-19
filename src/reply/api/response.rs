@@ -5,6 +5,7 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes};
 use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Classify a definite write refusal from status and available headers.
 ///
@@ -15,16 +16,16 @@ pub(super) fn refusal(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> O
         return None;
     }
     if is_rate_limited(status, headers, body) {
-        let mut failure = Failure::new("rate_limited", "rate_limited", 6);
+        let mut failure = Failure::new("rate_limited", "rate_limited");
         failure.retryable = true;
-        failure.retry_after_seconds = retry_after(headers);
+        failure.retry_after_seconds = retry_after(headers, SystemTime::now());
         return Some(failure);
     }
     Some(match status {
         StatusCode::UNAUTHORIZED => Failure::authentication("authentication_failed"),
         StatusCode::FORBIDDEN => Failure::authentication("permission_denied"),
         StatusCode::NOT_FOUND | StatusCode::GONE => Failure::target("target_gone"),
-        _ => Failure::new("failed", "rejected", 1),
+        _ => Failure::new("failed", "rejected"),
     })
 }
 
@@ -36,30 +37,69 @@ fn is_rate_limited(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> bool
                 || headers
                     .get("x-ratelimit-remaining")
                     .is_some_and(|value| value == "0")
-                || String::from_utf8_lossy(body)
-                    .to_ascii_lowercase()
-                    .contains("rate limit")))
+                || rate_limit_message(body)))
+}
+
+/// Only GitHub's decoded message can distinguish a secondary limit from
+/// ordinary permission denial. Other fields may describe unrelated limits.
+fn rate_limit_message(body: &[u8]) -> bool {
+    /// Only the top-level error message affects retry policy.
+    #[derive(serde::Deserialize)]
+    struct ErrorBody {
+        /// Decoded message, which may contain escaped whitespace.
+        message: String,
+    }
+
+    serde_json::from_slice::<ErrorBody>(body)
+        .is_ok_and(|error| error.message.to_ascii_lowercase().contains("rate limit"))
 }
 
 /// Derive the remaining wait from Retry-After or the primary reset time.
-fn retry_after(headers: &HeaderMap) -> Option<u64> {
-    headers
+/// For example, a reset sixty seconds before observation means zero wait.
+fn retry_after(headers: &HeaderMap, observed: SystemTime) -> Option<u64> {
+    let now = epoch_seconds(observed);
+    if let Some(value) = headers
         .get("retry-after")
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok())
-        .or_else(|| {
-            headers
-                .get("x-ratelimit-reset")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(|reset| {
-                    reset.saturating_sub(
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_or(0, |duration| duration.as_secs()),
-                    )
-                })
-        })
+    {
+        if let Ok(delay) = value.parse::<u64>() {
+            return Some(delay);
+        }
+        if let Ok(date) = httpdate::parse_http_date(value) {
+            return Some(epoch_seconds(date).saturating_sub(now));
+        }
+    }
+    let reset = headers
+        .get("x-ratelimit-reset")?
+        .to_str()
+        .ok()?
+        .parse::<u64>()
+        .ok()?;
+    Some(reset.saturating_sub(now))
+}
+
+/// Round down the observation so a partial second of waiting counts in full.
+fn epoch_seconds(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
+}
+
+/// Retain a preflight refusal if the body cannot refine it by the deadline.
+/// For example, a stalled 403 still proves permission was denied.
+pub(super) async fn parse_read<B>(
+    response: http::Response<B>,
+    deadline: tokio::time::Instant,
+) -> Result<Value, Failure>
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let fallback = refusal(response.status(), response.headers(), &[]);
+    tokio::time::timeout_at(deadline, parse_response(response))
+        .await
+        .map_err(|_| {
+            fallback.unwrap_or_else(|| Failure::new("upstream_unavailable", "network_timeout"))
+        })?
 }
 
 /// Decode a bounded response and preserve definitive 4xx statuses if the body fails.
@@ -84,7 +124,7 @@ where
         Ok(body) => body.to_bytes(),
         Err(_) => {
             return Err(refusal(status, &headers, &[])
-                .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large", 7)));
+                .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large")));
         }
     };
     if let Some(failure) = refusal(status, &headers, &body) {
@@ -92,13 +132,13 @@ where
     }
     if !status.is_success() {
         return Err(match status.as_u16() {
-            301 | 302 | 307 | 308 => Failure::new("upstream_unavailable", "unexpected_redirect", 7),
-            500..=599 => Failure::new("upstream_unavailable", "server_error", 7),
-            _ => Failure::new("failed", "rejected", 1),
+            301 | 302 | 307 | 308 => Failure::new("upstream_unavailable", "unexpected_redirect"),
+            500..=599 => Failure::new("upstream_unavailable", "server_error"),
+            _ => Failure::new("failed", "rejected"),
         });
     }
     serde_json::from_slice(&body)
-        .map_err(|_| Failure::new("upstream_unavailable", "invalid_response", 7))
+        .map_err(|_| Failure::new("upstream_unavailable", "invalid_response"))
 }
 
 #[cfg(test)]
@@ -108,6 +148,8 @@ mod tests {
     use super::*;
     use http_body_util::Full;
     use hyper::body::Frame;
+    use rstest::rstest;
+    use std::time::Duration;
     use std::{
         convert::Infallible,
         pin::Pin,
@@ -125,6 +167,59 @@ mod tests {
         ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
             Poll::Pending
         }
+    }
+
+    #[rstest]
+    #[case::unrelated_field(
+        r#"{"message":"Conversation is locked","details":"rate limit policy not applicable"}"#,
+        false
+    )]
+    #[case::malformed("RATE LIMIT", false)]
+    #[case::nested(r#"{"message":{"text":"rate limit"}}"#, false)]
+    #[case::escaped(r#"{"message":"Secondary RaTe\u0020LiMiT"}"#, true)]
+    fn rate_signal_requires_a_decoded_message(#[case] body: &str, #[case] limited: bool) {
+        let failure = refusal(StatusCode::FORBIDDEN, &HeaderMap::new(), body.as_bytes())
+            .expect("403 is a definite refusal");
+        let expected = if limited {
+            "rate_limited"
+        } else {
+            "permission_denied"
+        };
+        assert_eq!(failure.code, expected, "only the message is authoritative");
+        assert_eq!(failure.retryable, limited, "only rate limits permit retry");
+    }
+
+    #[rstest]
+    #[case::delay("30", 30)]
+    #[case::future("Thu, 01 Jan 1970 00:02:00 GMT", 60)]
+    #[case::expired("Thu, 01 Jan 1970 00:00:30 GMT", 0)]
+    #[case::malformed("tomorrow", 120)]
+    fn retry_hint_precedes_reset(#[case] hint: &str, #[case] seconds: u64) {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", hint.parse().expect("fixture header"));
+        headers.insert("x-ratelimit-reset", http::HeaderValue::from_static("180"));
+        let observed = UNIX_EPOCH + Duration::from_secs(60);
+        assert_eq!(
+            retry_after(&headers, observed),
+            Some(seconds),
+            "incorrect delay for {hint}"
+        );
+    }
+
+    #[rstest]
+    #[case::forbidden(403, "permission_denied")]
+    #[case::incomplete_success(200, "network_timeout")]
+    #[tokio::test(start_paused = true)]
+    async fn stalled_read_keeps_known_refusal(#[case] status: u16, #[case] expected: &str) {
+        let response = http::Response::builder()
+            .status(status)
+            .body(Stalled)
+            .expect("valid fixture response");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let failure = parse_read(response, deadline)
+            .await
+            .expect_err("stalled read");
+        assert_eq!(failure.code, expected, "wrong fallback for HTTP {status}");
     }
 
     #[tokio::test]

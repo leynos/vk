@@ -1,10 +1,17 @@
 //! Join CLI-only write inputs, layered preferences and trusted host settings.
 
+pub(crate) mod diagnostic;
+pub(crate) mod output;
+mod preferences;
+mod presentation;
 mod telemetry;
+use super::runtime::{self, Cancel};
+use preferences::{deadline, load_preferences, preferences};
+use presentation::{deliver, report};
 #[cfg(test)]
 mod tests;
 
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
 
@@ -15,17 +22,11 @@ use uuid::Uuid;
 
 use super::{CommentKind, Failure, ReplyHttpApi, ReplyResult, RunInput, host_config};
 use crate::cli_args::{GlobalArgs, ReplyArgs};
-use crate::{config_loader, fs_access, ref_parser, watch};
+use crate::{fs_access, ref_parser, watch};
 
 /// Report a grammar error without echoing arguments (including message text).
 pub(crate) fn usage(json: bool) -> u8 {
-    let mut failure = Failure::usage("invalid_arguments");
-    failure.message = concat!(
-        "Expected a comment URL or [N]#discussion_rID or [N]#issuecomment-ID ",
-        "and exactly one of --message or --body-file. See vk reply --help."
-    )
-    .into();
-    report(json, &failure)
+    report(json, &Failure::usage("invalid_arguments"))
 }
 
 /// Run one reply. For example, a successful preview writes the message and exits zero.
@@ -35,105 +36,77 @@ pub(crate) async fn run_reply(
     config_path: Option<&Path>,
     env: &ProcessEnv,
 ) -> u8 {
+    let effects = Effects {
+        cancel: runtime::cancellation(watch::cancellation()),
+        generate: Uuid::new_v4,
+        trace: telemetry::start,
+        env,
+    };
+    execute(cli, global, config_path, effects).await
+}
+
+/// The binary entry point supplies the only process-wide effects.
+struct Effects<'a> {
+    /// Shared listener retained until final delivery.
+    cancel: Cancel,
+    /// Source for independent run and correlation IDs.
+    generate: fn() -> Uuid,
+    /// The binary chooses whether to install a recorder and subscriber.
+    trace: fn(bool, &ProcessEnv) -> Option<telemetry::Trace>,
+    /// Environment supplied by the binary.
+    env: &'a ProcessEnv,
+}
+
+/// Use injected effects through validation, dispatch and delivery.
+async fn execute(
+    cli: ReplyArgs,
+    global: GlobalArgs,
+    config_path: Option<&Path>,
+    effects: Effects<'_>,
+) -> u8 {
     let start = Instant::now();
+    let Effects {
+        cancel,
+        generate,
+        trace,
+        env,
+    } = effects;
     let early_json = cli.json;
-    let (cli, prefs) = match load_preferences(cli, config_path, start, preferences).await {
+    let selected = config_path.map(Path::to_path_buf);
+    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
+    let (cli, prefs) = match load_preferences(cli, start, &cancel, load).await {
         Ok(loaded) => loaded,
         Err(error) => return report(early_json, &error),
     };
     let json = prefs.json;
-    let trace = telemetry::start(json, env);
+    let trace = trace(json, env);
     let limit = match deadline(start, &prefs) {
         Ok(limit) => limit,
         Err(error) => return report(json, &error),
     };
-    let run_id = Uuid::new_v4().simple().to_string();
+    let run_id = generate().simple().to_string();
     let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id.chars().take(16).collect::<String>());
-    let result = invoke(Invocation { cli, prefs, global }, limit, env)
-        .instrument(span)
-        .await;
+    let result = invoke(
+        Invocation {
+            cli,
+            prefs,
+            global,
+            generate,
+        },
+        limit,
+        env,
+        &cancel,
+    )
+    .instrument(span)
+    .await;
     let status = match result {
-        Ok(result) => deliver(json, result, limit).await,
+        Ok(result) => deliver(json, result, limit, &cancel).await,
         Err(error) => report(json, &error),
     };
     if let Some(trace) = trace {
         trace.finish(limit);
     }
     status
-}
-
-/// Keep the recovery fields outside the blocking writer. On failure the
-/// command exits immediately, releasing a stalled descriptor with the process.
-async fn deliver(json: bool, result: ReplyResult, limit: Instant) -> u8 {
-    let mut bytes = Vec::new();
-    if render(&mut bytes, json, &result).is_err() || Instant::now() >= limit {
-        return report(json, &output_failure(result));
-    }
-    let writer = tokio::task::spawn_blocking(move || {
-        let mut out = io::stdout().lock();
-        out.write_all(&bytes)?;
-        out.flush()
-    });
-    tokio::select! {
-        biased;
-        () = watch::cancellation() => {}
-        () = tokio::time::sleep_until(limit) => {}
-        written = writer => if matches!(written, Ok(Ok(()))) { return 0; },
-    }
-    report(json, &output_failure(result))
-}
-
-/// A broken output stream cannot undo a verified remote write. Keep its
-/// recovery information separate from potentially sensitive I/O error text.
-fn output_failure(result: ReplyResult) -> Failure {
-    let mut failure = Failure::new("failed", "output_failed", 1);
-    failure.message = "Could not write the reply result to stdout.".into();
-    failure.tracking_id = Some(result.tracking.id);
-    if let Some(reply) = result.reply {
-        failure.write_state = "posted";
-        failure.reply_url = Some(reply.url);
-    }
-    failure
-}
-
-/// Both the provisional startup budget and the merged deadline use the same
-/// start time, so preference loading never resets the invocation clock.
-fn deadline(start: Instant, options: &ReplyArgs) -> Result<Instant, Failure> {
-    let duration = watch::duration::parse_timeout(options.timeout.as_deref().unwrap_or("60s"))
-        .ok()
-        .filter(|duration| *duration <= Duration::from_mins(10))
-        .ok_or_else(|| Failure::usage("invalid_timeout"))?;
-    Ok(start + duration)
-}
-
-/// Only the CLI or the default can bound the initial read. The worker owns
-/// its inputs and performs no writes if the caller exits during a stalled read.
-async fn load_preferences(
-    cli: ReplyArgs,
-    path: Option<&Path>,
-    start: Instant,
-    load: impl FnOnce(&ReplyArgs, Option<&Path>) -> Result<ReplyArgs, Failure> + Send + 'static,
-) -> Result<(ReplyArgs, ReplyArgs), Failure> {
-    let limit = deadline(start, &cli)?;
-    let selected = path.map(Path::to_path_buf);
-    let task = tokio::task::spawn_blocking(move || {
-        let prefs = load(&cli, selected.as_deref())?;
-        Ok((cli, prefs))
-    });
-    tokio::select! {
-        biased;
-        () = watch::cancellation() => Err(Failure::new("interrupted", "interrupted", 130)),
-        () = tokio::time::sleep_until(limit) => Err(Failure::new("timeout", "timeout", 8)),
-        result = task => result.map_err(|_| Failure::new("failed", "input_unavailable", 1))?,
-    }
-}
-
-/// Merge only ordinary preferences. The validated source and target always come from argv.
-fn preferences(cli: &ReplyArgs, path: Option<&Path>) -> Result<ReplyArgs, Failure> {
-    let selected = config_loader::selected_config_path(path)
-        .map_err(|_| Failure::usage("invalid_configuration"))?;
-    config_loader::load_subcommand_args(cli, selected.as_deref())
-        .map_err(|_| Failure::usage("invalid_configuration"))
 }
 
 /// Inputs to validate together before trusted credential access.
@@ -144,6 +117,8 @@ struct Invocation {
     prefs: ReplyArgs,
     /// Global command-line options without ambient credentials.
     global: GlobalArgs,
+    /// Generate the tracking ID only if the caller omitted it.
+    generate: fn() -> Uuid,
 }
 
 /// Validate every caller input before opening the dedicated token file.
@@ -151,6 +126,7 @@ async fn invoke(
     invocation: Invocation,
     deadline: Instant,
     env: &ProcessEnv,
+    cancel: &Cancel,
 ) -> Result<ReplyResult, Failure> {
     let global = &invocation.global;
     if global.github_token.is_some() || global.transcript.is_some() {
@@ -159,11 +135,12 @@ async fn invoke(
 
     let (input, api, lifecycle) = tokio::select! {
         biased;
-        () = watch::cancellation() => return Err(Failure::new("interrupted", "interrupted", 130)),
-        () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout", 8)),
+        () = cancel.clone() => return Err(Failure::new("interrupted", "interrupted")),
+        () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout")),
         result = prepare(invocation, deadline, env) => result?,
     };
-    super::run(&api, input, &lifecycle).await
+    let result = super::run(&api, input, &lifecycle, cancel).await?;
+    Ok(ReplyResult::from_completion(result, api.requests()))
 }
 
 /// Resolve short references without looking up the current branch.
@@ -179,19 +156,19 @@ async fn prepare(
     deadline: Instant,
     env: &ProcessEnv,
 ) -> Result<(RunInput, ReplyHttpApi, String), Failure> {
-    let Invocation { cli, prefs, global } = command;
-    let repo = global.repo;
-    let input = tokio::task::spawn_blocking(move || inputs(cli, &prefs, repo, deadline))
+    let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
+    let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
+    let input = tokio::task::spawn_blocking(move || inputs(command, deadline))
         .await
-        .map_err(|_| Failure::new("failed", "input_unavailable", 1))??;
+        .map_err(|_| Failure::new("failed", "input_unavailable"))??;
     let credentials = host_config::load(env, deadline)
         .await
         .map_err(|error| host_failure(&error))?;
     let api = ReplyHttpApi::new(
         &credentials.token,
         &credentials.origin,
-        Duration::from_secs(global.http_timeout.unwrap_or(10)),
-        Duration::from_secs(global.connect_timeout.unwrap_or(5)),
+        timeout,
+        connect_timeout,
     )?;
     Ok((input, api, credentials.lifecycle))
 }
@@ -200,36 +177,28 @@ async fn prepare(
 fn host_failure(error: &host_config::HostError) -> Failure {
     let mut failure = match error.code {
         "invalid_configuration" | "config_too_permissive" => Failure::usage(error.code),
-        "timeout" => Failure::new("timeout", "timeout", 8),
+        "timeout" => Failure::new("timeout", "timeout"),
         code => Failure::authentication(code),
     };
-    if let Some(mode) = error.mode {
-        failure.message = format!("{} (mode {mode:o}). Use chmod 600.", error.code);
-    }
+    failure.mode = error.mode;
     failure
 }
 
 /// Extract caller-supplied values independently of file and environment preferences.
-fn inputs(
-    cli: ReplyArgs,
-    prefs: &ReplyArgs,
-    repo: Option<String>,
-    deadline: Instant,
-) -> Result<RunInput, Failure> {
+fn inputs(command: Invocation, deadline: Instant) -> Result<RunInput, Failure> {
+    let Invocation {
+        cli,
+        prefs,
+        global,
+        generate,
+    } = command;
+    let repo = global.repo;
     let default_repo = cli.repo.or(repo).or_else(|| {
         (!cli.reference.starts_with("https://"))
             .then(repository)
             .flatten()
     });
-    let reference = super::parse_reference(&cli.reference, default_repo.as_deref().into())
-        .map_err(|mut error| {
-            error.message = concat!(
-                "Use a GitHub comment URL, [N]#discussion_rID or [N]#issuecomment-ID. ",
-                "For short references supply --repo OWNER/REPO or a Git checkout."
-            )
-            .into();
-            error
-        })?;
+    let reference = super::parse_reference(&cli.reference, default_repo.as_deref().into())?;
     if prefs.mention && reference.kind == CommentKind::Issue {
         return Err(Failure::usage("invalid_mention"));
     }
@@ -251,7 +220,7 @@ fn inputs(
     Ok(RunInput {
         reference,
         body,
-        tracking_id: supplied.unwrap_or_else(Uuid::new_v4).to_string(),
+        tracking_id: supplied.unwrap_or_else(generate).to_string(),
         explicit_tracking_id: supplied.is_some(),
         options,
         dry_run: cli.dry_run,
@@ -272,44 +241,4 @@ fn read_body(path: &Path) -> Result<String, Failure> {
         .read_to_string(&mut body)
         .map_err(|_| Failure::usage("invalid_body"))?;
     super::validate_body(&body)
-}
-
-/// Render the only stdout record. A hidden marker still needs a recovery ID.
-fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<()> {
-    if json {
-        serde_json::to_writer(&mut *out, result)?;
-        return writeln!(out);
-    }
-    if let Some(message) = &result.message {
-        writeln!(
-            out,
-            "{} {}\n---\n{message}\n---",
-            result.target.kind, result.target.url
-        )?;
-    } else if let Some(reply) = &result.reply {
-        writeln!(out, "{}", reply.url)?;
-    }
-    writeln!(out, "Tracking-ID: {}", result.tracking.id)
-}
-
-/// An unavailable stderr must never change the write classification.
-fn report(json: bool, error: &Failure) -> u8 {
-    let mut out = Vec::new();
-    if json {
-        let _ = serde_json::to_writer(&mut out, error);
-        let _ = writeln!(out);
-    } else {
-        let _ = writeln!(out, "Error: {} ({})", error.message, error.write_state);
-        if let Some(delay) = error.retry_after_seconds {
-            let _ = writeln!(out, "Retry after {delay} seconds.");
-        }
-        if let Some(id) = &error.tracking_id {
-            let _ = writeln!(out, "Tracking-ID: {id}");
-        }
-        if let Some(url) = &error.reply_url {
-            let _ = writeln!(out, "{url}");
-        }
-    }
-    telemetry::diagnose(out);
-    error.exit_code
 }

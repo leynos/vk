@@ -1,6 +1,6 @@
-//! Stable result documents constructed only from validated comment metadata.
+//! Stable output documents constructed from successful domain completions.
 
-use super::{ApiComment, Comment, CommentKind, RunInput};
+use crate::reply::{CommentKind, service::Completion};
 use serde::Serialize;
 
 /// Machine result for a verified reply or preview.
@@ -90,18 +90,26 @@ pub(crate) struct RequestCount {
 }
 
 impl ReplyResult {
-    /// Start with a preview or pending result, before attaching a verified reply.
-    pub(super) fn composed(input: &RunInput, target: &Comment, login: &str, body: &str) -> Self {
+    /// Render verified domain facts into the stable machine document.
+    pub(crate) fn from_completion(completion: Completion, requests: u32) -> Self {
+        let Completion {
+            target,
+            reply,
+            repository,
+            tracking_id,
+            response_requested,
+            author_is_reply_author,
+            deduplicated,
+            preview,
+        } = completion;
         let is_inline = target.kind == CommentKind::Inline;
-        let response_requested =
-            super::super::core::should_request_response(target, input.options.track);
-        let author_is_reply_author = target.author.eq_ignore_ascii_case(login);
-        if author_is_reply_author {
-            tracing::warn!("the target was written by the posting account");
-        }
+        let is_preview = preview.is_some();
+        let is_verified = reply.is_some();
+        let author_is_bot = target.is_bot();
+        let root_comment_id = is_inline.then(|| target.root_id().to_string());
         Self {
             schema_version: "1",
-            kind: if input.dry_run {
+            kind: if is_preview {
                 "vk.reply.preview"
             } else {
                 "vk.reply.result"
@@ -112,19 +120,28 @@ impl ReplyResult {
                 } else {
                     "issue_comment"
                 },
-                url: target.url.clone(),
+                url: target.url,
                 comment_id: target.id.to_string(),
-                repository: input.reference.repository.clone(),
+                repository,
                 number: target.number,
-                author: target.author.clone(),
+                author: target.author,
                 author_id: target.author_id.map(|id| id.to_string()),
-                author_is_bot: target.is_bot(),
+                author_is_bot,
                 author_is_reply_author,
-                root_comment_id: is_inline.then(|| target.root_id().to_string()),
+                root_comment_id,
             },
-            reply: None,
+            reply: reply.map(|stored| {
+                let comment = stored.comment;
+                PostedResult {
+                    url: comment.url,
+                    comment_id: comment.id.to_string(),
+                    created_at: stored.created_at,
+                    author: comment.author,
+                    in_reply_to_id: comment.root_id.map(|id| id.to_string()),
+                }
+            }),
             tracking: TrackingResult {
-                id: input.tracking_id.clone(),
+                id: tracking_id,
                 response_requested,
                 placement: if response_requested {
                     "trailer"
@@ -132,26 +149,11 @@ impl ReplyResult {
                     "marker"
                 },
             },
-            deduplicated: false,
-            verified: false,
-            requests: RequestCount { rest: 0 },
+            deduplicated,
+            verified: is_verified,
+            requests: RequestCount { rest: requests },
             exit_code: 0,
-            message: input.dry_run.then(|| body.to_owned()),
+            message: preview,
         }
-    }
-
-    /// Keep public attribution from the stored comment, including an earlier exact match.
-    pub(super) fn verified(mut self, stored: ApiComment, deduplicated: bool) -> Self {
-        let comment = stored.comment;
-        self.reply = Some(PostedResult {
-            url: comment.url,
-            comment_id: comment.id.to_string(),
-            created_at: stored.created_at,
-            author: comment.author,
-            in_reply_to_id: comment.root_id.map(|id| id.to_string()),
-        });
-        self.verified = true;
-        self.deduplicated = deduplicated;
-        self
     }
 }

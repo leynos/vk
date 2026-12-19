@@ -49,12 +49,14 @@ impl Phase {
 #[case::too_many_requests(Phase::Preflight, "429", (6, "rate_limited"))]
 #[case::write_too_many_requests(Phase::Post, "429", (6, "rate_limited"))]
 #[case::stalled_refusal(Phase::Post, "401 stalled", (3, "authentication_failed"))]
+#[case::preflight_stalled_forbidden(Phase::Preflight, "403 stalled", (3, "permission_denied"))]
 #[case::stalled_forbidden(Phase::Post, "403 stalled", (3, "permission_denied"))]
 #[case::truncated_forbidden(Phase::Post, "403 truncated", (3, "permission_denied"))]
 #[case::gone(Phase::Post, "410", (4, "target_gone"))]
 #[case::validation(Phase::Post, "422", (1, "rejected"))]
 #[case::unavailable_before_write(Phase::Preflight, "503", (7, "server_error"))]
 #[case::unavailable_after_write(Phase::Post, "503", (5, "write_outcome_unknown"))]
+#[case::see_other(Phase::Post, "303", (5, "write_outcome_unknown"))]
 #[case::gateway_timeout(Phase::Post, "504", (5, "write_outcome_unknown"))]
 fn status_depends_on_dispatch(
     #[case] phase: Phase,

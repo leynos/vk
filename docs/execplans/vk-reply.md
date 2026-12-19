@@ -185,6 +185,18 @@ revert cannot retract an already published comment.
   clarified the uniqueness property. A quoted UUID is ordinary text. Only
   generated tracking fields count towards the single-field invariant.
 
+- [x] 2026-12-19. The
+  [whole-plan assessment](https://github.com/leynos/vk/pull/473#issuecomment-7876171105)
+  cleared M1. Pre-merge checks prompted an explicit reconciliation date,
+  injected cancellation and lifecycle lookup, separation of CLI diagnostics
+  from recovery policy, placement and path properties and a migration note.
+
+- [x] 2026-12-19. The
+  [formal review](https://github.com/leynos/vk/pull/473#pullrequestreview-6426915722)
+  prompted one cancellation listener per invocation, explicit output adapters
+  and checks for time overflow, redirects, paging, unreadable comment bodies,
+  recovery URLs, stalled refusals and both forms of retry delay.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

@@ -83,7 +83,7 @@ impl Transport {
             if write && !error.is_connect() {
                 Failure::unverified("write_outcome_unknown", "unknown")
             } else {
-                Failure::new("upstream_unavailable", "network_error", 7)
+                Failure::new("upstream_unavailable", "network_error")
             }
         })
     }

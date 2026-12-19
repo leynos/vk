@@ -1,16 +1,42 @@
 //! Orchestrate one reply and verify the remote result.
 
 use super::{Comment, CommentKind, ComposeOptions, Failure, Reference, compose_message};
-mod output;
 mod publication;
 use publication::Intent;
 pub(crate) use publication::PostAttempt;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use output::ReplyResult;
-use tokio::time::Instant;
-use tracing::Instrument;
+use super::runtime::{self, Cancel, Instant};
+
+/// Domain facts established by a successful preview or verified write.
+pub(crate) struct Completion {
+    /// The comment selected by the caller.
+    pub(crate) target: Comment,
+    /// Independently verified stored reply, if this was a write.
+    pub(crate) reply: Option<ApiComment>,
+    /// Repository of the selected comment.
+    pub(crate) repository: String,
+    /// Correlation identifier in the composed body.
+    pub(crate) tracking_id: String,
+    /// Whether the composed trailer requests a response.
+    pub(crate) response_requested: bool,
+    /// Whether the posting account wrote the target.
+    pub(crate) author_is_reply_author: bool,
+    /// Whether an earlier matching reply satisfied the request.
+    pub(crate) deduplicated: bool,
+    /// Composed message for a preview, absent for a verified write.
+    pub(crate) preview: Option<String>,
+}
+
+impl Completion {
+    /// Attach the stored comment after read-back or duplicate verification.
+    fn verified(mut self, stored: ApiComment, deduplicated: bool) -> Self {
+        self.reply = Some(stored);
+        self.deduplicated = deduplicated;
+        self
+    }
+}
 
 /// Prepared command data. The caller validates body and reference before constructing it.
 pub(crate) struct RunInput {
@@ -38,20 +64,27 @@ pub(crate) struct ApiComment {
     pub(crate) created_at: String,
 }
 
+/// Scope of a complete discussion listing.
+#[derive(Clone, Copy)]
+pub(crate) enum Listing<'a> {
+    /// Search every page before deciding a tracking identifier is absent.
+    All,
+    /// Search since the target response's server Date minus sixty seconds.
+    Recent(&'a str),
+}
+
 /// The only external operations the reply use case requires.
 pub(crate) trait ReplyApi {
-    /// Include every page, even when one logical read spans several requests.
-    fn requests(&self) -> u32;
     /// Identify the dedicated posting account.
     async fn identity(&self) -> Result<String, Failure>;
     /// Report a missing or mismatched target.
-    async fn target(&self, reference: &Reference) -> Result<Comment, Failure>;
+    async fn target(&self, reference: &Reference) -> Result<(Comment, Option<String>), Failure>;
     /// List the discussion, optionally restricted to recent updates for recovery.
     async fn list(
         &self,
         reference: &Reference,
         number: u64,
-        recent: bool,
+        listing: Listing<'_>,
     ) -> Result<Vec<ApiComment>, Failure>;
     /// Dispatch once, with no retries or redirects.
     async fn post(
@@ -64,67 +97,30 @@ pub(crate) trait ReplyApi {
     async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure>;
 }
 
-/// Bound an individual stage by the original deadline. The caller knows
-/// whether an interruption here means “not posted”, “unknown” or “posted”.
-async fn stage<T>(
-    deadline: Instant,
-    name: &'static str,
-    operation: impl Future<Output = Result<T, Failure>>,
-) -> Result<T, Failure> {
-    bounded(deadline, name, operation, crate::watch::cancellation()).await?
-}
-
-/// Separate cancellation from an operation's own result so that only a
-/// transport failure can trigger a reconciliation request.
-async fn bounded<T>(
-    deadline: Instant,
-    name: &'static str,
-    operation: impl Future<Output = T>,
-    cancellation: impl Future<Output = ()>,
-) -> Result<T, Failure> {
-    let started = Instant::now();
-    let result = async {
-        tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(deadline) => Err(Failure::new("timeout", "deadline_exceeded", 8)),
-            () = cancellation => Err(Failure::new("interrupted", "interrupted", 130)),
-            result = operation => Ok(result),
-        }
-    }.instrument(tracing::info_span!("reply_stage", stage = name)).await;
-    metrics::histogram!("vk_reply_stage_duration_seconds", "stage" => name)
-        .record(started.elapsed().as_secs_f64());
-    result
-}
-
 /// Dispatch at most once. A preview performs only identity and target reads.
 pub(crate) async fn run(
     api: &impl ReplyApi,
     input: RunInput,
     lifecycle: &str,
-) -> Result<ReplyResult, Failure> {
+    cancel: &Cancel,
+) -> Result<Completion, Failure> {
     let surface = match input.reference.kind {
         CommentKind::Issue => "issue_comment",
         CommentKind::Inline => "inline_reply",
     };
-    let result = execute(api, &input, lifecycle)
+    let result = execute(api, &input, lifecycle, cancel)
         .await
-        .map(|mut result| {
-            result.requests.rest = api.requests();
-            result
-        })
         .map_err(|mut failure| {
             failure.tracking_id = Some(input.tracking_id);
             failure
         });
     let outcome = match &result {
         Ok(result) if result.deduplicated => "deduplicated",
-        Ok(result) if result.message.is_some() => "preview",
+        Ok(result) if result.preview.is_some() => "preview",
         Ok(_) => "posted",
         Err(error) => error.class,
     };
-    metrics::counter!("vk_reply_attempts_total", "surface" => surface, "outcome" => outcome)
-        .increment(1);
-    tracing::info!(surface, outcome, "reply finished");
+    runtime::record_attempt(surface, outcome);
     result
 }
 
@@ -133,34 +129,57 @@ async fn execute(
     api: &impl ReplyApi,
     input: &RunInput,
     lifecycle: &str,
-) -> Result<ReplyResult, Failure> {
-    let login = stage(input.deadline, "identity_preflight", api.identity()).await?;
+    cancel: &Cancel,
+) -> Result<Completion, Failure> {
+    let login =
+        runtime::stage(input.deadline, "identity_preflight", api.identity(), cancel).await?;
     if !super::valid_login(&login) {
         return Err(Failure::authentication("invalid_identity_response"));
     }
     if login.eq_ignore_ascii_case(lifecycle) {
         return Err(Failure::authentication("unexpected_owner_identity"));
     }
-    let target = stage(input.deadline, "target_read", api.target(&input.reference)).await?;
+    let (target, server_date) = runtime::stage(
+        input.deadline,
+        "target_read",
+        api.target(&input.reference),
+        cancel,
+    )
+    .await?;
     if !super::core::matches_reference(&target, &input.reference) {
         return Err(Failure::target("target_mismatch"));
     }
+    if target.author.eq_ignore_ascii_case(&login) {
+        runtime::warn_same_author();
+    }
     let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
-    let result = ReplyResult::composed(input, &target, &login, &body);
+    let result = Completion {
+        response_requested: super::core::should_request_response(&target, input.options.track),
+        author_is_reply_author: target.author.eq_ignore_ascii_case(&login),
+        target,
+        reply: None,
+        repository: input.reference.repository.clone(),
+        tracking_id: input.tracking_id.clone(),
+        deduplicated: false,
+        preview: input.dry_run.then(|| body.clone()),
+    };
     if input.dry_run {
         return Ok(result);
     }
     let intent = Intent {
         input,
-        target: &target,
+        target: &result.target,
         body: &body,
         login: &login,
+        server_date: server_date.as_deref(),
     };
+    // A supplied ID can identify an earlier attempt. A fresh random ID has no
+    // earlier placement to find, so listing it would add cost without safety.
     if input.explicit_tracking_id
-        && let Some(found) = intent.lookup(api, false, None).await?
+        && let Some(found) = intent.lookup(api, Listing::All, cancel).await?
     {
         return Ok(result.verified(found, true));
     }
-    let stored = intent.publish(api).await?;
+    let stored = intent.publish(api, cancel).await?;
     Ok(result.verified(stored, false))
 }

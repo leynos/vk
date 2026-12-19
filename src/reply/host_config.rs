@@ -4,6 +4,7 @@
 //! The selected project configuration and environment overrides for normal
 //! command options have no authority over either value.
 
+mod gh;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
@@ -117,8 +118,7 @@ pub(super) async fn load(
     let lifecycle = lifecycle::resolve(
         pending.settings.lifecycle_login,
         pending.settings.trust_gh_lifecycle_account,
-        env,
-        deadline,
+        async || gh::lookup(env, deadline).await,
     )
     .instrument(tracing::info_span!("lifecycle_identity"))
     .await?;

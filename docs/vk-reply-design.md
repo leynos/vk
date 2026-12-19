@@ -914,6 +914,13 @@ time, and looks for the identifier.
 - The read itself fails, or its pages exceed the bound: class 5, code
   `write_outcome_unknown`, `write_state` `unknown`.
 
+A redirect after dispatch may describe an accepted write. Reconcile at the
+configured origin and never follow the redirect. A complete listing uses
+GitHub's `Link` relations to identify its final page, even when that page
+contains 100 comments. Only the relation controls paging. The adapter builds
+every request from the trusted origin. An unreadable comment body prevents the
+listing from establishing absence.
+
 A network failure known to precede dispatch is `not_posted`, class 7. Once the
 transport accepts the request, an error without an authoritative response is
 ambiguous. The command never sends the `POST` a second time, and the diagnostic
@@ -1156,14 +1163,16 @@ credentials. The following modules live under `src/reply/`.
 
 | Module                | Responsibility                                                               |
 | --------------------- | ---------------------------------------------------------------------------- |
-| `reference`           | Parse URLs and fragments into a typed reference for this command.            |
+| `reference/inbound`   | Parse URLs and fragments into a typed reference for this command.            |
 | `entry`               | Merge preferences, read bounded input, compose adapters and render results.  |
 | `core`                | Normalize text, classify authors and compose the tracking marker or request. |
 | `host_config`         | Check the host and credential files and establish the lifecycle identity.    |
 | `service`             | Own the API port and order preflight, target reads and composition.          |
 | `service/publication` | Search for duplicates, dispatch once and verify the result.                  |
-| `service/output`      | Construct the result document from validated metadata.                       |
+| `entry/output`        | Construct the result document from validated metadata.                       |
 | `api`                 | Implement REST operations with Hyper.                                        |
+| `runtime`             | Enforce deadlines and cancellation and record stage observations.            |
+| `entry/diagnostic`    | Map failure categories to messages, exit codes and JSON.                     |
 | `outcome`             | Keep write state and stable failure fields together.                         |
 
 _Table 13: Reply module responsibilities._
@@ -1179,6 +1188,17 @@ and rustls stack as watch, with bundled WebPKI roots. A separate pool disables
 retries on stale connections. The adapter reads status before body bytes to
 preserve HTTP 201 and definite refusals on cancellation. Only a 403 may need
 body text to identify a secondary rate limit.
+
+The API adapter translates account types into `AuthorKind` and write responses
+into acceptance or rejection. The service receives the comment and server date
+together. A recent listing takes an explicit date from that read.
+`deduplicated` describes an exact match seen before dispatch. Concurrent
+invocations can both observe absence. The entry point injects cancellation and
+the deadline, and adds the request count to the result.
+
+A single shared cancellation future stays registered across all stages. The
+HTTP adapter uses `httpdate` to interpret date-valued retry headers. Only the
+decoded 403 message can supplement the header-based classification.
 
 The API port and injected environment support deterministic tests. The
 implementation uses `uuid` for tracking, `toml` for trusted settings and

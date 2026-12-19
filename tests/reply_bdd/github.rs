@@ -151,6 +151,9 @@ impl Github {
                 .clone_into(&mut record.body);
             return self.post(path, &record.body);
         }
+        if path == ISSUE && self.case.starts_with("listing ") {
+            return self.page(parts.uri.query().unwrap_or_default());
+        }
         self.read(path, &record.body)
     }
 
@@ -182,6 +185,36 @@ impl Github {
             _ => return response(404, &json!({})),
         };
         response(200, &document)
+    }
+
+    /// Send full pages, using a second origin as a trap for Link followers.
+    fn page(&self, query: &str) -> io::Result<Reply> {
+        let mut prior = comment(6001, "writer", None, "Earlier comment");
+        if self.case == "listing null body" {
+            if let Some(fields) = prior.as_object_mut() {
+                fields.insert("body".into(), Value::Null);
+            }
+            return response(200, &json!([prior]));
+        }
+        let final_page = query.split('&').any(|part| part == "page=20");
+        let mut items = vec![prior; 99];
+        let last = if final_page {
+            format!(
+                "@mona https://github.com/acme/widgets/pull/123#issuecomment-4002\n\nApplied.\n\n<!-- vk-reply:{PREVIOUS} -->"
+            )
+        } else {
+            String::new()
+        };
+        items.push(comment(6002, "writer", None, &last));
+        let mut result = response(200, &Value::Array(items))?;
+        if !final_page || self.case == "listing overflow" {
+            let next = format!("<{}>; rel=\"next\"", self.destination);
+            result.headers_mut().insert(
+                http::header::LINK,
+                http::HeaderValue::from_str(&next).map_err(io::Error::other)?,
+            );
+        }
+        Ok(result)
     }
 
     /// Alter only the independent read so the POST still appears successful.
@@ -258,7 +291,14 @@ impl Github {
             INLINE => Some(5001),
             _ => return response(404, &json!({})),
         };
-        response(201, &comment(6001, "writer", root, body))
+        let mut stored = comment(6001, "writer", root, body);
+        if let Some(url) = self.case.strip_prefix("recovery ")
+            && let Some(fields) = stored.as_object_mut()
+        {
+            fields.insert("html_url".into(), json!(url));
+            fields.remove("created_at");
+        }
+        response(201, &stored)
     }
 }
 

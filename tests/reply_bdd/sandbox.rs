@@ -36,6 +36,7 @@ pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcom
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     let origin = format!("http://{}", listener.local_addr()?);
     let mut command = prepare(&dir, case, &origin)?;
+    let timeout = timeouts(&mut command, case);
     let number = if case == "the wrong reference number" {
         "124"
     } else {
@@ -53,7 +54,7 @@ pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcom
             "--message",
             "Applied.",
             "--timeout",
-            if case.contains("stalled") { "1s" } else { "5s" },
+            timeout,
         ]);
     if case == "a hostile selected configuration" {
         selected_config(&dir, &mut command, home.path(), sink.local_addr()?)?;
@@ -241,4 +242,19 @@ fn fake_gh(dir: &Dir, command: &mut Command, case: &str) -> io::Result<()> {
         "echo octocat\n"
     });
     write(dir, "gh", &script, 0o700)
+}
+
+/// Keep request timeouts distinguishable from the invocation deadline.
+fn timeouts(command: &mut Command, case: &str) -> &'static str {
+    let stalled_denial = case == "preflight status 403 stalled";
+    if stalled_denial {
+        command.args(["--http-timeout", "1"]);
+    } else if case == "overflowing timeout" {
+        command.args(["--http-timeout", "18446744073709551615"]);
+    }
+    if case.contains("stalled") && !stalled_denial {
+        "1s"
+    } else {
+        "5s"
+    }
 }

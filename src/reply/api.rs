@@ -1,23 +1,41 @@
 //! GitHub REST adapter for the reply use case.
 
-use super::service::{ApiComment, PostAttempt, ReplyApi};
+use super::service::{ApiComment, Listing, PostAttempt, ReplyApi};
 use super::{Comment, CommentKind, Failure, Reference};
 use serde_json::{Value, json};
 use transport::Transport;
 
+mod pagination;
 mod parse;
+#[cfg(test)]
+pub(crate) use parse::author_kind;
 mod response;
 mod transport;
 
 use parse::{created_at, parse_comment, string_field};
 use response::parse_response;
 use std::{
-    sync::{
-        OnceLock,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
+use tokio::time::Instant;
+
+/// The representation and pagination facts for one read.
+struct Read {
+    /// Decoded representation.
+    value: Value,
+    /// Reconciliation anchor for the original target only.
+    date: Option<String>,
+    /// Original headers, interpreted for pagination only on listing routes.
+    headers: http::HeaderMap,
+}
+
+/// Reject invalid durations before dispatch, even on platforms with small clocks.
+fn request_deadline(timeout: Duration) -> Result<Instant, Failure> {
+    Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| Failure::usage("invalid_timeout"))
+}
 
 /// A Hyper client bound to one token and one validated origin.
 pub(crate) struct ReplyHttpApi {
@@ -25,8 +43,6 @@ pub(crate) struct ReplyHttpApi {
     client: Transport,
     /// Number of attempted REST requests, including failures.
     requests: AtomicU32,
-    /// Server timestamp of the target response, used for bounded reconciliation.
-    target_date: OnceLock<String>,
     /// Maximum time allowed for an individual read or write.
     timeout: Duration,
 }
@@ -43,36 +59,45 @@ impl ReplyHttpApi {
         timeout: Duration,
         connect_timeout: Duration,
     ) -> Result<Self, Failure> {
+        request_deadline(timeout)?;
+        request_deadline(connect_timeout)?;
         let client = Transport::new(token, origin, connect_timeout)?;
         Ok(Self {
             client,
             requests: AtomicU32::new(0),
-            target_date: OnceLock::new(),
             timeout,
         })
     }
 
-    /// Bound response decoding and connection setup under the same request timer.
-    async fn get(&self, route: &str) -> Result<Value, Failure> {
-        tokio::time::timeout(self.timeout, self.fetch(route, None))
-            .await
-            .map_err(|_| Failure::new("upstream_unavailable", "network_timeout", 7))?
+    /// Count attempted requests across all pages for the output adapter.
+    pub(crate) fn requests(&self) -> u32 {
+        self.requests.load(Ordering::Relaxed)
     }
 
-    /// Only the target read supplies the time anchor. Preflight and older pages
-    /// must never shift the reconciliation window.
-    async fn fetch(&self, route: &str, date: Option<&OnceLock<String>>) -> Result<Value, Failure> {
+    /// Most reads need only the representation.
+    async fn get(&self, route: &str) -> Result<Value, Failure> {
+        self.fetch(route).await.map(|read| read.value)
+    }
+
+    /// Keep the server timestamp paired with the exact response it describes.
+    async fn fetch(&self, route: &str) -> Result<Read, Failure> {
+        let deadline = request_deadline(self.timeout)?;
+        let request = self.client.request(route, None)?;
         self.requests.fetch_add(1, Ordering::Relaxed);
-        let response = self.client.send(self.client.request(route, None)?).await?;
-        if let Some(anchor) = date
-            && let Some(header) = response
-                .headers()
-                .get(http::header::DATE)
-                .and_then(|value| value.to_str().ok())
-        {
-            anchor.get_or_init(|| header.to_owned());
-        }
-        parse_response(response).await
+        let response = tokio::time::timeout_at(deadline, self.client.send(request))
+            .await
+            .map_err(|_| Failure::new("upstream_unavailable", "network_timeout"))??;
+        let headers = response.headers().clone();
+        let date = headers
+            .get(http::header::DATE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let value = response::parse_read(response, deadline).await?;
+        Ok(Read {
+            value,
+            date,
+            headers,
+        })
     }
 
     /// Send the sole write and preserve uncertainty after dispatch.
@@ -81,7 +106,7 @@ impl ReplyHttpApi {
             .map_err(|_| Failure::usage("invalid_body"))?;
         let request = self.client.request(route, Some(body))?;
         self.requests.fetch_add(1, Ordering::Relaxed);
-        let deadline = tokio::time::Instant::now() + self.timeout;
+        let deadline = request_deadline(self.timeout)?;
         attempt.dispatched();
         let response = tokio::time::timeout_at(deadline, self.client.send(request))
             .await
@@ -98,20 +123,14 @@ async fn decode_post(
 ) -> Result<Value, Failure> {
     let status = response.status();
     if status == http::StatusCode::CREATED {
-        attempt.created();
+        attempt.accepted();
         return tokio::time::timeout_at(deadline, parse_response(response))
             .await
             .ok()
             .and_then(Result::ok)
             .ok_or_else(|| Failure::unverified("post_response_invalid", "posted"));
     }
-    if status.is_redirection() {
-        return Err(Failure::new(
-            "upstream_unavailable",
-            "unexpected_redirect",
-            7,
-        ));
-    }
+    // A redirect may describe an accepted POST. Never follow Location.
     let Some(refusal) = response::refusal(status, response.headers(), &[]) else {
         return Err(Failure::unverified("write_outcome_unknown", "unknown"));
     };
@@ -119,7 +138,7 @@ async fn decode_post(
     if status != http::StatusCode::FORBIDDEN || refusal.retryable {
         return Err(refusal);
     }
-    attempt.refused(refusal);
+    attempt.rejected(refusal);
     match tokio::time::timeout_at(deadline, parse_response(response)).await {
         Ok(Err(error)) if error.retryable => Err(error),
         _ => Err(attempt
@@ -129,9 +148,6 @@ async fn decode_post(
 }
 
 impl ReplyApi for ReplyHttpApi {
-    fn requests(&self) -> u32 {
-        self.requests.load(Ordering::Relaxed)
-    }
     /// Identify the configured posting credential.
     async fn identity(&self) -> Result<String, Failure> {
         self.get("/user")
@@ -144,13 +160,10 @@ impl ReplyApi for ReplyHttpApi {
     }
 
     /// Report a missing or mismatched target.
-    async fn target(&self, reference: &Reference) -> Result<Comment, Failure> {
+    async fn target(&self, reference: &Reference) -> Result<(Comment, Option<String>), Failure> {
         let route = target_route(reference, reference.comment_id);
-        let target =
-            tokio::time::timeout(self.timeout, self.fetch(&route, Some(&self.target_date)))
-                .await
-                .map_err(|_| Failure::new("upstream_unavailable", "network_timeout", 7))??;
-        parse_comment(&target, reference)
+        let target = self.fetch(&route).await?;
+        Ok((parse_comment(&target.value, reference)?, target.date))
     }
 
     /// List all comments or the target server-time reconciliation window.
@@ -158,14 +171,10 @@ impl ReplyApi for ReplyHttpApi {
         &self,
         reference: &Reference,
         number: u64,
-        recent: bool,
+        listing: Listing<'_>,
     ) -> Result<Vec<ApiComment>, Failure> {
         let mut comments = Vec::new();
-        let since = if recent {
-            let date = self
-                .target_date
-                .get()
-                .ok_or_else(|| Failure::unverified("write_outcome_unknown", "unknown"))?;
+        let since = if let Listing::Recent(date) = listing {
             let timestamp = chrono::DateTime::parse_from_rfc2822(date)
                 .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))?;
             format!(
@@ -188,14 +197,21 @@ impl ReplyApi for ReplyHttpApi {
                     reference.repository
                 )
             };
-            let response = self.get(&route).await?;
+            let response = self.fetch(&route).await?;
             let array = response
+                .value
                 .as_array()
                 .ok_or_else(|| Failure::unverified("duplicate_check_incomplete", "not_posted"))?;
+            if array.len() > 100 {
+                return Err(Failure::unverified(
+                    "duplicate_check_incomplete",
+                    "not_posted",
+                ));
+            }
             for value in array {
                 comments.push(stored_comment(value, reference)?);
             }
-            if array.len() < 100 {
+            if !pagination::has_next(&response.headers)? {
                 return Ok(comments);
             }
         }
@@ -226,16 +242,20 @@ impl ReplyApi for ReplyHttpApi {
             )
         };
         let response = self.post_json(&route, attempt).await?;
-        let reply_url = string_field(&response, "html_url").filter(|url| {
-            super::parse_reference(url, None.into()).is_ok_and(|parsed| {
-                parsed.repository == reference.repository && parsed.kind == reference.kind
+        let reply_url = recovery_url(&response, reference, target.number);
+        stored_comment(&response, reference)
+            .and_then(|stored| {
+                if stored.comment.number == target.number {
+                    Ok(stored)
+                } else {
+                    Err(Failure::target("target_mismatch"))
+                }
             })
-        });
-        stored_comment(&response, reference).map_err(|_| {
-            let mut failure = Failure::unverified("post_response_invalid", "posted");
-            failure.reply_url = reply_url;
-            failure
-        })
+            .map_err(|_| {
+                let mut failure = Failure::unverified("post_response_invalid", "posted");
+                failure.reply_url = reply_url;
+                failure
+            })
     }
 
     /// Fetch the newly posted comment by its returned identifier.
@@ -246,8 +266,27 @@ impl ReplyApi for ReplyHttpApi {
     }
 }
 
+/// Only report a recovery link tied to the intended discussion and returned ID.
+fn recovery_url(value: &Value, reference: &Reference, number: u64) -> Option<String> {
+    let url = string_field(value, "html_url")?;
+    let parsed = super::parse_reference(&url, None.into()).ok()?;
+    let same_target = parsed
+        .repository
+        .eq_ignore_ascii_case(&reference.repository)
+        && parsed.kind == reference.kind
+        && parsed.number == Some(number);
+    let same_id = value
+        .get("id")
+        .and_then(Value::as_u64)
+        .is_none_or(|id| parsed.comment_id == id);
+    (same_target && same_id).then_some(url)
+}
+
 /// Every reply returned to the caller needs a timestamp for response searches.
 fn stored_comment(value: &Value, reference: &Reference) -> Result<ApiComment, Failure> {
+    if !value.get("body").is_some_and(Value::is_string) {
+        return Err(Failure::target("invalid_comment_body"));
+    }
     Ok(ApiComment {
         created_at: created_at(value)?,
         comment: parse_comment(value, reference)?,

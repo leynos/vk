@@ -27,7 +27,7 @@ fn nested_comment() -> Comment {
         root_id: Some(41),
         url: "https://github.com/acme/tool/pull/12#discussion_r42".into(),
         author: "mona[bot]".into(),
-        author_type: "Bot".into(),
+        author_type: crate::reply::core::AuthorKind::Bot,
         ..issue_comment()
     }
 }
@@ -40,7 +40,7 @@ fn either_bot_signal_requires_tracking(#[case] author: (&str, &str)) {
     let (login, kind) = author;
     let bot = Comment {
         author: login.into(),
-        author_type: kind.into(),
+        author_type: crate::reply::api::author_kind(login, kind),
         ..issue_comment()
     };
     assert!(bot.is_bot(), "either bot signal requires a visible trailer");
@@ -56,7 +56,7 @@ fn top_level_replies() {
     let person = issue_comment();
     let bot = Comment {
         author: "mona[bot]".into(),
-        author_type: "Bot".into(),
+        author_type: crate::reply::core::AuthorKind::Bot,
         ..issue_comment()
     };
     let cases = [

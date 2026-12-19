@@ -2,6 +2,19 @@
 
 use super::{CommentKind, Failure, Reference};
 
+/// Author capabilities normalized by the API adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AuthorKind {
+    /// A person with a usable login.
+    User,
+    /// An automated account with a usable login.
+    Bot,
+    /// Deleted or unsupported account.
+    Unmentionable,
+    /// A bot signal alone cannot authorize a mention.
+    UnmentionableBot,
+}
+
 /// Resolved target comment fields needed to compose and verify a reply.
 #[derive(Clone, Debug)]
 pub(crate) struct Comment {
@@ -15,8 +28,8 @@ pub(crate) struct Comment {
     pub(crate) author: String,
     /// Stable GitHub author identifier.
     pub(crate) author_id: Option<u64>,
-    /// REST user type used to classify bots and mentionable users.
-    pub(crate) author_type: String,
+    /// Capabilities for mentions and correlation.
+    pub(crate) author_type: AuthorKind,
     /// Comment or document type.
     pub(crate) kind: CommentKind,
     /// Parent review comment identifier when this is a nested reply.
@@ -30,9 +43,12 @@ impl Comment {
     pub(crate) fn root_id(&self) -> u64 {
         self.root_id.unwrap_or(self.id)
     }
-    /// Classify a bot from GitHub user type or login suffix.
+    /// Include unmentionable bots in the preview classification.
     pub(crate) fn is_bot(&self) -> bool {
-        self.author_type == "Bot" || self.author.ends_with("[bot]")
+        matches!(
+            self.author_type,
+            AuthorKind::Bot | AuthorKind::UnmentionableBot
+        )
     }
 }
 
@@ -124,11 +140,9 @@ fn append_mention(message: &mut String, comment: &Comment) -> Result<(), Failure
     Ok(())
 }
 
-/// Check the REST author type and safe mention spelling together.
+/// Check author capabilities and safe mention spelling together.
 fn is_mentionable(comment: &Comment, login: &str) -> bool {
-    matches!(comment.author_type.as_str(), "User" | "Bot")
-        && comment.author != "ghost"
-        && valid_login(login)
+    matches!(comment.author_type, AuthorKind::User | AuthorKind::Bot) && valid_login(login)
 }
 
 /// Add one visible request or hidden correlation marker.

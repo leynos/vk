@@ -1,6 +1,5 @@
 //! Verify the preference-loading deadline without relying on filesystem timing.
 
-use std::path::Path;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -14,26 +13,19 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
         json: true,
         ..ReplyArgs::default()
     };
-    let path = Path::new("selected.toml");
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
     let start = Instant::now();
-    let pending = tokio::spawn(load_preferences(
-        cli,
-        Some(path),
-        start,
-        move |args, selected| {
-            assert_eq!(
-                selected,
-                Some(path),
-                "must exercise the selected config path"
-            );
+    let pending = tokio::spawn(async move {
+        let cancel = crate::reply::runtime::cancellation(std::future::pending());
+        load_preferences(cli, start, &cancel, move |args| {
             let _ = entered.send(());
             // Real time is only a safety backstop if scheduling regresses.
             let _ = wait.recv_timeout(Duration::from_secs(5));
             Ok(args.clone())
-        },
-    ));
+        })
+        .await
+    });
     started
         .await
         .expect("the selected loader should have started");
@@ -46,11 +38,41 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
         .send(())
         .expect("the blocking read must still be waiting");
     assert_eq!(
-        failure.exit_code, 8,
+        failure.class, "timeout",
         "a stalled configuration must time out"
     );
     assert_eq!(
         failure.write_state, "not_posted",
         "loading must precede dispatch"
+    );
+}
+
+#[rstest::rstest]
+#[case(None, "00000000-0000-0000-0000-000000000000")]
+#[case(
+    Some("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"),
+    "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a"
+)]
+fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected: &str) {
+    let command = super::Invocation {
+        cli: ReplyArgs {
+            reference: "https://github.com/acme/widgets/pull/123#issuecomment-42".into(),
+            message: Some("Applied.".into()),
+            tracking_id: supplied.map(str::to_owned),
+            ..ReplyArgs::default()
+        },
+        prefs: ReplyArgs::default(),
+        global: super::GlobalArgs::default(),
+        generate: uuid::Uuid::nil,
+    };
+    let input = super::inputs(command, Instant::now()).expect("valid command");
+    assert_eq!(
+        input.tracking_id, expected,
+        "the caller takes precedence over generation"
+    );
+    assert_eq!(
+        input.explicit_tracking_id,
+        supplied.is_some(),
+        "only caller IDs trigger duplicate lookup"
     );
 }

@@ -5051,6 +5051,7 @@ dependencies = [
  "html5ever",
  "http 1.5.0",
  "http-body-util",
+ "httpdate",
  "hyper 1.13.0",
  "hyper-rustls",
  "hyper-timeout",

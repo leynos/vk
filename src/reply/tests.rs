@@ -44,7 +44,7 @@ fn validates_body(#[case] body: &str, #[case] is_valid: bool) {
 fn composes_bot_reply_with_mention_and_tracking_request() {
     let comment = Comment {
         author: "coderabbitai[bot]".into(),
-        author_type: "Bot".into(),
+        author_type: crate::reply::core::AuthorKind::Bot,
         ..issue_comment()
     };
     let message = compose_message(
@@ -87,7 +87,7 @@ struct AuthorCase {
 fn refuses_unmentionable_issue_authors(#[case] author: AuthorCase) {
     let comment = Comment {
         author: author.login.into(),
-        author_type: author.user_type.into(),
+        author_type: crate::reply::api::author_kind(author.login, author.user_type),
         ..issue_comment()
     };
     let result = compose_message(
@@ -111,7 +111,7 @@ fn issue_comment() -> Comment {
         url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
         author: "mona".into(),
         author_id: Some(19),
-        author_type: "User".into(),
+        author_type: crate::reply::core::AuthorKind::User,
         kind: CommentKind::Issue,
         root_id: None,
         body: String::new(),
@@ -219,7 +219,7 @@ fn composition_target(is_inline: bool, author_case: u8) -> Comment {
     };
     let mut target = issue_comment();
     target.author = author.into();
-    target.author_type = author_type.into();
+    target.author_type = crate::reply::api::author_kind(author, author_type);
     if is_inline {
         target.kind = CommentKind::Inline;
         target.root_id = Some(41);
