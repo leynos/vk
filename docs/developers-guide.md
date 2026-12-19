@@ -850,16 +850,15 @@ parse failure needs JSON.
 The reply service owns the `ReplyApi` port. Only the REST adapter and tests
 implement it. Keep composition and duplicate placement independent of HTTP, and
 keep the only write in the service's dispatch path. Redirect and retry features
-stay disabled. The shared octocrab client uses bundled WebPKI roots because a
-trusted GitHub CLI lookup must tolerate hostile inherited certificate settings.
-This also means the optional REST path in `resolve` no longer uses
-operating-system certificate roots. Unix private-file and body readers open the
-parent capability and reject non-regular handles.
+stay disabled. The reply client uses Hyper, `hyper-timeout` and bundled WebPKI
+roots. Keep octocrab's native trust settings for `resolve` per
+[ADR 0005](adrs/adr-0005-isolate-reply-transport.md). Unix private-file and
+body readers open the parent capability and reject non-regular handles.
 
 The service owns `PostAttempt` for the lifetime of one attempted write. The
-adapter records dispatch on first poll and creation on HTTP 201 before reading
-the response body. Cancellation consults this state even when the transport
-future is dropped. Keep it local to the invocation. For tracing, use
+adapter records dispatch, HTTP 201 or a definite refusal before reading the
+response body. Cancellation consults this state even when the transport future
+is dropped. Keep it local to the invocation. For tracing, use
 `VK_REPLY_TRACE=1` in human mode. The executable tests check stage names,
 redaction and JSON isolation. Unix signal tests wait for the loopback service
 to receive a specific request before sending `SIGTERM` to the owned child.

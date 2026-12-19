@@ -65,3 +65,39 @@ async fn cancellation_after_dispatch(#[case] phase: PostPhase, #[case] expected:
         "interrupted write must retain {expected} state"
     );
 }
+
+/// A received refusal remains definitive while its response body is stalled.
+#[tokio::test]
+async fn cancellation_after_refusal_keeps_not_posted() {
+    let attempt = PostAttempt::new("Example");
+    let write = poll_fn(|cx| {
+        attempt.dispatched();
+        let mut refusal = Failure::new("rate_limited", "rate_limited", 6);
+        refusal.retry_after_seconds = Some(60);
+        attempt.refused(refusal);
+        cx.waker().wake_by_ref();
+        Poll::<Result<(), Failure>>::Pending
+    });
+    let cancellation = poll_fn(|_| {
+        if matches!(attempt.phase(), PostPhase::Refused) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    });
+    let result = post_stage(
+        Instant::now() + Duration::from_secs(1),
+        &attempt,
+        write,
+        cancellation,
+    )
+    .await;
+    let error = result.expect_err("cancellation must stop the stage");
+    assert_eq!(error.exit_code, 6, "retain the rate limit");
+    assert_eq!(error.write_state, "not_posted", "retain the refusal");
+    assert_eq!(
+        error.retry_after_seconds,
+        Some(60),
+        "retain the retry delay"
+    );
+}

@@ -164,6 +164,12 @@ revert cannot retract an already published comment.
   with tests for cancellation boundaries, reconciliation authors, timestamps,
   trace collection and the additional verification cases.
 
+- [x] 2026-12-19. Addressed the
+  [second assessment](https://github.com/leynos/vk/pull/473#issuecomment-7874965585).
+  Bound preference loading, preserve known state on output or body failure and
+  isolate certificate trust per
+  [ADR 0005](../adrs/adr-0005-isolate-reply-transport.md).
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

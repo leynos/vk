@@ -48,6 +48,9 @@ impl Phase {
 #[case::write_secondary_limit(Phase::Post, "403 message", (6, "rate_limited"))]
 #[case::too_many_requests(Phase::Preflight, "429", (6, "rate_limited"))]
 #[case::write_too_many_requests(Phase::Post, "429", (6, "rate_limited"))]
+#[case::stalled_refusal(Phase::Post, "401 stalled", (3, "authentication_failed"))]
+#[case::stalled_forbidden(Phase::Post, "403 stalled", (3, "permission_denied"))]
+#[case::truncated_forbidden(Phase::Post, "403 truncated", (3, "permission_denied"))]
 #[case::gone(Phase::Post, "410", (4, "target_gone"))]
 #[case::validation(Phase::Post, "422", (1, "rejected"))]
 #[case::unavailable_before_write(Phase::Preflight, "503", (7, "server_error"))]
@@ -88,6 +91,23 @@ fn status_depends_on_dispatch(
     assert!(
         !document.to_string().contains("fixture-detail"),
         "upstream prose must stay private for {case}"
+    );
+    Ok(())
+}
+
+#[test]
+fn stalled_created_body_keeps_posted_state() -> std::io::Result<()> {
+    let result = sandbox::run("post status 201 stalled", "issuecomment-4002", false)?;
+    assert_eq!(
+        result.record.routes,
+        Phase::Post.routes(false),
+        "201 must never cause a second write or reconciliation"
+    );
+    assert_eq!(result.code, 5, "incomplete body prevents verification");
+    assert_eq!(
+        result.document.get("write_state"),
+        Some(&json!("posted")),
+        "201 proves the write landed"
     );
     Ok(())
 }

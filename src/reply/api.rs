@@ -2,12 +2,12 @@
 
 use super::service::{ApiComment, PostAttempt, ReplyApi};
 use super::{Comment, CommentKind, Failure, Reference};
-use http::header::{ACCEPT, HeaderName};
-use octocrab::Octocrab;
 use serde_json::{Value, json};
+use transport::Transport;
 
 mod parse;
 mod response;
+mod transport;
 
 use parse::{created_at, parse_comment, string_field};
 use response::parse_response;
@@ -19,10 +19,10 @@ use std::{
     time::Duration,
 };
 
-/// An octocrab client bound to one token and one validated origin.
+/// A Hyper client bound to one token and one validated origin.
 pub(crate) struct ReplyHttpApi {
     /// Bound REST client using the dedicated credential.
-    client: Octocrab,
+    client: Transport,
     /// Number of attempted REST requests, including failures.
     requests: AtomicU32,
     /// Server timestamp of the target response, used for bounded reconciliation.
@@ -43,22 +43,7 @@ impl ReplyHttpApi {
         timeout: Duration,
         connect_timeout: Duration,
     ) -> Result<Self, Failure> {
-        let mut builder = Octocrab::builder()
-            .base_uri(origin)
-            .map_err(|_| Failure::usage("invalid_api_origin"))?;
-        builder = builder
-            .personal_token(token.to_owned())
-            .add_header(
-                HeaderName::from_static("x-github-api-version"),
-                "2022-11-28".to_owned(),
-            )
-            .add_header(ACCEPT, "application/vnd.github+json".to_owned())
-            .set_connect_timeout(Some(connect_timeout))
-            .set_read_timeout(Some(timeout))
-            .set_write_timeout(Some(timeout));
-        let client = builder
-            .build()
-            .map_err(|_| Failure::new("failed", "client_initialization_failed", 1))?;
+        let client = Transport::new(token, origin, connect_timeout)?;
         Ok(Self {
             client,
             requests: AtomicU32::new(0),
@@ -78,11 +63,7 @@ impl ReplyHttpApi {
     /// must never shift the reconciliation window.
     async fn fetch(&self, route: &str, date: Option<&OnceLock<String>>) -> Result<Value, Failure> {
         self.requests.fetch_add(1, Ordering::Relaxed);
-        let response = self
-            .client
-            ._get(route)
-            .await
-            .map_err(|_| Failure::new("upstream_unavailable", "network_error", 7))?;
+        let response = self.client.send(self.client.request(route, None)?).await?;
         if let Some(anchor) = date
             && let Some(header) = response
                 .headers()
@@ -96,40 +77,54 @@ impl ReplyHttpApi {
 
     /// Send the sole write and preserve uncertainty after dispatch.
     async fn post_json(&self, route: &str, attempt: &PostAttempt<'_>) -> Result<Value, Failure> {
-        attempt.dispatched();
+        let body = serde_json::to_vec(&json!({"body": attempt.body}))
+            .map_err(|_| Failure::usage("invalid_body"))?;
+        let request = self.client.request(route, Some(body))?;
         self.requests.fetch_add(1, Ordering::Relaxed);
         let deadline = tokio::time::Instant::now() + self.timeout;
-        let response = tokio::time::timeout_at(
-            deadline,
-            self.client
-                ._post(route, Some(&json!({"body": attempt.body}))),
-        )
-        .await
-        .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))?
-        .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))?;
-        if response.status().is_server_error() {
-            return Err(Failure::unverified("write_outcome_unknown", "unknown"));
-        }
-        let is_created = response.status().as_u16() == 201;
-        if is_created {
-            attempt.created();
-        }
-        if response.status().is_success() && !is_created {
-            return Err(Failure::unverified("unexpected_post_status", "unknown"));
-        }
-        tokio::time::timeout_at(deadline, parse_response(response))
+        attempt.dispatched();
+        let response = tokio::time::timeout_at(deadline, self.client.send(request))
             .await
-            .unwrap_or_else(|_| Err(Failure::new("upstream_unavailable", "network_timeout", 7)))
-            .map_err(|failure| {
-                if is_created {
-                    return Failure::unverified("post_response_invalid", "posted");
-                }
-                if failure.class == "upstream_unavailable" {
-                    Failure::unverified("write_outcome_unknown", "unknown")
-                } else {
-                    failure
-                }
-            })
+            .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))??;
+        decode_post(response, attempt, deadline).await
+    }
+}
+
+/// Classify authoritative headers before polling a potentially stalled body.
+async fn decode_post(
+    response: http::Response<hyper::body::Incoming>,
+    attempt: &PostAttempt<'_>,
+    deadline: tokio::time::Instant,
+) -> Result<Value, Failure> {
+    let status = response.status();
+    if status == http::StatusCode::CREATED {
+        attempt.created();
+        return tokio::time::timeout_at(deadline, parse_response(response))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(|| Failure::unverified("post_response_invalid", "posted"));
+    }
+    if status.is_redirection() {
+        return Err(Failure::new(
+            "upstream_unavailable",
+            "unexpected_redirect",
+            7,
+        ));
+    }
+    let Some(refusal) = response::refusal(status, response.headers(), &[]) else {
+        return Err(Failure::unverified("write_outcome_unknown", "unknown"));
+    };
+    // Only a 403 body can refine a header-only refusal to a secondary limit.
+    if status != http::StatusCode::FORBIDDEN || refusal.retryable {
+        return Err(refusal);
+    }
+    attempt.refused(refusal);
+    match tokio::time::timeout_at(deadline, parse_response(response)).await {
+        Ok(Err(error)) if error.retryable => Err(error),
+        _ => Err(attempt
+            .take_refusal()
+            .unwrap_or_else(|| Failure::authentication("permission_denied"))),
     }
 }
 

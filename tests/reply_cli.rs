@@ -194,3 +194,19 @@ async fn waits_for_stdin_only_until_the_deadline() -> Result<(), Box<dyn std::er
     );
     Ok(())
 }
+
+#[test]
+fn invalid_cli_timeout_precedes_selected_configuration() -> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    let output = reply()
+        .args(["-m", "hello", "--timeout", "0s", "--config-path"])
+        .arg(home.path().join("absent.toml"))
+        .output()?;
+    let error = diagnostic(&output, 2)?;
+    assert_eq!(
+        error.get("code").and_then(Value::as_str),
+        Some("invalid_timeout"),
+        "the CLI deadline must be established before preference discovery"
+    );
+    Ok(())
+}

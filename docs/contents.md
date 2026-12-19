@@ -47,6 +47,8 @@
   refuses a personal token.
 - [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) records the dedicated
   posting identity used by `vk reply`.
+- [ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates certificate
+  trust between `reply` and `resolve`.
 
 ## Migration guides
 

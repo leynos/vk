@@ -5105,6 +5105,7 @@ dependencies = [
  "http-body-util",
  "hyper 1.13.0",
  "hyper-rustls",
+ "hyper-timeout",
  "hyper-util",
  "insta",
  "libc",

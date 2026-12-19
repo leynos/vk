@@ -2,9 +2,15 @@
 
 ## Status
 
+Amended by ADR-0005 (2026-12-19).
+
 Accepted for the experimental command on 19 December 2026. The original 14
 December proposal was amended before implementation to exclude account
 selection. The existing filename preserves incoming links.
+
+## Date
+
+2026-12-19.
 
 ## Context and problem statement
 
@@ -56,3 +62,9 @@ the active GitHub CLI account invalidates the trust assertion unless it still
 identifies the intended lifecycle account. Explicit configuration avoids that
 dependency. The login check establishes identity at invocation time. It cannot
 defend against another process able to rewrite both trusted files.
+
+## Amendments
+
+[ADR 0005](adr-0005-isolate-reply-transport.md) replaces the shared certificate
+root selection above with a reply-specific Hyper client. The identity decision
+is unchanged.

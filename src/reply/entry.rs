@@ -1,5 +1,8 @@
 //! Join CLI-only write inputs, layered preferences and trusted host settings.
 
+#[cfg(test)]
+mod tests;
+
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -32,9 +35,10 @@ pub(crate) async fn run_reply(
     env: &ProcessEnv,
 ) -> u8 {
     let start = Instant::now();
-    let prefs = match preferences(&cli, config_path) {
-        Ok(prefs) => prefs,
-        Err(error) => return report(cli.json, &error),
+    let early_json = cli.json;
+    let (cli, prefs) = match load_preferences(cli, config_path, start, preferences).await {
+        Ok(loaded) => loaded,
+        Err(error) => return report(early_json, &error),
     };
     let json = prefs.json;
     if !json {
@@ -46,9 +50,25 @@ pub(crate) async fn run_reply(
         .instrument(span)
         .await;
     match result {
-        Ok(result) => render(json, &result).map_or(1, |()| 0),
+        Ok(result) => match render(json, &result) {
+            Ok(()) => 0,
+            Err(_) => report(json, &output_failure(result)),
+        },
         Err(error) => report(json, &error),
     }
+}
+
+/// A broken output stream cannot undo a verified remote write. Keep its
+/// recovery information separate from potentially sensitive I/O error text.
+fn output_failure(result: ReplyResult) -> Failure {
+    let mut failure = Failure::new("failed", "output_failed", 1);
+    failure.message = "Could not write the reply result to stdout.".into();
+    failure.tracking_id = Some(result.tracking.id);
+    if let Some(reply) = result.reply {
+        failure.write_state = "posted";
+        failure.reply_url = Some(reply.url);
+    }
+    failure
 }
 
 /// Only reply-owned spans may reach stderr, even with a broad `RUST_LOG`.
@@ -66,6 +86,38 @@ fn init_tracing(env: &impl EnvSource) {
         .with_ansi(false)
         .with_writer(io::stderr)
         .init();
+}
+
+/// Both the provisional startup budget and the merged deadline use the same
+/// start time, so preference loading never resets the invocation clock.
+fn deadline(start: Instant, options: &ReplyArgs) -> Result<Instant, Failure> {
+    let duration = watch::duration::parse_timeout(options.timeout.as_deref().unwrap_or("60s"))
+        .ok()
+        .filter(|duration| *duration <= Duration::from_mins(10))
+        .ok_or_else(|| Failure::usage("invalid_timeout"))?;
+    Ok(start + duration)
+}
+
+/// Only the CLI or the default can bound the initial read. The worker owns
+/// its inputs and performs no writes if the caller exits during a stalled read.
+async fn load_preferences(
+    cli: ReplyArgs,
+    path: Option<&Path>,
+    start: Instant,
+    load: impl FnOnce(&ReplyArgs, Option<&Path>) -> Result<ReplyArgs, Failure> + Send + 'static,
+) -> Result<(ReplyArgs, ReplyArgs), Failure> {
+    let limit = deadline(start, &cli)?;
+    let selected = path.map(Path::to_path_buf);
+    let task = tokio::task::spawn_blocking(move || {
+        let prefs = load(&cli, selected.as_deref())?;
+        Ok((cli, prefs))
+    });
+    tokio::select! {
+        biased;
+        () = watch::cancellation() => Err(Failure::new("interrupted", "interrupted", 130)),
+        () = tokio::time::sleep_until(limit) => Err(Failure::new("timeout", "timeout", 8)),
+        result = task => result.map_err(|_| Failure::new("failed", "input_unavailable", 1))?,
+    }
 }
 
 /// Merge only ordinary preferences. The validated source and target always come from argv.
@@ -96,11 +148,7 @@ async fn invoke(
     if global.github_token.is_some() || global.transcript.is_some() {
         return Err(Failure::usage("incompatible_option"));
     }
-    let timeout = watch::duration::parse_timeout(prefs.timeout.as_deref().unwrap_or("60s"))
-        .ok()
-        .filter(|duration| *duration <= Duration::from_mins(10))
-        .ok_or_else(|| Failure::usage("invalid_timeout"))?;
-    let deadline = start + timeout;
+    let deadline = deadline(start, prefs)?;
 
     let (input, api, lifecycle) = tokio::select! {
         biased;

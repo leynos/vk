@@ -28,7 +28,8 @@ struct Run {
 
 impl Run {
     /// Each test owns a single-thread runtime that drops the server at teardown.
-    fn start(case: &str, args: &[&str]) -> io::Result<Self> {
+    /// Configure stdout before spawning so failure tests have no reader race.
+    fn with_stdout(case: &str, args: &[&str], stdout: Stdio) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
@@ -65,7 +66,7 @@ impl Run {
             ])
             .args(args)
             .kill_on_drop(true)
-            .stdout(Stdio::piped())
+            .stdout(stdout)
             .stderr(Stdio::piped())
             .spawn()?;
         Ok(Self {
@@ -111,21 +112,23 @@ impl Run {
 
 #[cfg(unix)]
 #[rstest]
-#[case("a stalled identity", "GET /user", 130, "not_posted")]
-#[case(
-    "a stalled POST",
-    "POST /repos/acme/widgets/issues/123/comments",
-    5,
-    "unknown"
-)]
+#[case::before_dispatch(false)]
+#[case::after_dispatch(true)]
 #[tokio::test]
 async fn interruption_preserves_dispatch(
-    #[case] case: &str,
-    #[case] route: &str,
-    #[case] exit: i32,
-    #[case] state: &str,
+    #[case] dispatched: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let run = Run::start(case, &["--json"])?;
+    let (case, route, exit, state) = if dispatched {
+        (
+            "a stalled POST",
+            "POST /repos/acme/widgets/issues/123/comments",
+            5,
+            "unknown",
+        )
+    } else {
+        ("a stalled identity", "GET /user", 130, "not_posted")
+    };
+    let run = Run::with_stdout(case, &["--json"], Stdio::piped())?;
     run.interrupt_at(route).await?;
     let output = run.finish().await?;
     assert_eq!(
@@ -147,7 +150,7 @@ async fn interruption_preserves_dispatch(
 
 #[tokio::test]
 async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
-    let run = Run::start("human preview", &["--dry-run"])?;
+    let run = Run::with_stdout("human preview", &["--dry-run"], Stdio::piped())?;
     let output = run.finish().await?;
     assert!(output.status.success(), "preview should succeed");
     let trace = String::from_utf8(output.stderr)?;
@@ -180,7 +183,7 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::test]
 async fn human_verified_reply() -> Result<(), Box<dyn std::error::Error>> {
-    let run = Run::start("human write", &[])?;
+    let run = Run::with_stdout("human write", &[], Stdio::piped())?;
     let output = run.finish().await?;
     assert!(output.status.success(), "verified write should succeed");
     insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
@@ -188,4 +191,88 @@ async fn human_verified_reply() -> Result<(), Box<dyn std::error::Error>> {
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
     Ok(())
+}
+
+#[cfg(unix)]
+#[rstest]
+#[case::posted(false)]
+#[case::preview(true)]
+#[tokio::test]
+async fn closed_stdout_preserves_recovery_fields(
+    #[case] preview: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::Value;
+    let (args, state, url) = if preview {
+        (vec!["--json", "--dry-run"], "not_posted", None)
+    } else {
+        (
+            vec!["--json"],
+            "posted",
+            Some("https://github.com/acme/widgets/pull/123#issuecomment-6001"),
+        )
+    };
+    let (reader, writer) = io::pipe()?;
+    drop(reader);
+    let run = Run::with_stdout("closed stdout", &args, Stdio::from(writer))?;
+    let record = Arc::clone(&run.record);
+    let output = run.finish().await?;
+    assert_write_count(&record, !preview);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "broken stdout is a delivery failure"
+    );
+    let error: Value = serde_json::from_slice(&output.stderr)?;
+    assert_eq!(
+        error.get("code").and_then(Value::as_str),
+        Some("output_failed"),
+        "diagnose the failed stream"
+    );
+    assert_eq!(
+        error.get("write_state").and_then(Value::as_str),
+        Some(state),
+        "retain the remote outcome"
+    );
+    assert_eq!(
+        error.get("tracking_id").and_then(Value::as_str),
+        Some(github::PREVIOUS),
+        "retain the correlation ID"
+    );
+    assert_eq!(
+        error.get("reply_url").and_then(Value::as_str),
+        url,
+        "only a verified result carries a URL"
+    );
+    assert_eq!(
+        error.get("retryable").and_then(Value::as_bool),
+        Some(false),
+        "never invite blind retries"
+    );
+    Ok(())
+}
+
+/// Verify the remote effects independently of the output diagnostic.
+#[cfg(unix)]
+fn assert_write_count(record: &Mutex<Record>, posted: bool) {
+    let log = record
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let writes = log
+        .routes
+        .iter()
+        .filter(|route| route.starts_with("POST "))
+        .count();
+    assert_eq!(
+        writes,
+        usize::from(posted),
+        "rendering must never cause a retry"
+    );
+    let verified = log
+        .routes
+        .iter()
+        .any(|route| route == "GET /repos/acme/widgets/issues/comments/6001");
+    assert_eq!(
+        verified, posted,
+        "a real write must reach read-back before output fails"
+    );
 }

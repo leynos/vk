@@ -1,7 +1,7 @@
 //! Duplicate placement, single dispatch and independent read-back verification.
 
 use super::{ApiComment, Comment, CommentKind, Failure, ReplyApi, RunInput, stage};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use tokio::time::Instant;
 
 /// Observable write phases independent of parsing the POST response body.
@@ -10,6 +10,8 @@ pub(crate) struct PostAttempt<'a> {
     pub(crate) body: &'a str,
     /// Stays available to the caller when cancellation drops the future.
     phase: Cell<PostPhase>,
+    /// Definite HTTP refusal received before response-body decoding.
+    refusal: RefCell<Option<Failure>>,
 }
 
 /// Last observed stage of the one attempted write.
@@ -21,6 +23,8 @@ enum PostPhase {
     Dispatched,
     /// GitHub returned HTTP 201.
     Created,
+    /// GitHub returned a definitive 4xx rejection.
+    Refused,
 }
 
 impl<'a> PostAttempt<'a> {
@@ -29,6 +33,7 @@ impl<'a> PostAttempt<'a> {
         Self {
             body,
             phase: Cell::new(PostPhase::Idle),
+            refusal: RefCell::new(None),
         }
     }
     /// The HTTP request future has started and may have sent bytes.
@@ -38,6 +43,15 @@ impl<'a> PostAttempt<'a> {
     /// GitHub returned HTTP 201, so a comment is known to exist.
     pub(crate) fn created(&self) {
         self.phase.set(PostPhase::Created);
+    }
+    /// Preserve a definite refusal even when decoding or cancellation fails.
+    pub(crate) fn refused(&self, failure: Failure) {
+        self.refusal.replace(Some(failure));
+        self.phase.set(PostPhase::Refused);
+    }
+    /// Return the definitive refusal once for request-local timeout handling.
+    pub(crate) fn take_refusal(&self) -> Option<Failure> {
+        self.refusal.borrow_mut().take()
     }
     /// Snapshot the phase when a timeout or interruption cancels the future.
     fn phase(&self) -> PostPhase {
@@ -162,6 +176,9 @@ fn classify_cancel(attempt: &PostAttempt<'_>, error: Failure) -> Failure {
         PostPhase::Idle => error,
         PostPhase::Created => Failure::unverified("post_response_invalid", "posted"),
         PostPhase::Dispatched => unknown(),
+        PostPhase::Refused => attempt
+            .take_refusal()
+            .unwrap_or_else(|| Failure::new("failed", "rejected", 1)),
     }
 }
 

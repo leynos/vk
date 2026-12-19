@@ -66,7 +66,33 @@ pub(super) async fn serve(
 }
 
 /// Response body type used by the HTTP test adapter.
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<http_body_util::combinators::BoxBody<Bytes, io::Error>>;
+
+/// Adapt a complete response to the same type as a broken body.
+fn complete(body: Bytes) -> http_body_util::combinators::BoxBody<Bytes, io::Error> {
+    Full::new(body).map_err(|never| match never {}).boxed()
+}
+
+/// Deliver response headers and a partial frame before delaying or closing.
+fn partial(status: u16, truncated: bool) -> io::Result<Reply> {
+    use futures::{StreamExt, stream};
+    use hyper::body::Frame;
+
+    let first = stream::iter([Ok(Frame::data(Bytes::from_static(b"{")))]);
+    let end = stream::once(async move {
+        if !truncated {
+            return std::future::pending().await;
+        }
+        // Give Hyper a scheduling boundary to flush the response headers.
+        tokio::task::yield_now().await;
+        Err(io::Error::from(io::ErrorKind::UnexpectedEof))
+    });
+    let body = http_body_util::StreamBody::new(first.chain(end));
+    Response::builder()
+        .status(status)
+        .body(BodyExt::boxed(body))
+        .map_err(io::Error::other)
+}
 
 /// Encode a GitHub document with a deterministic clock.
 fn response(status: u16, document: &Value) -> io::Result<Reply> {
@@ -74,7 +100,7 @@ fn response(status: u16, document: &Value) -> io::Result<Reply> {
         .status(status)
         .header("content-type", "application/json")
         .header("date", "Sat, 12 Dec 2026 10:11:12 GMT")
-        .body(Full::new(Bytes::from(document.to_string())))
+        .body(complete(Bytes::from(document.to_string())))
         .map_err(io::Error::other)
 }
 
@@ -183,7 +209,7 @@ impl Github {
             return Response::builder()
                 .status(307)
                 .header("location", &self.destination)
-                .body(Full::new(Bytes::new()))
+                .body(complete(Bytes::new()))
                 .map_err(io::Error::other);
         }
         let login = if self.case == "the lifecycle account" {
@@ -274,6 +300,9 @@ fn comment(id: u64, login: &str, root: Option<u64>, body: &str) -> Value {
 fn scripted_failure(script: &str) -> io::Result<Reply> {
     let (status, signal) = script.split_once(' ').unwrap_or((script, ""));
     let status = status.parse::<u16>().map_err(io::Error::other)?;
+    if matches!(signal, "truncated" | "stalled") {
+        return partial(status, signal == "truncated");
+    }
     let message = if signal == "message" {
         "secondary RATE LIMIT, fixture-detail"
     } else {

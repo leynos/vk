@@ -62,6 +62,7 @@ hyper-rustls = { version = "0.27", default-features = false, features = [
     "tls12",
 ] }
 http-body-util = "0.1"
+hyper-timeout = "0.5.2"
 markup5ever_rcdom = "0.35.0"
 metrics = "0.24.6"
 # Patch updates within octocrab 0.54 are accepted; widening to 0.55 requires
@@ -72,7 +73,6 @@ octocrab = { version = "~0.54", default-features = false, features = [
     "jwt-rust-crypto",
     "rustls",
     "rustls-ring",
-    "rustls-webpki-tokio",
     "timeout",
 ] }
 ortho_config = "0.12.0"

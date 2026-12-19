@@ -260,6 +260,11 @@ The `--timeout` deadline also covers the `gh` child of the lifecycle lookup
 
 A preview still needs the posting identity and target author. It makes no write.
 
+The CLI timeout or the default bounds preference loading. A timeout from the
+merged configuration applies from the original start. A failed stdout write
+yields exit 1 and an `output_failed` diagnostic on stderr when possible,
+including the tracking ID and any verified reply URL and `posted` state.
+
 ### Human output
 
 Without `--json`, a successful reply prints the new comment's URL on the first
@@ -1086,8 +1091,8 @@ operational collection path is claimed.
   origin, and cleared on drop. They are never in an argument vector, an
   environment variable, a log, a diagnostic, a snapshot, or a transcript.
 - **Origin pinning.** The origin comes from the `[reply]` table alone. The
-  octocrab client has redirects disabled. A loopback test checks that no
-  request reaches a second origin after a redirect.
+  Hyper client never follows redirects. A loopback test checks that no request
+  reaches a second origin after a redirect.
 - **Fail closed.** A missing, over-permissive, empty, or malformed token file or
   configuration file; a lifecycle login that cannot be established; an
   unverifiable identity; and an unclassifiable author each stop the command
@@ -1122,9 +1127,8 @@ supersede its reply path afterwards.
   caller, ignores a 404, reads nothing back, returns no URL, passes the
   fragment's identifier without finding the thread's first comment, and exists
   only behind a non-default feature. Each of those is the opposite of a
-  requirement here. What is worth reusing is narrower: `ref_parser`, the
-  octocrab construction with the pinned headers, the base-URL normalization,
-  and the shape of the reply metrics.
+  requirement here. What is worth reusing is narrower: `ref_parser`, the pinned
+  REST headers, the base-URL normalization, and the shape of the reply metrics.
 - **Do not add `--resolve` to `reply`.** Resolving a thread needs an actor
   GitHub permits to resolve it, which is the caller's token, while replying
   must use a posting token. One command holding both would blur the identity
@@ -1150,7 +1154,7 @@ credentials. The following modules live under `src/reply/`.
 | `service`             | Own the API port and order preflight, target reads and composition.          |
 | `service/publication` | Search for duplicates, dispatch once and verify the result.                  |
 | `service/output`      | Construct the result document from validated metadata.                       |
-| `api`                 | Implement REST operations with octocrab.                                     |
+| `api`                 | Implement REST operations with Hyper.                                        |
 | `outcome`             | Keep write state and stable failure fields together.                         |
 
 _Table 13: Reply module responsibilities._
@@ -1160,11 +1164,12 @@ comment grammar retains the optional number and rejects unsupported fragments.
 Shared watch helpers provide duration parsing, cancellation and early output
 detection. Neither command delegates its application policy to the other.
 
-REST goes through octocrab's raw `_get` and `_post` routes, as ADR 001 decided
-for REST and as `resolve` does, so that status and header handling stay in
-`vk`.[^9] The `retry` feature of octocrab is already excluded in `Cargo.toml`,
-which is what makes the single-write invariant hold beneath the command. The
-GraphQL client, with its five-attempt retry, is not used by `reply` at all.
+[ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates the reply client
+from the native trust roots of `resolve`.[^9] The adapter uses the same Hyper
+and rustls stack as watch, with bundled WebPKI roots. A separate pool disables
+retries on stale connections. The adapter reads status before body bytes to
+preserve HTTP 201 and definite refusals on cancellation. Only a 403 may need
+body text to identify a secondary rate limit.
 
 The API port and injected environment support deterministic tests. The
 implementation uses `uuid` for tracking, `toml` for trusted settings and
@@ -1502,7 +1507,7 @@ to GitHub.
 3. **Credential and identity.** Reuse the private-file reader, validate the
    configured token, resolve the lifecycle login and preflight the credential.
    Acceptance: Table 8, the lifecycle tests, and the redaction tests pass.
-4. **API adapter and pipeline.** Add the octocrab adapter, the pipeline in
+4. **API adapter and pipeline.** Add the Hyper adapter, the pipeline in
    §8, classification, verification, and reconciliation. Acceptance: the
    ordering tests pass, including "never more than one `POST`".
 5. **Output and exit classes.** Add both renderers, the diagnostic type, and

@@ -53,7 +53,7 @@ pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcom
             "--message",
             "Applied.",
             "--timeout",
-            if case == "a stalled POST" { "1s" } else { "5s" },
+            if case.contains("stalled") { "1s" } else { "5s" },
         ]);
     if case == "a hostile selected configuration" {
         selected_config(&dir, &mut command, home.path(), sink.local_addr()?)?;

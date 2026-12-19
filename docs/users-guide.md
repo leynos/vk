@@ -248,6 +248,10 @@ tracking, verification, duplicate status and request count, or one
 failure, 2 usage, 3 authentication, 4 unavailable target, 5 unverified outcome,
 6 rate limit, 7 upstream failure, 8 timeout and 130 interruption.
 
+If stdout fails, `output_failed` on stderr includes the tracking ID and any
+verified reply URL. A refusal from GitHub remains `not_posted` even if the
+response body is interrupted. A 201 response establishes `posted` immediately.
+
 **Read `write_state` before retrying.** For `posted`, inspect the comment. For
 `unknown`, allow time for the write to land and inspect the discussion. For
 `not_posted`, correct the error first. Respect `retry_after_seconds`. The
