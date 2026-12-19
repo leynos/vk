@@ -175,6 +175,11 @@ revert cannot retract an already published comment.
   identified blocked stdout and stalled preflight responses. A full socket and
   stalled 403 and 429 bodies reproduced all three failures before repair.
 
+- [x] 2026-12-19. The
+  [fourth assessment](https://github.com/leynos/vk/pull/473#issuecomment-7875613628)
+  prompted bounded stderr delivery, partial output guidance, opt-in metrics
+  collection and Unicode composition properties across both target kinds.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

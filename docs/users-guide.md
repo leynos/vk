@@ -237,9 +237,9 @@ hidden marker carries the ID. The command prints the URL and tracking ID. It
 never waits for a response. The default deadline is 60 seconds, with a maximum
 `--timeout 10m`.
 
-Set `VK_REPLY_TRACE=1` for stage timings and the outcome on stderr in human
-mode. This enables only the command's own events. JSON mode always suppresses
-tracing, even with `RUST_LOG=trace`.
+Set `VK_REPLY_TRACE=1` for stage timings, attempt counts and the outcome on
+stderr in human mode. This enables only the command's own events. JSON mode
+always suppresses tracing, even with `RUST_LOG=trace`.
 
 With `--json`, stdout contains one `vk.reply.result` with target, reply,
 tracking, verification, duplicate status and request count, or one
@@ -250,6 +250,10 @@ failure, 2 usage, 3 authentication, 4 unavailable target, 5 unverified outcome,
 
 The deadline includes delivery to stdout. If stdout fails or remains blocked,
 `output_failed` on stderr includes the tracking ID and any verified reply URL.
+Discard stdout on any non-zero exit. A stalled or broken stream may already
+have accepted part of the document. Diagnostics are best effort. A blocked
+stderr can lose diagnostics after 100 ms.
+
 A refusal from GitHub remains `not_posted` even if the response body is
 interrupted. A 201 response establishes `posted` immediately.
 

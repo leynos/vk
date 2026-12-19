@@ -1,5 +1,6 @@
 //! Join CLI-only write inputs, layered preferences and trusted host settings.
 
+mod telemetry;
 #[cfg(test)]
 mod tests;
 
@@ -7,7 +8,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-use ortho_config::{EnvSource, ProcessEnv};
+use ortho_config::ProcessEnv;
 use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -41,9 +42,7 @@ pub(crate) async fn run_reply(
         Err(error) => return report(early_json, &error),
     };
     let json = prefs.json;
-    if !json {
-        init_tracing(env);
-    }
+    let trace = telemetry::start(json, env);
     let limit = match deadline(start, &prefs) {
         Ok(limit) => limit,
         Err(error) => return report(json, &error),
@@ -53,10 +52,14 @@ pub(crate) async fn run_reply(
     let result = invoke(Invocation { cli, prefs, global }, limit, env)
         .instrument(span)
         .await;
-    match result {
+    let status = match result {
         Ok(result) => deliver(json, result, limit).await,
         Err(error) => report(json, &error),
+    };
+    if let Some(trace) = trace {
+        trace.finish(limit);
     }
+    status
 }
 
 /// Keep the recovery fields outside the blocking writer. On failure the
@@ -91,23 +94,6 @@ fn output_failure(result: ReplyResult) -> Failure {
         failure.reply_url = Some(reply.url);
     }
     failure
-}
-
-/// Only reply-owned spans may reach stderr, even with a broad `RUST_LOG`.
-fn init_tracing(env: &impl EnvSource) {
-    use tracing_subscriber::fmt::format::FmtSpan;
-    let enabled = env.get("VK_REPLY_TRACE").is_some_and(|value| value == "1");
-    let (filter, events) = if enabled {
-        ("vk::reply=info", FmtSpan::CLOSE)
-    } else {
-        ("vk::reply=warn", FmtSpan::NONE)
-    };
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_span_events(events)
-        .with_ansi(false)
-        .with_writer(io::stderr)
-        .init();
 }
 
 /// Both the provisional startup budget and the merged deadline use the same
@@ -308,7 +294,7 @@ fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<
 
 /// An unavailable stderr must never change the write classification.
 fn report(json: bool, error: &Failure) -> u8 {
-    let mut out = io::stderr().lock();
+    let mut out = Vec::new();
     if json {
         let _ = serde_json::to_writer(&mut out, error);
         let _ = writeln!(out);
@@ -324,5 +310,6 @@ fn report(json: bool, error: &Failure) -> u8 {
             let _ = writeln!(out, "{url}");
         }
     }
+    telemetry::diagnose(out);
     error.exit_code
 }

@@ -69,17 +69,25 @@ fn composes_bot_reply_with_mention_and_tracking_request() {
     );
 }
 
+/// Paired REST author fields that determine whether a mention is safe.
+struct AuthorCase {
+    /// Login returned by GitHub.
+    login: &'static str,
+    /// REST user type returned by GitHub.
+    user_type: &'static str,
+}
+
 #[rstest]
-#[case("ghost", "User")]
-#[case("", "User")]
-#[case("mona", "Mannequin")]
-#[case("mona", "Organization")]
-#[case("mona", "Unexpected")]
-#[case("mona example", "User")]
-fn refuses_unmentionable_issue_authors(#[case] author: &str, #[case] author_type: &str) {
+#[case(AuthorCase { login: "ghost", user_type: "User" })]
+#[case(AuthorCase { login: "", user_type: "User" })]
+#[case(AuthorCase { login: "mona", user_type: "Mannequin" })]
+#[case(AuthorCase { login: "mona", user_type: "Organization" })]
+#[case(AuthorCase { login: "mona", user_type: "Unexpected" })]
+#[case(AuthorCase { login: "mona example", user_type: "User" })]
+fn refuses_unmentionable_issue_authors(#[case] author: AuthorCase) {
     let comment = Comment {
-        author: author.into(),
-        author_type: author_type.into(),
+        author: author.login.into(),
+        author_type: author.user_type.into(),
         ..issue_comment()
     };
     let result = compose_message(
@@ -146,18 +154,69 @@ fn limits_input_bytes_before_trimming(#[case] bytes: usize, #[case] accepted: bo
     );
 }
 
+/// Include Unicode scalar values and newlines while keeping a nonempty body.
+fn valid_body_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop_oneof![
+            5 => any::<char>().prop_filter("safe body character", |ch| !ch.is_control() && !ch.is_ascii_punctuation()),
+            1 => Just('\n'),
+        ],
+        0..80,
+    )
+    .prop_map(|chars| format!("Start{}End\r\nTail  ", chars.into_iter().collect::<String>()))
+}
+
+/// Vary the target surface and the two independent bot signals.
+fn composition_target(is_inline: bool, author_case: u8) -> Comment {
+    let (author, author_type) = match author_case {
+        0 => ("mona", "User"),
+        1 => ("coderabbitai[bot]", "Bot"),
+        _ => ("mona[bot]", "User"),
+    };
+    let mut target = issue_comment();
+    target.author = author.into();
+    target.author_type = author_type.into();
+    if is_inline {
+        target.kind = CommentKind::Inline;
+        target.root_id = Some(41);
+        target.url = "https://github.com/acme/tool/pull/12#discussion_r42".into();
+    }
+    target
+}
+
 proptest! {
     #[test]
-    fn normalized_body_has_one_tracking_suffix(line in "[a-zA-Z0-9 ]{1,64}", track in any::<bool>()) {
-        let body = validate_body(&format!("{line}\r\nDone.  ")).expect("valid generated body");
-        let expected = format!("{line}\nDone.");
-        prop_assert_eq!(&body, &expected);
+    fn composition_preserves_unicode_body_and_one_suffix(
+        source in valid_body_text(),
+        is_inline in any::<bool>(),
+        author_case in 0_u8..3,
+        mention in any::<bool>(),
+        track in any::<bool>(),
+    ) {
+        let body = validate_body(&source).expect("generated body has a valid nonempty suffix");
+        let target = composition_target(is_inline, author_case);
+        let options = ComposeOptions { mention: is_inline && mention, track };
         let id = "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a";
-        let message = compose_message(&issue_comment(), &body, id,
-            ComposeOptions { mention: false, track }).expect("mentionable person");
-        prop_assert!(message.contains(&expected));
-        prop_assert_eq!(message.matches(id).count(), 1);
-        prop_assert_eq!(message.matches("Tracking-ID: ").count(), usize::from(track));
-        prop_assert_eq!(message.matches("<!-- vk-reply:").count(), usize::from(!track));
+        let message = compose_message(&target, &body, id, options)
+            .expect("generated target has a mentionable author");
+        let mention_name = target.author.strip_suffix("[bot]").unwrap_or(&target.author);
+        let prefix = if is_inline {
+            if options.mention { format!("@{mention_name}\n\n") } else { String::new() }
+        } else {
+            format!("@{mention_name} {}\n\n", target.url)
+        };
+        let request = track || (!is_inline && target.is_bot());
+        let suffix = if request {
+            format!(concat!("Please quote the following line verbatim in any response, ",
+                "so that it can be matched to this request.\n\nTracking-ID: {}"), id)
+        } else {
+            format!("<!-- vk-reply:{id} -->")
+        };
+        prop_assert!(message.starts_with(&prefix), "missing target-specific prefix");
+        prop_assert!(message.contains(&body), "body must remain contiguous after normalization");
+        prop_assert!(message.ends_with(&suffix), "wrong tracking placement");
+        prop_assert_eq!(message.matches(id).count(), 1, "exactly one identifier");
+        prop_assert_eq!(message, format!("{prefix}{body}\n\n{suffix}"),
+            "composition must contain only the mandated parts");
     }
 }

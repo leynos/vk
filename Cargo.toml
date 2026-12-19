@@ -65,6 +65,7 @@ http-body-util = "0.1"
 hyper-timeout = "0.5.2"
 markup5ever_rcdom = "0.35.0"
 metrics = "0.24.6"
+metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
 # Patch updates within octocrab 0.54 are accepted; widening to 0.55 requires
 # review. The `retry` feature is deliberately excluded so the REST reply path
 # stays retry-free (see docs/adrs/adr-0001-github-api-client-modernisation.md).
@@ -125,7 +126,6 @@ mockall = "0.15.0"
 bytes = "1"
 futures = "0.3"
 insta = { version = "1.43", features = ["redactions"] }
-metrics-util = { version = "0.20.4", features = ["debugging"] }
 proptest = "1.11.0"
 trybuild = "1.0.116"
 

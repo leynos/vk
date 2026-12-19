@@ -301,7 +301,7 @@ Rules that hold across these modules:
 - `watch::telemetry` owns every watch metric, listed in the table below. Labels
   are fixed classes, never paths, tokens, or raw errors. A `RequestRecord`
   records each request or stream opening once, as `cancelled` if it is dropped.
-  Neither the library nor the `vk` binary installs a recorder, so metrics are
+  Neither the library nor the watch command installs a recorder, so metrics are
   collected only where an embedder installs one; the clock is still read and a
   `debug` event is emitted for each, shown with
   `RUST_LOG=vk::watch::telemetry=debug`. Tests capture counters and histogram
@@ -859,7 +859,13 @@ The service owns `PostAttempt` for the lifetime of one attempted write. The
 adapter records dispatch, HTTP 201 or a definite refusal before reading the
 response body. Cancellation consults this state even when the transport future
 is dropped. Keep it local to the invocation. For tracing, use
-`VK_REPLY_TRACE=1` in human mode. The executable tests check stage names,
+`VK_REPLY_TRACE=1` in human mode. Only the reply entry point installs the
+`metrics-util` debugging recorder for this mode. Inspect
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` on stderr. The
+entry point buffers up to 16 KiB of traces and uses a short-lived thread for
+each final stderr write. A stalled descriptor belongs to the process until
+exit. Diagnostics have 100 ms grace and optional traces use at most 100 ms
+within the deadline. The executable tests check metric values, stage names,
 redaction and JSON isolation. Unix signal tests wait for the loopback service
 to receive a specific request before sending `SIGTERM` to the owned child.
 

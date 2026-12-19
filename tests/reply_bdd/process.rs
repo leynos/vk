@@ -15,6 +15,10 @@ use tokio::time::timeout;
 use super::github::{self, Record};
 use super::sandbox::write;
 
+#[cfg(unix)]
+#[path = "process/backpressure.rs"]
+mod backpressure;
+
 /// Keep the temporary home alive until the child exits.
 struct Run {
     /// Synthetic settings and credential files.
@@ -30,6 +34,11 @@ impl Run {
     /// Each test owns a single-thread runtime that drops the server at teardown.
     /// Configure stdout before spawning so failure tests have no reader race.
     fn with_stdout(case: &str, args: &[&str], stdout: Stdio) -> io::Result<Self> {
+        Self::with_streams(case, args, stdout, Stdio::piped())
+    }
+
+    /// Supply live peers before spawning so backpressure exists from startup.
+    fn with_streams(case: &str, args: &[&str], stdout: Stdio, stderr: Stdio) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
@@ -48,6 +57,12 @@ impl Run {
             case.into(),
             Arc::clone(&record),
         ));
+        let body = if case == "large preview" {
+            // Each of these characters expands to six bytes on the JSON wire.
+            "\u{1}".repeat(60_000)
+        } else {
+            "Private body.".to_owned()
+        };
         let child = Command::new(env!("CARGO_BIN_EXE_vk"))
             .env_clear()
             .env("HOME", home.path())
@@ -60,14 +75,14 @@ impl Run {
                 "--repo",
                 "acme/widgets",
                 "-m",
-                "Private body.",
+                &body,
                 "--tracking-id",
                 github::PREVIOUS,
             ])
             .args(args)
             .kill_on_drop(true)
             .stdout(stdout)
-            .stderr(Stdio::piped())
+            .stderr(stderr)
             .spawn()?;
         Ok(Self {
             _home: home,
@@ -154,7 +169,14 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
     let output = run.finish().await?;
     assert!(output.status.success(), "preview should succeed");
     let trace = String::from_utf8(output.stderr)?;
-    for field in ["run_id", "identity_preflight", "target_read", "preview"] {
+    for field in [
+        "run_id",
+        "identity_preflight",
+        "target_read",
+        "preview",
+        "vk_reply_attempts_total=1",
+        "vk_reply_stage_duration_seconds",
+    ] {
         assert!(trace.contains(field), "trace should contain {field}");
     }
     for private in [
@@ -214,7 +236,7 @@ async fn unavailable_stdout_preserves_recovery_fields(
         )
     };
     args.extend(["--timeout", "1s"]);
-    let (_reader, writer) = unavailable_stdout(blocked)?;
+    let (_reader, writer) = unavailable_stream(blocked)?;
     let run = Run::with_stdout("unavailable stdout", &args, writer)?;
     let record = Arc::clone(&run.record);
     let output = run.finish().await?;
@@ -282,7 +304,7 @@ fn assert_write_count(record: &Mutex<Record>, posted: bool) {
 /// A full, still-open stream forces a blocking write. Keep its peer alive
 /// through process exit, otherwise the test would only exercise a broken pipe.
 #[cfg(unix)]
-fn unavailable_stdout(
+fn unavailable_stream(
     blocked: bool,
 ) -> io::Result<(Option<std::os::unix::net::UnixStream>, Stdio)> {
     use std::io::Write;

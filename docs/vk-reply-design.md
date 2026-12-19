@@ -280,8 +280,12 @@ that carries `target`, `tracking`, and the composed `message`, and no `reply`.
 
 The framing follows the watch design: a completed operation writes exactly one
 result document and a newline to standard output and nothing to standard error;
-an operational failure writes nothing to standard output and exactly one
-diagnostic document to standard error.[^4]
+a failure before delivery writes nothing to standard output and sends one
+diagnostic document to standard error.[^4] If delivery itself fails, the peer
+may already have received some bytes. Discard standard output on every non-zero
+exit. Diagnostics have a separate 100 ms grace period, even after a timeout. A
+blocked or closed diagnostic stream can lose some or all bytes without changing
+the exit status or write classification.
 
 ```json
 {
@@ -1081,11 +1085,12 @@ a second place where requests can be correlated with accounts.
 Metrics follow the precedent of `src/resolve/rest_metrics.rs`:
 `vk_reply_attempts_total`, labelled by `surface` and a closed `outcome` set, and
 `vk_reply_stage_duration_seconds`, labelled by `stage`. Labels are
-low-cardinality and never hold a repository, a login, or an identifier. The
-binary installs no metrics recorder today, so these are observable only to a
-recorder a test or an embedding application installs; the tests assert a
-non-zero signal through the `metrics-util` debugging recorder, and no
-operational collection path is claimed.
+low-cardinality and never hold a repository, a login, or an identifier. In
+human mode, `VK_REPLY_TRACE=1` installs the `metrics-util` debugging recorder
+for one invocation. The binary emits the attempt count and stage samples
+through the same subscriber as the reply spans. It buffers at most 16 KiB and
+spends at most 100 ms of the remaining deadline on trace delivery. JSON mode
+installs neither subscriber nor recorder.
 
 ## 12. Security considerations
 
