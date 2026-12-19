@@ -330,8 +330,9 @@ names the thread's first comment and `reply.in_reply_to_id` repeats it.
 
 A diagnostic carries `schema_version`, `kind` (`vk.reply.diagnostic`), `class`,
 a stable `code`, `exit_code`, `retryable`, a safe `message`, `write_state`,
-and, when applicable, `tracking_id`, `retry_after_seconds`, and `reply_url`.
-`write_state` is the field a caller must read before doing anything else:
+and, when applicable, `tracking_id`, `retry_after_seconds`, `run_id`, and
+`reply_url`. The run ID correlates an invocation with its trace. `write_state`
+is the field a caller must read before doing anything else:
 
 | `write_state` | Meaning                                                                   |
 | ------------- | ------------------------------------------------------------------------- |
@@ -480,7 +481,8 @@ Two identity coincidences need a rule:
 
 - **The posting account authored the target.** The reply may proceed.
   Report the coincidence in `target.author_is_reply_author` and emit a safe
-  warning so the caller can check the reference.
+  warning in human mode so the caller can check the reference. JSON mode uses
+  the target field alone.
 - **The target was written by the lifecycle account.** It is an ordinary user
   mention. The lifecycle login is used only to reject posting tokens (§7),
   never to classify targets.
@@ -1199,6 +1201,12 @@ the deadline, and adds the request count to the result.
 A single shared cancellation future stays registered across all stages. The
 HTTP adapter uses `httpdate` to interpret date-valued retry headers. Only the
 decoded 403 message can supplement the header-based classification.
+
+The service accepts a stage port. Its runtime adapter owns deadline and
+cancellation handling, duration observations and reconciliation events. The
+entry adapter records `unverified_posted`, `unverified_unknown` and
+`unverified_not_posted` separately. Reconciliation logs use closed outcome
+names. No tracking ID is used as a span field.
 
 The API port and injected environment support deterministic tests. The
 implementation uses `uuid` for tracking, `toml` for trusted settings and

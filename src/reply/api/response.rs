@@ -11,14 +11,19 @@ use std::time::{SystemTime, UNIX_EPOCH};
 ///
 /// An empty body can be supplied when only headers have arrived. A complete
 /// 403 body can refine permission denial to a rate-limit failure.
-pub(super) fn refusal(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> Option<Failure> {
+pub(super) fn refusal(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+    observed: SystemTime,
+) -> Option<Failure> {
     if !status.is_client_error() {
         return None;
     }
     if is_rate_limited(status, headers, body) {
         let mut failure = Failure::new("rate_limited", "rate_limited");
         failure.retryable = true;
-        failure.retry_after_seconds = retry_after(headers, SystemTime::now());
+        failure.retry_after_seconds = retry_after(headers, observed);
         return Some(failure);
     }
     Some(match status {
@@ -89,13 +94,14 @@ fn epoch_seconds(time: SystemTime) -> u64 {
 pub(super) async fn parse_read<B>(
     response: http::Response<B>,
     deadline: tokio::time::Instant,
+    observed: SystemTime,
 ) -> Result<Value, Failure>
 where
     B: Body<Data = Bytes>,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let fallback = refusal(response.status(), response.headers(), &[]);
-    tokio::time::timeout_at(deadline, parse_response(response))
+    let fallback = refusal(response.status(), response.headers(), &[], observed);
+    tokio::time::timeout_at(deadline, parse_response(response, observed))
         .await
         .map_err(|_| {
             fallback.unwrap_or_else(|| Failure::new("upstream_unavailable", "network_timeout"))
@@ -103,7 +109,10 @@ where
 }
 
 /// Decode a bounded response and preserve definitive 4xx statuses if the body fails.
-pub(super) async fn parse_response<B>(response: http::Response<B>) -> Result<Value, Failure>
+pub(super) async fn parse_response<B>(
+    response: http::Response<B>,
+    observed: SystemTime,
+) -> Result<Value, Failure>
 where
     B: Body<Data = Bytes>,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -112,7 +121,7 @@ where
     let headers = response.headers().clone();
     // A 403 without rate headers is the only refusal whose body can
     // change its classification. Do not spend the deadline on the others.
-    if let Some(failure) = refusal(status, &headers, &[])
+    if let Some(failure) = refusal(status, &headers, &[], observed)
         .filter(|error| status != StatusCode::FORBIDDEN || error.retryable)
     {
         return Err(failure);
@@ -123,11 +132,11 @@ where
     {
         Ok(body) => body.to_bytes(),
         Err(_) => {
-            return Err(refusal(status, &headers, &[])
+            return Err(refusal(status, &headers, &[], observed)
                 .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large")));
         }
     };
-    if let Some(failure) = refusal(status, &headers, &body) {
+    if let Some(failure) = refusal(status, &headers, &body, observed) {
         return Err(failure);
     }
     if !status.is_success() {
@@ -178,8 +187,13 @@ mod tests {
     #[case::nested(r#"{"message":{"text":"rate limit"}}"#, false)]
     #[case::escaped(r#"{"message":"Secondary RaTe\u0020LiMiT"}"#, true)]
     fn rate_signal_requires_a_decoded_message(#[case] body: &str, #[case] limited: bool) {
-        let failure = refusal(StatusCode::FORBIDDEN, &HeaderMap::new(), body.as_bytes())
-            .expect("403 is a definite refusal");
+        let failure = refusal(
+            StatusCode::FORBIDDEN,
+            &HeaderMap::new(),
+            body.as_bytes(),
+            UNIX_EPOCH,
+        )
+        .expect("403 is a definite refusal");
         let expected = if limited {
             "rate_limited"
         } else {
@@ -194,13 +208,21 @@ mod tests {
     #[case::future("Thu, 01 Jan 1970 00:02:00 GMT", 60)]
     #[case::expired("Thu, 01 Jan 1970 00:00:30 GMT", 0)]
     #[case::malformed("tomorrow", 120)]
-    fn retry_hint_precedes_reset(#[case] hint: &str, #[case] seconds: u64) {
-        let mut headers = HeaderMap::new();
-        headers.insert("retry-after", hint.parse().expect("fixture header"));
-        headers.insert("x-ratelimit-reset", http::HeaderValue::from_static("180"));
+    #[tokio::test(start_paused = true)]
+    async fn retry_hint_precedes_reset(#[case] hint: &str, #[case] seconds: u64) {
+        let response = http::Response::builder()
+            .status(429)
+            .header("retry-after", hint)
+            .header("x-ratelimit-reset", "180")
+            .body(Stalled)
+            .expect("valid rate-limit headers");
         let observed = UNIX_EPOCH + Duration::from_secs(60);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let failure = parse_read(response, deadline, observed)
+            .await
+            .expect_err("429 is a rate limit");
         assert_eq!(
-            retry_after(&headers, observed),
+            failure.retry_after_seconds,
             Some(seconds),
             "incorrect delay for {hint}"
         );
@@ -216,7 +238,7 @@ mod tests {
             .body(Stalled)
             .expect("valid fixture response");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
-        let failure = parse_read(response, deadline)
+        let failure = parse_read(response, deadline, UNIX_EPOCH)
             .await
             .expect_err("stalled read");
         assert_eq!(failure.code, expected, "wrong fallback for HTTP {status}");
@@ -230,7 +252,7 @@ mod tests {
             .expect("valid fixture response");
         let failure = tokio::time::timeout(
             std::time::Duration::from_millis(10),
-            parse_response(response),
+            parse_response(response, UNIX_EPOCH),
         )
         .await
         .expect("401 status should not wait for body")
@@ -252,7 +274,7 @@ mod tests {
             .header("retry-after", "60")
             .body(Full::new(Bytes::from(vec![b'x'; 1_048_577])))
             .expect("valid fixture response");
-        let failure = parse_response(response)
+        let failure = parse_response(response, UNIX_EPOCH)
             .await
             .expect_err("rate-limit refusal is definite");
         assert_eq!(
@@ -272,7 +294,7 @@ mod tests {
             .status(422)
             .body(Full::new(Bytes::new()))
             .expect("valid fixture response");
-        let failure = parse_response(response)
+        let failure = parse_response(response, UNIX_EPOCH)
             .await
             .expect_err("422 is a definite refusal");
         assert_eq!(

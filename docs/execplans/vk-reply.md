@@ -197,6 +197,12 @@ revert cannot retract an already published comment.
   and checks for time overflow, redirects, paging, unreadable comment bodies,
   recovery URLs, stalled refusals and both forms of retry delay.
 
+- [x] 2026-12-19. A further
+  [assessment](https://github.com/leynos/vk/pull/473#issuecomment-7876657194)
+  identified a missing human warning without tracing. The stage port now
+  reports the coincidence independently. Pre-merge checks also prompted
+  injected time sources, typed server times and distinct recovery signals.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

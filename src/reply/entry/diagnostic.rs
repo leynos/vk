@@ -28,6 +28,9 @@ pub(crate) struct Diagnostic<'a> {
     /// Known public URL when a write landed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reply_url: Option<&'a str>,
+    /// Invocation trace key, independent of the public tracking identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) run_id: Option<&'a str>,
     /// Suggested delay from GitHub's rate-limit headers, when supplied.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) retry_after_seconds: Option<u64>,
@@ -46,6 +49,7 @@ impl<'a> From<&'a Failure> for Diagnostic<'a> {
             write_state: error.write_state,
             tracking_id: error.tracking_id.as_deref(),
             reply_url: error.reply_url.as_deref(),
+            run_id: None,
             retry_after_seconds: error.retry_after_seconds,
         }
     }
@@ -68,9 +72,6 @@ fn exit_code(class: &str) -> u8 {
 
 /// Avoid reflecting untrusted input, upstream text or sensitive paths.
 fn message(error: &Failure) -> String {
-    if let Some(mode) = error.mode {
-        return format!("{} (mode {mode:o}). Use chmod 600.", error.code);
-    }
     let code = error.code;
     match code {
         "invalid_arguments" => concat!(
@@ -96,4 +97,33 @@ fn message(error: &Failure) -> String {
         _ => code,
     }
     .to_owned()
+}
+
+/// Host file metadata is relevant only when rendering command failures.
+pub(super) struct CommandFailure {
+    /// Stable failure facts for all command paths.
+    pub(super) failure: Failure,
+    /// Mode of an unsafe file reported by the checked host reader.
+    pub(super) mode: Option<u32>,
+}
+
+impl From<Failure> for CommandFailure {
+    fn from(failure: Failure) -> Self {
+        Self {
+            failure,
+            mode: None,
+        }
+    }
+}
+
+impl CommandFailure {
+    /// Enrich diagnostics with command metadata without modifying the domain.
+    pub(super) fn diagnostic<'a>(&'a self, run_id: &'a str) -> Diagnostic<'a> {
+        let mut document = Diagnostic::from(&self.failure);
+        document.run_id = Some(run_id);
+        if let Some(mode) = self.mode {
+            document.message = format!("{} (mode {mode:o}). Use chmod 600.", document.code);
+        }
+        document
+    }
 }

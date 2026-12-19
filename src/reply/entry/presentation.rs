@@ -62,13 +62,20 @@ fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<
 
 /// An unavailable stderr must never change the write classification.
 pub(super) fn report(json: bool, error: &Failure) -> u8 {
-    let error = diagnostic::Diagnostic::from(error);
+    write_diagnostic(json, &diagnostic::Diagnostic::from(error))
+}
+
+/// Use the same framing for startup, runtime and delivery failures.
+pub(super) fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -> u8 {
     let mut out = Vec::new();
     if json {
-        let _ = serde_json::to_writer(&mut out, &error);
+        let _ = serde_json::to_writer(&mut out, error);
         let _ = writeln!(out);
     } else {
         let _ = writeln!(out, "Error: {} ({})", error.message, error.write_state);
+        if let Some(id) = error.run_id {
+            let _ = writeln!(out, "Run-ID: {id}");
+        }
         if let Some(delay) = error.retry_after_seconds {
             let _ = writeln!(out, "Retry after {delay} seconds.");
         }

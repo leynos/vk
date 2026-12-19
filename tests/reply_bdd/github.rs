@@ -164,6 +164,9 @@ impl Github {
             "/repos/acme/widgets/issues/comments/4001" => {
                 comment(4001, "coderabbitai[bot]", None, "Review")
             }
+            "/repos/acme/widgets/issues/comments/4002" if self.case == "same author" => {
+                comment(4002, "writer", None, "Review")
+            }
             "/repos/acme/widgets/issues/comments/4002" => comment(4002, "mona", None, "Review"),
             "/repos/acme/widgets/pulls/comments/5002" => {
                 comment(5002, "mona", Some(5001), "Review")

@@ -18,6 +18,8 @@ use super::sandbox::write;
 #[cfg(unix)]
 #[path = "process/backpressure.rs"]
 mod backpressure;
+#[path = "process/observations.rs"]
+mod observations;
 
 /// Keep the temporary home alive until the child exits.
 struct Run {
@@ -67,7 +69,10 @@ impl Run {
             .env_clear()
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path())
-            .env("VK_REPLY_TRACE", "1")
+            .env(
+                "VK_REPLY_TRACE",
+                if case == "same author" { "0" } else { "1" },
+            )
             .env("RUST_LOG", "trace")
             .args([
                 "reply",

@@ -36,8 +36,6 @@ pub(crate) struct Details {
     pub(crate) reply_url: Option<String>,
     /// Suggested wait before retrying.
     pub(crate) retry_after_seconds: Option<u64>,
-    /// Unsafe permission bits when a host file fails validation.
-    pub(crate) mode: Option<u32>,
 }
 
 impl Failure {
@@ -47,7 +45,6 @@ impl Failure {
             class,
             code,
             retryable: false,
-            mode: None,
             write_state: "not_posted",
             tracking_id: None,
             reply_url: None,

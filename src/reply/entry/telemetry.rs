@@ -123,3 +123,45 @@ fn send(bytes: Vec<u8>, budget: Duration) {
         let _ = receiver.recv_timeout(budget);
     }
 }
+
+/// Give the caller a chance to spot a mistaken reference without revealing identities.
+pub(super) fn warn_same_author() {
+    diagnose(
+        b"Warning: the posting account also wrote the target comment. Check the reference.\n"
+            .to_vec(),
+    );
+}
+
+/// Keep uncertain writes separate from known acceptances and refusals.
+pub(super) fn record_attempt(
+    kind: super::CommentKind,
+    result: &Result<crate::reply::service::Completion, super::Failure>,
+) {
+    let surface = match kind {
+        super::CommentKind::Issue => "issue_comment",
+        super::CommentKind::Inline => "inline_reply",
+    };
+    let (outcome, write_state) = match result {
+        Ok(completion) if completion.deduplicated => ("deduplicated", "not_posted"),
+        Ok(completion) if completion.preview.is_some() => ("preview", "not_posted"),
+        Ok(_) => ("posted", "posted"),
+        Err(error) if error.class == "outcome_unverified" => {
+            let outcome = match error.write_state {
+                "posted" => "unverified_posted",
+                "unknown" => "unverified_unknown",
+                _ => "unverified_not_posted",
+            };
+            (outcome, error.write_state)
+        }
+        Err(error) => (error.class, error.write_state),
+    };
+    metrics::counter!("vk_reply_attempts_total", "surface" => surface, "outcome" => outcome)
+        .increment(1);
+    tracing::info!(
+        surface,
+        outcome,
+        write_state,
+        stage = "completion",
+        "reply finished"
+    );
+}

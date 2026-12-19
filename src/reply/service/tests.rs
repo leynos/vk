@@ -1,115 +1,112 @@
-//! Verify the running service records low-cardinality outcomes and fails closed.
+//! Verify the domain workflow with injected effects and no runtime dependencies.
 
 use super::*;
-use crate::watch::telemetry::recorded;
-use rstest::rstest;
-use std::time::Duration;
-use std::{cell::Cell, future::poll_fn, task::Poll};
+use std::{cell::Cell, future::Future, time::SystemTime};
 
-/// This adapter must never see a request past a refused identity.
-struct Refused;
+/// Immediately run effects without introducing a clock or cancellation source.
+struct DirectStages;
 
-impl ReplyApi for Refused {
-    fn identity(&self) -> impl Future<Output = Result<String, Failure>> {
-        std::future::ready(Ok("Owner".into()))
+impl Stages for DirectStages {
+    async fn bounded<T>(
+        &self,
+        _: &'static str,
+        operation: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        Ok(operation.await)
     }
+    fn reconciliation(&self, _: &'static str) {}
+}
 
+/// Count effects after target discovery to prove preview has no write path.
+struct PreviewApi {
+    posts: Cell<u32>,
+    listings: Cell<u32>,
+}
+
+impl ReplyApi for PreviewApi {
+    fn identity(&self) -> impl Future<Output = Result<String, Failure>> {
+        std::future::ready(Ok("writer".into()))
+    }
     fn target(
         &self,
         _: &Reference,
-    ) -> impl Future<Output = Result<(Comment, Option<String>), Failure>> {
-        std::future::ready(Err(Failure::new("failed", "unexpected_request")))
+    ) -> impl Future<Output = Result<(Comment, Option<SystemTime>), Failure>> {
+        std::future::ready(Ok((
+            Comment {
+                id: 42,
+                number: 12,
+                url: "https://github.com/acme/tool/issues/12#issuecomment-42".into(),
+                author: "mona".into(),
+                author_id: Some(17),
+                author_type: super::super::core::AuthorKind::User,
+                kind: CommentKind::Issue,
+                root_id: None,
+                body: String::new(),
+            },
+            None,
+        )))
     }
-
     fn list(
         &self,
         _: &Reference,
         _: u64,
-        _: Listing<'_>,
+        _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
-        std::future::ready(Err(Failure::new("failed", "unexpected_request")))
+        self.listings.set(self.listings.get() + 1);
+        std::future::ready(Err(Failure::new("failed", "unexpected_list")))
     }
-
     fn post(
         &self,
         _: &Reference,
         _: &Comment,
         _: &PostAttempt<'_>,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
-        std::future::ready(Err(Failure::new("failed", "unexpected_request")))
+        self.posts.set(self.posts.get() + 1);
+        std::future::ready(Err(Failure::new("failed", "unexpected_post")))
     }
-
     fn read_back(
         &self,
         _: &Reference,
         _: u64,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
-        std::future::ready(Err(Failure::new("failed", "unexpected_request")))
+        std::future::ready(Err(Failure::new("failed", "unexpected_read")))
     }
 }
 
-#[rstest]
-#[case("vk_reply_attempts_total", "outcome=authentication")]
-#[case("vk_reply_stage_duration_seconds", "stage=identity_preflight")]
+/// Preview composes the message without dispatching or looking for duplicates.
 #[tokio::test]
-async fn refused_attempt_is_observable(#[case] metric: &str, #[case] expected: &str) {
+async fn dry_run_never_posts() {
+    let api = PreviewApi {
+        posts: Cell::new(0),
+        listings: Cell::new(0),
+    };
     let input = RunInput {
         reference: Reference {
-            repository: "example/project".into(),
-            number: None,
+            repository: "acme/tool".into(),
+            number: Some(12),
             comment_id: 42,
             kind: CommentKind::Issue,
         },
         body: "Example".into(),
-        tracking_id: uuid::Uuid::new_v4().to_string(),
-        explicit_tracking_id: false,
+        tracking_id: "abc".into(),
+        explicit_tracking_id: true,
         options: ComposeOptions::default(),
-        dry_run: false,
-        deadline: Instant::now() + Duration::from_secs(30),
+        dry_run: true,
     };
-    let observations = recorded(metric, || async {
-        let result = run(&Refused, input, "owner", &never_cancel()).await;
-        assert!(
-            matches!(result, Err(error) if error.code == "unexpected_owner_identity"),
-            "case folding must prevent a self-post"
-        );
-    })
-    .await;
+    let result = run(&api, input, "owner", &DirectStages)
+        .await
+        .expect("preview should succeed");
     assert!(
-        observations
-            .iter()
-            .any(|(labels, value)| *value > 0 && labels.iter().any(|label| label == expected)),
-        "expected a positive {metric} sample labelled {expected}, got {observations:?}"
+        result
+            .preview
+            .as_deref()
+            .is_some_and(|body| body.contains("Example")),
+        "preview must contain the composed caller message"
     );
-}
-
-/// Test cancellation factory whose future never completes.
-fn never_cancel() -> Cancel {
-    crate::reply::runtime::cancellation(std::future::pending())
-}
-
-/// Ready cancellation wins before the domain operation is polled.
-fn cancel_now() -> Cancel {
-    crate::reply::runtime::cancellation(std::future::ready(()))
-}
-
-#[tokio::test]
-async fn stage_uses_injected_cancellation_before_the_read() {
-    let was_polled = Cell::new(false);
-    let read = poll_fn(|_| {
-        was_polled.set(true);
-        Poll::<Result<(), Failure>>::Pending
-    });
-    let result = crate::reply::runtime::stage(
-        Instant::now() + Duration::from_secs(1),
-        "target_read",
-        read,
-        &cancel_now(),
-    )
-    .await;
     assert!(
-        matches!(result, Err(error) if error.class == "interrupted"),
-        "injected cancellation should stop the stage"
+        result.reply.is_none(),
+        "preview cannot claim a stored reply"
     );
-    assert!(!was_polled.get(), "read must remain unpolled");
+    assert_eq!(api.posts.get(), 0, "preview must not dispatch a POST");
+    assert_eq!(api.listings.get(), 0, "preview must not list duplicates");
 }

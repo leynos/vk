@@ -855,17 +855,22 @@ roots. Keep octocrab's native trust settings for `resolve` per
 [ADR 0005](adrs/adr-0005-isolate-reply-transport.md). Unix private-file and
 body readers open the parent capability and reject non-regular handles.
 
-The entry point supplies the deadline, UUID generator and a single cancellation
-listener. Clones of the shared future keep termination observable between
-stages. The output adapter converts service completions into result documents.
-The runtime adapter bounds each stage and records its duration. Reuse it for
-reply stages only. The host adapter injects a one-shot account lookup into
-lifecycle policy. The target read returns its server date with the comment.
-`Listing::All` supports explicit tracking checks, while `Listing::Recent`
-requires that date to reconcile an uncertain write. Do not infer a missing date
-from local time. The API adapter counts requests for presentation. The service
-compares failure categories, and `entry::diagnostic` alone assigns process
-exits.
+The entry point supplies the clocks, deadline, UUID generator and a single
+cancellation listener. Clones of the shared future keep termination observable
+between stages. The output adapter converts service completions into result
+documents. The runtime adapter bounds each stage and records its duration.
+Reuse it for reply stages only. The host adapter injects a one-shot account
+lookup into lifecycle policy. The target read returns a parsed server time with
+the comment. `Listing::All` supports explicit tracking checks, while
+`Listing::Recent` requires that date to reconcile an uncertain write. Do not
+infer a missing date from local time. The API adapter counts requests for
+presentation. The service compares failure categories, and `entry::diagnostic`
+alone assigns process exits.
+
+Only the runtime adapter and test fakes implement `service::Stages`. The
+runtime adapter enforces one deadline and observes each operation. The entry
+adapter handles same-author warnings and records the final write state. Keep
+permission bits in the host diagnostic path.
 
 The service owns `PostAttempt` for the lifetime of one attempted write. The
 adapter records dispatch, HTTP 201 or a definite refusal before reading the

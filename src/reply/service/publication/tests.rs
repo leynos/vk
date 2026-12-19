@@ -1,7 +1,7 @@
 //! Verify cancellation at the write boundary.
 
 use super::*;
-use crate::reply::runtime::Instant;
+use crate::reply::runtime::{self, Instant};
 use proptest::prelude::*;
 use rstest::rstest;
 use std::{
@@ -10,6 +10,39 @@ use std::{
     task::Poll,
     time::Duration,
 };
+
+/// Invoke a bounded stage with termination already selected.
+struct InterruptBeforePoll;
+
+impl Stages for InterruptBeforePoll {
+    fn bounded<T>(
+        &self,
+        _: &'static str,
+        _: impl Future<Output = T>,
+    ) -> impl Future<Output = Result<T, Failure>> {
+        ready(Err(Failure::new("interrupted", "interrupted")))
+    }
+    fn reconciliation(&self, _: &'static str) {}
+}
+
+/// Poll the write once, then simulate cancellation while it is pending.
+struct InterruptAfterPoll;
+
+impl Stages for InterruptAfterPoll {
+    async fn bounded<T>(
+        &self,
+        _: &'static str,
+        operation: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        let mut operation = std::pin::pin!(operation);
+        poll_fn(|cx| {
+            let _ = operation.as_mut().poll(cx);
+            Poll::Ready(Err(Failure::new("interrupted", "interrupted")))
+        })
+        .await
+    }
+    fn reconciliation(&self, _: &'static str) {}
+}
 
 /// Cancellation selected before the write future is first polled.
 #[tokio::test]
@@ -20,13 +53,7 @@ async fn cancellation_before_poll_reports_not_posted() {
         was_polled.set(true);
         Poll::<Result<(), Failure>>::Pending
     });
-    let result = post_stage(
-        Instant::now() + Duration::from_secs(1),
-        &attempt,
-        write,
-        ready(()),
-    )
-    .await;
+    let result = post_stage(&InterruptBeforePoll, &attempt, write).await;
     assert!(
         matches!(result, Err(error) if error.class == "interrupted" && error.write_state == "not_posted"),
         "cancellation before dispatch must preserve not_posted"
@@ -41,14 +68,11 @@ async fn cancellation_between_stages_keeps_post_unpolled() {
     let cancel = runtime::cancellation(async move {
         let _ = receive.await;
     });
-    runtime::stage(
-        Instant::now() + Duration::from_secs(1),
-        "target_read",
-        ready(Ok::<(), Failure>(())),
-        &cancel,
-    )
-    .await
-    .expect("first stage should complete before cancellation");
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
+    stages
+        .stage("target_read", ready(Ok::<(), Failure>(())))
+        .await
+        .expect("first stage should complete before cancellation");
     send.send(())
         .expect("listener should remain alive between stages");
 
@@ -58,13 +82,7 @@ async fn cancellation_between_stages_keeps_post_unpolled() {
         was_polled.set(true);
         Poll::<Result<(), Failure>>::Pending
     });
-    let result = post_stage(
-        Instant::now() + Duration::from_secs(1),
-        &attempt,
-        write,
-        cancel.clone(),
-    )
-    .await;
+    let result = post_stage(&stages, &attempt, write).await;
     assert!(
         matches!(result, Err(error) if error.class == "interrupted" && error.write_state == "not_posted"),
         "cancellation between stages must stop before dispatch"
@@ -90,14 +108,14 @@ impl ReplyApi for MissingAnchor {
     fn target(
         &self,
         _: &super::super::super::Reference,
-    ) -> impl Future<Output = Result<(Comment, Option<String>), Failure>> {
+    ) -> impl Future<Output = Result<(Comment, Option<std::time::SystemTime>), Failure>> {
         ready(Err(Failure::target("unexpected_target")))
     }
     fn list(
         &self,
         _: &super::super::super::Reference,
         _: u64,
-        _: Listing<'_>,
+        _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
         let mut error = Failure::new("rate_limited", "rate_limited");
@@ -135,7 +153,6 @@ fn recovery_input() -> RunInput {
         explicit_tracking_id: false,
         options: crate::reply::ComposeOptions::default(),
         dry_run: false,
-        deadline: Instant::now() + Duration::from_secs(1),
     }
 }
 
@@ -155,7 +172,9 @@ async fn missing_date_blocks_recent_reconciliation() {
         listings: Cell::new(0),
         retry_after_seconds: None,
     };
-    let result = intent.publish(&adapter, &never_cancel()).await;
+    let cancel = never_cancel();
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
+    let result = intent.publish(&adapter, &stages).await;
     assert!(
         matches!(result, Err(error) if error.code == "write_outcome_unknown"
             && error.write_state == "unknown"),
@@ -178,14 +197,16 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
         target: &target,
         body: "Fixed.\n\n<!-- vk-reply:abc -->",
         login: "writer",
-        server_date: Some("Sat, 12 Dec 2026 10:11:12 GMT"),
+        server_date: Some(std::time::UNIX_EPOCH),
     };
     let adapter = MissingAnchor {
         listings: Cell::new(0),
         retry_after_seconds: Some(60),
     };
+    let cancel = never_cancel();
+    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel, || {});
     let failure = intent
-        .publish(&adapter, &never_cancel())
+        .publish(&adapter, &stages)
         .await
         .err()
         .expect("failed recovery must remain uncertain");
@@ -199,7 +220,7 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
 }
 
 /// Test cancellation factory that leaves the command running.
-fn never_cancel() -> Cancel {
+fn never_cancel() -> runtime::Cancel {
     runtime::cancellation(std::future::pending())
 }
 
@@ -217,20 +238,7 @@ async fn cancellation_after_dispatch(#[case] phase: PostPhase, #[case] expected:
         cx.waker().wake_by_ref();
         Poll::<Result<(), Failure>>::Pending
     });
-    let cancellation = poll_fn(|_| {
-        if matches!(attempt.phase(), PostPhase::Idle) {
-            Poll::Pending
-        } else {
-            Poll::Ready(())
-        }
-    });
-    let result = post_stage(
-        Instant::now() + Duration::from_secs(1),
-        &attempt,
-        write,
-        cancellation,
-    )
-    .await;
+    let result = post_stage(&InterruptAfterPoll, &attempt, write).await;
     assert!(
         matches!(result, Err(error) if error.class == "outcome_unverified" && error.write_state == expected),
         "interrupted write must retain {expected} state"
@@ -249,20 +257,7 @@ async fn cancellation_after_refusal_keeps_not_posted() {
         cx.waker().wake_by_ref();
         Poll::<Result<(), Failure>>::Pending
     });
-    let cancellation = poll_fn(|_| {
-        if matches!(attempt.phase(), PostPhase::Rejected) {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    });
-    let result = post_stage(
-        Instant::now() + Duration::from_secs(1),
-        &attempt,
-        write,
-        cancellation,
-    )
-    .await;
+    let result = post_stage(&InterruptAfterPoll, &attempt, write).await;
     let error = result.expect_err("cancellation must stop the stage");
     assert_eq!(error.class, "rate_limited", "retain the rate limit");
     assert_eq!(error.write_state, "not_posted", "retain the refusal");
@@ -367,7 +362,7 @@ proptest! {
             },
             body: "Fixed.".into(), tracking_id: "abc".into(),
             explicit_tracking_id: true, options: crate::reply::ComposeOptions::default(),
-            dry_run: false, deadline: Instant::now() + Duration::from_secs(1),
+            dry_run: false,
         };
         let intent = Intent {
             input: &input, target: &target,

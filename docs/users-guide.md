@@ -237,6 +237,11 @@ hidden marker carries the ID. The command prints the URL and tracking ID. It
 never waits for a response. The default deadline is 60 seconds, with a maximum
 `--timeout 10m`.
 
+Human mode warns if the posting account also wrote the target. JSON mode
+reports this in `target.author_is_reply_author`. By default the binary collects
+no reply metrics. A diagnostic's `Run-ID` (`run_id` in JSON), when available,
+identifies the invocation independently of the tracking ID.
+
 Set `VK_REPLY_TRACE=1` for stage timings, attempt counts and the outcome on
 stderr in human mode. This enables only the command's own events. JSON mode
 always suppresses tracing, even with `RUST_LOG=trace`.

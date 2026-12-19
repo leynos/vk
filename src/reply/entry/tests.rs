@@ -65,7 +65,7 @@ fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected:
         global: super::GlobalArgs::default(),
         generate: uuid::Uuid::nil,
     };
-    let input = super::inputs(command, Instant::now()).expect("valid command");
+    let input = super::inputs(command).expect("valid command");
     assert_eq!(
         input.tracking_id, expected,
         "the caller takes precedence over generation"
@@ -74,5 +74,27 @@ fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] expected:
         input.explicit_tracking_id,
         supplied.is_some(),
         "only caller IDs trigger duplicate lookup"
+    );
+}
+
+#[rstest::rstest]
+#[case("unknown", "outcome=unverified_unknown")]
+#[case("posted", "outcome=unverified_posted")]
+#[case("not_posted", "outcome=unverified_not_posted")]
+#[tokio::test]
+async fn unverified_metrics_preserve_write_state(
+    #[case] state: &'static str,
+    #[case] expected: &str,
+) {
+    let observations = crate::watch::telemetry::recorded("vk_reply_attempts_total", || async {
+        let failure = super::Failure::unverified("test_failure", state);
+        super::telemetry::record_attempt(super::CommentKind::Inline, &Err(failure));
+    })
+    .await;
+    assert!(
+        observations
+            .iter()
+            .any(|(labels, value)| *value > 0 && labels.iter().any(|label| label == expected)),
+        "expected a positive attempt sample labelled {expected}"
     );
 }

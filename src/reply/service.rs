@@ -1,13 +1,37 @@
 //! Orchestrate one reply and verify the remote result.
 
 use super::{Comment, CommentKind, ComposeOptions, Failure, Reference, compose_message};
+use std::{future::Future, time::SystemTime};
 mod publication;
 use publication::Intent;
 pub(crate) use publication::PostAttempt;
 #[cfg(test)]
 mod tests;
 
-use super::runtime::{self, Cancel, Instant};
+/// One bounded effect runner supplied by the invocation adapter.
+pub(crate) trait Stages {
+    /// Await an operation while enforcing the caller's deadline and cancellation.
+    async fn bounded<T>(
+        &self,
+        name: &'static str,
+        operation: impl Future<Output = T>,
+    ) -> Result<T, Failure>;
+
+    /// Preserve the operation's own failure after the runtime boundary succeeds.
+    async fn stage<T>(
+        &self,
+        name: &'static str,
+        operation: impl Future<Output = Result<T, Failure>>,
+    ) -> Result<T, Failure> {
+        self.bounded(name, operation).await?
+    }
+
+    /// Observe the bounded reconciliation decision without exposing telemetry to policy.
+    fn reconciliation(&self, outcome: &'static str);
+
+    /// Report that the target and posting identity are the same.
+    fn same_author(&self) {}
+}
 
 /// Domain facts established by a successful preview or verified write.
 pub(crate) struct Completion {
@@ -52,8 +76,6 @@ pub(crate) struct RunInput {
     pub(crate) options: ComposeOptions,
     /// Show the composed message without writing.
     pub(crate) dry_run: bool,
-    /// Absolute operation deadline.
-    pub(crate) deadline: Instant,
 }
 
 /// A comment returned by the GitHub adapter.
@@ -66,11 +88,11 @@ pub(crate) struct ApiComment {
 
 /// Scope of a complete discussion listing.
 #[derive(Clone, Copy)]
-pub(crate) enum Listing<'a> {
+pub(crate) enum Listing {
     /// Search every page before deciding a tracking identifier is absent.
     All,
     /// Search since the target response's server Date minus sixty seconds.
-    Recent(&'a str),
+    Recent(SystemTime),
 }
 
 /// The only external operations the reply use case requires.
@@ -78,13 +100,14 @@ pub(crate) trait ReplyApi {
     /// Identify the dedicated posting account.
     async fn identity(&self) -> Result<String, Failure>;
     /// Report a missing or mismatched target.
-    async fn target(&self, reference: &Reference) -> Result<(Comment, Option<String>), Failure>;
+    async fn target(&self, reference: &Reference)
+    -> Result<(Comment, Option<SystemTime>), Failure>;
     /// List the discussion, optionally restricted to recent updates for recovery.
     async fn list(
         &self,
         reference: &Reference,
         number: u64,
-        listing: Listing<'_>,
+        listing: Listing,
     ) -> Result<Vec<ApiComment>, Failure>;
     /// Dispatch once, with no retries or redirects.
     async fn post(
@@ -102,26 +125,14 @@ pub(crate) async fn run(
     api: &impl ReplyApi,
     input: RunInput,
     lifecycle: &str,
-    cancel: &Cancel,
+    stages: &impl Stages,
 ) -> Result<Completion, Failure> {
-    let surface = match input.reference.kind {
-        CommentKind::Issue => "issue_comment",
-        CommentKind::Inline => "inline_reply",
-    };
-    let result = execute(api, &input, lifecycle, cancel)
+    execute(api, &input, lifecycle, stages)
         .await
         .map_err(|mut failure| {
             failure.tracking_id = Some(input.tracking_id);
             failure
-        });
-    let outcome = match &result {
-        Ok(result) if result.deduplicated => "deduplicated",
-        Ok(result) if result.preview.is_some() => "preview",
-        Ok(_) => "posted",
-        Err(error) => error.class,
-    };
-    runtime::record_attempt(surface, outcome);
-    result
+        })
 }
 
 /// Establish identity before any target read, then compose before checking placement.
@@ -129,28 +140,23 @@ async fn execute(
     api: &impl ReplyApi,
     input: &RunInput,
     lifecycle: &str,
-    cancel: &Cancel,
+    stages: &impl Stages,
 ) -> Result<Completion, Failure> {
-    let login =
-        runtime::stage(input.deadline, "identity_preflight", api.identity(), cancel).await?;
+    let login = stages.stage("identity_preflight", api.identity()).await?;
     if !super::valid_login(&login) {
         return Err(Failure::authentication("invalid_identity_response"));
     }
     if login.eq_ignore_ascii_case(lifecycle) {
         return Err(Failure::authentication("unexpected_owner_identity"));
     }
-    let (target, server_date) = runtime::stage(
-        input.deadline,
-        "target_read",
-        api.target(&input.reference),
-        cancel,
-    )
-    .await?;
+    let (target, server_date) = stages
+        .stage("target_read", api.target(&input.reference))
+        .await?;
     if !super::core::matches_reference(&target, &input.reference) {
         return Err(Failure::target("target_mismatch"));
     }
     if target.author.eq_ignore_ascii_case(&login) {
-        runtime::warn_same_author();
+        stages.same_author();
     }
     let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
     let result = Completion {
@@ -171,15 +177,15 @@ async fn execute(
         target: &result.target,
         body: &body,
         login: &login,
-        server_date: server_date.as_deref(),
+        server_date,
     };
     // A supplied ID can identify an earlier attempt. A fresh random ID has no
     // earlier placement to find, so listing it would add cost without safety.
     if input.explicit_tracking_id
-        && let Some(found) = intent.lookup(api, Listing::All, cancel).await?
+        && let Some(found) = intent.lookup(api, Listing::All, stages).await?
     {
         return Ok(result.verified(found, true));
     }
-    let stored = intent.publish(api, cancel).await?;
+    let stored = intent.publish(api, stages).await?;
     Ok(result.verified(stored, false))
 }

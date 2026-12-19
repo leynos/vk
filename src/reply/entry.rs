@@ -5,7 +5,9 @@ pub(crate) mod output;
 mod preferences;
 mod presentation;
 mod telemetry;
+use super::api::Clock;
 use super::runtime::{self, Cancel};
+use diagnostic::CommandFailure;
 use preferences::{deadline, load_preferences, preferences};
 use presentation::{deliver, report};
 #[cfg(test)]
@@ -37,6 +39,10 @@ pub(crate) async fn run_reply(
     env: &ProcessEnv,
 ) -> u8 {
     let effects = Effects {
+        clock: Clock {
+            now: Instant::now,
+            wall: std::time::SystemTime::now,
+        },
         cancel: runtime::cancellation(watch::cancellation()),
         generate: Uuid::new_v4,
         trace: telemetry::start,
@@ -47,6 +53,8 @@ pub(crate) async fn run_reply(
 
 /// The binary entry point supplies the only process-wide effects.
 struct Effects<'a> {
+    /// Request deadline and rate-limit observation sources.
+    clock: Clock,
     /// Shared listener retained until final delivery.
     cancel: Cancel,
     /// Source for independent run and correlation IDs.
@@ -64,28 +72,29 @@ async fn execute(
     config_path: Option<&Path>,
     effects: Effects<'_>,
 ) -> u8 {
-    let start = Instant::now();
-    let Effects {
-        cancel,
-        generate,
-        trace,
-        env,
-    } = effects;
+    let start = (effects.clock.now)();
+    let cancel = &effects.cancel;
+    let generate = effects.generate;
     let early_json = cli.json;
     let selected = config_path.map(Path::to_path_buf);
     let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
-    let (cli, prefs) = match load_preferences(cli, start, &cancel, load).await {
+    let (cli, prefs) = match load_preferences(cli, start, cancel, load).await {
         Ok(loaded) => loaded,
         Err(error) => return report(early_json, &error),
     };
     let json = prefs.json;
-    let trace = trace(json, env);
+    let trace = (effects.trace)(json, effects.env);
     let limit = match deadline(start, &prefs) {
         Ok(limit) => limit,
         Err(error) => return report(json, &error),
     };
-    let run_id = generate().simple().to_string();
-    let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id.chars().take(16).collect::<String>());
+    let run_id = generate()
+        .simple()
+        .to_string()
+        .chars()
+        .take(16)
+        .collect::<String>();
+    let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id);
     let result = invoke(
         Invocation {
             cli,
@@ -94,14 +103,13 @@ async fn execute(
             generate,
         },
         limit,
-        env,
-        &cancel,
+        &effects,
     )
     .instrument(span)
     .await;
     let status = match result {
-        Ok(result) => deliver(json, result, limit, &cancel).await,
-        Err(error) => report(json, &error),
+        Ok(result) => deliver(json, result, limit, cancel).await,
+        Err(error) => presentation::write_diagnostic(json, &error.diagnostic(&run_id)),
     };
     if let Some(trace) = trace {
         trace.finish(limit);
@@ -125,22 +133,31 @@ struct Invocation {
 async fn invoke(
     invocation: Invocation,
     deadline: Instant,
-    env: &ProcessEnv,
-    cancel: &Cancel,
-) -> Result<ReplyResult, Failure> {
+    effects: &Effects<'_>,
+) -> Result<ReplyResult, CommandFailure> {
+    let cancel = &effects.cancel;
+    let json = invocation.prefs.json;
     let global = &invocation.global;
     if global.github_token.is_some() || global.transcript.is_some() {
-        return Err(Failure::usage("incompatible_option"));
+        return Err(Failure::usage("incompatible_option").into());
     }
 
     let (input, api, lifecycle) = tokio::select! {
         biased;
-        () = cancel.clone() => return Err(Failure::new("interrupted", "interrupted")),
-        () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout")),
-        result = prepare(invocation, deadline, env) => result?,
+        () = cancel.clone() => return Err(Failure::new("interrupted", "interrupted").into()),
+        () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout").into()),
+        result = prepare(invocation, deadline, effects) => result?,
     };
-    let result = super::run(&api, input, &lifecycle, cancel).await?;
-    Ok(ReplyResult::from_completion(result, api.requests()))
+    let warn = if json {
+        || {}
+    } else {
+        telemetry::warn_same_author
+    };
+    let stages = runtime::Stages::new(deadline, cancel, warn);
+    let surface = input.reference.kind;
+    let result = super::run(&api, input, &lifecycle, &stages).await;
+    telemetry::record_attempt(surface, &result);
+    Ok(ReplyResult::from_completion(result?, api.requests()))
 }
 
 /// Resolve short references without looking up the current branch.
@@ -154,38 +171,40 @@ fn repository() -> Option<String> {
 async fn prepare(
     command: Invocation,
     deadline: Instant,
-    env: &ProcessEnv,
-) -> Result<(RunInput, ReplyHttpApi, String), Failure> {
+    effects: &Effects<'_>,
+) -> Result<(RunInput, ReplyHttpApi, String), CommandFailure> {
     let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
     let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
-    let input = tokio::task::spawn_blocking(move || inputs(command, deadline))
+    let input = tokio::task::spawn_blocking(move || inputs(command))
         .await
         .map_err(|_| Failure::new("failed", "input_unavailable"))??;
-    let credentials = host_config::load(env, deadline)
+    let credentials = host_config::load(effects.env, deadline)
         .await
         .map_err(|error| host_failure(&error))?;
     let api = ReplyHttpApi::new(
         &credentials.token,
         &credentials.origin,
-        timeout,
-        connect_timeout,
+        (timeout, connect_timeout),
+        effects.clock,
     )?;
     Ok((input, api, credentials.lifecycle))
 }
 
 /// Translate the checked host reader's failure without printing sensitive paths.
-fn host_failure(error: &host_config::HostError) -> Failure {
-    let mut failure = match error.code {
+fn host_failure(error: &host_config::HostError) -> CommandFailure {
+    let failure = match error.code {
         "invalid_configuration" | "config_too_permissive" => Failure::usage(error.code),
         "timeout" => Failure::new("timeout", "timeout"),
         code => Failure::authentication(code),
     };
-    failure.mode = error.mode;
-    failure
+    CommandFailure {
+        failure,
+        mode: error.mode,
+    }
 }
 
 /// Extract caller-supplied values independently of file and environment preferences.
-fn inputs(command: Invocation, deadline: Instant) -> Result<RunInput, Failure> {
+fn inputs(command: Invocation) -> Result<RunInput, Failure> {
     let Invocation {
         cli,
         prefs,
@@ -224,7 +243,6 @@ fn inputs(command: Invocation, deadline: Instant) -> Result<RunInput, Failure> {
         explicit_tracking_id: supplied.is_some(),
         options,
         dry_run: cli.dry_run,
-        deadline,
     })
 }
 
