@@ -209,4 +209,6 @@ pub(crate) mod telemetry {
     }
 }
 
-pub(crate) use entry::{Invocation, Streams, parse_failure_exit, run, startup_failure_exit};
+pub(crate) use entry::{
+    Invocation, Streams, cancellation, parse_failure_exit, run, startup_failure_exit,
+};

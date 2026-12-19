@@ -153,13 +153,18 @@ revert cannot retract an already published comment.
 ## Progress
 
 - [x] 2026-12-19. Verified main and recorded the single-identity scope.
-- [ ] Obtain plan approval.
-- [ ] Complete M1 and record probe coverage, checks and delivery.
+- [x] 2026-12-19. Operator approved M1 and the scratch probe.
+- [x] 2026-12-19. Reproduced the missing JSON framing on an archived baseline.
+- [x] 2026-12-19. Implemented M1 and recorded probe coverage. Formatting,
+  lint, tests, Markdown and diagram validation passed locally. The PR retains
+  hosted validation, assessment and merge evidence.
 
 ## Surprises & discoveries
 
 The existing watch command already provides behaviour-test infrastructure. The
-original proposal predates that work.
+reply scenarios reuse that infrastructure. The isolated child test exposed
+octocrab loading an inherited certificate path. Bundled WebPKI roots removed
+that dependency. The test now passes.
 
 ## Decision log
 
@@ -168,8 +173,15 @@ selection. No selection port or fallback is needed.
 
 ## Outcomes & retrospective
 
-Draft pending approval. No implementation or live probe has run.
+The command uses the existing `DefaultRepo` and a reply-specific parser. The
+provider probe returned HTTP 201 when posting to a nested reply. All three
+replies named the original root `4989586321` in `in_reply_to_id`. The
+[scratch PR](https://github.com/leynos/vk/pull/472) was closed without merging.
+App authors had REST type `Bot` with the `[bot]` login suffix. Deleted and
+mannequin authors were unavailable, so the command remains experimental.
 
 ## Revision note
 
-Initial draft, 19 December 2026. Incorporates the revised identity scope.
+Updated 19 December 2026 after approval, the nested reply probe and the
+isolated child test. The parser stays in `src/reply/reference.rs` to keep the
+comment-specific grammar independent of existing issue resolution.

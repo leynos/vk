@@ -41,3 +41,15 @@ Once set, `vk` can run normally:
 ```bash
 vk <pull-request-url-or-number>
 ```
+
+## Dedicated reply credential
+
+For the experimental
+[reply command](users-guide.md#reply-to-a-comment-experimental), provision a
+separate account with permission to comment. The design assumes a classic
+personal access token with `public_repo` for public repositories or `repo` for
+private ones. Store a single token in a private regular file. Set
+`[reply].github_token_file` to its absolute path or a path beginning with `~/`.
+Set both the file and the default configuration to mode 0600 on Unix. Do not
+pass this token as a global option, place it in the environment or share it
+with other commands.

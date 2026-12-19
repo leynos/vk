@@ -31,6 +31,7 @@ fn clap_mode(arguments: &[OsString]) -> Option<EarlyMode> {
         .filter(|(name, _)| *name == "watch")
         .map(|(_, sub)| sub);
     Some(EarlyMode {
+        is_reply: false,
         is_watch: watch.is_some(),
         wants_json: watch.is_some_and(|sub| sub.get_flag("json")),
     })
@@ -58,6 +59,7 @@ fn detects_mode(#[case] arguments: &[&str], #[case] is_watch: bool, #[case] want
     assert_eq!(
         mode,
         EarlyMode {
+            is_reply: false,
             is_watch,
             wants_json
         },

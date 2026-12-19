@@ -837,3 +837,28 @@ Update documentation in the same branch as the behaviour it describes:
 
 Keep [Documentation contents](contents.md) synchronized whenever documents are
 added, renamed, or removed.
+
+## Maintaining comment replies
+
+The binary routes `Commands::Reply` through `src/reply/entry.rs` before
+personal authentication. Keep body sources, the reference, the tracking ID and
+preview selection on the command line. Only ordinary preferences enter the
+subcommand merge. The checked host file independently supplies identity and
+origin. The shared early-mode scanner skips option values and decides whether a
+parse failure needs JSON.
+
+The reply service owns the `ReplyApi` port. Only the REST adapter and tests
+implement it. Keep composition and duplicate placement independent of HTTP, and
+keep the only write in the service's dispatch path. Redirect and retry features
+stay disabled. The shared octocrab client uses bundled WebPKI roots because a
+trusted GitHub CLI lookup must tolerate hostile inherited certificate settings.
+This also means the optional REST path in `resolve` no longer uses
+operating-system certificate roots. Unix private-file and body readers open the
+parent capability and reject non-regular handles.
+
+Run `cargo test --test reply_cli` for early failures and
+`cargo test --test reply_bdd` for executable scenarios. The latter binds
+`tests/features/reply.feature` with `rstest-bdd` and supplies private fixture
+files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
+request order, stored content, exit status and output framing. Never use live
+credentials or post to GitHub in these tests.

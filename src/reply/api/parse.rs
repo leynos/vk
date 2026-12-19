@@ -1,0 +1,105 @@
+//! Decode GitHub comments and validate their ownership.
+
+use super::super::{Comment, CommentKind, Failure, Reference};
+use serde_json::Value;
+
+/// Convert GitHub fields into validated reply data.
+pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comment, Failure> {
+    let id = value
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Failure::target("target_unavailable"))?;
+    let url =
+        string_field(value, "html_url").ok_or_else(|| Failure::target("unexpected_target_url"))?;
+    let number = owner_number(value, reference)?;
+    let permalink = super::super::parse_reference(&url, None.into())
+        .map_err(|_| Failure::target("unexpected_target_url"))?;
+    let same_owner = permalink
+        .repository
+        .eq_ignore_ascii_case(&reference.repository)
+        && permalink.number == Some(number);
+    let same_comment = permalink.kind == reference.kind && permalink.comment_id == id;
+    if !same_owner || !same_comment {
+        return Err(Failure::target("unexpected_target_url"));
+    }
+    let user = value
+        .get("user")
+        .ok_or_else(|| Failure::target("target_author_unmentionable"))?;
+    let root_id = parse_root_id(value)?;
+    Ok(Comment {
+        id,
+        number,
+        url,
+        author: string_field(user, "login").unwrap_or_default(),
+        author_id: user.get("id").and_then(Value::as_u64),
+        author_type: string_field(user, "type").unwrap_or_default(),
+        kind: reference.kind,
+        root_id,
+        body: string_field(value, "body").unwrap_or_default(),
+    })
+}
+
+/// Verify the API owner URL against the repository and comment family.
+fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
+    let owner_url = if reference.kind == CommentKind::Issue {
+        "issue_url"
+    } else {
+        "pull_request_url"
+    };
+    let owner = value
+        .get(owner_url)
+        .and_then(Value::as_str)
+        .ok_or_else(|| Failure::target("target_mismatch"))?;
+    let owner = url::Url::parse(owner).map_err(|_| Failure::target("target_mismatch"))?;
+    if !is_github_api_url(&owner) {
+        return Err(Failure::target("target_mismatch"));
+    }
+    let expected = if reference.kind == CommentKind::Issue {
+        "issues"
+    } else {
+        "pulls"
+    };
+    let path = owner
+        .path_segments()
+        .ok_or_else(|| Failure::target("target_mismatch"))?
+        .collect::<Vec<_>>();
+    let ["repos", repo_owner, repo_name, resource, number_text] = path.as_slice() else {
+        return Err(Failure::target("target_mismatch"));
+    };
+    if *resource != expected
+        || !format!("{repo_owner}/{repo_name}").eq_ignore_ascii_case(&reference.repository)
+    {
+        return Err(Failure::target("target_mismatch"));
+    }
+    number_text
+        .parse()
+        .map_err(|_| Failure::target("target_mismatch"))
+}
+
+/// Reject owner URLs outside GitHub's canonical API origin.
+fn is_github_api_url(owner: &url::Url) -> bool {
+    owner.scheme() == "https"
+        && owner.host_str() == Some("api.github.com")
+        && owner.port().is_none()
+        && owner.username().is_empty()
+        && owner.password().is_none()
+        && owner.query().is_none()
+        && owner.fragment().is_none()
+}
+
+/// Read a positive root identifier when the comment is a nested reply.
+fn parse_root_id(value: &Value) -> Result<Option<u64>, Failure> {
+    Ok(match value.get("in_reply_to_id") {
+        None | Some(Value::Null) => None,
+        Some(raw) => Some(
+            raw.as_u64()
+                .filter(|id| *id > 0)
+                .ok_or_else(|| Failure::target("target_mismatch"))?,
+        ),
+    })
+}
+
+/// Read an optional JSON string without panicking.
+pub(super) fn string_field(value: &Value, field: &str) -> Option<String> {
+    value.get(field).and_then(Value::as_str).map(str::to_owned)
+}

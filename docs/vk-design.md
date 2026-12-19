@@ -13,6 +13,11 @@ even when multiple comments reference the same code.
 
 ## User Experience
 
+The experimental [reply command](vk-reply-design.md) answers one existing
+comment without resolving its thread.
+[ADR 004](adrs/adr-0004-reply-token-pool-identity.md) sets its dedicated
+posting identity.
+
 - **Simple invocation**: `vk pr <url-or-number>` prints unresolved comments with
   colourful formatting.
 

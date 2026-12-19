@@ -30,7 +30,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use thiserror::Error;
 
-use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
+use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ReplyArgs, ResolveArgs, WatchArgs};
 
 mod inputs;
 use inputs::inputs;
@@ -106,6 +106,10 @@ pub(crate) fn declarations() -> Vec<Declaration> {
         Declaration::of::<PrArgs>("pr"),
         Declaration::of::<IssueArgs>("issue"),
         Declaration::of::<ResolveArgs>("resolve"),
+        Declaration {
+            defaults: &[("timeout", "60s")],
+            ..Declaration::of::<ReplyArgs>("reply")
+        },
         Declaration {
             examples: &[
                 (
@@ -343,3 +347,20 @@ pub(crate) fn agent_context(
 #[cfg(test)]
 #[path = "agent_context_tests.rs"]
 mod tests;
+
+/// Write the agent context of this binary's command tree to `out`.
+pub(crate) fn write_context(
+    arguments: &crate::cli_args::ContextArgs,
+    out: &mut dyn std::io::Write,
+) -> Result<(), crate::VkError> {
+    use clap::CommandFactory;
+    let context = agent_context(crate::Cli::command(), &declarations())
+        .map_err(|error| crate::VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    let document = if arguments.json {
+        serde_json::to_string(&context)
+    } else {
+        serde_json::to_string_pretty(&context)
+    }
+    .map_err(|error| crate::VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    writeln!(out, "{document}").map_err(|error| crate::VkError::Io(Box::new(error)))
+}

@@ -149,7 +149,7 @@ fn style_of(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> 
 ///
 /// If a handler cannot be installed the signal's default action still ends
 /// the process, so that source simply never resolves here.
-async fn cancellation() {
+pub(crate) async fn cancellation() {
     let interrupt = async {
         if tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
