@@ -154,16 +154,60 @@ fn limits_input_bytes_before_trimming(#[case] bytes: usize, #[case] accepted: bo
     );
 }
 
+/// A supplied tracking ID can also appear as ordinary text in the body.
+const SUPPLIED_ID: &str = "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a";
+
+#[rstest]
+#[case(false, "<!-- vk-reply:")]
+#[case(true, "Tracking-ID: ")]
+fn preserves_quoted_tracking_id(#[case] track: bool, #[case] marker: &str) {
+    let source = format!("Investigate {SUPPLIED_ID}.");
+    let body = validate_body(&source).expect("a bare UUID is ordinary prose");
+    let message = compose_message(
+        &issue_comment(),
+        &body,
+        SUPPLIED_ID,
+        ComposeOptions {
+            mention: false,
+            track,
+        },
+    )
+    .expect("the caller may quote the supplied identifier");
+    assert!(
+        message.contains(&source),
+        "the quoted UUID must survive composition"
+    );
+    assert_eq!(
+        message.matches(SUPPLIED_ID).count(),
+        2,
+        "one quoted and one generated occurrence"
+    );
+    assert_eq!(
+        message.matches(&format!("{marker}{SUPPLIED_ID}")).count(),
+        1,
+        "exactly one generated field"
+    );
+}
+
 /// Include Unicode scalar values and newlines while keeping a nonempty body.
 fn valid_body_text() -> impl Strategy<Value = String> {
-    prop::collection::vec(
+    let unicode = prop::collection::vec(
         prop_oneof![
-            5 => any::<char>().prop_filter("safe body character", |ch| !ch.is_control() && !ch.is_ascii_punctuation()),
+            5 => any::<char>().prop_filter("safe body character", |ch| !ch.is_control()),
             1 => Just('\n'),
         ],
         0..80,
     )
-    .prop_map(|chars| format!("Start{}End\r\nTail  ", chars.into_iter().collect::<String>()))
+    .prop_map(|chars| {
+        format!(
+            "Start{}End\r\nTail  ",
+            chars.into_iter().collect::<String>()
+        )
+    });
+    prop_oneof![4 => unicode, 1 => Just(format!("Quoted UUID: {SUPPLIED_ID}"))]
+        .prop_filter("exclude reserved tracking syntax", |source| {
+            validate_body(source).is_ok()
+        })
 }
 
 /// Vary the target surface and the two independent bot signals.
@@ -196,7 +240,7 @@ proptest! {
         let body = validate_body(&source).expect("generated body has a valid nonempty suffix");
         let target = composition_target(is_inline, author_case);
         let options = ComposeOptions { mention: is_inline && mention, track };
-        let id = "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a";
+        let id = SUPPLIED_ID;
         let message = compose_message(&target, &body, id, options)
             .expect("generated target has a mentionable author");
         let mention_name = target.author.strip_suffix("[bot]").unwrap_or(&target.author);
@@ -215,7 +259,9 @@ proptest! {
         prop_assert!(message.starts_with(&prefix), "missing target-specific prefix");
         prop_assert!(message.contains(&body), "body must remain contiguous after normalization");
         prop_assert!(message.ends_with(&suffix), "wrong tracking placement");
-        prop_assert_eq!(message.matches(id).count(), 1, "exactly one identifier");
+        let trailers = message.lines().filter(|line| line.starts_with("Tracking-ID:")).count();
+        let markers = message.matches("<!-- vk-reply:").count();
+        prop_assert_eq!(trailers + markers, 1, "exactly one generated tracking field");
         prop_assert_eq!(message, format!("{prefix}{body}\n\n{suffix}"),
             "composition must contain only the mandated parts");
     }

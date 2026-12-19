@@ -180,6 +180,11 @@ revert cannot retract an already published comment.
   prompted bounded stderr delivery, partial output guidance, opt-in metrics
   collection and Unicode composition properties across both target kinds.
 
+- [x] 2026-12-19. The
+  [fifth assessment](https://github.com/leynos/vk/pull/473#issuecomment-7875948045)
+  clarified the uniqueness property. A quoted UUID is ordinary text. Only
+  generated tracking fields count towards the single-field invariant.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

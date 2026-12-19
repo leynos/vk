@@ -229,7 +229,7 @@ Every source is validated identically before any credential is read:
   trimmed; nothing else is altered;
 - the result is not empty;
 - no line begins with `Tracking-ID:` and the text contains no
-  `<!-- vk-reply:` marker, so a message never carries two identifiers.
+  `<!-- vk-reply:` marker, so a message never carries two tracking fields.
 
 The body, the reference, and `--tracking-id` are command-line inputs only. They
 are not read from configuration files or the environment.
@@ -878,9 +878,10 @@ must inspect it rather than post again.
 ## 9. Idempotency and duplicate protection
 
 A `POST` is not idempotent, and GitHub offers no idempotency key for comments.
-The identifier in the message is the substitute. Every message carries exactly
-one: in the visible trailer when a response is requested, otherwise in the
-hidden marker `<!-- vk-reply:<UUID> -->` on the last line. This is decided:
+The generated tracking field is the substitute. A caller may quote the supplied
+UUID as ordinary text in the body. Composition preserves that text and adds
+exactly one field, in the visible trailer when a response is requested or in
+the hidden marker `<!-- vk-reply:<UUID> -->` on the last line. This is decided:
 every reply without a visible trailer carries the hidden marker, so that every
 reply can be checked for duplicates. The marker is an HTML comment, which
 GitHub stores but does not render.
@@ -1233,9 +1234,10 @@ that inherits `GITHUB_TOKEN`, or accepting a relative token path.
 
 `proptest` over composition: for any valid body and target, the message begins
 with the mandated prefix when the target is an issue comment, contains the body
-as a contiguous substring, contains exactly one identifier, and ends with
-either the tracking line or the marker. A second property checks that token
-parsing never yields a record containing whitespace.
+as a contiguous substring, contains exactly one generated tracking field, and
+ends with either the tracking line or the marker. Include bodies quoting the
+supplied UUID. A second property checks that token parsing never yields a
+record containing whitespace.
 
 ### Snapshots with `insta`
 
