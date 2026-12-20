@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use ortho_config::EnvSource;
-use tokio::time::Instant;
 use tracing_subscriber::fmt::format::FmtSpan;
 
 /// Maximum wait for a final stderr write, even after an invocation timeout.
@@ -47,8 +46,7 @@ pub(super) fn start(json: bool, env: &impl EnvSource) -> Option<Trace> {
 pub(super) async fn finish(
     trace: Option<Trace>,
     same_author: bool,
-    limit: Instant,
-    cancel: &super::Cancel,
+    delivery: &super::Delivery<'_>,
 ) {
     let mut bytes = Vec::new();
     if same_author {
@@ -65,10 +63,12 @@ pub(super) async fn finish(
     if bytes.is_empty() {
         return;
     }
-    let deadline = limit.min(Instant::now() + STDERR_GRACE);
+    let Some(deadline) = delivery.deadline(Some(STDERR_GRACE)) else {
+        return;
+    };
     tokio::select! {
         biased;
-        () = cancel.clone() => {}
+        () = delivery.cancel.clone() => {}
         () = tokio::time::sleep_until(deadline) => {}
         () = write_optional(bytes) => {}
     }

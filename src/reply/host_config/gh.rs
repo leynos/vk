@@ -14,9 +14,10 @@ use tokio::time::{Instant, timeout_at};
 const UNAVAILABLE: &str = "lifecycle_identity_unavailable";
 
 /// Obtain the active login from the executing account's GitHub CLI.
-pub(super) async fn lookup(
+pub(in crate::reply) async fn lookup(
     env: &impl EnvSource,
     deadline: Instant,
+    now: fn() -> Instant,
 ) -> Result<String, &'static str> {
     let mut command = Command::new("gh");
     command
@@ -35,7 +36,7 @@ pub(super) async fn lookup(
     timeout_at(deadline, account_home(&mut command, env))
         .await
         .map_err(|_| "timeout")??;
-    run(&mut command, deadline).await
+    run(&mut command, deadline, now).await
 }
 
 /// Consult the password database directly. Home-directory convenience APIs
@@ -80,8 +81,12 @@ async fn account_home(_: &mut Command, _: &impl EnvSource) -> Result<(), &'stati
 }
 
 /// Bound the read, wait and cleanup by the original command deadline.
-async fn run(command: &mut Command, deadline: Instant) -> Result<String, &'static str> {
-    if Instant::now() >= deadline {
+async fn run(
+    command: &mut Command,
+    deadline: Instant,
+    now: impl FnOnce() -> Instant,
+) -> Result<String, &'static str> {
+    if now() >= deadline {
         return Err("timeout");
     }
     let mut child = command.spawn().map_err(|_| UNAVAILABLE)?;
@@ -119,4 +124,21 @@ pub(super) fn parse_output(bytes: &[u8]) -> Result<&str, &'static str> {
         return Err(UNAVAILABLE);
     }
     Ok(name)
+}
+
+#[cfg(test)]
+mod tests {
+    //! A deadline reached during account discovery must prevent process startup.
+    use super::*;
+
+    #[tokio::test]
+    async fn expired_lookup_stops_before_spawn() {
+        let deadline = Instant::now() + std::time::Duration::from_secs(60);
+        let mut command = Command::new("nonexistent-vk-test-gh");
+        assert_eq!(
+            run(&mut command, deadline, || deadline).await,
+            Err("timeout"),
+            "spawning the missing program would have returned unavailable"
+        );
+    }
 }

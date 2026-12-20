@@ -60,7 +60,12 @@ fn deadline() -> Instant {
 async fn override_uses_only_default_host_file(host: std::io::Result<Host>) -> std::io::Result<()> {
     let host = host?;
     host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
-    let credentials = load(&host.env, deadline()).await.expect("valid credential");
+    let credentials = load(&host.env, deadline(), crate::fs_access::read_private_file)
+        .await
+        .expect("valid credential")
+        .resolve(async || panic!("configured login must skip gh"))
+        .await
+        .expect("valid login");
     assert_eq!(credentials.lifecycle, "owner", "explicit login must win");
     assert_eq!(
         credentials.origin, "https://api.github.com",
@@ -119,9 +124,13 @@ async fn rejects_untrusted_settings(
 ) -> std::io::Result<()> {
     let host = host?;
     host.configure(settings)?;
-    let code = load(&host.env, deadline())
-        .await
-        .expect_err("must fail closed");
+    let result = async {
+        let pending = load(&host.env, deadline(), crate::fs_access::read_private_file).await?;
+        pending
+            .resolve(async || Err("lifecycle_identity_unavailable"))
+            .await
+    };
+    let code = result.await.expect_err("must fail closed");
     assert_eq!(
         (code.code, code.mode),
         (expected.code, expected.mode),
@@ -143,7 +152,9 @@ async fn rejects_group_read(
     let host = host?;
     host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
     crate::fs_access::set_mode(&host.directory.path().join(file), 0o640)?;
-    let code = load(&host.env, deadline()).await.expect_err("shared file");
+    let code = load(&host.env, deadline(), crate::fs_access::read_private_file)
+        .await
+        .expect_err("shared file");
     assert_eq!(code.mode, Some(0o640), "report the exposed permissions");
     assert_eq!(code.code, expected, "reject non-private {file:?}");
     Ok(())
@@ -252,4 +263,23 @@ async fn trusted_lookup_propagates_result(
 ) {
     let result = super::lifecycle::resolve(None, true, async || answer.map(str::to_owned)).await;
     assert_eq!(result, expected.map(str::to_owned), "wrong lookup result");
+}
+
+#[tokio::test]
+async fn injected_reader_rejects_invalid_origin_before_token_access() {
+    let home = tempfile::tempdir().expect("absolute home");
+    let env = MapEnv::new().with_var("HOME", home.path());
+    let error = load(&env, deadline(), |path| {
+        assert!(
+            path.ends_with("vk/config.toml"),
+            "an invalid origin must prevent token reads"
+        );
+        Ok("[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into())
+    })
+    .await
+    .expect_err("reject remote plaintext origin");
+    assert_eq!(
+        error.code, "invalid_configuration",
+        "invalid origin must fail closed"
+    );
 }

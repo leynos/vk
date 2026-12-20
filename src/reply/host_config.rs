@@ -5,6 +5,7 @@
 //! command options have no authority over either value.
 
 mod gh;
+pub(super) use gh::lookup;
 mod lifecycle;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,10 @@ use tracing::Instrument;
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
-use crate::fs_access::{PrivateFileError, read_private_file};
+use crate::fs_access::PrivateFileError;
+
+/// Read only permission-checked, bounded files selected by the host adapter.
+pub(super) type Reader = fn(&Path) -> Result<String, PrivateFileError>;
 
 /// A safe diagnostic that never retains a path, token or underlying error.
 #[derive(Debug)]
@@ -78,7 +82,7 @@ struct Settings {
 }
 
 /// Host settings needed after leaving the blocking file reader.
-struct Pending {
+pub(super) struct Pending {
     /// Only the fields needed for establishing trust remain.
     settings: Settings,
     /// Validated token awaiting preflight.
@@ -92,12 +96,13 @@ const INVALID: &str = "invalid_configuration";
 
 /// Load the host credential before the first API request.
 ///
-/// For example, `load(&env, deadline).await` rejects a missing configuration
+/// For example, `load(&env, deadline, reader).await` rejects a missing configuration
 /// with `invalid_configuration`, even if `GITHUB_TOKEN` is set.
 pub(super) async fn load(
     env: &impl EnvSource,
     deadline: Instant,
-) -> Result<Credentials, HostError> {
+    reader: Reader,
+) -> Result<Pending, HostError> {
     let home = env.get("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     let directory = env
         .get("XDG_CONFIG_HOME")
@@ -107,46 +112,49 @@ pub(super) async fn load(
         .filter(|path| path.is_absolute())
         .ok_or(INVALID)?;
     let config = directory.join("vk/config.toml");
-    let pending = timeout_at(
+    timeout_at(
         deadline,
-        tokio::task::spawn_blocking(move || read_host(&config, home.as_deref())),
+        tokio::task::spawn_blocking(move || read_host(&config, home.as_deref(), reader)),
     )
     .instrument(tracing::info_span!("credential_read"))
     .await
     .map_err(|_| "timeout")?
-    .map_err(|_| INVALID)??;
-    let lifecycle = lifecycle::resolve(
-        pending.settings.lifecycle_login,
-        pending.settings.trust_gh_lifecycle_account,
-        async || gh::lookup(env, deadline).await,
-    )
-    .instrument(tracing::info_span!("lifecycle_identity"))
-    .await?;
-    Ok(Credentials {
-        token: pending.token,
-        lifecycle,
-        origin: pending.origin,
-    })
+    .map_err(|_| INVALID)?
+}
+
+impl Pending {
+    /// Establish the exclusion identity separately from reading host files.
+    /// For example, an explicit login leaves the lookup unused.
+    pub(super) async fn resolve(
+        self,
+        lookup: impl AsyncFnOnce() -> Result<String, &'static str>,
+    ) -> Result<Credentials, HostError> {
+        let lifecycle = lifecycle::resolve(
+            self.settings.lifecycle_login,
+            self.settings.trust_gh_lifecycle_account,
+            lookup,
+        )
+        .instrument(tracing::info_span!("lifecycle_identity"))
+        .await?;
+        Ok(Credentials {
+            token: self.token,
+            lifecycle,
+            origin: self.origin,
+        })
+    }
 }
 
 /// Parse only the bytes whose permissions and size were checked on the handle.
-fn read_host(path: &Path, home: Option<&Path>) -> Result<Pending, HostError> {
-    let contents = Zeroizing::new(read_private_file(path).map_err(|error| match error {
+fn read_host(path: &Path, home: Option<&Path>, reader: Reader) -> Result<Pending, HostError> {
+    let contents = Zeroizing::new(reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "config_too_permissive",
             mode: Some(mode),
         },
         PrivateFileError::Io(_) => INVALID.into(),
     })?);
-    let Document { reply: settings } = toml::from_str(&contents).map_err(|_| INVALID)?;
-    let origin = validate_origin(
-        settings
-            .api_origin
-            .as_deref()
-            .unwrap_or("https://api.github.com"),
-    )?;
-    let path = token_path(&settings.github_token_file, home)?;
-    let raw = Zeroizing::new(read_private_file(&path).map_err(|error| match error {
+    let (settings, origin, path) = parse_settings(&contents, home)?;
+    let raw = Zeroizing::new(reader(&path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "token_file_too_permissive",
             mode: Some(mode),
@@ -162,6 +170,28 @@ fn read_host(path: &Path, home: Option<&Path>) -> Result<Pending, HostError> {
         token,
         origin,
     })
+}
+
+impl fmt::Debug for Pending {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Pending").finish_non_exhaustive()
+    }
+}
+
+/// Validate the trusted destination before requesting token bytes.
+fn parse_settings(
+    contents: &str,
+    home: Option<&Path>,
+) -> Result<(Settings, String, PathBuf), HostError> {
+    let Document { reply: settings } = toml::from_str(contents).map_err(|_| INVALID)?;
+    let origin = validate_origin(
+        settings
+            .api_origin
+            .as_deref()
+            .unwrap_or("https://api.github.com"),
+    )?;
+    let path = token_path(&settings.github_token_file, home)?;
+    Ok((settings, origin, path))
 }
 
 /// Reject working-directory-relative paths even when HOME is relative.

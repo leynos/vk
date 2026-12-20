@@ -10,7 +10,7 @@ use super::api::Clock;
 use super::runtime::{self, Cancel};
 use diagnostic::CommandFailure;
 use preferences::{deadline, load_preferences, preferences};
-use presentation::{deliver, report};
+use presentation::{Delivery, report};
 #[cfg(test)]
 mod tests;
 
@@ -40,6 +40,7 @@ pub(crate) async fn run_reply(
     env: &ProcessEnv,
 ) -> u8 {
     let effects = Effects {
+        read: fs_access::read_private_file,
         discover: || Box::pin(discovery::repository()),
         clock: Clock {
             now: Instant::now,
@@ -58,6 +59,8 @@ type Discover = fn() -> futures::future::BoxFuture<'static, Result<Option<String
 
 /// Runtime adapters and sources selected by the binary entry point.
 struct Effects<'a> {
+    /// Permission-checked host files only.
+    read: host_config::Reader,
     /// Fallible, bounded checkout discovery.
     discover: Discover,
     /// Request deadline and rate-limit observation sources.
@@ -114,18 +117,14 @@ async fn execute(
     )
     .instrument(span)
     .await;
-    let same_author = match &result {
-        Ok(reply) => reply.target.author_is_reply_author,
-        Err(error) => error.failure.author_is_reply_author,
-    };
-    let status = match result {
-        Ok(result) => deliver(json, result, limit, cancel).await,
-        Err(error) => presentation::write_diagnostic(json, &error.diagnostic(&run_id)),
-    };
-    if !json {
-        telemetry::finish(trace, same_author, limit, cancel).await;
+    Delivery {
+        json,
+        limit,
+        cancel,
+        now: effects.clock.now,
     }
-    status
+    .complete(result, &run_id, trace)
+    .await
 }
 
 /// Inputs to validate together before trusted credential access.
@@ -197,7 +196,11 @@ async fn prepare(
     let input = tokio::task::spawn_blocking(move || inputs(command, reference))
         .await
         .map_err(|_| Failure::new("failed", "input_unavailable"))??;
-    let credentials = host_config::load(effects.env, deadline)
+    let pending = host_config::load(effects.env, deadline, effects.read)
+        .await
+        .map_err(|error| host_failure(&error))?;
+    let credentials = pending
+        .resolve(async || host_config::lookup(effects.env, deadline, effects.clock.now).await)
         .await
         .map_err(|error| host_failure(&error))?;
     let api = ReplyHttpApi::new(

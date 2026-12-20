@@ -1179,6 +1179,13 @@ credentials. The following modules live under `src/reply/`.
 
 _Table 13: Reply module responsibilities._
 
+The entry adapter supplies a checked private-file reader to the host loader.
+The loader validates the origin before reading the token. The caller then
+passes a separate account lookup to the lifecycle policy. Only an explicit
+trust setting without a configured login permits that lookup. Process startup
+and both output streams use the invocation's monotonic clock. The presentation
+adapter delivers the result before asking telemetry to flush optional output.
+
 The injected Git adapter uses the general reference parser for remote names. It
 limits each Git output stream to 16 KiB and reads at most 1 MiB of `FETCH_HEAD`
 plus one overflow byte. Git failures and unreadable files stop discovery. Only

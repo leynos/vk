@@ -136,3 +136,30 @@ async fn only_valid_short_references_need_git(
         "wrong checkout dependency for {reference}"
     );
 }
+
+#[rstest::rstest]
+#[case::stdout(None, 1000, Some(1000))]
+#[case::stderr(Some(100), 1000, Some(600))]
+#[case::capped(Some(100), 550, Some(550))]
+#[case::expired_warning(Some(100), 500, None)]
+#[case::expired_result(None, 500, None)]
+#[tokio::test(start_paused = true)]
+async fn output_uses_invocation_clock(
+    #[case] grace: Option<u64>,
+    #[case] limit: u64,
+    #[case] expected: Option<u64>,
+) {
+    let start = Instant::now();
+    let cancel = crate::reply::runtime::cancellation(std::future::pending());
+    let delivery = super::Delivery {
+        json: false,
+        limit: start + Duration::from_millis(limit),
+        cancel: &cancel,
+        now: || Instant::now() + Duration::from_millis(500),
+    };
+    assert_eq!(
+        delivery.deadline(grace.map(Duration::from_millis)),
+        expected.map(|ms| start + Duration::from_millis(ms)),
+        "output must respect the injected time and stream cap"
+    );
+}

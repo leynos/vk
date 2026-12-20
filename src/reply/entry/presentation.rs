@@ -4,30 +4,80 @@ use super::{Cancel, Failure, ReplyResult, diagnostic, telemetry};
 use std::io::{self, Write};
 use tokio::time::Instant;
 
-/// Keep the recovery fields outside the blocking writer. On failure the
-/// command exits immediately, releasing a stalled descriptor with the process.
-pub(super) async fn deliver(
-    json: bool,
-    result: ReplyResult,
-    limit: Instant,
-    cancel: &Cancel,
-) -> u8 {
-    let mut bytes = Vec::new();
-    if render(&mut bytes, json, &result).is_err() || Instant::now() >= limit {
-        return report(json, &output_failure(result));
+/// Output policy for one invocation. Both streams share its remaining budget.
+pub(super) struct Delivery<'a> {
+    /// Emit only machine-readable records.
+    pub(super) json: bool,
+    /// Original invocation deadline.
+    pub(super) limit: Instant,
+    /// Keep the signal listener active through delivery.
+    pub(super) cancel: &'a Cancel,
+    /// The same monotonic source used to start the command.
+    pub(super) now: fn() -> Instant,
+}
+
+impl Delivery<'_> {
+    /// A stream may impose a shorter grace period within the shared budget.
+    /// For example, no optional warning starts at the deadline.
+    pub(super) fn deadline(&self, grace: Option<std::time::Duration>) -> Option<Instant> {
+        let now = (self.now)();
+        if now >= self.limit {
+            return None;
+        }
+        Some(
+            grace
+                .and_then(|cap| now.checked_add(cap))
+                .map_or(self.limit, |end| end.min(self.limit)),
+        )
     }
-    let writer = tokio::task::spawn_blocking(move || {
-        let mut out = io::stdout().lock();
-        out.write_all(&bytes)?;
-        out.flush()
-    });
-    tokio::select! {
-        biased;
-        () = cancel.clone() => {}
-        () = tokio::time::sleep_until(limit) => {}
-        written = writer => if matches!(written, Ok(Ok(()))) { return 0; },
+
+    /// Deliver the result before any optional stderr work.
+    /// For example, a stalled warning cannot change a successful preview.
+    pub(super) async fn complete(
+        &self,
+        result: Result<ReplyResult, super::CommandFailure>,
+        run_id: &str,
+        trace: Option<telemetry::Trace>,
+    ) -> u8 {
+        let same_author = match &result {
+            Ok(reply) => reply.target.author_is_reply_author,
+            Err(error) => error.failure.author_is_reply_author,
+        };
+        let status = match result {
+            Ok(result) => self.deliver(result).await,
+            Err(error) => write_diagnostic(self.json, &error.diagnostic(run_id)),
+        };
+        if !self.json {
+            telemetry::finish(trace, same_author, self).await;
+        }
+        status
     }
-    report(json, &output_failure(result))
+
+    /// Keep recovery information outside the potentially blocked writer.
+    async fn deliver(&self, result: ReplyResult) -> u8 {
+        let Self {
+            json,
+            limit,
+            cancel,
+            ..
+        } = *self;
+        let mut bytes = Vec::new();
+        if render(&mut bytes, json, &result).is_err() || self.deadline(None).is_none() {
+            return report(json, &output_failure(result));
+        }
+        let writer = tokio::task::spawn_blocking(move || {
+            let mut out = io::stdout().lock();
+            out.write_all(&bytes)?;
+            out.flush()
+        });
+        tokio::select! {
+            biased;
+            () = cancel.clone() => {}
+            () = tokio::time::sleep_until(limit) => {}
+            written = writer => if matches!(written, Ok(Ok(()))) { return 0; },
+        }
+        report(json, &output_failure(result))
+    }
 }
 
 /// A broken output stream cannot undo a verified remote write. Keep its

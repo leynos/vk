@@ -209,6 +209,10 @@ revert cannot retract an already published comment.
   output now follows delivery and observes cancellation. Pre-merge checks
   prompted fallible checkout discovery and a service-owned recovery window.
 
+- [x] (2026-12-20) Split host reads from lifecycle discovery and shared the
+  invocation clock with process startup, result delivery and optional stderr.
+  Added tests for suppressed effects and the remaining output budget.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.
