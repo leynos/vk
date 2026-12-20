@@ -227,6 +227,10 @@ revert cannot retract an already published comment.
   Covered all three uncertain outcome labels and human and JSON warning
   behaviour without a global recorder.
 
+- [x] (2026-12-20) Separated dispatch, reconciliation and verification.
+  Failed and empty recovery searches retain uncertainty and prefer the newest
+  available retry delay.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

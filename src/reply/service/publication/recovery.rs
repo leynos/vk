@@ -12,39 +12,7 @@ impl Intent<'_> {
         api: &impl ReplyApi,
         stages: &impl Stages,
     ) -> Result<(ApiComment, Option<&'static str>), Failure> {
-        let attempt = PostAttempt::new(self.body);
-        let write = api.post(&self.input.reference, self.target, &attempt);
-        let result = post_stage(stages, &attempt, write).await?;
-        let (posted, reconciliation) = match result {
-            Ok(posted) => (posted, None),
-            Err(error) if error.write_state == "unknown" => {
-                let observed_at = self.observed_at.ok_or_else(|| {
-                    let mut failure = unknown_with_retry(&error);
-                    failure.set_reconciliation(Some("failed"));
-                    failure
-                })?;
-                match self
-                    .lookup(api, Listing::Recent(recent_since(observed_at)), stages)
-                    .await
-                {
-                    Ok(Some(found)) => (found, Some("matched")),
-                    Ok(None) => {
-                        let mut failure = unknown_with_retry(&error);
-                        failure.set_reconciliation(Some("missing"));
-                        return Err(failure);
-                    }
-                    Err(recovery) => {
-                        let mut failure = unknown_with_retry(&error);
-                        failure.set_retry_after(
-                            recovery.retry_after_seconds.or(failure.retry_after_seconds),
-                        );
-                        failure.set_reconciliation(Some("failed"));
-                        return Err(failure);
-                    }
-                }
-            }
-            Err(error) => return Err(error),
-        };
+        let (posted, reconciliation) = self.dispatch(api, stages).await?;
         self.verify(api, &posted.comment, stages)
             .await
             .map(|stored| (stored, reconciliation))
@@ -52,6 +20,38 @@ impl Intent<'_> {
                 failure.set_reconciliation(reconciliation);
                 failure
             })
+    }
+
+    /// Submit once. A cancelled stage retains its phase and stops here.
+    async fn dispatch(
+        &self,
+        api: &impl ReplyApi,
+        stages: &impl Stages,
+    ) -> Result<(ApiComment, Option<&'static str>), Failure> {
+        let attempt = PostAttempt::new(self.body);
+        let write = api.post(&self.input.reference, self.target, &attempt);
+        match post_stage(stages, &attempt, write).await? {
+            Ok(posted) => Ok((posted, None)),
+            Err(error) if error.write_state == "unknown" => self
+                .reconcile(api, stages)
+                .await
+                .map(|found| (found, Some("matched")))
+                .map_err(|miss| miss.into_failure(error.retry_after_seconds)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Search only when the server provided a trustworthy time anchor.
+    async fn reconcile(
+        &self,
+        api: &impl ReplyApi,
+        stages: &impl Stages,
+    ) -> Result<ApiComment, RecoveryMiss> {
+        let observed = self.observed_at.ok_or(RecoveryMiss::Failed(None))?;
+        self.lookup(api, Listing::Recent(recent_since(observed)), stages)
+            .await
+            .map_err(|error| RecoveryMiss::Failed(error.retry_after_seconds))?
+            .ok_or(RecoveryMiss::Missing)
     }
 
     /// A 201 or reconciled write stays posted even if verification is interrupted.
@@ -88,9 +88,56 @@ pub(super) fn unknown() -> Failure {
     Failure::unverified("write_outcome_unknown", "unknown")
 }
 
-/// Preserve a server retry hint without changing an uncertain write's class.
-fn unknown_with_retry(cause: &Failure) -> Failure {
-    let mut failure = unknown();
-    failure.set_retry_after(cause.retry_after_seconds);
-    failure
+/// Neither outcome proves that the remote write was refused.
+enum RecoveryMiss {
+    /// A complete search found no matching reply.
+    Missing,
+    /// The search could not finish, possibly with a new retry hint.
+    Failed(Option<u64>),
+}
+
+impl RecoveryMiss {
+    /// Prefer the newest available delay without authorizing another POST.
+    fn into_failure(self, original_delay: Option<u64>) -> Failure {
+        let (outcome, delay) = match self {
+            Self::Missing => ("missing", original_delay),
+            Self::Failed(delay) => ("failed", delay.or(original_delay)),
+        };
+        let mut failure = unknown();
+        failure.set_retry_after(delay);
+        failure.set_reconciliation(Some(outcome));
+        failure
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Preserve uncertainty across both unsuccessful recovery outcomes.
+    use super::RecoveryMiss;
+
+    #[rstest::rstest]
+    #[case(RecoveryMiss::Missing, "missing", Some(30))]
+    #[case(RecoveryMiss::Failed(None), "failed", Some(30))]
+    #[case(RecoveryMiss::Failed(Some(60)), "failed", Some(60))]
+    fn recovery_miss_preserves_uncertainty(
+        #[case] miss: RecoveryMiss,
+        #[case] outcome: &str,
+        #[case] delay: Option<u64>,
+    ) {
+        let failure = miss.into_failure(Some(30));
+        assert_eq!(
+            failure.reconciliation,
+            Some(outcome),
+            "wrong recovery observation"
+        );
+        assert_eq!(
+            failure.write_state, "unknown",
+            "absence cannot establish refusal"
+        );
+        assert_eq!(
+            failure.retry_after_seconds, delay,
+            "use the newest available hint"
+        );
+        assert!(!failure.retryable, "a delay cannot authorize another POST");
+    }
 }

@@ -1228,14 +1228,20 @@ A single shared cancellation future stays registered across all stages. The
 HTTP adapter uses `httpdate` to interpret date-valued retry headers. Only the
 decoded 403 message can supplement the header-based classification.
 
+Publication delegates the single POST to dispatch and verifies any accepted or
+recovered comment independently. Only an ambiguous response triggers
+reconciliation. A cancelled stage keeps its phase classification. The
+reconciliation query distinguishes a complete miss from a failed lookup. Both
+preserve uncertainty, with the newest available retry hint.
+
 The service computes the recovery cutoff by subtracting a minute from the
 observed time. The REST adapter formats the resulting instant. The visible
 `Tracking-ID:` trailer and hidden GitHub comment marker are the canonical
 tracking formats for this command.
 
 The service accepts a stage port. Its runtime adapter owns deadline and
-cancellation handling, duration observations and reconciliation events. The
-entry adapter records `unverified_posted`, `unverified_unknown` and
+cancellation handling and duration observations. The entry adapter records
+reconciliation events and counts `unverified_posted`, `unverified_unknown` and
 `unverified_not_posted` separately. Reconciliation logs use closed outcome
 names. No tracking ID is used as a span field.
 
