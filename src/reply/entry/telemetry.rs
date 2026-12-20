@@ -1,15 +1,12 @@
 //! Collect opt-in reply telemetry without blocking the command on stderr.
 
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 use ortho_config::EnvSource;
 use tracing_subscriber::fmt::format::FmtSpan;
 
-/// Maximum wait for a final stderr write, even after an invocation timeout.
-const STDERR_GRACE: Duration = Duration::from_millis(100);
 /// Hard cap on retained human trace bytes for a single invocation.
 const TRACE_LIMIT: usize = 16 * 1024;
 
@@ -33,7 +30,8 @@ pub(super) fn start(
     install()
 }
 
-/// Install the binary's opt-in trace collector once from the composition root.
+/// Install the process-global subscriber and recorder once, exclusively from
+/// the binary composition root. Tests use local recorders or inject a fake.
 pub(super) fn install() -> Option<Trace> {
     let buffer = Buffer::default();
     let writer = buffer.clone();
@@ -50,46 +48,14 @@ pub(super) fn install() -> Option<Trace> {
     Some(Trace { buffer, metrics })
 }
 
-/// Optional output follows the result. A full stderr must never turn a
-/// delivered preview into an output failure or delay an interrupted command.
-pub(super) async fn finish(
-    trace: Option<Trace>,
-    same_author: bool,
-    delivery: &super::Delivery<'_>,
-) {
-    let mut bytes = Vec::new();
-    if same_author {
-        bytes.extend_from_slice(
-            b"Warning: the posting account also wrote the target comment. Check the reference.\n",
-        );
-    }
-    if let Some(trace) = trace {
-        emit_metrics(&trace.metrics);
-        if let Ok(mut buffer) = trace.buffer.0.lock() {
+impl Trace {
+    /// Include final measurements before returning the invocation's trace.
+    pub(super) fn append_to(self, bytes: &mut Vec<u8>) {
+        emit_metrics(&self.metrics);
+        if let Ok(mut buffer) = self.buffer.0.lock() {
             bytes.append(&mut *buffer);
         }
     }
-    if bytes.is_empty() {
-        return;
-    }
-    let Some(deadline) = delivery.deadline(Some(STDERR_GRACE)) else {
-        return;
-    };
-    tokio::select! {
-        biased;
-        () = delivery.cancel.clone() => {}
-        () = tokio::time::sleep_until(deadline) => {}
-        () = write_optional(bytes, delivery.streams.error.clone()) => {}
-    }
-}
-
-/// Detached OS threads release stalled descriptors when the command exits.
-async fn write_optional(bytes: Vec<u8>, sink: super::Sink) {
-    let (done, receiver) = tokio::sync::oneshot::channel();
-    write_stderr(bytes, sink, move || {
-        let _ = done.send(());
-    });
-    let _ = receiver.await;
 }
 
 /// Forward only known reply measurements and closed stage labels.
@@ -136,15 +102,6 @@ impl Write for Buffer {
     }
 }
 
-/// Give even a timeout diagnostic one short chance to reach the caller.
-pub(super) fn diagnose(bytes: Vec<u8>, sink: super::Sink) {
-    let (done, receiver) = mpsc::sync_channel(1);
-    write_stderr(bytes, sink, move || {
-        let _ = done.send(());
-    });
-    let _ = receiver.recv_timeout(STDERR_GRACE);
-}
-
 /// Keep uncertain writes separate from known acceptances and refusals.
 pub(super) fn record_attempt(
     kind: super::CommentKind,
@@ -173,14 +130,6 @@ pub(super) fn record_attempt(
     );
 }
 
-/// If thread creation fails, dropping the completion sender releases the receiver.
-fn write_stderr(bytes: Vec<u8>, sink: super::Sink, complete: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().spawn(move || {
-        let _ = sink(&bytes);
-        complete();
-    });
-}
-
 /// Use a closed set of recovery states to keep the metric cardinality bounded.
 fn classify(
     result: &Result<crate::reply::service::Completion, super::Failure>,
@@ -198,5 +147,23 @@ fn classify(
             (outcome, error.write_state)
         }
         Err(error) => (error.class, error.write_state),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Classification preserves the remote write state independently of recording.
+    use super::*;
+    #[rstest::rstest]
+    #[case("posted", "unverified_posted")]
+    #[case("unknown", "unverified_unknown")]
+    #[case("not_posted", "unverified_not_posted")]
+    fn uncertain_outcome_labels(#[case] state: &'static str, #[case] label: &str) {
+        let error = crate::reply::Failure::unverified("test_failure", state);
+        assert_eq!(
+            classify(&Err(error)),
+            (label, state),
+            "wrong recovery class"
+        );
     }
 }

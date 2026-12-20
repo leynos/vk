@@ -223,6 +223,10 @@ revert cannot retract an already published comment.
   API. Shared command grammar, durations and cancellation in `cli_common`.
   Replaced implicit mutable failure access with explicit updates.
 
+- [x] (2026-12-20) Kept warning policy and bounded stderr in presentation.
+  Covered all three uncertain outcome labels and human and JSON warning
+  behaviour without a global recorder.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

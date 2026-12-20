@@ -1186,7 +1186,10 @@ The loader validates the origin before reading the token. The caller then
 passes a separate account lookup to the lifecycle policy. Only an explicit
 trust setting without a configured login permits that lookup. Process startup
 and both output streams use the invocation's monotonic clock. The presentation
-adapter delivers the result before asking telemetry to flush optional output.
+adapter delivers the result before writing any same-author warning and optional
+trace bytes. Only this adapter owns stderr delivery. The entry point records
+completed attempts under the invocation span. Telemetry classifies outcomes and
+collects trace bytes without choosing user messages.
 
 Only the binary entry points bind process streams. The reply entry point also
 selects the trusted account lookup and initializes opt-in telemetry after

@@ -2,7 +2,12 @@
 
 use super::{Cancel, Failure, ReplyResult, diagnostic, telemetry};
 use std::io::{self, Write};
+use std::sync::mpsc;
+use std::time::Duration;
 use tokio::time::Instant;
+
+/// Maximum wait for a final stderr write, even after an invocation timeout.
+const STDERR_GRACE: Duration = Duration::from_millis(100);
 
 /// Output policy for one invocation. Both streams share its remaining budget.
 pub(super) struct Delivery<'a> {
@@ -52,7 +57,7 @@ impl Delivery<'_> {
             }
         };
         if !self.json {
-            telemetry::finish(trace, same_author, self).await;
+            finish(trace, same_author, self).await;
         }
         status
     }
@@ -117,7 +122,7 @@ pub(super) fn report(json: bool, error: &Failure, sink: &super::Sink) -> u8 {
 
 /// Use the same framing for startup, runtime and delivery failures.
 fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>, sink: &super::Sink) -> u8 {
-    telemetry::diagnose(render_diagnostic(json, error), sink.clone());
+    diagnose(render_diagnostic(json, error), sink.clone());
     error.exit_code
 }
 
@@ -143,4 +148,56 @@ fn render_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -> Vec<u8> 
         }
     }
     out
+}
+
+/// Optional output follows the result. A full stderr must never turn a
+/// delivered preview into an output failure or delay an interrupted command.
+async fn finish(trace: Option<telemetry::Trace>, same_author: bool, delivery: &Delivery<'_>) {
+    let mut bytes = Vec::new();
+    if same_author {
+        bytes.extend_from_slice(
+            b"Warning: the posting account also wrote the target comment. Check the reference.\n",
+        );
+    }
+    if let Some(trace) = trace {
+        trace.append_to(&mut bytes);
+    }
+    if bytes.is_empty() {
+        return;
+    }
+    let Some(deadline) = delivery.deadline(Some(STDERR_GRACE)) else {
+        return;
+    };
+    tokio::select! {
+        biased;
+        () = delivery.cancel.clone() => {}
+        () = tokio::time::sleep_until(deadline) => {}
+        () = write_optional(bytes, delivery.streams.error.clone()) => {}
+    }
+}
+
+/// Detached OS threads release stalled descriptors when the command exits.
+async fn write_optional(bytes: Vec<u8>, sink: super::Sink) {
+    let (done, receiver) = tokio::sync::oneshot::channel();
+    write_stderr(bytes, sink, move || {
+        let _ = done.send(());
+    });
+    let _ = receiver.await;
+}
+
+/// Give even a timeout diagnostic one short chance to reach the caller.
+fn diagnose(bytes: Vec<u8>, sink: super::Sink) {
+    let (done, receiver) = mpsc::sync_channel(1);
+    write_stderr(bytes, sink, move || {
+        let _ = done.send(());
+    });
+    let _ = receiver.recv_timeout(STDERR_GRACE);
+}
+
+/// If thread creation fails, dropping the completion sender releases the receiver.
+fn write_stderr(bytes: Vec<u8>, sink: super::Sink, complete: impl FnOnce() + Send + 'static) {
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = sink(&bytes);
+        complete();
+    });
 }

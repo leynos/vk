@@ -158,7 +158,18 @@ async fn execute(
         .take(16)
         .collect::<String>();
     let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id);
-    let result = invoke(invocation, limit, &effects).instrument(span).await;
+    let result = invoke(invocation, limit, &effects)
+        .instrument(span.clone())
+        .await
+        .and_then(|attempt| {
+            span.in_scope(|| {
+                telemetry::record_attempt(attempt.surface, &attempt.outcome);
+                Ok(ReplyResult::from_completion(
+                    attempt.outcome?,
+                    attempt.requests,
+                ))
+            })
+        });
     Delivery {
         json,
         limit,
@@ -182,12 +193,22 @@ struct Invocation {
     generate: fn() -> Uuid,
 }
 
+/// Completed domain invocation plus the transport facts needed at the edge.
+struct Attempt {
+    /// Surface selected during reference validation.
+    surface: CommentKind,
+    /// Preserve failed attempts for the same telemetry as successful ones.
+    outcome: Result<super::service::Completion, Failure>,
+    /// Count includes all read-back and reconciliation requests.
+    requests: u32,
+}
+
 /// Validate every caller input before opening the dedicated token file.
 async fn invoke(
     invocation: Invocation,
     deadline: Instant,
     effects: &Effects<'_>,
-) -> Result<ReplyResult, CommandFailure> {
+) -> Result<Attempt, CommandFailure> {
     let cancel = &effects.cancel;
     let global = &invocation.global;
     if global.github_token.is_some() || global.transcript.is_some() {
@@ -202,9 +223,12 @@ async fn invoke(
     };
     let stages = runtime::Stages::new(deadline, cancel, effects.clock.now);
     let surface = input.reference.kind;
-    let result = super::run(&api, input, &lifecycle, &stages).await;
-    telemetry::record_attempt(surface, &result);
-    Ok(ReplyResult::from_completion(result?, api.requests()))
+    let outcome = super::run(&api, input, &lifecycle, &stages).await;
+    Ok(Attempt {
+        surface,
+        outcome,
+        requests: api.requests(),
+    })
 }
 
 /// Parse first so an invalid reference cannot launch Git or mask a grammar error.

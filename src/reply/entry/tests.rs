@@ -169,9 +169,15 @@ async fn output_uses_invocation_clock(
     );
 }
 
+#[rstest::rstest]
+#[case::machine(true, true)]
+#[case::human_self(false, true)]
+#[case::human_other(false, false)]
 #[tokio::test]
-async fn diagnostic_keeps_write_state_on_injected_streams() -> Result<(), Box<dyn std::error::Error>>
-{
+async fn diagnostic_keeps_write_state_on_injected_streams(
+    #[case] json: bool,
+    #[case] same_author: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     let streams = super::Streams {
         input: || Box::new(&b"Example"[..]),
@@ -184,22 +190,46 @@ async fn diagnostic_keeps_write_state_on_injected_streams() -> Result<(), Box<dy
     assert_eq!(body, "Example", "dash reads stdin");
     let cancel = crate::reply::runtime::cancellation(std::future::pending());
     let delivery = super::Delivery {
-        json: true,
+        json,
         streams: &streams,
         limit: Instant::now() + Duration::from_secs(2),
         cancel: &cancel,
         now: Instant::now,
     };
-    let failure = super::Failure::unverified("write_outcome_unknown", "unknown");
+    let mut failure = super::Failure::unverified("write_outcome_unknown", "unknown");
+    failure.set_author_match(same_author);
     let status = delivery.complete(Err(failure.into()), "run", None).await;
-    let record: serde_json::Value =
-        serde_json::from_slice(&receiver.recv_timeout(Duration::from_secs(1))?)?;
+    let bytes = receiver.recv_timeout(Duration::from_secs(1))?;
     assert_eq!(status, 5, "uncertain writes require operator attention");
-    assert_eq!(
-        record.get("write_state").ok_or("missing write_state")?,
-        "unknown",
-        "diagnostic must retain uncertainty"
-    );
+    if json {
+        let record: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(
+            record.get("write_state").ok_or("missing write_state")?,
+            "unknown",
+            "retain uncertainty"
+        );
+    } else {
+        assert!(
+            std::str::from_utf8(&bytes)?.contains("unknown"),
+            "retain uncertainty"
+        );
+    }
+    let warning = receiver
+        .try_recv()
+        .ok()
+        .map(String::from_utf8)
+        .transpose()?;
+    if same_author && !json {
+        assert!(
+            warning.is_some_and(|text| text.contains("also wrote the target comment")),
+            "human output needs a same-author warning without tracing"
+        );
+    } else {
+        assert!(
+            warning.is_none(),
+            "extra warning in machine or other-author output"
+        );
+    }
     Ok(())
 }
 
