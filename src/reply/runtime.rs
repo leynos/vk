@@ -24,12 +24,25 @@ pub(crate) struct Stages<'a> {
     deadline: Instant,
     /// One latched termination listener for the invocation.
     cancel: &'a Cancel,
+    /// Invocation time for elapsed measurements.
+    now: fn() -> Instant,
 }
 
 impl<'a> Stages<'a> {
+    /// Give cancellation tests a shared one-second backstop.
+    #[cfg(test)]
+    pub(crate) fn for_test(cancel: &'a Cancel) -> Self {
+        let deadline = Instant::now() + std::time::Duration::from_secs(1);
+        Self::new(deadline, cancel, Instant::now)
+    }
+
     /// Bind an invocation budget and termination listener to its stages.
-    pub(crate) fn new(deadline: Instant, cancel: &'a Cancel) -> Self {
-        Self { deadline, cancel }
+    pub(crate) fn new(deadline: Instant, cancel: &'a Cancel, now: fn() -> Instant) -> Self {
+        Self {
+            deadline,
+            cancel,
+            now,
+        }
     }
 }
 
@@ -40,19 +53,15 @@ impl service::Stages for Stages<'_> {
         name: &'static str,
         operation: impl Future<Output = T>,
     ) -> Result<T, Failure> {
-        let started = Instant::now();
-        if name == "reconciliation" {
-            tracing::info!(
-                stage = "reconciliation",
-                outcome = "started",
-                "reply reconciliation"
-            );
-        }
+        let started = (self.now)();
         let result = bounded(self.deadline, operation, self.cancel.clone())
             .instrument(tracing::info_span!("reply_stage", stage = name))
             .await;
-        metrics::histogram!("vk_reply_stage_duration_seconds", "stage" => name)
-            .record(started.elapsed().as_secs_f64());
+        metrics::histogram!("vk_reply_stage_duration_seconds", "stage" => name).record(
+            (self.now)()
+                .saturating_duration_since(started)
+                .as_secs_f64(),
+        );
         result
     }
 }

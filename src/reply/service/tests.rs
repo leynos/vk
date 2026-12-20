@@ -134,9 +134,17 @@ fn reconciliation_cutoff_precedes_observation(#[case] observed: u64, #[case] exp
     );
 }
 
-/// Same-author information stays observable after a later failure.
+/// A failed duplicate query prevents dispatch. A fresh ID permits one attempt.
+#[rstest::rstest]
+#[case::duplicate_query(true, 1, 0, "duplicate_check_incomplete")]
+#[case::fresh_write(false, 0, 1, "unexpected_post")]
 #[tokio::test]
-async fn same_author_is_returned_after_target_read() {
+async fn same_author_is_returned_after_target_read(
+    #[case] supplied: bool,
+    #[case] lists: u32,
+    #[case] posts: u32,
+    #[case] code: &str,
+) {
     let api = PreviewApi {
         posts: Cell::new(0),
         listings: Cell::new(0),
@@ -151,21 +159,19 @@ async fn same_author_is_returned_after_target_read() {
         },
         body: "Example".into(),
         tracking_id: "abc".into(),
-        explicit_tracking_id: true,
+        explicit_tracking_id: supplied,
         options: ComposeOptions::default(),
         dry_run: false,
     };
     let failure = run(&api, input, "owner", &DirectStages)
         .await
         .err()
-        .expect("duplicate lookup should fail after target discovery");
+        .expect("adapter should fail after target discovery");
+    assert_eq!(failure.code, code, "wrong adapter failure");
+    assert_eq!(api.listings.get(), lists, "wrong duplicate queries");
+    assert_eq!(api.posts.get(), posts, "wrong number of posts");
     assert!(
         failure.author_is_reply_author,
         "failure must preserve same-author fact"
-    );
-    assert_eq!(
-        api.listings.get(),
-        1,
-        "failure must occur after target read"
     );
 }

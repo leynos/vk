@@ -69,7 +69,10 @@ async fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] exp
     let reference = super::resolve_reference(&command, failing_discovery)
         .await
         .expect("an absolute URL must bypass Git");
-    let input = super::inputs(command, reference).expect("valid command");
+    let input = super::inputs(command, reference, || {
+        panic!("literal message must bypass stdin")
+    })
+    .expect("valid command");
     assert_eq!(
         input.tracking_id, expected,
         "the caller takes precedence over generation"
@@ -151,7 +154,9 @@ async fn output_uses_invocation_clock(
 ) {
     let start = Instant::now();
     let cancel = crate::reply::runtime::cancellation(std::future::pending());
+    let streams = super::Streams::terminal();
     let delivery = super::Delivery {
+        streams: &streams,
         json: false,
         limit: start + Duration::from_millis(limit),
         cancel: &cancel,
@@ -162,4 +167,39 @@ async fn output_uses_invocation_clock(
         expected.map(|ms| start + Duration::from_millis(ms)),
         "output must respect the injected time and stream cap"
     );
+}
+
+#[tokio::test]
+async fn diagnostic_keeps_write_state_on_injected_streams() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let streams = super::Streams {
+        input: || Box::new(&b"Example"[..]),
+        output: std::sync::Arc::new(|_| panic!("failures cannot emit results")),
+        error: std::sync::Arc::new(move |bytes| {
+            sender.send(bytes.to_vec()).map_err(std::io::Error::other)
+        }),
+    };
+    let body = super::read_body(std::path::Path::new("-"), streams.input).expect("injected stdin");
+    assert_eq!(body, "Example", "dash reads stdin");
+    let cancel = crate::reply::runtime::cancellation(std::future::pending());
+    let delivery = super::Delivery {
+        json: true,
+        streams: &streams,
+        limit: Instant::now() + Duration::from_secs(2),
+        cancel: &cancel,
+        now: Instant::now,
+    };
+    let mut failure = super::Failure::new("outcome_unverified", "write_outcome_unknown");
+    failure.write_state = "unknown";
+    let status = delivery.complete(Err(failure.into()), "run", None).await;
+    let record: serde_json::Value =
+        serde_json::from_slice(&receiver.recv_timeout(Duration::from_secs(1))?)?;
+    assert_eq!(status, 5, "uncertain writes require operator attention");
+    assert_eq!(
+        record.get("write_state").ok_or("missing write_state")?,
+        "unknown",
+        "diagnostic must retain uncertainty"
+    );
+    Ok(())
 }

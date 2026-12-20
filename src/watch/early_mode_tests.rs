@@ -26,14 +26,12 @@ fn argv(arguments: &[&str]) -> Vec<OsString> {
 /// What `clap` itself concludes, when the vector parses.
 fn clap_mode(arguments: &[OsString]) -> Option<EarlyMode> {
     let matches = Cli::command().try_get_matches_from(arguments).ok()?;
-    let watch = matches
-        .subcommand()
-        .filter(|(name, _)| *name == "watch")
-        .map(|(_, sub)| sub);
+    let command = matches.subcommand();
     Some(EarlyMode {
-        is_reply: false,
-        is_watch: watch.is_some(),
-        wants_json: watch.is_some_and(|sub| sub.get_flag("json")),
+        is_reply: matches!(command, Some(("reply", _))),
+        is_watch: matches!(command, Some(("watch", _))),
+        wants_json: command
+            .is_some_and(|(name, sub)| matches!(name, "watch" | "reply") && sub.get_flag("json")),
     })
 }
 
@@ -67,6 +65,22 @@ fn detects_mode(#[case] arguments: &[&str], #[case] is_watch: bool, #[case] want
     );
 }
 
+#[rstest]
+#[case(&["reply", "1#issuecomment-42", "--json"], true)]
+#[case(&["reply", "1#issuecomment-42"], false)]
+#[case(&["reply", "--no-such-option", "--json"], true)]
+fn detects_reply_mode(#[case] arguments: &[&str], #[case] wants_json: bool) {
+    assert_eq!(
+        detect(&Cli::command(), &argv(arguments)),
+        EarlyMode {
+            is_reply: true,
+            is_watch: false,
+            wants_json
+        },
+        "wrong reply mode for {arguments:?}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_non_unicode_argument_is_a_positional() {
@@ -93,6 +107,8 @@ fn a_non_unicode_argument_is_a_positional() {
 fn fragment() -> impl Strategy<Value = Vec<&'static str>> {
     prop_oneof![
         Just(vec!["watch"]),
+        Just(vec!["reply"]),
+        Just(vec!["--message", "body"]),
         Just(vec![URL]),
         Just(vec!["--json"]),
         Just(vec!["--required"]),
@@ -132,6 +148,7 @@ proptest! {
 #[case::after_terminator(&["watch", "--json", "--", URL])]
 #[case::global_first(&["--repo=--json", "watch", URL])]
 #[case::other_command(&["pr"])]
+#[case::reply(&["reply", "1#issuecomment-42", "--message", "body", "--json"])]
 fn clap_accepts_a_witness_of_each_class(#[case] arguments: &[&str]) {
     let arguments = argv(arguments);
     let expected = clap_mode(&arguments).expect("witness must be accepted by clap");

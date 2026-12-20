@@ -14,8 +14,9 @@ use presentation::{Delivery, report};
 #[cfg(test)]
 mod tests;
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use ortho_config::ProcessEnv;
@@ -29,7 +30,11 @@ use crate::{fs_access, watch};
 
 /// Report a grammar error without echoing arguments (including message text).
 pub(crate) fn usage(json: bool) -> u8 {
-    report(json, &Failure::usage("invalid_arguments"))
+    report(
+        json,
+        &Failure::usage("invalid_arguments"),
+        &Streams::terminal().error,
+    )
 }
 
 /// Run one reply. For example, a successful preview writes the message and exits zero.
@@ -48,11 +53,71 @@ pub(crate) async fn run_reply(
         },
         cancel: runtime::cancellation(watch::cancellation()),
         generate: Uuid::new_v4,
-        trace: telemetry::start,
+        streams: Streams::terminal(),
+        lookup: |env, deadline, now| Box::pin(host_config::lookup(env, deadline, now)),
         env,
     };
-    execute(cli, global, config_path, effects).await
+    let start = (effects.clock.now)();
+    let selected = config_path.map(Path::to_path_buf);
+    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
+    let early_json = cli.json;
+    let (cli, prefs) = match load_preferences(cli, start, &effects.cancel, load).await {
+        Ok(loaded) => loaded,
+        Err(error) => return report(early_json, &error, &effects.streams.error),
+    };
+    let limit = match deadline(start, &prefs) {
+        Ok(limit) => limit,
+        Err(error) => return report(prefs.json, &error, &effects.streams.error),
+    };
+    let trace = telemetry::start(prefs.json, env);
+    execute(
+        Invocation {
+            cli,
+            prefs,
+            global,
+            generate: effects.generate,
+        },
+        effects,
+        limit,
+        trace,
+    )
+    .await
 }
+
+/// A complete record is written under one stream lock on a blocking worker.
+type Sink = Arc<dyn Fn(&[u8]) -> io::Result<()> + Send + Sync>;
+
+/// Process streams bound only by command entry points.
+struct Streams {
+    /// Open stdin only for an explicit dash.
+    input: fn() -> Box<dyn Read>,
+    /// Result records.
+    output: Sink,
+    /// Diagnostics and optional trace records.
+    error: Sink,
+}
+
+impl Streams {
+    /// For example, JSON diagnostics always go to the error stream.
+    fn terminal() -> Self {
+        Self {
+            input: || Box::new(io::stdin().lock()),
+            output: Arc::new(|bytes| {
+                let mut output = io::stdout().lock();
+                output.write_all(bytes)?;
+                output.flush()
+            }),
+            error: Arc::new(|bytes| io::stderr().lock().write_all(bytes)),
+        }
+    }
+}
+
+/// Resolve the account only when the policy permits running gh.
+type Lookup = fn(
+    &ProcessEnv,
+    Instant,
+    fn() -> Instant,
+) -> futures::future::BoxFuture<'_, Result<String, &'static str>>;
 
 /// Git is needed only for a valid short reference without an explicit repository.
 type Discover = fn() -> futures::future::BoxFuture<'static, Result<Option<String>, Failure>>;
@@ -69,35 +134,23 @@ struct Effects<'a> {
     cancel: Cancel,
     /// Source for independent run and correlation IDs.
     generate: fn() -> Uuid,
-    /// The binary chooses whether to install a recorder and subscriber.
-    trace: fn(bool, &ProcessEnv) -> Option<telemetry::Trace>,
+    /// Explicitly trusted lifecycle identity source.
+    lookup: Lookup,
+    /// Input and record sinks.
+    streams: Streams,
     /// Environment supplied by the binary.
     env: &'a ProcessEnv,
 }
 
 /// Use injected effects through validation, dispatch and delivery.
 async fn execute(
-    cli: ReplyArgs,
-    global: GlobalArgs,
-    config_path: Option<&Path>,
+    invocation: Invocation,
     effects: Effects<'_>,
+    limit: Instant,
+    trace: Option<telemetry::Trace>,
 ) -> u8 {
-    let start = (effects.clock.now)();
-    let cancel = &effects.cancel;
+    let json = invocation.prefs.json;
     let generate = effects.generate;
-    let early_json = cli.json;
-    let selected = config_path.map(Path::to_path_buf);
-    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
-    let (cli, prefs) = match load_preferences(cli, start, cancel, load).await {
-        Ok(loaded) => loaded,
-        Err(error) => return report(early_json, &error),
-    };
-    let json = prefs.json;
-    let trace = (effects.trace)(json, effects.env);
-    let limit = match deadline(start, &prefs) {
-        Ok(limit) => limit,
-        Err(error) => return report(json, &error),
-    };
     let run_id = generate()
         .simple()
         .to_string()
@@ -105,22 +158,12 @@ async fn execute(
         .take(16)
         .collect::<String>();
     let span = tracing::info_span!("reply", operation = "reply", run_id = %run_id);
-    let result = invoke(
-        Invocation {
-            cli,
-            prefs,
-            global,
-            generate,
-        },
-        limit,
-        &effects,
-    )
-    .instrument(span)
-    .await;
+    let result = invoke(invocation, limit, &effects).instrument(span).await;
     Delivery {
         json,
         limit,
-        cancel,
+        cancel: &effects.cancel,
+        streams: &effects.streams,
         now: effects.clock.now,
     }
     .complete(result, &run_id, trace)
@@ -157,7 +200,7 @@ async fn invoke(
         () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout").into()),
         result = prepare(invocation, deadline, effects) => result?,
     };
-    let stages = runtime::Stages::new(deadline, cancel);
+    let stages = runtime::Stages::new(deadline, cancel, effects.clock.now);
     let surface = input.reference.kind;
     let result = super::run(&api, input, &lifecycle, &stages).await;
     telemetry::record_attempt(surface, &result);
@@ -193,14 +236,15 @@ async fn prepare(
     let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
     let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
     let reference = resolve_reference(&command, effects.discover).await?;
-    let input = tokio::task::spawn_blocking(move || inputs(command, reference))
+    let stdin = effects.streams.input;
+    let input = tokio::task::spawn_blocking(move || inputs(command, reference, stdin))
         .await
         .map_err(|_| Failure::new("failed", "input_unavailable"))??;
     let pending = host_config::load(effects.env, deadline, effects.read)
         .await
         .map_err(|error| host_failure(&error))?;
     let credentials = pending
-        .resolve(async || host_config::lookup(effects.env, deadline, effects.clock.now).await)
+        .resolve(async || (effects.lookup)(effects.env, deadline, effects.clock.now).await)
         .await
         .map_err(|error| host_failure(&error))?;
     let api = ReplyHttpApi::new(
@@ -226,7 +270,11 @@ fn host_failure(error: &host_config::HostError) -> CommandFailure {
 }
 
 /// Extract caller-supplied values independently of file and environment preferences.
-fn inputs(command: Invocation, reference: super::Reference) -> Result<RunInput, Failure> {
+fn inputs(
+    command: Invocation,
+    reference: super::Reference,
+    stdin: fn() -> Box<dyn Read>,
+) -> Result<RunInput, Failure> {
     let Invocation {
         cli,
         prefs,
@@ -244,7 +292,7 @@ fn inputs(command: Invocation, reference: super::Reference) -> Result<RunInput, 
         .map_err(|_| Failure::usage("invalid_tracking_id"))?;
     let body = match (cli.message, cli.body_file) {
         (Some(text), None) => super::validate_body(&text)?,
-        (None, Some(path)) => read_body(&path)?,
+        (None, Some(path)) => read_body(&path, stdin)?,
         _ => return Err(Failure::usage("invalid_body_source")),
     };
     let options = super::ComposeOptions {
@@ -262,9 +310,9 @@ fn inputs(command: Invocation, reference: super::Reference) -> Result<RunInput, 
 }
 
 /// Stop at the first excess byte even if the source never reaches EOF.
-fn read_body(path: &Path) -> Result<String, Failure> {
+fn read_body(path: &Path, stdin: fn() -> Box<dyn Read>) -> Result<String, Failure> {
     let reader: Box<dyn Read> = if path == Path::new("-") {
-        Box::new(io::stdin().lock())
+        stdin()
     } else {
         Box::new(fs_access::open_file(path).map_err(|_| Failure::usage("body_unreadable"))?)
     };

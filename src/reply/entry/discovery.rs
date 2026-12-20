@@ -43,7 +43,7 @@ async fn repository_in(dir: &Path) -> io::Result<Option<String>> {
         None => git(dir, Query::Origin)
             .await?
             .as_deref()
-            .and_then(parse_repo_str),
+            .and_then(remote_repository),
     };
     Ok(repo.map(|repo| format!("{}/{}", repo.owner, repo.name)))
 }
@@ -62,7 +62,30 @@ fn fetch_head(path: &Path) -> io::Result<Option<RepoInfo>> {
     if size > MAX_FETCH_BYTES {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(text.lines().find_map(parse_repo_str))
+    Ok(text.lines().find_map(|line| {
+        let description = line.splitn(3, '\t').nth(2)?;
+        let remote = description.rsplit(" of ").next()?;
+        remote_repository(remote)
+    }))
+}
+
+/// A branch name, a foreign URL path or a local directory can contain the
+/// text github.com. Only an exact GitHub host can identify the upstream.
+fn remote_repository(remote: &str) -> Option<RepoInfo> {
+    let path = if let Some(path) = remote.strip_prefix("git@github.com:") {
+        path.to_owned()
+    } else {
+        let url = url::Url::parse(remote).ok()?;
+        if url.host_str() != Some("github.com") {
+            return None;
+        }
+        url.path().strip_prefix('/')?.to_owned()
+    };
+    let slug = path.trim_end_matches('/');
+    if slug.matches('/').count() != 1 {
+        return None;
+    }
+    parse_repo_str(slug)
 }
 
 /// Restrict discovery to the two read-only operations with known absence cases.

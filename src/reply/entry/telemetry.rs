@@ -70,14 +70,14 @@ pub(super) async fn finish(
         biased;
         () = delivery.cancel.clone() => {}
         () = tokio::time::sleep_until(deadline) => {}
-        () = write_optional(bytes) => {}
+        () = write_optional(bytes, delivery.streams.error.clone()) => {}
     }
 }
 
 /// Detached OS threads release stalled descriptors when the command exits.
-async fn write_optional(bytes: Vec<u8>) {
+async fn write_optional(bytes: Vec<u8>, sink: super::Sink) {
     let (done, receiver) = tokio::sync::oneshot::channel();
-    write_stderr(bytes, move || {
+    write_stderr(bytes, sink, move || {
         let _ = done.send(());
     });
     let _ = receiver.await;
@@ -128,9 +128,9 @@ impl Write for Buffer {
 }
 
 /// Give even a timeout diagnostic one short chance to reach the caller.
-pub(super) fn diagnose(bytes: Vec<u8>) {
+pub(super) fn diagnose(bytes: Vec<u8>, sink: super::Sink) {
     let (done, receiver) = mpsc::sync_channel(1);
-    write_stderr(bytes, move || {
+    write_stderr(bytes, sink, move || {
         let _ = done.send(());
     });
     let _ = receiver.recv_timeout(STDERR_GRACE);
@@ -165,9 +165,9 @@ pub(super) fn record_attempt(
 }
 
 /// If thread creation fails, dropping the completion sender releases the receiver.
-fn write_stderr(bytes: Vec<u8>, complete: impl FnOnce() + Send + 'static) {
+fn write_stderr(bytes: Vec<u8>, sink: super::Sink, complete: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().spawn(move || {
-        let _ = io::stderr().lock().write_all(&bytes);
+        let _ = sink(&bytes);
         complete();
     });
 }

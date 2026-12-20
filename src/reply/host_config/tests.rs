@@ -269,15 +269,18 @@ async fn trusted_lookup_propagates_result(
 async fn injected_reader_rejects_invalid_origin_before_token_access() {
     let home = tempfile::tempdir().expect("absolute home");
     let env = MapEnv::new().with_var("HOME", home.path());
-    let error = load(&env, deadline(), |path| {
-        assert!(
-            path.ends_with("vk/config.toml"),
-            "an invalid origin must prevent token reads"
-        );
+    let (sender, paths) = std::sync::mpsc::channel();
+    let error = load(&env, deadline(), move |path| {
+        let _ = sender.send(path.to_path_buf());
         Ok("[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into())
     })
     .await
     .expect_err("reject remote plaintext origin");
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        [home.path().join(".config/vk/config.toml")],
+        "an invalid origin must prevent token reads"
+    );
     assert_eq!(
         error.code, "invalid_configuration",
         "invalid origin must fail closed"

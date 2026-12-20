@@ -101,7 +101,7 @@ const INVALID: &str = "invalid_configuration";
 pub(super) async fn load(
     env: &impl EnvSource,
     deadline: Instant,
-    reader: Reader,
+    reader: impl Fn(&Path) -> Result<String, PrivateFileError> + Send + 'static,
 ) -> Result<Pending, HostError> {
     let home = env.get("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     let directory = env
@@ -145,7 +145,11 @@ impl Pending {
 }
 
 /// Parse only the bytes whose permissions and size were checked on the handle.
-fn read_host(path: &Path, home: Option<&Path>, reader: Reader) -> Result<Pending, HostError> {
+fn read_host(
+    path: &Path,
+    home: Option<&Path>,
+    reader: impl Fn(&Path) -> Result<String, PrivateFileError>,
+) -> Result<Pending, HostError> {
     let contents = Zeroizing::new(reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "config_too_permissive",

@@ -229,3 +229,18 @@ fn failed_checkout_lookup_does_not_become_absence() -> Result<(), Box<dyn std::e
     );
     Ok(())
 }
+
+#[test]
+fn unknown_option_uses_reply_json() -> Result<(), Box<dyn std::error::Error>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_vk"))
+        .env_clear()
+        .args(["reply", "--no-such-option", "--json"])
+        .output()?;
+    let error = diagnostic(&output, 2)?;
+    assert_eq!(
+        error.get("code").ok_or("missing code")?,
+        "invalid_arguments",
+        "clap failures must use the reply grammar diagnostic"
+    );
+    Ok(())
+}

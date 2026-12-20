@@ -213,6 +213,11 @@ revert cannot retract an already published comment.
   invocation clock with process startup, result delivery and optional stderr.
   Added tests for suppressed effects and the remaining output budget.
 
+- [x] (2026-12-20) Reproduced misleading branches in `FETCH_HEAD` and limited
+  discovery to the remote. Checked grammar-error framing with the detector
+  disabled and restored. Injected process streams and verified host read order
+  outside the blocking worker. Clarified the missing-date outcome.
+
 ## Surprises & discoveries
 
 The first hosted coverage run exposed contention in the existing ledger test.

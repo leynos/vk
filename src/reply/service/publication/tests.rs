@@ -1,14 +1,13 @@
 //! Verify cancellation at the write boundary.
 
 use super::*;
-use crate::reply::runtime::{self, Instant};
+use crate::reply::runtime;
 use proptest::prelude::*;
 use rstest::rstest;
 use std::{
     cell::Cell,
     future::{Future, poll_fn, ready},
     task::Poll,
-    time::Duration,
 };
 
 /// Invoke a bounded stage with termination already selected.
@@ -66,7 +65,7 @@ async fn cancellation_between_stages_keeps_post_unpolled() {
     let cancel = runtime::cancellation(async move {
         let _ = receive.await;
     });
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
+    let stages = runtime::Stages::for_test(&cancel);
     stages
         .stage("target_read", ready(Ok::<(), Failure>(())))
         .await
@@ -171,7 +170,7 @@ async fn missing_date_blocks_recent_reconciliation() {
         retry_after_seconds: None,
     };
     let cancel = never_cancel();
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
+    let stages = runtime::Stages::for_test(&cancel);
     let result = intent.publish(&adapter, &stages).await;
     assert_eq!(
         result
@@ -204,7 +203,7 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
         retry_after_seconds: Some(60),
     };
     let cancel = never_cancel();
-    let stages = runtime::Stages::new(Instant::now() + Duration::from_secs(1), &cancel);
+    let stages = runtime::Stages::for_test(&cancel);
     let failure = intent
         .publish(&adapter, &stages)
         .await

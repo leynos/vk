@@ -899,9 +899,11 @@ must carry a valid RFC 3339 `created_at` for response searches.
 
 When the write ends without a definite answer, that is a 5xx, a request
 timeout, or a connection that broke after the request was sent, the command
-makes one reconciliation read: it lists the discussion's comments updated since
-sixty seconds before the `Date` header of the target read, which is a server
-time, and looks for the identifier.
+requires a usable server `Date` header from the target read for reconciliation.
+Without one it returns class 5, code `write_outcome_unknown`, with write state
+`unknown` and skips the listing. Otherwise it makes one reconciliation read. It
+lists the discussion's comments updated since sixty seconds before that server
+time and looks for the identifier.
 
 - The command scans for the composed message in the intended place from the
   authenticated writer, skipping earlier copies from other accounts. It
@@ -916,12 +918,12 @@ time, and looks for the identifier.
 - The read itself fails, or its pages exceed the bound: class 5, code
   `write_outcome_unknown`, `write_state` `unknown`.
 
-A redirect after dispatch may describe an accepted write. Reconcile at the
-configured origin and never follow the redirect. A complete listing uses
-GitHub's `Link` relations to identify its final page, even when that page
-contains 100 comments. Only the relation controls paging. The adapter builds
-every request from the trusted origin. An unreadable comment body prevents the
-listing from establishing absence.
+A redirect after dispatch may describe an accepted write. When the server time
+is available, reconcile at the configured origin and never follow the redirect.
+A complete listing uses GitHub's `Link` relations to identify its final page,
+even when that page contains 100 comments. Only the relation controls paging.
+The adapter builds every request from the trusted origin. An unreadable comment
+body prevents the listing from establishing absence.
 
 A network failure known to precede dispatch is `not_posted`, class 7. Once the
 transport accepts the request, an error without an authoritative response is
@@ -1186,7 +1188,17 @@ trust setting without a configured login permits that lookup. Process startup
 and both output streams use the invocation's monotonic clock. The presentation
 adapter delivers the result before asking telemetry to flush optional output.
 
-The injected Git adapter uses the general reference parser for remote names. It
+Only the binary entry points bind process streams. The reply entry point also
+selects the trusted account lookup and initializes opt-in telemetry after
+loading preferences. The injected sinks receive complete records. The runtime
+measures every stage through the invocation clock and keeps cancellation
+selection independent of telemetry. The transport owns its request count, which
+the entry point passes to the output constructor. Dispatch, acceptance and
+refusal update the shared `PostAttempt` explicitly so that interruption cannot
+erase the latest observation.
+
+The injected Git adapter isolates the remote from the branch description in
+`FETCH_HEAD` and checks the GitHub host before parsing the repository name. It
 limits each Git output stream to 16 KiB and reads at most 1 MiB of `FETCH_HEAD`
 plus one overflow byte. Git failures and unreadable files stop discovery. Only
 absence or a complete file without a GitHub match permits fallback to the

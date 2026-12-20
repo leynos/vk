@@ -9,6 +9,18 @@ use rstest::rstest;
     Some("deadbeef\t\tbranch 'main' of https://github.com/upstream/repo.git\n"),
     "upstream/repo"
 )]
+#[case::misleading_branch(
+    Some(
+        "deadbeef\t\tbranch 'github.com/acme/tool/topic' of https://github.com/upstream/repo.git\n"
+    ),
+    "upstream/repo"
+)]
+#[case::foreign(
+    Some(
+        "deadbeef\t\tbranch 'github.com/acme/tool/topic' of https://example.org/upstream/repo.git\n"
+    ),
+    "fork/repo"
+)]
 #[case::missing(None, "fork/repo")]
 #[case::empty(Some(""), "fork/repo")]
 #[tokio::test]

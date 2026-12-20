@@ -6,6 +6,8 @@ use tokio::time::Instant;
 
 /// Output policy for one invocation. Both streams share its remaining budget.
 pub(super) struct Delivery<'a> {
+    /// Caller-owned record sinks.
+    pub(super) streams: &'a super::Streams,
     /// Emit only machine-readable records.
     pub(super) json: bool,
     /// Original invocation deadline.
@@ -45,7 +47,9 @@ impl Delivery<'_> {
         };
         let status = match result {
             Ok(result) => self.deliver(result).await,
-            Err(error) => write_diagnostic(self.json, &error.diagnostic(run_id)),
+            Err(error) => {
+                write_diagnostic(self.json, &error.diagnostic(run_id), &self.streams.error)
+            }
         };
         if !self.json {
             telemetry::finish(trace, same_author, self).await;
@@ -63,20 +67,17 @@ impl Delivery<'_> {
         } = *self;
         let mut bytes = Vec::new();
         if render(&mut bytes, json, &result).is_err() || self.deadline(None).is_none() {
-            return report(json, &output_failure(result));
+            return report(json, &output_failure(result), &self.streams.error);
         }
-        let writer = tokio::task::spawn_blocking(move || {
-            let mut out = io::stdout().lock();
-            out.write_all(&bytes)?;
-            out.flush()
-        });
+        let output = self.streams.output.clone();
+        let writer = tokio::task::spawn_blocking(move || output(&bytes));
         tokio::select! {
             biased;
             () = cancel.clone() => {}
             () = tokio::time::sleep_until(limit) => {}
             written = writer => if matches!(written, Ok(Ok(()))) { return 0; },
         }
-        report(json, &output_failure(result))
+        report(json, &output_failure(result), &self.streams.error)
     }
 }
 
@@ -111,12 +112,18 @@ fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<
 }
 
 /// An unavailable stderr must never change the write classification.
-pub(super) fn report(json: bool, error: &Failure) -> u8 {
-    write_diagnostic(json, &diagnostic::Diagnostic::from(error))
+pub(super) fn report(json: bool, error: &Failure, sink: &super::Sink) -> u8 {
+    write_diagnostic(json, &diagnostic::Diagnostic::from(error), sink)
 }
 
 /// Use the same framing for startup, runtime and delivery failures.
-pub(super) fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -> u8 {
+fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>, sink: &super::Sink) -> u8 {
+    telemetry::diagnose(render_diagnostic(json, error), sink.clone());
+    error.exit_code
+}
+
+/// Render one complete diagnostic before handing off to the bounded sink.
+fn render_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     if json {
         let _ = serde_json::to_writer(&mut out, error);
@@ -136,6 +143,5 @@ pub(super) fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -
             let _ = writeln!(out, "{url}");
         }
     }
-    telemetry::diagnose(out);
-    error.exit_code
+    out
 }
