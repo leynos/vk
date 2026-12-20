@@ -1,14 +1,14 @@
 //! Load layered preferences within the original command budget.
 
 use super::{Cancel, Failure, ReplyArgs};
-use crate::{config_loader, watch};
+use crate::{cli_common, config_loader};
 use std::{path::Path, time::Duration};
 use tokio::time::Instant;
 
 /// Both the provisional startup budget and the merged deadline use the same
 /// start time, so preference loading never resets the invocation clock.
 pub(super) fn deadline(start: Instant, options: &ReplyArgs) -> Result<Instant, Failure> {
-    let duration = watch::duration::parse_timeout(options.timeout.as_deref().unwrap_or("60s"))
+    let duration = cli_common::duration::parse_timeout(options.timeout.as_deref().unwrap_or("60s"))
         .ok()
         .filter(|duration| *duration <= Duration::from_mins(10))
         .ok_or_else(|| Failure::usage("invalid_timeout"))?;

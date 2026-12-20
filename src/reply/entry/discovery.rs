@@ -72,7 +72,13 @@ fn fetch_head(path: &Path) -> io::Result<Option<RepoInfo>> {
 /// A branch name, a foreign URL path or a local directory can contain the
 /// text github.com. Only an exact GitHub host can identify the upstream.
 fn remote_repository(remote: &str) -> Option<RepoInfo> {
-    let path = if let Some(path) = remote.strip_prefix("git@github.com:") {
+    let scp = remote.split_once(':').filter(|(authority, _)| {
+        let host = authority
+            .rsplit_once('@')
+            .map_or(*authority, |(_, host)| host);
+        !authority.contains('/') && host.eq_ignore_ascii_case("github.com")
+    });
+    let path = if let Some((_, path)) = scp {
         path.to_owned()
     } else {
         let url = url::Url::parse(remote).ok()?;

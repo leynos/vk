@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use super::{CommentKind, Failure, ReplyHttpApi, ReplyResult, RunInput, host_config};
 use crate::cli_args::{GlobalArgs, ReplyArgs};
-use crate::{fs_access, watch};
+use crate::{cli_common, fs_access};
 
 /// Report a grammar error without echoing arguments (including message text).
 pub(crate) fn usage(json: bool) -> u8 {
@@ -51,7 +51,7 @@ pub(crate) async fn run_reply(
             now: Instant::now,
             wall: std::time::SystemTime::now,
         },
-        cancel: runtime::cancellation(watch::cancellation()),
+        cancel: runtime::cancellation(cli_common::cancellation()),
         generate: Uuid::new_v4,
         streams: Streams::terminal(),
         lookup: |env, deadline, now| Box::pin(host_config::lookup(env, deadline, now)),
@@ -69,7 +69,7 @@ pub(crate) async fn run_reply(
         Ok(limit) => limit,
         Err(error) => return report(prefs.json, &error, &effects.streams.error),
     };
-    let trace = telemetry::start(prefs.json, env);
+    let trace = telemetry::start(prefs.json, env, telemetry::install);
     execute(
         Invocation {
             cli,

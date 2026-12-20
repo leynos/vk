@@ -116,7 +116,7 @@ impl ReplyApi for MissingAnchor {
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
         let mut error = Failure::new("rate_limited", "rate_limited");
-        error.retry_after_seconds = self.retry_after_seconds;
+        error.set_retry_after(self.retry_after_seconds);
         ready(Err(error))
     }
     fn post(
@@ -256,7 +256,7 @@ async fn cancellation_after_refusal_keeps_not_posted() {
     let write = poll_fn(|cx| {
         attempt.dispatched();
         let mut refusal = Failure::new("rate_limited", "rate_limited");
-        refusal.retry_after_seconds = Some(60);
+        refusal.set_retry_after(Some(60));
         attempt.rejected(refusal);
         cx.waker().wake_by_ref();
         Poll::<Result<(), Failure>>::Pending

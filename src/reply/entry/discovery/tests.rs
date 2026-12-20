@@ -9,6 +9,10 @@ use rstest::rstest;
     Some("deadbeef\t\tbranch 'main' of https://github.com/upstream/repo.git\n"),
     "upstream/repo"
 )]
+#[case::userless(
+    Some("deadbeef\t\tbranch 'main' of github.com:upstream/repo.git\n"),
+    "upstream/repo"
+)]
 #[case::misleading_branch(
     Some(
         "deadbeef\t\tbranch 'github.com/acme/tool/topic' of https://github.com/upstream/repo.git\n"
@@ -38,6 +42,25 @@ async fn fetch_head_precedes_origin(
         actual.as_deref(),
         Some(expected),
         "wrong default repository"
+    );
+    Ok(())
+}
+
+#[rstest]
+#[case("github.com:upstream/repo.git", Some("upstream/repo"))]
+#[case("other@github.com:upstream/repo.git", Some("upstream/repo"))]
+#[case("git@othergithub.com:upstream/repo.git", None)]
+#[case("https://example.org/github.com/acme/tool", None)]
+#[tokio::test]
+async fn origin_without_fetch_head(
+    #[case] remote: &str,
+    #[case] expected: Option<&str>,
+) -> io::Result<()> {
+    let fixture = GitRepoFixture::on_branch("main")?.with_origin(remote)?;
+    assert_eq!(
+        repository_in(fixture.path()).await?.as_deref(),
+        expected,
+        "wrong origin for {remote}"
     );
     Ok(())
 }

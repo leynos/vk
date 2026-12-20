@@ -85,10 +85,9 @@ impl Delivery<'_> {
 /// recovery information separate from potentially sensitive I/O error text.
 fn output_failure(result: ReplyResult) -> Failure {
     let mut failure = Failure::new("failed", "output_failed");
-    failure.tracking_id = Some(result.tracking.id);
+    failure.set_tracking_id(result.tracking.id);
     if let Some(reply) = result.reply {
-        failure.write_state = "posted";
-        failure.reply_url = Some(reply.url);
+        failure.mark_posted(reply.url);
     }
     failure
 }

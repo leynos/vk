@@ -8,10 +8,10 @@ use crate::reply::Failure;
 /// Model representative failures including both optional recovery fields.
 fn failures() -> [(u8, Failure); 9] {
     let mut unknown = Failure::unverified("write_outcome_unknown", "unknown");
-    unknown.tracking_id = Some("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a".into());
+    unknown.set_tracking_id("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a".into());
     let mut limited = Failure::new("rate_limited", "rate_limited");
-    limited.retryable = true;
-    limited.retry_after_seconds = Some(60);
+    limited.mark_retryable();
+    limited.set_retry_after(Some(60));
     [
         (1, Failure::new("failed", "rejected")),
         (2, Failure::usage("invalid_body")),

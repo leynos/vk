@@ -147,7 +147,7 @@ pub(crate) async fn run(
     execute(api, &input, lifecycle, stages)
         .await
         .map_err(|mut failure| {
-            failure.tracking_id = Some(input.tracking_id);
+            failure.set_tracking_id(input.tracking_id);
             failure
         })
 }
@@ -208,7 +208,7 @@ async fn execute(
     }
     .await;
     result.map_err(|mut failure: Failure| {
-        failure.author_is_reply_author = author_is_reply_author;
+        failure.set_author_match(author_is_reply_author);
         failure
     })
 }

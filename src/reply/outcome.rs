@@ -12,13 +12,6 @@ impl std::ops::Deref for Failure {
     }
 }
 
-impl std::ops::DerefMut for Failure {
-    /// Permit safe enrichment with a tracking identifier or reply URL.
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
 /// Recovery facts shared by the service and the command boundary.
 #[derive(Debug)]
 pub(crate) struct Details {
@@ -72,7 +65,43 @@ impl Failure {
     /// Report an uncertain or unverified write.
     pub(crate) fn unverified(code: &'static str, state: &'static str) -> Self {
         let mut failure = Self::new("outcome_unverified", code);
-        failure.write_state = state;
+        failure.0.write_state = state;
         failure
+    }
+
+    /// Retain the public identifier even after delivery failure.
+    pub(crate) fn set_tracking_id(&mut self, id: String) {
+        self.0.tracking_id = Some(id);
+    }
+
+    /// Record a verified URL when available.
+    pub(crate) fn set_reply_url(&mut self, url: Option<String>) {
+        self.0.reply_url = url;
+    }
+
+    /// Mark an accepted reply whose output could not be delivered.
+    pub(crate) fn mark_posted(&mut self, url: String) {
+        self.0.write_state = "posted";
+        self.set_reply_url(Some(url));
+    }
+
+    /// Only definite refusals can authorize a retry.
+    pub(crate) fn mark_retryable(&mut self) {
+        self.0.retryable = true;
+    }
+
+    /// A delay alone never authorizes replay of an uncertain write.
+    pub(crate) fn set_retry_after(&mut self, delay: Option<u64>) {
+        self.0.retry_after_seconds = delay;
+    }
+
+    /// Retain the observed author match across a later failure.
+    pub(crate) fn set_author_match(&mut self, matches: bool) {
+        self.0.author_is_reply_author = matches;
+    }
+
+    /// Preserve the final recovery observation independently of the HTTP status.
+    pub(crate) fn set_reconciliation(&mut self, outcome: Option<&'static str>) {
+        self.0.reconciliation = outcome;
     }
 }

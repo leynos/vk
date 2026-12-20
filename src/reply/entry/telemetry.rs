@@ -22,10 +22,19 @@ pub(super) struct Trace {
 }
 
 /// For example, JSON mode leaves both global subscribers untouched.
-pub(super) fn start(json: bool, env: &impl EnvSource) -> Option<Trace> {
+pub(super) fn start(
+    json: bool,
+    env: &impl EnvSource,
+    install: impl FnOnce() -> Option<Trace>,
+) -> Option<Trace> {
     if json || env.get("VK_REPLY_TRACE").is_none_or(|value| value != "1") {
         return None;
     }
+    install()
+}
+
+/// Install the binary's opt-in trace collector once from the composition root.
+pub(super) fn install() -> Option<Trace> {
     let buffer = Buffer::default();
     let writer = buffer.clone();
     tracing_subscriber::fmt()

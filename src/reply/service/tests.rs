@@ -25,6 +25,7 @@ struct PreviewApi {
     posts: Cell<u32>,
     listings: Cell<u32>,
     author: &'static str,
+    existing: Option<Comment>,
 }
 
 impl ReplyApi for PreviewApi {
@@ -57,7 +58,17 @@ impl ReplyApi for PreviewApi {
         _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
-        std::future::ready(Err(Failure::new("failed", "unexpected_list")))
+        std::future::ready(
+            self.existing
+                .as_ref()
+                .map(|comment| {
+                    vec![ApiComment {
+                        comment: comment.clone(),
+                        created_at: "2026-12-12T10:11:12Z".into(),
+                    }]
+                })
+                .ok_or_else(|| Failure::new("failed", "unexpected_list")),
+        )
     }
     fn post(
         &self,
@@ -77,15 +88,9 @@ impl ReplyApi for PreviewApi {
     }
 }
 
-/// Preview composes the message without dispatching or looking for duplicates.
-#[tokio::test]
-async fn dry_run_never_posts() {
-    let api = PreviewApi {
-        posts: Cell::new(0),
-        listings: Cell::new(0),
-        author: "mona",
-    };
-    let input = RunInput {
+/// Reuse the exact same reference and body for preview and replay.
+fn example_input(dry_run: bool, explicit_tracking_id: bool) -> RunInput {
+    RunInput {
         reference: Reference {
             repository: "acme/tool".into(),
             number: Some(12),
@@ -94,10 +99,22 @@ async fn dry_run_never_posts() {
         },
         body: "Example".into(),
         tracking_id: "abc".into(),
-        explicit_tracking_id: true,
+        explicit_tracking_id,
         options: ComposeOptions::default(),
-        dry_run: true,
+        dry_run,
+    }
+}
+
+/// Preview composes the message without dispatching or looking for duplicates.
+#[tokio::test]
+async fn dry_run_never_posts() {
+    let api = PreviewApi {
+        posts: Cell::new(0),
+        listings: Cell::new(0),
+        author: "mona",
+        existing: None,
     };
+    let input = example_input(true, true);
     let result = run(&api, input, "owner", &DirectStages)
         .await
         .expect("preview should succeed");
@@ -149,20 +166,9 @@ async fn same_author_is_returned_after_target_read(
         posts: Cell::new(0),
         listings: Cell::new(0),
         author: "writer",
+        existing: None,
     };
-    let input = RunInput {
-        reference: Reference {
-            repository: "acme/tool".into(),
-            number: Some(12),
-            comment_id: 42,
-            kind: CommentKind::Issue,
-        },
-        body: "Example".into(),
-        tracking_id: "abc".into(),
-        explicit_tracking_id: supplied,
-        options: ComposeOptions::default(),
-        dry_run: false,
-    };
+    let input = example_input(false, supplied);
     let failure = run(&api, input, "owner", &DirectStages)
         .await
         .err()
@@ -174,4 +180,36 @@ async fn same_author_is_returned_after_target_read(
         failure.author_is_reply_author,
         "failure must preserve same-author fact"
     );
+}
+
+/// An exact prior reply must complete the command at the read boundary.
+#[tokio::test]
+async fn existing_reply_skips_publication() {
+    let mut api = PreviewApi {
+        posts: Cell::new(0),
+        listings: Cell::new(0),
+        author: "mona",
+        existing: None,
+    };
+    let preview = run(&api, example_input(true, true), "owner", &DirectStages)
+        .await
+        .expect("preview");
+    api.existing = Some(Comment {
+        id: 99,
+        author: "writer".into(),
+        url: "https://github.com/acme/tool/issues/12#issuecomment-99".into(),
+        body: preview.preview.expect("composed body"),
+        ..preview.target
+    });
+    let result = run(&api, example_input(false, true), "owner", &DirectStages)
+        .await
+        .expect("matching stored reply");
+    assert!(result.deduplicated, "existing reply must be recognized");
+    assert_eq!(
+        result.reply.expect("stored reply").comment.id,
+        99,
+        "wrong existing reply"
+    );
+    assert_eq!(api.listings.get(), 1, "only replay needs the listing");
+    assert_eq!(api.posts.get(), 0, "replay must never dispatch");
 }

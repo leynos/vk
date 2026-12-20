@@ -22,8 +22,8 @@ pub(super) fn refusal(
     }
     if is_rate_limited(status, headers, body) {
         let mut failure = Failure::new("rate_limited", "rate_limited");
-        failure.retryable = true;
-        failure.retry_after_seconds = retry_after(headers, observed);
+        failure.mark_retryable();
+        failure.set_retry_after(retry_after(headers, observed));
         return Some(failure);
     }
     Some(match status {

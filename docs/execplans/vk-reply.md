@@ -23,12 +23,13 @@ covers the entire amended contract.
 Read [the layout](../repository-layout.md) and [the index](../contents.md).
 From the repository root, inspect `src/main.rs` for dispatch, `src/cli_args/`
 for command inputs, `src/ref_parser/` for references, and `src/agent_context/`
-for machine discovery. Compare `src/watch/early_mode.rs`, `src/watch/entry.rs`,
-`src/watch/host_config.rs` and `tests/watch_bdd.rs` for early diagnostics,
-configuration isolation and behaviour tests. Reuse existing facilities where
-they fit. The [watch plan](watch-subcommand.md) expanded beyond 110 files and
-finished at 170 files and 24,270 code lines across several milestones. Tests,
-fixtures and discovery count here even though reply has no streaming or cache.
+for machine discovery. Compare `src/cli_common/early_mode.rs`,
+`src/watch/entry.rs`, `src/watch/host_config.rs` and `tests/watch_bdd.rs` for
+early diagnostics, configuration isolation and behaviour tests. Reuse existing
+facilities where they fit. The [watch plan](watch-subcommand.md) expanded
+beyond 110 files and finished at 170 files and 24,270 code lines across several
+milestones. Tests, fixtures and discovery count here even though reply has no
+streaming or cache.
 
 Use the pinned nightly and Makefile tools, the Rust router and hexagonal
 architecture guidance, then PR creation and babysitting for delivery. Use
@@ -217,6 +218,10 @@ revert cannot retract an already published comment.
   discovery to the remote. Checked grammar-error framing with the detector
   disabled and restored. Injected process streams and verified host read order
   outside the blocking worker. Clarified the missing-date outcome.
+
+- [x] (2026-12-20) Covered userless SSH remotes and replay through a fake
+  API. Shared command grammar, durations and cancellation in `cli_common`.
+  Replaced implicit mutable failure access with explicit updates.
 
 ## Surprises & discoveries
 

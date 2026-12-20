@@ -205,22 +205,27 @@ developer document.
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
 reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
-`read_private_file`, and `open_owned_dir`), whose permitted callers are the
-GraphQL client's transcript writer, the `FETCH_HEAD` reader in
-`ref_parser/git.rs`, the `vk watch` key loader in `watch/auth/local_key.rs`,
-and the quota ledger in `watch/budget/store.rs`, which creates and opens its
-state directory with `open_owned_dir`. On Unix, `read_private_file` checks the
-permission bits on the open handle and refuses a file that group or other users
-can reach, so the file read is the file checked; platforms without Unix
-permission bits skip that check. `create_file`, `read_to_string`, and
-`read_private_file` open the path's parent as a `cap_std::fs::Dir` and act on
-the file name beneath it, while `open_owned_dir` creates the supplied directory
-(if needed) and opens that directory itself rather than a parent. `fs_access`
-is the main production caller of `ambient_authority`, because the transcript
-path comes from the command line and Git reports where `FETCH_HEAD` lives; it
-does not confine a path to a preselected root. One watch read bypasses it:
-`LedgerStore::peek` in `src/watch/budget/store.rs` opens the state directory
-with `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
+`open_file`, `read_private_file`, and `open_owned_dir`). The `open_file` helper
+opens through the parent capability and rejects non-regular files. On Unix it
+uses non-blocking and no-controlling-terminal flags. The reply body reader in
+`src/reply/entry.rs` and the `FETCH_HEAD` reader in
+`src/reply/entry/discovery.rs` use `open_file`. The host configuration and
+token reader uses `read_private_file`. Other permitted callers are the GraphQL
+client's transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, the
+`vk watch` key loader in `watch/auth/local_key.rs`, and the quota ledger in
+`watch/budget/store.rs`, which creates and opens its state directory with
+`open_owned_dir`. On Unix, `read_private_file` checks the permission bits on
+the open handle and refuses a file that group or other users can reach, so the
+file read is the file checked; platforms without Unix permission bits skip that
+check. `create_file`, `read_to_string`, and `read_private_file` open the path's
+parent as a `cap_std::fs::Dir` and act on the file name beneath it, while
+`open_owned_dir` creates the supplied directory (if needed) and opens that
+directory itself rather than a parent. `fs_access` is the main production
+caller of `ambient_authority`, because the transcript path comes from the
+command line and Git reports where `FETCH_HEAD` lives; it does not confine a
+path to a preselected root. One watch read bypasses it: `LedgerStore::peek` in
+`src/watch/budget/store.rs` opens the state directory with
+`Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
 without the lock sees one complete ledger, and that read does not pass through
 `fs_access`. Integration tests call `ambient_authority` through
 `tests/support/capfs.rs`, whose helper returns `io::Result` instead of
@@ -858,7 +863,12 @@ keep the only write in the service's dispatch path. Redirect and retry features
 stay disabled. The reply client uses Hyper, `hyper-timeout` and bundled WebPKI
 roots. Keep octocrab's native trust settings for `resolve` per
 [ADR 0005](adrs/adr-0005-isolate-reply-transport.md). Unix private-file and
-body readers open the parent capability and reject non-regular handles.
+body readers use `open_file` to reject non-regular handles.
+
+The binary shares timeout parsing, early argument scanning and signal handling
+between `watch` and `reply` through `src/cli_common/`. Each command owns its
+defaults and diagnostic framing. Only the binary entry point selects the
+telemetry installer. Use the local test recorder for assertions on metrics.
 
 The entry point supplies the clocks, deadline, UUID generator and a single
 cancellation listener. Clones of the shared future keep termination observable

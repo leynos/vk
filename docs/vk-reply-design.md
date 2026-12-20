@@ -377,8 +377,8 @@ their numbering for `reply` is recorded in §17.
 
 Usage and configuration failures use machine framing when `--json` was given,
 including failures before command dispatch. `reply` reuses the grammar-aware
-early output-mode decision that `watch` introduced, `src/watch/early_mode.rs`,
-rather than adding a second mechanism.
+early output-mode decision that `watch` introduced,
+`src/cli_common/early_mode.rs`, rather than adding a second mechanism.
 
 ## 5. Message composition
 

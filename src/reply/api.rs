@@ -274,7 +274,7 @@ impl ReplyApi for ReplyHttpApi {
             })
             .map_err(|_| {
                 let mut failure = Failure::unverified("post_response_invalid", "posted");
-                failure.reply_url = reply_url;
+                failure.set_reply_url(reply_url);
                 failure
             })
     }

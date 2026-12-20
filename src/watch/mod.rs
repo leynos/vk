@@ -11,8 +11,6 @@ mod auth;
 mod budget;
 mod clock;
 pub(crate) mod diagnostic;
-pub(crate) mod duration;
-pub(crate) mod early_mode;
 mod entry;
 mod host_config;
 mod http;
@@ -38,9 +36,9 @@ pub(crate) mod telemetry {
 
     use std::time::Instant;
 
-    use metrics::{counter, histogram};
     #[cfg(test)]
-    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+    pub(crate) use crate::cli_common::metrics::recorded;
+    use metrics::{counter, histogram};
 
     use super::reducer::{StreamLoss, StreamSignal};
     use crate::api::status_class;
@@ -170,45 +168,6 @@ pub(crate) mod telemetry {
         counter!(TOKEN_RENEWAL_COUNT, "outcome" => outcome).increment(1);
         tracing::debug!(outcome, "installation token renewal");
     }
-
-    /// Test support: the labels of every series named `name` that `run`
-    /// records, with a counter's value or a histogram's number of samples,
-    /// captured by a recorder local to the test.
-    #[cfg(test)]
-    pub(crate) async fn recorded<F: Future>(
-        name: &str,
-        run: impl FnOnce() -> F,
-    ) -> Vec<(Vec<String>, u64)> {
-        let recorder = DebuggingRecorder::new();
-        let snapshotter = recorder.snapshotter();
-        {
-            let _recording = metrics::set_default_local_recorder(&recorder);
-            run().await;
-        }
-        let counted = snapshotter.snapshot().into_vec().into_iter();
-        counted
-            .filter_map(|(key, _, _, value)| match value {
-                _ if key.key().name() != name => None,
-                DebugValue::Counter(count) => Some((labels_of(&key), count)),
-                DebugValue::Histogram(samples) => Some((
-                    labels_of(&key),
-                    u64::try_from(samples.len()).unwrap_or(u64::MAX),
-                )),
-                DebugValue::Gauge(_) => None,
-            })
-            .collect()
-    }
-
-    /// Test support: `key`'s labels as `name=value` strings.
-    #[cfg(test)]
-    fn labels_of(key: &metrics_util::CompositeKey) -> Vec<String> {
-        key.key()
-            .labels()
-            .map(|label| format!("{}={}", label.key(), label.value()))
-            .collect()
-    }
 }
 
-pub(crate) use entry::{
-    Invocation, Streams, cancellation, parse_failure_exit, run, startup_failure_exit,
-};
+pub(crate) use entry::{Invocation, Streams, parse_failure_exit, run, startup_failure_exit};

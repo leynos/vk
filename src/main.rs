@@ -8,6 +8,7 @@ pub mod api;
 mod bool_predicates;
 mod boxed;
 mod cli_args;
+mod cli_common;
 mod commands;
 // configuration helpers have been folded into `ortho_config`
 mod agent_context;
@@ -263,7 +264,7 @@ fn run_on(runtime: std::io::Result<tokio::runtime::Runtime>) -> Result<(), VkErr
 /// that classifies a failure.
 async fn run() -> Result<(), VkError> {
     let raw_arguments: Vec<OsString> = std::env::args_os().collect();
-    let early_mode = watch::early_mode::detect(&Cli::command(), &raw_arguments);
+    let early_mode = cli_common::early_mode::detect(&Cli::command(), &raw_arguments);
     if !early_mode.is_reply {
         init_tracing(early_mode);
     }
@@ -353,7 +354,7 @@ async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
 }
 
 /// Report a failed sub-command and exit with the code that classifies it.
-fn exit_on_failure(early_mode: watch::early_mode::EarlyMode, error: &VkError) -> ! {
+fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkError) -> ! {
     if early_mode.is_watch {
         let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
         std::process::exit(code.into());
@@ -371,7 +372,7 @@ fn exit_on_failure(early_mode: watch::early_mode::EarlyMode, error: &VkError) ->
 ///
 /// `watch --json` promises that stderr holds at most one diagnostic document,
 /// so log events are written there only when `RUST_LOG` asks for them.
-fn init_tracing(early_mode: watch::early_mode::EarlyMode) {
+fn init_tracing(early_mode: cli_common::early_mode::EarlyMode) {
     let is_machine_framed = early_mode.is_watch && early_mode.wants_json;
     if is_machine_framed && std::env::var_os("RUST_LOG").is_none() {
         return;
@@ -383,7 +384,7 @@ fn init_tracing(early_mode: watch::early_mode::EarlyMode) {
 }
 
 /// Preserve JSON diagnostics on grammar errors for both machine-readable commands.
-fn exit_on_parse_failure(early_mode: watch::early_mode::EarlyMode, error: &clap::Error) -> ! {
+fn exit_on_parse_failure(early_mode: cli_common::early_mode::EarlyMode, error: &clap::Error) -> ! {
     if early_mode.is_reply && error.use_stderr() {
         std::process::exit(reply::entry::usage(early_mode.wants_json).into());
     }

@@ -93,7 +93,7 @@ async fn unverified_metrics_preserve_write_state(
     #[case] state: &'static str,
     #[case] expected: &str,
 ) {
-    let observations = crate::watch::telemetry::recorded("vk_reply_attempts_total", || async {
+    let observations = crate::cli_common::metrics::recorded("vk_reply_attempts_total", || async {
         let failure = super::Failure::unverified("test_failure", state);
         super::telemetry::record_attempt(super::CommentKind::Inline, &Err(failure));
     })
@@ -190,8 +190,7 @@ async fn diagnostic_keeps_write_state_on_injected_streams() -> Result<(), Box<dy
         cancel: &cancel,
         now: Instant::now,
     };
-    let mut failure = super::Failure::new("outcome_unverified", "write_outcome_unknown");
-    failure.write_state = "unknown";
+    let failure = super::Failure::unverified("write_outcome_unknown", "unknown");
     let status = delivery.complete(Err(failure.into()), "run", None).await;
     let record: serde_json::Value =
         serde_json::from_slice(&receiver.recv_timeout(Duration::from_secs(1))?)?;
@@ -202,4 +201,15 @@ async fn diagnostic_keeps_write_state_on_injected_streams() -> Result<(), Box<dy
         "diagnostic must retain uncertainty"
     );
     Ok(())
+}
+
+#[rstest::rstest]
+#[case::json(true, "1")]
+#[case::disabled(false, "0")]
+fn inactive_trace_never_installs_globals(#[case] json: bool, #[case] setting: &str) {
+    let env = ortho_config::MapEnv::new().with_var("VK_REPLY_TRACE", setting);
+    let trace = super::telemetry::start(json, &env, || {
+        panic!("inactive trace must not install globals")
+    });
+    assert!(trace.is_none(), "inactive trace cannot produce a collector");
 }

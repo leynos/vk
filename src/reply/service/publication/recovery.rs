@@ -20,7 +20,7 @@ impl Intent<'_> {
             Err(error) if error.write_state == "unknown" => {
                 let observed_at = self.observed_at.ok_or_else(|| {
                     let mut failure = unknown_with_retry(&error);
-                    failure.reconciliation = Some("failed");
+                    failure.set_reconciliation(Some("failed"));
                     failure
                 })?;
                 match self
@@ -30,14 +30,15 @@ impl Intent<'_> {
                     Ok(Some(found)) => (found, Some("matched")),
                     Ok(None) => {
                         let mut failure = unknown_with_retry(&error);
-                        failure.reconciliation = Some("missing");
+                        failure.set_reconciliation(Some("missing"));
                         return Err(failure);
                     }
                     Err(recovery) => {
                         let mut failure = unknown_with_retry(&error);
-                        failure.retry_after_seconds =
-                            recovery.retry_after_seconds.or(failure.retry_after_seconds);
-                        failure.reconciliation = Some("failed");
+                        failure.set_retry_after(
+                            recovery.retry_after_seconds.or(failure.retry_after_seconds),
+                        );
+                        failure.set_reconciliation(Some("failed"));
                         return Err(failure);
                     }
                 }
@@ -48,7 +49,7 @@ impl Intent<'_> {
             .await
             .map(|stored| (stored, reconciliation))
             .map_err(|mut failure| {
-                failure.reconciliation = reconciliation;
+                failure.set_reconciliation(reconciliation);
                 failure
             })
     }
@@ -63,8 +64,8 @@ impl Intent<'_> {
         let read = api.read_back(&self.input.reference, posted.id);
         let failure = |code, cause: Option<&Failure>| {
             let mut error = Failure::unverified(code, "posted");
-            error.reply_url = Some(posted.url.clone());
-            error.retry_after_seconds = cause.and_then(|cause| cause.retry_after_seconds);
+            error.set_reply_url(Some(posted.url.clone()));
+            error.set_retry_after(cause.and_then(|cause| cause.retry_after_seconds));
             error
         };
         let stored = stages
@@ -90,6 +91,6 @@ pub(super) fn unknown() -> Failure {
 /// Preserve a server retry hint without changing an uncertain write's class.
 fn unknown_with_retry(cause: &Failure) -> Failure {
     let mut failure = unknown();
-    failure.retry_after_seconds = cause.retry_after_seconds;
+    failure.set_retry_after(cause.retry_after_seconds);
     failure
 }
