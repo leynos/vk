@@ -295,3 +295,18 @@ fn the_document_is_json_in_either_layout(#[case] json: bool, #[case] at_least_li
     );
     assert!(text.ends_with('\n'), "the document ends with a newline");
 }
+
+#[rstest]
+fn reply_declares_its_remote_write(context: AgentContext) {
+    let reply = command(&context, "reply");
+    assert_eq!(
+        (&reply.interaction_mode, &reply.mutation_effect),
+        (&InteractionMode::NonInteractive, &MutationEffect::Write),
+        "reply can post a comment without prompting"
+    );
+    assert_eq!(
+        reply.output_modes,
+        ["human", "json"],
+        "reply has both framings"
+    );
+}

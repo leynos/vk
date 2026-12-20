@@ -1,0 +1,135 @@
+Feature: Reply as one verified dedicated account
+
+  Scenario: Answer a top-level bot comment
+    Given a conversation with "a bot"
+    When I reply to "issuecomment-4001"
+    Then the command exits 0 after 1 write
+    And the reply asks the bot to quote its tracking ID
+
+  Scenario: Answer a person without asking for a response
+    Given a conversation with "a person"
+    When I reply to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the person receives a mention and a hidden marker
+
+  Scenario: Reply to a later review comment
+    Given a conversation with "a nested comment"
+    When I reply to "discussion_r5002"
+    Then the command exits 0 after 1 write
+    And the reply is attached to root 5001
+
+  Scenario: Protect the lifecycle identity
+    Given a conversation with "the lifecycle account"
+    When I reply to "issuecomment-4002"
+    Then the command exits 3 after 0 writes
+    And the diagnostic reports "unexpected_owner_identity" and "not_posted"
+
+  Scenario: Respect a rate limit
+    Given a conversation with "a rate limit"
+    When I reply to "issuecomment-4002"
+    Then the command exits 6 after 1 write
+    And the diagnostic reports "rate_limited" and "not_posted"
+    And the retry delay is 60 seconds
+
+  Scenario: Recover a stored write after a disconnect
+    Given a conversation with "a stored write and a disconnect"
+    When I reply to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the discussion was checked for the uncertain write
+
+  Scenario: Remain uncertain after an empty reconciliation
+    Given a conversation with "a disconnect without storage"
+    When I reply to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the discussion was checked for the uncertain write
+    And the diagnostic reports "write_outcome_unknown" and "unknown"
+
+  Scenario: Prefer the original over an echo
+    Given a conversation with "a tracking ID echo and the original"
+    When I repeat the reply to "discussion_r5002"
+    Then the command exits 0 after 0 writes
+    And the earlier reply was identified
+
+  Scenario: Reject a match in the wrong thread
+    Given a conversation with "an identical reply under another root"
+    When I repeat the reply to "discussion_r5002"
+    Then the command exits 2 after 0 writes
+    And the diagnostic reports "tracking_id_conflict" and "not_posted"
+
+  Scenario: Fail verification when the stored body differs
+    Given a conversation with "an altered read-back"
+    When I reply to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the diagnostic reports "read_back_mismatch" and "posted"
+
+  Scenario: Never follow a redirect to another origin
+    Given a conversation with "a redirect"
+    When I reply to "issuecomment-4002"
+    Then the redirected origin was never contacted
+
+  Scenario: Look up the trusted account in an isolated child
+    Given a conversation with "a trusted gh lookup"
+    When I reply to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the person receives a mention and a hidden marker
+
+  Scenario: Refuse a failed trusted account lookup
+    Given a conversation with "a failed gh lookup"
+    When I reply to "issuecomment-4002"
+    Then the command exits 3 after 0 writes
+    And the diagnostic reports "lifecycle_identity_unavailable" and "not_posted"
+
+  Scenario: Preview with a caller-supplied tracking ID
+    Given a conversation with "a preview"
+    When I repeat the reply to "issuecomment-4002"
+    Then the preview contains the requested marker and no write
+
+  Scenario: Merge selected preferences without trusting selected credentials
+    Given a conversation with "a hostile selected configuration"
+    When I reply to "discussion_r5002"
+    Then the command exits 0 after 1 write
+    And only the selected preferences affected the reply
+
+  Scenario: Reject the wrong pull request number
+    Given a conversation with "the wrong reference number"
+    When I reply to "issuecomment-4002"
+    Then the command exits 4 after 0 writes
+    And the diagnostic reports "target_mismatch" and "not_posted"
+    And the last request fetched the referenced comment
+
+  Scenario: Report a vanished target even after a successful read
+    Given a conversation with "a target deleted just before posting"
+    When I reply to "issuecomment-4002"
+    Then the command exits 4 after 1 write
+    And the diagnostic reports "target_gone" and "not_posted"
+    And the missing target stopped the write without verification
+
+  Scenario: Read preferences and trusted settings from the default file
+    Given a conversation with "default command preferences"
+    When I reply to "discussion_r5002"
+    Then the command exits 0 after 1 write
+    And the default file enabled JSON and an inline mention
+
+  Scenario: Stop before posting when the discussion cannot be listed
+    Given a conversation with "an incomplete listing"
+    When I repeat the reply to "discussion_r5002"
+    Then the command exits 5 after 0 writes
+    And the diagnostic reports "duplicate_check_incomplete" and "not_posted"
+
+  Scenario: Reject a verified body returned under another root
+    Given a conversation with "a misplaced read-back"
+    When I reply to "discussion_r5002"
+    Then the command exits 5 after 1 write
+    And the diagnostic reports "read_back_mismatch" and "posted"
+
+  Scenario: Preserve uncertainty at the deadline after dispatch
+    Given a conversation with "a stalled POST"
+    When I reply to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the diagnostic reports "write_outcome_unknown" and "unknown"
+
+  Scenario: Require a timestamp on the verified reply
+    Given a conversation with "a missing server timestamp"
+    When I reply to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the diagnostic reports "read_back_failed" and "posted"

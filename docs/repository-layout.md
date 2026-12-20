@@ -17,9 +17,11 @@ listing.
 ├── src/
 │   ├── api/
 │   ├── branch_pr/
+│   ├── cli_common/
 │   ├── commands/
 │   ├── printer/
 │   ├── ref_parser/
+│   ├── reply/
 │   ├── resolve/
 │   ├── review_threads/
 │   └── watch/
@@ -59,6 +61,9 @@ _Figure 1: Compact repository tree for contributor orientation._
   Git-reported paths.
 - `src/printer/`: Terminal output formatting and presentation logic.
 - `src/ref_parser/`: GitHub reference parsing and Git integration helpers.
+- `src/reply/` owns comment validation, composition, the reply use case,
+  credential checks and the REST adapter. Executable scenarios live in
+  `tests/features/reply.feature` and `tests/reply_bdd/`.
 - `src/resolve/`: Review-thread resolution through GraphQL and optional REST
   paths.
 - `src/review_threads/`: Review-thread domain modelling and related behaviour.

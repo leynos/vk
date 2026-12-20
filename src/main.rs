@@ -8,6 +8,7 @@ pub mod api;
 mod bool_predicates;
 mod boxed;
 mod cli_args;
+mod cli_common;
 mod commands;
 // configuration helpers have been folded into `ortho_config`
 mod agent_context;
@@ -22,6 +23,7 @@ mod issues;
 mod main_tests;
 mod printer;
 mod ref_parser;
+mod reply;
 mod resolve;
 mod review_threads;
 mod reviews;
@@ -38,7 +40,9 @@ pub use review_threads::{
     filter_threads_by_files,
 };
 
-use crate::cli_args::{ContextArgs, GlobalArgs, IssueArgs, PrArgs, ResolveArgs, WatchArgs};
+use crate::cli_args::{
+    ContextArgs, GlobalArgs, IssueArgs, PrArgs, ReplyArgs, ResolveArgs, WatchArgs,
+};
 use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -47,6 +51,7 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use thiserror::Error;
 
+use agent_context::write_context;
 pub use auth::resolve_github_token;
 use commands::{run_issue, run_pr, run_resolve};
 
@@ -68,6 +73,8 @@ enum Commands {
     ///
     /// The reference must include a fragment of the form `#discussion_r<ID>`
     Resolve(ResolveArgs),
+    /// Reply to one GitHub comment using the dedicated posting identity.
+    Reply(ReplyArgs),
     /// Watch CI for a pull request revision and report a verdict.
     ///
     /// Authenticates only as a GitHub App installation, never with a
@@ -257,8 +264,10 @@ fn run_on(runtime: std::io::Result<tokio::runtime::Runtime>) -> Result<(), VkErr
 /// that classifies a failure.
 async fn run() -> Result<(), VkError> {
     let raw_arguments: Vec<OsString> = std::env::args_os().collect();
-    let early_mode = watch::early_mode::detect(&Cli::command(), &raw_arguments);
-    init_tracing(early_mode);
+    let early_mode = cli_common::early_mode::detect(&Cli::command(), &raw_arguments);
+    if !early_mode.is_reply {
+        init_tracing(early_mode);
+    }
     let Cli {
         command,
         global: global_cli,
@@ -284,6 +293,12 @@ async fn dispatch(
         // Describing the commands needs no configuration, and must work
         // when the configuration is broken.
         return write_context(arguments, &mut std::io::stdout().lock());
+    }
+    if let Commands::Reply(cli) = command {
+        let code =
+            reply::entry::run_reply(cli, global_cli, config_path, &ortho_config::ProcessEnv).await;
+        exit_unless_success(code);
+        return Ok(());
     }
     let cli_token = global_cli.github_token.clone();
     let selected_config = config_loader::selected_config_path(config_path)?;
@@ -315,7 +330,7 @@ async fn dispatch(
             run_resolve(args, &global, cli_token.as_deref()).await
         }
         // Answered above, before the global settings are loaded.
-        Commands::Watch(_) => Ok(()),
+        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
         // Answered above, before any configuration is read.
         Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
     }
@@ -338,21 +353,8 @@ async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
     Ok(())
 }
 
-/// Write the agent context of this binary's command tree to `out`.
-fn write_context(arguments: &ContextArgs, out: &mut dyn std::io::Write) -> Result<(), VkError> {
-    let context = agent_context::agent_context(Cli::command(), &agent_context::declarations())
-        .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
-    let document = if arguments.json {
-        serde_json::to_string(&context)
-    } else {
-        serde_json::to_string_pretty(&context)
-    }
-    .map_err(|error| VkError::BadResponse(error.to_string().into_boxed_str()))?;
-    writeln!(out, "{document}").map_err(|error| VkError::Io(Box::new(error)))
-}
-
 /// Report a failed sub-command and exit with the code that classifies it.
-fn exit_on_failure(early_mode: watch::early_mode::EarlyMode, error: &VkError) -> ! {
+fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkError) -> ! {
     if early_mode.is_watch {
         let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
         std::process::exit(code.into());
@@ -370,7 +372,7 @@ fn exit_on_failure(early_mode: watch::early_mode::EarlyMode, error: &VkError) ->
 ///
 /// `watch --json` promises that stderr holds at most one diagnostic document,
 /// so log events are written there only when `RUST_LOG` asks for them.
-fn init_tracing(early_mode: watch::early_mode::EarlyMode) {
+fn init_tracing(early_mode: cli_common::early_mode::EarlyMode) {
     let is_machine_framed = early_mode.is_watch && early_mode.wants_json;
     if is_machine_framed && std::env::var_os("RUST_LOG").is_none() {
         return;
@@ -381,11 +383,11 @@ fn init_tracing(early_mode: watch::early_mode::EarlyMode) {
         .init();
 }
 
-/// Report an argument-parsing failure and exit.
-///
-/// `watch --json` receives a diagnostic document; every other invocation
-/// keeps `clap`'s own message and exit code.
-fn exit_on_parse_failure(early_mode: watch::early_mode::EarlyMode, error: &clap::Error) -> ! {
+/// Preserve JSON diagnostics on grammar errors for both machine-readable commands.
+fn exit_on_parse_failure(early_mode: cli_common::early_mode::EarlyMode, error: &clap::Error) -> ! {
+    if early_mode.is_reply && error.use_stderr() {
+        std::process::exit(reply::entry::usage(early_mode.wants_json).into());
+    }
     watch::parse_failure_exit(early_mode, error, &mut std::io::stderr().lock())
         .map_or_else(|| error.exit(), |code| std::process::exit(code.into()))
 }

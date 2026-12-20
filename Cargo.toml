@@ -20,6 +20,8 @@ tokio = { version = "1.36.0", features = [
     "macros",
     "time",
     "signal",
+    "process",
+    "io-util",
     "sync",
 ] }
 termimad = "0.35.1"
@@ -36,6 +38,8 @@ graphql_client = "0.16"
 anyhow = "1.0"
 backon = "1.5.2"
 html5ever = "0.35.0"
+futures = "0.3"
+httpdate = "1.0.3"
 http = "1"
 # GraphQL transport stack (replaces reqwest). `hyper-util`'s legacy pooled
 # client over a `hyper-rustls` connector reproduces the connection pooling and
@@ -60,8 +64,10 @@ hyper-rustls = { version = "0.27", default-features = false, features = [
     "tls12",
 ] }
 http-body-util = "0.1"
+hyper-timeout = "0.5.2"
 markup5ever_rcdom = "0.35.0"
 metrics = "0.24.6"
+metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
 # Patch updates within octocrab 0.54 are accepted; widening to 0.55 requires
 # review. The `retry` feature is deliberately excluded so the REST reply path
 # stays retry-free (see docs/adrs/adr-0001-github-api-client-modernisation.md).
@@ -76,6 +82,17 @@ ortho_config = "0.12.0"
 base64 = "0.23.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+uuid = { version = "1.18", features = ["v4", "serde"] }
+zeroize = "1.9"
+toml = "1.1"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["user"] }
+libc = "0.2"
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.30", features = ["signal"] }
 
 [features]
 default = ["toml"]
@@ -109,9 +126,7 @@ serde_json = "1.0"
 predicates = "3.1"
 mockall = "0.15.0"
 bytes = "1"
-futures = "0.3"
 insta = { version = "1.43", features = ["redactions"] }
-metrics-util = { version = "0.20.4", features = ["debugging"] }
 proptest = "1.11.0"
 trybuild = "1.0.116"
 

@@ -179,6 +179,100 @@ deliberate transport boundary is recorded in
 [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
+## Reply to a comment (experimental)
+
+`vk reply` posts one public, notifying reply from a dedicated account and
+checks the stored comment. It leaves the thread open. Support for deleted users
+and mannequins still awaits live verification. An unusable author cannot be
+mentioned.
+
+Set up a [dedicated credential](github-token.md) and add this table to
+`$XDG_CONFIG_HOME/vk/config.toml` or, when that variable is unset,
+`$HOME/.config/vk/config.toml`. Replace the example login with the account that
+manages the pull request.
+
+```toml
+[reply]
+github_token_file = "~/.config/vk/reply-token"
+lifecycle_login = "octocat"
+```
+
+On Unix, restrict both files to the owner with `chmod 600`. The token file must
+contain a single token. The posting login must differ from the lifecycle login.
+To use the operating-system account's active GitHub CLI login instead, omit
+`lifecycle_login` and set `trust_gh_lifecycle_account = true` only if that
+login reliably identifies the lifecycle account. This requires an installed,
+authenticated `gh`.
+
+A selected project configuration can set `json`, `track`, `mention` and
+`timeout` under `[cmds.reply]`. Environment preferences such as
+`VK_CMDS_REPLY_TRACK` override those values, and command-line options take
+precedence. Only the default host file controls credentials and the API origin.
+Personal token and transcript flags are rejected.
+
+Preview the exact message first. A preview authenticates and reads the target.
+It sends no comment.
+
+```bash
+vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md --dry-run
+vk reply '123#discussion_r789' --repo OWNER/REPO --json -F - <<'EOF_REPLY'
+Fixed in `a1b2c3d`. The bound is now checked before the read.
+EOF_REPLY
+```
+
+Use a GitHub pull request URL with either fragment or an issue URL with
+`#issuecomment-ID`. A short reference can omit the number. Quote bare fragments
+so the shell preserves the hash. Without `--repo`, short forms use Git's
+`FETCH_HEAD`, then `origin`. If Git fails or the fetch record exceeds 1 MiB,
+supply `--repo` or use a full URL. A supplied number must match the comment.
+Use exactly one of `-m 'Short text'` (`--message`) and `-F PATH`
+(`--body-file`). Only `-F -` reads stdin. A quoted here-document prevents shell
+expansion. The body must be non-blank UTF-8 of at most 60,000 bytes without NUL
+or reserved tracking markers. CRLF is normalized and trailing whitespace
+removed.
+
+A conversation reply mentions the author and links to the original comment. A
+bot receives a request to quote the tracking ID. An inline reply goes to the
+thread root. Use `--mention` to address the referenced inline author and
+`--track` to request a visible tracking line on other replies. Otherwise a
+hidden marker carries the ID. The command prints the URL and tracking ID. It
+never waits for a response. The default deadline is 60 seconds, with a maximum
+`--timeout 10m`.
+
+Human mode warns if the posting account also wrote the target. The warning
+follows the result and can be dropped on cancellation or deadline expiry. JSON
+mode reports this in `target.author_is_reply_author`. By default the binary
+collects no reply metrics. A diagnostic's `Run-ID` (`run_id` in JSON), when
+available, identifies the invocation independently of the tracking ID.
+
+Set `VK_REPLY_TRACE=1` for stage timings, attempt counts and the outcome on
+stderr in human mode. This enables only the command's own events. JSON mode
+always suppresses tracing, even with `RUST_LOG=trace`.
+
+With `--json`, stdout contains one `vk.reply.result` with target, reply,
+tracking, verification, duplicate status and request count, or one
+`vk.reply.preview` with the composed message. Failures produce one
+`vk.reply.diagnostic` on stderr. Exit 0 indicates success, 1 rejection or other
+failure, 2 usage, 3 authentication, 4 unavailable target, 5 unverified outcome,
+6 rate limit, 7 upstream failure, 8 timeout and 130 interruption.
+
+The deadline includes delivery to stdout. If stdout fails or remains blocked,
+`output_failed` on stderr includes the tracking ID and any verified reply URL.
+Discard stdout on any non-zero exit. A stalled or broken stream may already
+have accepted part of the document. Diagnostics are best effort. A blocked
+stderr can lose diagnostics after 100 ms.
+
+A refusal from GitHub remains `not_posted` even if the response body is
+interrupted. A 201 response establishes `posted` immediately.
+
+**Read `write_state` before retrying.** For `posted`, inspect the comment. For
+`unknown`, allow time for the write to land and inspect the discussion. For
+`not_posted`, correct the error first. Respect `retry_after_seconds`. The
+command never retries a write. To check an earlier attempt, use the same
+target, body and options with `--tracking-id UUID`. An exact match in the right
+place returns `deduplicated: true`. A conflicting or incomplete search stops
+the write. Concurrent attempts can still race.
+
 ## Watch CI for a pull request
 
 `vk watch` waits until the checks for one pull request revision finish, then
@@ -567,10 +661,10 @@ The document follows the OrthoConfig agent-context schema: `schema_version` is
 `"1"` and `kind` is `vk.agent_context`. Each entry in `commands` has a `path`
 such as `["vk", "watch"]`; the entry whose path is `["vk"]` lists the options
 given before a subcommand. An input whose `long` is `null` is a positional
-operand, such as the `target` of `watch`. Only `watch` and `context` declare
-JSON output; `pr`, `issue`, and `resolve` write for people and say so. Ignore
-fields that are not described here, and use `schema_version`, not `kind`, to
-detect a change of format.
+operand, such as the `target` of `watch`. Only `reply`, `watch` and `context`
+declare JSON output; `pr`, `issue`, and `resolve` write for people and say so.
+Ignore fields that are not described here, and use `schema_version`, not
+`kind`, to detect a change of format.
 
 ## Troubleshoot terminal output
 

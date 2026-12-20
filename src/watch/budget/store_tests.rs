@@ -185,6 +185,25 @@ fn a_lock_file_left_by_a_dead_process_holds_nothing(state_home: TempDir) {
     assert_eq!(remaining(&store, "bucket"), Some(7), "the update was kept");
 }
 
+/// A busy store can defer a writer before running its closure. Bound the
+/// test's patience across a worker's whole batch, preserving every other error.
+fn increment_batch(store: &LedgerStore) -> Result<(), StoreError> {
+    let mut deferrals = 0;
+    let mut completed = 0;
+    while completed < 25 {
+        let result = store.update(|ledger| {
+            let allowance = ledger.allowances.entry("bucket".to_owned()).or_default();
+            allowance.remaining = allowance.remaining.map(|count| count + 1);
+        });
+        match result {
+            Ok(()) => completed += 1,
+            Err(StoreError::Locked) if deferrals < 50 => deferrals += 1,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 #[rstest]
 fn concurrent_updates_are_not_lost(state_home: TempDir) {
     let path = state_home.path().to_path_buf();
@@ -192,22 +211,14 @@ fn concurrent_updates_are_not_lost(state_home: TempDir) {
     let workers: Vec<_> = (0..4)
         .map(|_| {
             let path = path.clone();
-            std::thread::spawn(move || {
-                let store = store_in(&path);
-                for _ in 0..25 {
-                    store
-                        .update(|ledger| {
-                            let allowance =
-                                ledger.allowances.entry("bucket".to_owned()).or_default();
-                            allowance.remaining = allowance.remaining.map(|count| count + 1);
-                        })
-                        .expect("an update under contention succeeds");
-                }
-            })
+            std::thread::spawn(move || increment_batch(&store_in(&path)))
         })
         .collect();
     for worker in workers {
-        worker.join().expect("worker finishes");
+        worker
+            .join()
+            .expect("worker finishes")
+            .expect("all 25 updates must commit within the contention budget");
     }
     assert_eq!(
         remaining(&store_in(&path), "bucket"),

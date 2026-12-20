@@ -8,7 +8,10 @@ use clap::Parser;
 use ortho_config::OrthoConfig;
 use serde::{Deserialize, Serialize};
 
+mod reply;
 pub mod watch;
+
+pub use reply::ReplyArgs;
 
 pub use watch::{TransportPolicy, WatchArgs};
 

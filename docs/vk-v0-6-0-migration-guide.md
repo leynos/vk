@@ -61,6 +61,15 @@ Existing configuration needs no change beyond those described above, but
 `vk watch` needs new setup: a GitHub App, its host configuration, and the App's
 private key; see [Set up the GitHub App](users-guide.md#set-up-the-github-app).
 
+### New experimental reply command
+
+The new, opt-in `vk reply` posts one public reply using a dedicated credential.
+Existing commands keep their behaviour and need no configuration change. Only
+callers using this experimental command need `[reply].github_token_file` in the
+default host configuration. Project preferences under `[cmds.reply]` are
+optional. See
+[Reply to a comment](users-guide.md#reply-to-a-comment-experimental).
+
 ## Verification
 
 Run the repository gates after upgrading:

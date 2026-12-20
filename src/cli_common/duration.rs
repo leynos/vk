@@ -1,13 +1,13 @@
 //! Parse the `--timeout` duration and enforce its bounds.
 //!
 //! The accepted grammar is one or more `<integer><unit>` terms with the units
-//! `ms`, `s`, `m`, and `h`, for example `45m`, `2h`, or `1h30m`. The watch deadline
+//! `ms`, `s`, `m`, and `h`, for example `45m`, `2h`, or `1h30m`. The deadline
 //! must be positive and no longer than 24 hours.
 
 use std::time::Duration;
 use thiserror::Error;
 
-/// Deadline applied when neither the command line nor configuration sets one.
+/// Watch deadline applied when neither the command line nor configuration sets one.
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_mins(45);
 /// Longest deadline accepted by the first release.
 pub(crate) const MAX_TIMEOUT: Duration = Duration::from_hours(24);
@@ -26,7 +26,7 @@ pub(crate) enum DurationError {
     TooLong,
 }
 
-/// Parse a watch deadline such as `45m`.
+/// Parse a command deadline such as `45m`.
 ///
 /// # Errors
 ///

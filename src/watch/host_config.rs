@@ -19,7 +19,7 @@ use thiserror::Error;
 use super::api::ApiOrigin;
 use super::budget::Reserves;
 use super::diagnostic::Diagnostic;
-use super::duration::parse_duration;
+use crate::cli_common::duration::parse_duration;
 
 /// Environment variable naming an alternative host configuration file.
 const HOST_CONFIG_ENV: &str = "VK_WATCH_HOST_CONFIG";

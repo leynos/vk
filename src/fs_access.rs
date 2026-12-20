@@ -113,6 +113,30 @@ impl From<io::Error> for PrivateFileError {
     }
 }
 
+/// Open an existing regular file relative to its parent capability.
+///
+/// For example, a caller can bound a body with `open_file(path)?.take(60_001)`.
+/// Returns an I/O error for a non-regular file or a failed open.
+pub(crate) fn open_file(path: &Path) -> io::Result<File> {
+    let (parent, name) = parent_and_name(path)?;
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        // A FIFO would otherwise wait for a writer before the metadata check.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
+    }
+    let file = open_parent(parent)?.open_with(name, &options)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 /// Read a secret file, refusing one that other users can reach.
 ///
 /// The check is made on the open handle, so the file that is read is the file
@@ -125,8 +149,7 @@ impl From<io::Error> for PrivateFileError {
 /// permission bit is set, and [`PrivateFileError::Io`] for I/O failures,
 /// invalid UTF-8, or a file larger than 64 KiB.
 pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError> {
-    let (parent, name) = parent_and_name(path)?;
-    let file = open_parent(parent)?.open(name)?;
+    let file = open_file(path)?;
     let metadata = file.metadata()?;
     if let Some(mode) = shared_access_mode(&metadata) {
         return Err(PrivateFileError::TooPermissive { mode });
@@ -311,6 +334,18 @@ mod tests {
         // `cap-std` treats an absolute symlink target as leaving the opened
         // directory, which `std::fs` would follow. The restriction is intended.
         assert!(read_to_string(&link).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_files_must_be_regular_files() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        super::set_mode(dir.path(), 0o700).expect("private directory");
+        assert!(
+            matches!(read_private_file(dir.path()), Err(PrivateFileError::Io(error))
+                if error.kind() == ErrorKind::InvalidInput),
+            "the handle must be rejected before trying to read directory data"
+        );
     }
 
     #[test]

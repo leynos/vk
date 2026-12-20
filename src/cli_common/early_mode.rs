@@ -4,7 +4,7 @@
 //! error occurs before `clap` has produced any parsed value. This module
 //! walks the raw argument vector with the real command grammar: it skips
 //! option values, stops at `--`, and recognizes `--json` only as an option of
-//! the `watch` sub-command. A substring scan would mistake another option's
+//! the `watch` or `reply` sub-command. A substring scan would mistake another option's
 //! value, or a literal argument after `--`, for the flag.
 
 use std::ffi::OsString;
@@ -21,8 +21,17 @@ const JSON_FLAG: &str = "json";
 pub(crate) struct EarlyMode {
     /// Whether the selected sub-command is `watch`.
     pub(crate) is_watch: bool,
-    /// Whether `watch` was asked for machine output.
+    /// Whether the selected sub-command is `reply`.
+    pub(crate) is_reply: bool,
+    /// Whether the selected command was asked for machine output.
     pub(crate) wants_json: bool,
+}
+
+impl EarlyMode {
+    /// These commands guarantee a diagnostic document on grammar errors.
+    fn supports_json(self) -> bool {
+        self.is_watch || self.is_reply
+    }
 }
 
 /// Inspect `argv` (including the program name) against the `root` grammar.
@@ -77,7 +86,7 @@ fn read_token<'a>(
         Token::Long {
             name,
             has_inline_value: false,
-        } if mode.is_watch && name == JSON_FLAG => {
+        } if mode.supports_json() && name == JSON_FLAG => {
             mode.wants_json = true;
             false
         }
@@ -88,6 +97,7 @@ fn read_token<'a>(
         Token::Shorts(cluster) => scope.short_cluster_takes_next(cluster),
         Token::Positional if selected.is_none() => {
             *selected = root.find_subcommand(text);
+            mode.is_reply = selected.is_some_and(|command| command.get_name() == "reply");
             mode.is_watch = selected.is_some_and(|command| command.get_name() == WATCH_COMMAND);
             false
         }

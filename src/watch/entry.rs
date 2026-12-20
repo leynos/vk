@@ -17,7 +17,6 @@ use super::auth::{LocalKeyProvider, load_signing_key};
 use super::budget::{FileBudget, LedgerStore};
 use super::clock::SystemClock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
-use super::early_mode::EarlyMode;
 use super::host_config;
 use super::http::HyperHttp;
 use super::output::human::Style;
@@ -29,6 +28,7 @@ use super::target::Target;
 use crate::VkError;
 use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
+use crate::cli_common::{cancellation, early_mode::EarlyMode};
 use crate::config_loader;
 
 /// Machine-safe message for any configuration failure.
@@ -143,41 +143,6 @@ fn style_of(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> 
         ColorPolicy::Never => false,
         ColorPolicy::Auto => is_stdout_terminal && !is_colour_disabled,
     })
-}
-
-/// Resolve when the caller cancels: Ctrl-C, or a termination signal.
-///
-/// If a handler cannot be installed the signal's default action still ends
-/// the process, so that source simply never resolves here.
-async fn cancellation() {
-    let interrupt = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
-    tokio::select! {
-        () = interrupt => {}
-        () = termination() => {}
-    }
-}
-
-/// Resolve on `SIGTERM`, which supervisors send to stop a child.
-#[cfg(unix)]
-async fn termination() {
-    use tokio::signal::unix::{SignalKind, signal};
-
-    match signal(SignalKind::terminate()) {
-        Ok(mut stream) => {
-            stream.recv().await;
-        }
-        Err(_) => std::future::pending::<()>().await,
-    }
-}
-
-/// Platforms without `SIGTERM` are cancelled by Ctrl-C alone.
-#[cfg(not(unix))]
-async fn termination() {
-    std::future::pending::<()>().await;
 }
 
 /// Merge configuration and validate the invocation.
