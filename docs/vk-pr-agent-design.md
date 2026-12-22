@@ -326,10 +326,11 @@ helpers for other callers. No changes to authentication are required.
    comment, a later reply, a deleted author, tied timestamps and a review
    without a body or threads. Force a second page on every connection and an
    overlapping page. Check order, uniqueness and stable links.
-2. Exercise all sixteen state and flag combinations, file and fragment
-   selection, an all-resolved PR, no threads and a genuinely empty timeline.
-   Compare renderer snapshots with the same projected identities. Test a
-   pseudo-terminal, pipes, closed stdin, narrow widths and hostile Markdown.
+2. Exercise all sixteen state and flag combinations as parameterized tests,
+   file and fragment selection, an all-resolved PR, no threads and a genuinely
+   empty timeline. Compare renderer snapshots with the same projected
+   identities. Test a pseudo-terminal, pipes, closed stdin, narrow widths and
+   hostile Markdown.
 3. Run consecutive processes with an isolated state root. Hide one review
    and one issue comment. Verify sibling reviews, inline replies and another PR
    survive. Check inventory, unhide, retries, concurrent writers, dry runs,
@@ -339,3 +340,9 @@ helpers for other callers. No changes to authentication are required.
    Check generated metadata against the parser. Update the user's guide and
    release notes before shipping. Call out the change from latest-per-author
    output, the new page boundary and the explicit source selector.
+5. Use property tests, for example `proptest` in Rust, over generated event
+   sets and page sizes. Check that the total order from step 5 of "Building the
+   timeline" is deterministic, antisymmetric and transitive; edits never
+   reposition events; late replies stay with their roots; selection and
+   visibility run before pagination; and concatenated pages have no duplicates
+   or gaps. Keep the sixteen state and flag combinations as parameterized tests.
