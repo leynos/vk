@@ -20,6 +20,8 @@
 
 ## Design and reference
 
+- [Proposed VK PR timeline](vk-pr-agent-design.md) covers review groups,
+  terminal and machine output, and local hiding.
 - [VK design](vk-design.md): Use this for the application architecture,
   component responsibilities, and design rationale.
 - [VK watch design](vk-watch-design.md): Use this for the `vk watch`
@@ -49,6 +51,8 @@
   posting identity used by `vk reply`.
 - [ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates certificate
   trust between `reply` and `resolve`.
+- [ADR 0006](adrs/adr-0006-project-one-review-timeline.md) proposes a shared
+  review timeline for all output modes.
 
 ## Migration guides
 
