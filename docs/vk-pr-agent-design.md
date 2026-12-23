@@ -311,7 +311,10 @@ failed stream may contain a prefix. Discard it on non-zero exit.
 | 3    | Explicit target missing                                      | Check reference                           |
 | 4    | Stale cursor or changed head                                 | Restart from the first page               |
 
-_Table 3: Proposed exits for these commands. Preserve existing VK mappings._
+_Table 3: Proposed exits for these commands. Configuration errors and unmatched
+discussion fragments change the shipped `pr` exits (1 and 0). Usage,
+missing-credential, transport and success mappings remain; exit 4 is new.
+Record a migration note before implementation._
 
 ## Implementation and verification
 
