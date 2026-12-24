@@ -297,6 +297,11 @@ second token available, and a copied body by the other account.
   original credential has expired, qualified the systemd credential example for
   ACL-masked files, and replaced the preview message body with a stable
   placeholder before snapshotting.
+- [x] 2026-12-24. Addressed the ExecPlan and original-issue assessments:
+  documented that an explicit `--tracking-id` recovery rerun is not read-only
+  and can post when a complete search finds no match, and that a delayed
+  earlier write can still land; corrected the design text that overstated the
+  search's ability to distinguish a landed write from one that never happened.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -361,7 +366,7 @@ fixtures total 2,184 net lines across 27 Rust files. Including the 145-line
 Gherkin behavioural specification, test and fixture code totals 2,329 net
 lines, exceeding the 1,600-line code budget by 729 lines (45.6%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
-index) totals 271 net lines, within budget. Configuration changes: 0.
+index) totals 283 net lines, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design

@@ -341,11 +341,14 @@ The command never retries a write and never switches to another pool credential
 during an invocation. To check an earlier attempt, inspect the discussion
 first, then reuse the same target, body and options with `--tracking-id UUID`;
 use the original selector when it is still valid, or a different valid pool
-selector if the original credential has expired. An exact match in the right
-place returns `deduplicated: true` with its original author even when the
-account changed; a conflicting or incomplete search stops the write. If an
-accepted reply was returned but verification failed, inspect that reply rather
-than posting again. Concurrent attempts can still race.
+selector if the original credential has expired. This recovery command is not
+read-only: when the complete search finds no matching reply it posts with the
+selected account, and a delayed earlier write can still land afterwards and
+leave a duplicate, so wait for any in-flight write before running it. An exact
+match in the right place returns `deduplicated: true` with its original author
+even when the account changed; a conflicting or incomplete search stops the
+write. If an accepted reply was returned but verification failed, inspect that
+reply rather than posting again. Concurrent attempts can still race.
 
 ## Watch CI for a pull request
 

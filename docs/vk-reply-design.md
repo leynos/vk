@@ -974,13 +974,20 @@ names the safe recovery: the caller waits long enough for any in-flight write
 to land, reruns with `--tracking-id` and the same body, and lets the
 across-invocation check below find the earlier reply instead of posting a
 second one. Only that check, which searches the whole discussion, can
-distinguish a landed write from one that never happened.
+distinguish a landed write from one that never happened. It does not make the
+rerun read-only: a complete search with no match proceeds to a new POST, and a
+delayed earlier write can still land afterwards, so waiting before rerunning
+remains necessary.
 
 ### Across invocations
 
 A caller holding `write_state` `unknown` reruns the same command with
 `--tracking-id <UUID>`. Before the write, the command then lists the whole
-discussion, up to 20 pages of 100 comments, and looks for the identifier:
+discussion, up to 20 pages of 100 comments, and looks for the identifier. This
+rerun is not a read-only query: when the listing establishes that no exact
+match exists, the same invocation proceeds to post, and a delayed earlier write
+can still create a duplicate. The caller should wait for any in-flight write
+before rerunning:
 
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
   and post nothing;
