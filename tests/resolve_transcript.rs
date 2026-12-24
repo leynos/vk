@@ -201,11 +201,16 @@ async fn resolve_succeeds_without_a_configured_transcript() {
 }
 
 #[tokio::test]
-async fn resolve_continues_when_transcript_cannot_be_created() {
+#[rstest::rstest]
+#[case::without_rust_log(None, false)]
+#[case::with_warn_filter(Some("warn"), true)]
+async fn resolve_continues_when_transcript_cannot_be_created(
+    #[case] rust_log: Option<&'static str>,
+    #[case] expects_warning: bool,
+) {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("missing").join("graphql.jsonl");
-    let (output, calls) =
-        run_resolve(TranscriptSetting::Flag(transcript.clone()), Some("warn")).await;
+    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), rust_log).await;
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(
@@ -218,41 +223,17 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
         "unexpected stdout: {}",
         String::from_utf8_lossy(&output.stdout)
     );
-    assert!(
-        stderr.contains("failed to create transcript"),
-        "stderr: {stderr}"
-    );
-    assert_eq!(
-        calls, EXPECTED_CALLS,
-        "resolution must continue without a transcript"
-    );
-    assert!(
-        !transcript_exists(&transcript),
-        "an uncreatable transcript must not appear"
-    );
-}
-
-#[tokio::test]
-async fn resolve_continues_silently_when_rust_log_is_unset() {
-    let directory = tempfile::tempdir().expect("create transcript directory");
-    let transcript = directory.path().join("missing").join("graphql.jsonl");
-    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), None).await;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert!(
-        output.status.success(),
-        "status: {:?}, stderr: {stderr}",
-        output.status
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "unexpected stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    assert!(
-        stderr.is_empty(),
-        "default log filter should hide WARN events; stderr: {stderr}"
-    );
+    if expects_warning {
+        assert!(
+            stderr.contains("failed to create transcript"),
+            "stderr: {stderr}"
+        );
+    } else {
+        assert!(
+            stderr.is_empty(),
+            "default log filter should hide WARN events; stderr: {stderr}"
+        );
+    }
     assert_eq!(
         calls, EXPECTED_CALLS,
         "resolution must continue without a transcript"
