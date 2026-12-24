@@ -8,9 +8,10 @@ use super::types::{GraphQLError, Token};
 use crate::VkError;
 use crate::boxed::BoxedStr;
 
-/// Maximum number of characters to keep when logging response body snippets.
+/// Maximum number of response body characters retained before truncation.
 ///
-/// The limit keeps large payloads readable in error messages and transcripts.
+/// Truncated snippets append an ellipsis, so the stored excerpt can reach this
+/// limit plus three characters.
 pub(super) const BODY_SNIPPET_LEN: usize = 500;
 /// Maximum number of characters to keep when logging request payload snippets.
 ///
