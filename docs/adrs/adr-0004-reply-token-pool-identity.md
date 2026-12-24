@@ -3,7 +3,8 @@
 ## Status
 
 Amended by ADR-0005 (2026-12-19) and
-[ADR 0006](adr-0006-reply-token-file-pools.md) (2026-12-24).
+[ADR 0006](adr-0006-reply-token-file-pools.md) (2026-12-24) and
+[ADR 0012](adr-0012-shared-app-authentication-for-commands.md) (2026-12-24).
 
 Accepted for the experimental command on 19 December 2026. The original 14
 December proposal was amended before implementation to exclude account
@@ -74,3 +75,9 @@ is unchanged.
 token file list with an ordered pool that requires explicit selection by
 filename for multiple entries. The singular setting, dedicated identity and
 lifecycle exclusion remain unchanged.
+
+[ADR 0012](adr-0012-shared-app-authentication-for-commands.md) moves `vk pr`,
+`vk issue`, and `vk resolve` to optional GitHub App authentication. Because ADR
+004 rejects the App for replies, `vk resolve --message` is refused whenever the
+App identity is selected; replies still use the dedicated posting identity
+above. The REST reply helper is never used with an App installation token.

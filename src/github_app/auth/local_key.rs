@@ -2,7 +2,7 @@
 //!
 //! The provider signs a ten-minute JWT as the App, finds the installation
 //! that covers the target repository, and asks for a token narrowed to that
-//! repository and to read-only permissions.
+//! repository and to the permissions the caller's scope requests.
 //!
 //! Keeping the key in a file owned by the invoking user keeps it out of
 //! worktrees; it does not isolate it from other processes of that user.
@@ -18,10 +18,10 @@ use serde_json::json;
 
 use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::fs_access::{PrivateFileError, read_private_file};
-use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::budget::is_rate_limited;
-use crate::watch::clock::Clock;
-use crate::watch::http::{HttpError, HttpPort};
+use crate::github_app::api::{ApiClient, ApiError, Secret};
+use crate::github_app::budget::is_rate_limited;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::{HttpError, HttpPort};
 
 /// Seconds a JWT is back-dated to tolerate clock drift.
 const JWT_BACKDATE_SECONDS: i64 = 60;
@@ -190,7 +190,12 @@ impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
         let permissions: serde_json::Map<String, serde_json::Value> = scope
             .permissions
             .iter()
-            .map(|&name| (name.to_owned(), json!("read")))
+            .map(|permission| {
+                (
+                    permission.name.to_owned(),
+                    json!(permission.access.as_str()),
+                )
+            })
             .collect();
         let body = json!({ "repositories": [scope.repo], "permissions": permissions });
         let path = format!("/app/installations/{installation_id}/access_tokens");

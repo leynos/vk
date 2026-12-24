@@ -5,8 +5,8 @@ use std::pin::pin;
 use std::time::Duration;
 
 use super::{HEAD, RecordingSink, ScriptedSource, limits, pending_answer, snapshot};
-use crate::watch::clock::Clock as _;
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::clock::Clock as _;
+use crate::github_app::clock::fake::FakeClock;
 use crate::watch::observe::{Feeds, Limits, NoHints, observe};
 use crate::watch::reducer::{HeadPolicy, Outcome, Progress, Stop};
 use crate::watch::snapshot::{CheckState, Snapshot};

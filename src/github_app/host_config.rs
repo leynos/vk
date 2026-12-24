@@ -1,13 +1,14 @@
-//! Trusted host configuration for watch credentials.
+//! Trusted host configuration for GitHub App credentials.
 //!
 //! The GitHub App identity, the private key location, and the API origin
 //! decide where an installation token is minted and sent. They therefore
 //! live in their own file, outside every worktree, and are never read from
 //! project configuration, `[cmds.watch]`, or `VK_CMDS_WATCH_*` variables.
 //!
-//! The file is `watch-host.toml` in the user's `vk` configuration directory
-//! (`$XDG_CONFIG_HOME/vk`, else `$HOME/.config/vk`). `VK_WATCH_HOST_CONFIG`
-//! names another file; that is how tests supply a loopback origin.
+//! The file retains its original `watch-host.toml` name in the user's `vk`
+//! configuration directory (`$XDG_CONFIG_HOME/vk`, else `$HOME/.config/vk`)
+//! so existing installations keep working. `VK_WATCH_HOST_CONFIG` names
+//! another file; that is how tests supply a loopback origin.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,7 +19,6 @@ use thiserror::Error;
 
 use super::api::ApiOrigin;
 use super::budget::Reserves;
-use super::diagnostic::Diagnostic;
 use crate::cli_common::duration::parse_duration;
 
 /// Environment variable naming an alternative host configuration file.
@@ -63,18 +63,12 @@ pub(crate) enum HostConfigError {
 
 impl HostConfigError {
     /// Stable machine-readable code.
-    const fn code(&self) -> &'static str {
+    pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::NoConfigDirectory => "no_config_directory",
             Self::Missing { .. } => "host_config_missing",
             Self::Invalid { .. } => "host_config_invalid",
         }
-    }
-}
-
-impl From<HostConfigError> for Diagnostic {
-    fn from(error: HostConfigError) -> Self {
-        Self::usage(error.code(), error.to_string())
     }
 }
 
@@ -91,7 +85,7 @@ pub(crate) struct HostConfig {
     pub(crate) poll_min: Duration,
     /// Upper bound of the polling interval.
     pub(crate) poll_max: Duration,
-    /// Allowance that watch never spends.
+    /// Allowance that App commands never spend.
     pub(crate) reserves: Reserves,
 }
 
@@ -119,9 +113,9 @@ struct RawHostConfig {
     poll_interval_min: Option<String>,
     /// Upper bound of the polling interval, such as `120s`.
     poll_interval_max: Option<String>,
-    /// REST calls per window that watch leaves unspent.
+    /// REST calls per window that App commands leave unspent.
     rest_reserve: Option<u32>,
-    /// GraphQL points per window that watch leaves unspent.
+    /// GraphQL points per window that App commands leave unspent.
     graphql_reserve: Option<u32>,
 }
 
@@ -167,6 +161,33 @@ pub(crate) fn load(path: &Path) -> Result<HostConfig, HostConfigError> {
     let raw: RawHostConfig = serde_json::from_value(value.clone())
         .map_err(|_| invalid("expected `app_id` and only documented keys"))?;
     validate(raw, path).map_err(invalid)
+}
+
+/// Load the host configuration when one is configured.
+///
+/// Returns `Ok(None)` when no configuration directory or default host file
+/// exists, so a command can keep its personal-token behaviour on hosts that
+/// have not adopted the App. A path named by `VK_WATCH_HOST_CONFIG` that has
+/// no file is an error, as is a file that exists but is invalid.
+///
+/// # Errors
+///
+/// Returns [`HostConfigError`] when an explicitly named host file is missing
+/// or a host file cannot be used.
+pub(crate) fn load_optional(env: &dyn EnvSource) -> Result<Option<HostConfig>, HostConfigError> {
+    let path = match locate(env) {
+        Ok(path) => path,
+        Err(HostConfigError::NoConfigDirectory) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let has_explicit_path = env
+        .get(HOST_CONFIG_ENV)
+        .is_some_and(|value| !value.is_empty());
+    match load(&path) {
+        Ok(config) => Ok(Some(config)),
+        Err(HostConfigError::Missing { .. }) if !has_explicit_path => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Apply defaults and validate each key.
@@ -228,8 +249,8 @@ mod tests {
 
     use super::{HostConfigError, load, locate};
     use crate::fs_access::write_string;
-    use crate::watch::api::ApiOrigin;
-    use crate::watch::budget::Reserves;
+    use crate::github_app::api::ApiOrigin;
+    use crate::github_app::budget::Reserves;
 
     /// Write `contents` as a host configuration and return its path.
     fn host_file(contents: &str) -> (TempDir, PathBuf) {
@@ -292,7 +313,7 @@ mod tests {
                 rest: 1500,
                 graphql: 1000
             },
-            "by default watch leaves 1500 REST calls and 1000 GraphQL points unspent"
+            "by default App commands leave 1500 REST calls and 1000 GraphQL points unspent"
         );
     }
 

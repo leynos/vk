@@ -8,16 +8,16 @@ use futures::future::lazy;
 use rstest::rstest;
 
 use super::{Session, Wiring, host, plan, run_with};
-use crate::watch::api::RequestCounts;
-use crate::watch::auth::fake::{FakeProvider, credential};
-use crate::watch::auth::{
+use crate::github_app::api::RequestCounts;
+use crate::github_app::auth::fake::{FakeProvider, credential};
+use crate::github_app::auth::{
     AuthError, InstallationCredential, PULL_REQUEST_PERMISSIONS, TokenProvider, TokenScope,
 };
-use crate::watch::budget::DeferralReason;
-use crate::watch::budget::fake::{ClosedBudget, FakeCapability, OpenBudget};
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::budget::DeferralReason;
+use crate::github_app::budget::fake::{ClosedBudget, FakeCapability, OpenBudget};
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::diagnostic::{Diagnostic, DiagnosticClass};
-use crate::watch::http::fake::FakeHttp;
 use crate::watch::output::human::Style;
 use crate::watch::plan::{OutputMode, WatchPlan};
 

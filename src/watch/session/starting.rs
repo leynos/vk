@@ -8,11 +8,11 @@ use std::future::Future;
 use std::pin::Pin;
 
 use super::Session;
-use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider};
-use crate::watch::budget::DeferralReason;
-use crate::watch::clock::Clock;
+use crate::github_app::auth::{AuthError, InstallationCredential, TokenProvider};
+use crate::github_app::budget::DeferralReason;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::{HttpPort, StreamPort};
 use crate::watch::diagnostic::Diagnostic;
-use crate::watch::http::{HttpPort, StreamPort};
 use crate::watch::observe::ProgressSink;
 use crate::watch::outcome::stop_diagnostic;
 use crate::watch::reducer::{Blocking, Progress, Stop};

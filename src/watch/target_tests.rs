@@ -3,7 +3,7 @@
 use rstest::rstest;
 
 use super::{PullRequestTarget, RunTarget, Target, TargetError, parse_target};
-use crate::watch::auth::{PULL_REQUEST_PERMISSIONS, RUN_PERMISSIONS};
+use crate::github_app::auth::{PULL_REQUEST_PERMISSIONS, Permission, RUN_PERMISSIONS};
 
 #[test]
 fn parses_a_canonical_pull_request_url() {
@@ -57,7 +57,7 @@ fn a_run_url_round_trips_without_its_attempt() {
 #[case::run("https://github.com/leynos/vk/actions/runs/42", RUN_PERMISSIONS)]
 fn a_token_is_scoped_to_the_repository_and_what_the_target_needs(
     #[case] text: &str,
-    #[case] permissions: &[&str],
+    #[case] permissions: &[Permission],
 ) {
     let target = parse_target(text).expect("the URL parses");
     let scope = target.token_scope();

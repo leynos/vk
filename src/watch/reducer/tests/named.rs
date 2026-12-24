@@ -3,7 +3,7 @@
 use rstest::rstest;
 
 use super::{HEAD, OTHER_HEAD, fetched, finished, snapshot, started_with};
-use crate::watch::budget::DeferralReason;
+use crate::github_app::budget::DeferralReason;
 use crate::watch::reducer::{
     Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, PolicyLoss, Progress,
     Purpose, Stop, Verdict, WatchState,

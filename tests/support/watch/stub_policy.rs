@@ -15,6 +15,8 @@ pub struct PolicyScript {
     protection: Vec<String>,
     /// Whether the installation lacks the Administration permission.
     is_administration_withheld: bool,
+    /// Repository permission names the installation refuses to grant.
+    withheld_permissions: Vec<String>,
     /// Whether the protection endpoint hides its answer from any token.
     is_protection_refused: bool,
 }
@@ -65,6 +67,15 @@ impl PolicyScript {
         self.is_administration_withheld = true;
     }
 
+    /// Refuse a token exchange asking for `permission`.
+    #[allow(
+        dead_code,
+        reason = "shared support used by the App command process tests"
+    )]
+    pub fn withhold_permission(&mut self, permission: &str) {
+        self.withheld_permissions.push(permission.to_owned());
+    }
+
     /// Hide classic protection behind a `404`, whatever the token holds.
     pub const fn refuse_protection(&mut self) {
         self.is_protection_refused = true;
@@ -72,11 +83,18 @@ impl PolicyScript {
 
     /// Whether a token with the permissions in `body` can be issued.
     pub fn grants(&self, body: &str) -> bool {
-        let asks_for_administration = serde_json::from_str::<Value>(body)
+        let Some(permissions) = serde_json::from_str::<Value>(body)
             .ok()
-            .and_then(|request| request.pointer("/permissions/administration").cloned())
-            .is_some();
-        !(self.is_administration_withheld && asks_for_administration)
+            .and_then(|request| request.pointer("/permissions").cloned())
+            .and_then(|permissions| permissions.as_object().cloned())
+        else {
+            return false;
+        };
+        let asks_for_administration = permissions.contains_key("administration");
+        let asks_for_withheld = permissions
+            .keys()
+            .any(|name| self.withheld_permissions.contains(name));
+        !(self.is_administration_withheld && asks_for_administration) && !asks_for_withheld
     }
 
     /// Answer a read of `part` of the policy.

@@ -1,8 +1,8 @@
 //! Tests for command helper utilities.
 
-use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
+use super::output::handle_banner;
 use ortho_config::MapEnv;
 use rstest::rstest;
 
@@ -61,7 +61,7 @@ mod resolve_branch_and_repo_tests {
     //! Tests for branch and repository auto-detection.
 
     use super::super::branch::BranchContext;
-    use super::super::resolve_branch_and_repo;
+    use super::super::branch::resolve_branch_and_repo;
     use crate::VkError;
     use crate::test_utils::GitRepoFixture;
     use rstest::{fixture, rstest};

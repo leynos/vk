@@ -11,13 +11,7 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 
-use super::api::{ApiClient, RequestCounts};
-use super::auth::{InstallationCredential, TokenProvider};
-use super::budget::{Budget, StreamCapability};
-use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
-use super::host_config::HostConfig;
-use super::http::{HttpPort, StreamPort};
 use super::observe::{Feeds, Hints, Limits, NoHints, Observation, ProgressSink, observe};
 use super::outcome::stop_diagnostic;
 use super::output::human::{
@@ -32,6 +26,12 @@ use super::snapshot::{GraphqlSnapshots, RunSnapshots, Snapshot, SnapshotSource, 
 use super::stream::{self, Listener};
 use super::target::Target;
 use crate::cli_args::TransportPolicy;
+use crate::github_app::api::{ApiClient, RequestCounts};
+use crate::github_app::auth::{InstallationCredential, TokenProvider};
+use crate::github_app::budget::{Budget, StreamCapability};
+use crate::github_app::clock::Clock;
+use crate::github_app::host_config::HostConfig;
+use crate::github_app::http::{HttpPort, StreamPort};
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {

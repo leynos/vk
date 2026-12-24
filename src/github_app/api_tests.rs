@@ -6,13 +6,12 @@ use futures::FutureExt;
 use rstest::rstest;
 use serde_json::json;
 
-use super::{ApiClient, ApiError, ApiOrigin, RequestCounts, Secret};
-use crate::api_origin::OriginError;
-use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
-use crate::watch::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::{FakeBody, FakeHttp, Stalled};
-use crate::watch::telemetry::recorded;
+use super::{ApiClient, ApiError, ApiOrigin, OriginError, RequestCounts, Secret};
+use crate::github_app::budget::fake::{ClosedBudget, OpenBudget};
+use crate::github_app::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
+use crate::github_app::http::HttpError;
+use crate::github_app::http::fake::{FakeBody, FakeHttp, Stalled};
+use crate::github_app::telemetry::recorded;
 
 #[rstest]
 #[case::github("https://api.github.com")]

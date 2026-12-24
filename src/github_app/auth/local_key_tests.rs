@@ -12,12 +12,13 @@ use serde_json::json;
 
 use super::{LocalKeyProvider, load_signing_key, parse_signing_key};
 use crate::fs_access::{read_to_string, write_string};
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
-use crate::watch::budget::fake::OpenBudget;
-use crate::watch::clock::fake::FakeClock;
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts};
+use crate::github_app::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider, TokenScope};
+use crate::github_app::budget::fake::OpenBudget;
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::http::HttpError;
+use crate::github_app::http::fake::FakeHttp;
+use crate::github_app::permissions::RESOLVE_COMMAND_PERMISSIONS;
 use crate::watch::target::PullRequestTarget;
 
 /// App ID used as the JWT issuer.
@@ -51,11 +52,11 @@ struct Claims {
     exp: i64,
 }
 
-/// Mint a token against `http` and return the result.
-async fn mint(
+/// Mint a token for `scope` against `http` and return the result.
+async fn mint_scope(
     http: &FakeHttp,
-    target: &PullRequestTarget,
-) -> Result<crate::watch::auth::InstallationCredential, AuthError> {
+    scope: TokenScope<'_>,
+) -> Result<crate::github_app::auth::InstallationCredential, AuthError> {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let budget = OpenBudget::default();
@@ -69,7 +70,15 @@ async fn mint(
         ApiClient::new(http, &origin, &counts, &budget),
         &clock,
     );
-    provider.installation_token(target.token_scope()).await
+    provider.installation_token(scope).await
+}
+
+/// Mint a watch token against `http` and return the result.
+async fn mint(
+    http: &FakeHttp,
+    target: &PullRequestTarget,
+) -> Result<crate::github_app::auth::InstallationCredential, AuthError> {
+    mint_scope(http, target.token_scope()).await
 }
 
 #[rstest]
@@ -122,6 +131,37 @@ async fn mints_a_repository_scoped_read_only_token(target: PullRequestTarget) {
             }
         }),
         "the token is narrowed to one repository and read-only permissions"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn requests_each_permission_at_its_scope_access_level() {
+    let http = FakeHttp::default();
+    http.reply(200, &json!({ "id": 42 })).reply(
+        201,
+        &json!({ "token": "ghs_fixture", "expires_at": "2027-01-15T09:00:00Z" }),
+    );
+    let scope = TokenScope {
+        owner: "octo",
+        repo: "widgets",
+        permissions: RESOLVE_COMMAND_PERMISSIONS,
+    };
+
+    mint_scope(&http, scope).await.expect("token is minted");
+
+    let sent = http.sent();
+    let exchange = sent.get(1).expect("token exchange is sent second");
+    assert_eq!(
+        exchange.body,
+        json!({
+            "repositories": ["widgets"],
+            "permissions": {
+                "metadata": "read",
+                "pull_requests": "write"
+            }
+        }),
+        "each permission carries its own access level"
     );
 }
 

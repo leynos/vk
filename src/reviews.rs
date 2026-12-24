@@ -3,6 +3,7 @@
 //! The module defines GraphQL query structures and pagination helpers so callers
 //! can fetch pull-request reviews and collate the latest review from each author.
 
+use crate::api::GraphqlExecutor;
 use crate::{GraphQLClient, VkError, ref_parser::RepoInfo};
 use std::collections::{HashMap, hash_map::Entry};
 
@@ -42,26 +43,55 @@ pub async fn fetch_reviews(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
-    // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
-
-    let variables = reviews_query::Variables {
-        owner: repo.owner.clone(),
-        name: repo.name.clone(),
-        number,
-        cursor: None,
-    };
+    let variables = reviews_variables(repo, reviewed_number(number)?);
     client
         .paginate_operation_as::<ReviewsQuery, ReviewData, PullRequestReview, _>(
             variables,
             None,
-            |data: ReviewData| {
-                let conn = data.repository.pull_request.reviews;
-                Ok((conn.nodes, conn.page_info))
-            },
+            |data| Ok(review_page(data)),
         )
         .await
+}
+
+/// Retrieve all reviews through any GraphQL executor.
+pub(crate) async fn fetch_reviews_with<E: GraphqlExecutor + ?Sized>(
+    client: &E,
+    repo: &RepoInfo,
+    number: u64,
+) -> Result<Vec<PullRequestReview>, VkError> {
+    let variables = reviews_variables(repo, reviewed_number(number)?);
+    crate::api::paginate_operation_as::<E, ReviewsQuery, ReviewData, PullRequestReview, _>(
+        client,
+        variables,
+        None,
+        |data| Ok(review_page(data)),
+    )
+    .await
+}
+
+/// Convert a pull-request number into the GraphQL `Int` variables expect.
+fn reviewed_number(number: u64) -> Result<i64, VkError> {
+    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
+    // cannot be valid, so range-check as `i32` before widening.
+    i32::try_from(number)
+        .map(i64::from)
+        .map_err(|_| VkError::InvalidNumber)
+}
+
+/// Build the variables for the first reviews page.
+fn reviews_variables(repo: &RepoInfo, number: i64) -> reviews_query::Variables {
+    reviews_query::Variables {
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+        number,
+        cursor: None,
+    }
+}
+
+/// Select the reviews and page metadata from a response envelope.
+fn review_page(data: ReviewData) -> (Vec<PullRequestReview>, crate::PageInfo) {
+    let connection = data.repository.pull_request.reviews;
+    (connection.nodes, connection.page_info)
 }
 
 /// Determine whether `new` should replace `existing` when collating reviews.

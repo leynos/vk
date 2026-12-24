@@ -12,13 +12,7 @@ use std::pin::pin;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use ortho_config::EnvSource;
 
-use super::api::{ApiClient, RequestCounts};
-use super::auth::{LocalKeyProvider, load_signing_key};
-use super::budget::{FileBudget, LedgerStore};
-use super::clock::SystemClock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
-use super::host_config;
-use super::http::HyperHttp;
 use super::output::human::Style;
 use super::output::write_diagnostic;
 use super::plan::{OutputMode, WatchPlan};
@@ -30,6 +24,12 @@ use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::cli_common::{cancellation, early_mode::EarlyMode};
 use crate::config_loader;
+use crate::github_app::api::{ApiClient, RequestCounts};
+use crate::github_app::auth::{LocalKeyProvider, load_signing_key};
+use crate::github_app::budget::{FileBudget, LedgerStore};
+use crate::github_app::clock::SystemClock;
+use crate::github_app::host_config;
+use crate::github_app::http::HyperHttp;
 
 /// Machine-safe message for any configuration failure.
 ///

@@ -1,11 +1,28 @@
 //! Transcript logging for GraphQL requests.
 
-use super::GraphQLClient;
-use super::HttpResponse;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
 use super::helpers::{BODY_SNIPPET_LEN, snippet};
 use super::metrics::{TranscriptFailure, record_transcript_failure};
 use serde_json::json;
 use tracing::warn;
+
+/// Shared writer for request and response transcripts.
+pub(crate) type Transcript = Arc<Mutex<std::io::BufWriter<cap_std::fs::File>>>;
+
+/// Open the transcript named by `path`, if any.
+///
+/// # Errors
+///
+/// Returns the I/O error encountered while creating or opening the file.
+pub(crate) fn open_transcript(path: Option<PathBuf>) -> Result<Option<Transcript>, std::io::Error> {
+    path.map(|path| {
+        crate::fs_access::create_file(&path)
+            .map(|file| Arc::new(Mutex::new(std::io::BufWriter::new(file))))
+    })
+    .transpose()
+}
 
 /// One failure encountered while recording a transcript entry.
 enum TranscriptWriteError {
@@ -38,51 +55,53 @@ impl std::fmt::Display for TranscriptWriteError {
     }
 }
 
-impl GraphQLClient {
-    /// Write the request and response to the transcript if enabled.
-    pub(super) async fn log_transcript(
-        &self,
-        payload: &serde_json::Value,
-        operation: &str,
-        resp: &HttpResponse,
-    ) {
-        let Some(transcript) = &self.transcript else {
-            return;
-        };
-        let entry = serde_json::to_string(&json!({
-            "operation": operation,
-            "status": resp.status,
-            "request": payload,
-            "response": snippet(&resp.body, BODY_SNIPPET_LEN)
-        }))
-        .map_err(|error| {
-            record_transcript_failure(TranscriptFailure::Serialization);
-            warn!(%operation, stage = "serialization", %error, "failed to record GraphQL transcript");
-        });
-        let Ok(entry) = entry else {
-            return;
-        };
-        let transcript = std::sync::Arc::clone(transcript);
-        let result = tokio::task::spawn_blocking(move || {
-            use std::io::Write as _;
+/// Write one request and its response to `transcript`, if enabled.
+///
+/// Only the GraphQL operation envelope and a bounded response snippet are
+/// recorded; authorization headers and credentials are never passed here.
+pub(crate) async fn write_transcript(
+    transcript: Option<&Transcript>,
+    payload: &serde_json::Value,
+    operation: &str,
+    status: u16,
+    body: &str,
+) {
+    let Some(transcript) = transcript else {
+        return;
+    };
+    let entry = serde_json::to_string(&json!({
+        "operation": operation,
+        "status": status,
+        "request": payload,
+        "response": snippet(body, BODY_SNIPPET_LEN)
+    }))
+    .map_err(|error| {
+        record_transcript_failure(TranscriptFailure::Serialization);
+        warn!(%operation, stage = "serialization", %error, "failed to record GraphQL transcript");
+    });
+    let Ok(entry) = entry else {
+        return;
+    };
+    let transcript = Arc::clone(transcript);
+    let result = tokio::task::spawn_blocking(move || {
+        use std::io::Write as _;
 
-            let mut writer = transcript
-                .lock()
-                .map_err(|error| TranscriptWriteError::Lock(error.to_string()))?;
-            writeln!(writer, "{entry}").map_err(TranscriptWriteError::Write)?;
-            writer.flush().map_err(TranscriptWriteError::Flush)
-        })
-        .await;
-        match result {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                record_transcript_failure(error.failure());
-                warn!(%operation, stage = error.failure().label(), %error, "failed to record GraphQL transcript");
-            }
-            Err(error) => {
-                record_transcript_failure(TranscriptFailure::Write);
-                warn!(%operation, stage = "write", %error, "failed to record GraphQL transcript");
-            }
+        let mut writer = transcript
+            .lock()
+            .map_err(|error| TranscriptWriteError::Lock(error.to_string()))?;
+        writeln!(writer, "{entry}").map_err(TranscriptWriteError::Write)?;
+        writer.flush().map_err(TranscriptWriteError::Flush)
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            record_transcript_failure(error.failure());
+            warn!(%operation, stage = error.failure().label(), %error, "failed to record GraphQL transcript");
+        }
+        Err(error) => {
+            record_transcript_failure(TranscriptFailure::Write);
+            warn!(%operation, stage = "write", %error, "failed to record GraphQL transcript");
         }
     }
 }

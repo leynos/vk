@@ -8,13 +8,13 @@ use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::{FileBudget, Reserves};
-use crate::watch::budget::{
+use crate::github_app::budget::{
     Account, Bucket, Budget, Deferral, DeferralReason, Family, LedgerStore, Pause, RateReport,
     Reservation,
 };
-use crate::watch::clock::Clock;
-use crate::watch::clock::fake::FakeClock;
-use crate::watch::telemetry::recorded;
+use crate::github_app::clock::Clock;
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::telemetry::recorded;
 
 /// Reserves used throughout: 100 REST calls and 50 GraphQL points.
 const RESERVES: Reserves = Reserves {

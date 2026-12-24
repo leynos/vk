@@ -1,0 +1,239 @@
+//! Pull-request comment listing for the `pr` subcommand.
+
+use std::io::Write;
+
+use ortho_config::EnvSource;
+use termimad::MadSkin;
+use tracing::error;
+
+use super::auth::{AppCommand, CommandIdentity, token_scope};
+use super::branch::{BranchContext, resolve_branch_and_repo};
+use super::output::{handle_banner, is_broken_pipe_kind, print_reviews_block, print_threads_block};
+use super::{build_graphql_client, warn_on_locale, warn_on_missing_token};
+use crate::api::GraphqlExecutor;
+use crate::branch_pr::fetch_pr_for_branch_with;
+use crate::cli_args::{GlobalArgs, PrArgs};
+use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
+use crate::ref_parser::{
+    RepoInfo, is_fragment_only, parse_fragment_only, parse_pr_thread_reference,
+};
+use crate::review_threads::{fetch_review_threads_with_executor, thread_for_comment};
+use crate::reviews::{PullRequestReview, fetch_reviews_with};
+use crate::summary::{
+    print_comments_banner, print_end_banner, print_start_banner, print_summary, summarize_files,
+};
+use crate::{FetchOptions, ReviewThread, VkError, filter_threads_by_files};
+
+/// A pull request reference resolved locally before any API client is built.
+enum PreparedReference {
+    /// A fully parsed reference, needing no branch lookup.
+    Resolved {
+        /// Repository containing the pull request.
+        repo: RepoInfo,
+        /// Pull request number.
+        number: u64,
+        /// Optional discussion comment to show.
+        comment: Option<u64>,
+    },
+    /// A reference that needs the current branch's pull request looked up.
+    FromBranch {
+        /// Branch and repository context from the local checkout.
+        context: BranchContext,
+        /// Optional discussion comment to show.
+        comment: Option<u64>,
+    },
+}
+
+/// Classify a PR reference without making API requests.
+fn prepare_reference(
+    reference: Option<&str>,
+    default_repo: Option<&str>,
+) -> Result<PreparedReference, VkError> {
+    match reference {
+        None => Ok(PreparedReference::FromBranch {
+            context: resolve_branch_and_repo(default_repo, None)?,
+            comment: None,
+        }),
+        Some(input) if is_fragment_only(input) => Ok(PreparedReference::FromBranch {
+            context: resolve_branch_and_repo(default_repo, None)?,
+            comment: Some(parse_fragment_only(input)?),
+        }),
+        Some(input) => {
+            let (repo, number, comment) = parse_pr_thread_reference(input, default_repo)?;
+            Ok(PreparedReference::Resolved {
+                repo,
+                number,
+                comment,
+            })
+        }
+    }
+}
+
+/// Borrow the repository a prepared reference targets.
+fn prepared_repo(prepared: &PreparedReference) -> &RepoInfo {
+    match prepared {
+        PreparedReference::Resolved { repo, .. } => repo,
+        PreparedReference::FromBranch { context, .. } => &context.repo,
+    }
+}
+
+/// Resolve a prepared reference through `client`.
+async fn resolve_reference<E: GraphqlExecutor + ?Sized>(
+    prepared: PreparedReference,
+    client: &E,
+) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
+    match prepared {
+        PreparedReference::Resolved {
+            repo,
+            number,
+            comment,
+        } => Ok((repo, number, comment)),
+        PreparedReference::FromBranch { context, comment } => {
+            let number = fetch_pr_for_branch_with(
+                client,
+                &context.repo,
+                &context.branch,
+                context.head_owner.as_deref(),
+            )
+            .await?;
+            Ok((context.repo, number, comment))
+        }
+    }
+}
+
+/// Fetch threads and reviews, then render them for `repo` and `number`.
+async fn finish_pr<E: GraphqlExecutor + ?Sized>(
+    args: &PrArgs,
+    repo: &RepoInfo,
+    number: u64,
+    comment: Option<u64>,
+    client: &E,
+) -> Result<(), VkError> {
+    // When a discussion fragment is given, fetch ALL threads (resolved + unresolved)
+    // and filter to the specific thread. Otherwise, fetch only unresolved threads
+    // and apply file filters.
+    let include_resolved = comment.is_some();
+    let threads = fetch_review_threads_with_executor(
+        client,
+        repo,
+        number,
+        FetchOptions {
+            include_resolved,
+            include_outdated: args.show_outdated,
+        },
+    )
+    .await
+    .map(|threads| {
+        if let Some(comment_id) = comment {
+            thread_for_comment(threads, comment_id)
+                .into_iter()
+                .collect()
+        } else {
+            filter_threads_by_files(threads, &args.files)
+        }
+    })?;
+
+    if threads.is_empty() {
+        handle_empty_threads(&args.files, comment)?;
+        return Ok(());
+    }
+
+    let reviews = fetch_reviews_with(client, repo, number).await?;
+    generate_pr_output(threads, reviews);
+    Ok(())
+}
+
+/// Print an appropriate message when no threads match and append the end banner.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "returns Result for interface symmetry"
+)]
+fn handle_empty_threads(files: &[String], comment: Option<u64>) -> Result<(), VkError> {
+    let msg = match (comment.is_some(), files.is_empty()) {
+        (true, _) => "No unresolved comments in the requested discussion.",
+        (false, true) => "No unresolved comments.",
+        (false, false) => "No unresolved comments for the specified files.",
+    };
+    if let Err(e) = writeln!(std::io::stdout().lock(), "{msg}") {
+        if is_broken_pipe_kind(e.kind()) {
+            return Ok(());
+        }
+        error!("error writing empty state: {e}");
+    }
+    if handle_banner(print_end_banner, "end") {
+        return Ok(());
+    }
+    Ok(())
+}
+
+/// Render the summary, reviews and threads, then print the closing banner.
+fn generate_pr_output(threads: Vec<ReviewThread>, reviews: Vec<PullRequestReview>) {
+    let summary = summarize_files(&threads);
+    print_summary(&summary);
+
+    let skin = MadSkin::default();
+    if print_reviews_block(&skin, reviews) {
+        return;
+    }
+
+    // Stop if the comments banner cannot be written, usually indicating stdout
+    // has been closed, as printing threads would also fail.
+    if handle_banner(print_comments_banner, "comments") {
+        return;
+    }
+
+    if print_threads_block(&skin, threads) {
+        return;
+    }
+
+    let _ = handle_banner(print_end_banner, "end");
+}
+
+/// Run the `pr` command and print pull request review threads.
+///
+/// Parameters:
+/// - `args`: CLI arguments controlling PR behaviour and filtering.
+/// - `global`: global CLI options, including repository defaults and transcript
+///   output.
+/// - `cli_token`: optional authentication token from the CLI.
+/// - `env`: injected environment used for identity selection and locale
+///   detection.
+///
+/// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
+/// the API request fails. When a discussion comment ID is present, resolved
+/// threads are included; otherwise unresolved threads are filtered by file.
+pub async fn run_pr(
+    args: PrArgs,
+    global: &GlobalArgs,
+    cli_token: Option<&str>,
+    env: &dyn EnvSource,
+) -> Result<(), VkError> {
+    let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
+    match identity {
+        CommandIdentity::Personal(token) => {
+            warn_on_missing_token(&token);
+            warn_on_locale(env);
+            if handle_banner(print_start_banner, "start") {
+                return Ok(());
+            }
+            let client = build_graphql_client(&token, global.transcript.as_ref())?;
+            let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
+            let (repo, number, comment) = resolve_reference(prepared, &client).await?;
+            finish_pr(&args, &repo, number, comment, &client).await
+        }
+        CommandIdentity::App(host) => {
+            warn_on_locale(env);
+            if handle_banner(print_start_banner, "start") {
+                return Ok(());
+            }
+            let app = AppCommand::new(host, env, global.transcript.as_ref())?;
+            let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
+            let scope_repo = prepared_repo(&prepared).clone();
+            let client = app
+                .graphql(token_scope(&scope_repo, PR_COMMAND_PERMISSIONS))
+                .await?;
+            let (repo, number, comment) = resolve_reference(prepared, &client).await?;
+            finish_pr(&args, &repo, number, comment, &client).await
+        }
+    }
+}
