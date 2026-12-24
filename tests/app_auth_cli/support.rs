@@ -83,35 +83,34 @@ pub(super) fn issue_body(title: &str, body: &str) -> Value {
     })
 }
 
-/// An empty review-thread page.
-#[must_use]
-pub(super) fn empty_threads() -> Value {
-    json!({
-        "data": {
-            "repository": {
-                "pullRequest": {
-                    "reviewThreads": {
-                        "nodes": [],
-                        "pageInfo": { "hasNextPage": false, "endCursor": null }
-                    }
-                }
-            }
-        }
-    })
+/// A pull-request connection to return empty.
+#[derive(Clone, Copy)]
+pub(super) enum EmptyPage {
+    /// The `reviewThreads` connection.
+    Threads,
+    /// The `reviews` connection.
+    Reviews,
 }
 
-/// An empty reviews page.
+/// An empty pull-request page for `page`.
 #[must_use]
-pub(super) fn empty_reviews() -> Value {
+pub(super) fn empty_page(page: EmptyPage) -> Value {
+    let connection = match page {
+        EmptyPage::Threads => "reviewThreads",
+        EmptyPage::Reviews => "reviews",
+    };
+    let mut pull_request = serde_json::Map::new();
+    pull_request.insert(
+        connection.to_owned(),
+        json!({
+            "nodes": [],
+            "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }),
+    );
     json!({
         "data": {
             "repository": {
-                "pullRequest": {
-                    "reviews": {
-                        "nodes": [],
-                        "pageInfo": { "hasNextPage": false, "endCursor": null }
-                    }
-                }
+                "pullRequest": Value::Object(pull_request)
             }
         }
     })
@@ -206,24 +205,25 @@ pub(super) fn assert_graphql_used_installation_token(harness: &Harness) {
     );
 }
 
-/// Assert that one GraphQL mutation named `operation` was sent for `thread_id`.
+/// Assert that one `ResolveReviewThreadMutation` was sent for `thread_id`.
 ///
 /// # Panics
 ///
 /// Panics when the mutation is absent, repeated, or names another thread.
-pub(super) fn assert_mutation_sent(harness: &Harness, operation: &str, thread_id: &str) {
+pub(super) fn assert_resolve_mutation_sent(harness: &Harness, thread_id: &str) {
+    const OPERATION: &str = "ResolveReviewThreadMutation";
     let mutations: Vec<Value> = harness
         .github
         .requests()
         .into_iter()
         .filter(|request| request.path == "/graphql")
         .filter_map(|request| serde_json::from_str::<Value>(&request.body).ok())
-        .filter(|body| body.get("operationName") == Some(&json!(operation)))
+        .filter(|body| body.get("operationName") == Some(&json!(OPERATION)))
         .collect();
     assert_eq!(
         mutations.len(),
         1,
-        "exactly one {operation} request is sent: {mutations:?}"
+        "exactly one {OPERATION} request is sent: {mutations:?}"
     );
     assert_eq!(
         mutations

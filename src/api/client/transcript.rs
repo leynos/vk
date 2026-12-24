@@ -55,20 +55,32 @@ impl std::fmt::Display for TranscriptWriteError {
     }
 }
 
+/// One GraphQL request and its response for transcript recording.
+pub(crate) struct TranscriptEntry<'a> {
+    /// Request payload sent to GitHub.
+    pub(crate) payload: &'a serde_json::Value,
+    /// GraphQL operation name.
+    pub(crate) operation: &'a str,
+    /// HTTP status returned by GitHub.
+    pub(crate) status: u16,
+    /// Response body text.
+    pub(crate) body: &'a str,
+}
+
 /// Write one request and its response to `transcript`, if enabled.
 ///
 /// Only the GraphQL operation envelope and a bounded response snippet are
 /// recorded; authorization headers and credentials are never passed here.
-pub(crate) async fn write_transcript(
-    transcript: Option<&Transcript>,
-    payload: &serde_json::Value,
-    operation: &str,
-    status: u16,
-    body: &str,
-) {
+pub(crate) async fn write_transcript(transcript: Option<&Transcript>, entry: TranscriptEntry<'_>) {
     let Some(transcript) = transcript else {
         return;
     };
+    let TranscriptEntry {
+        payload,
+        operation,
+        status,
+        body,
+    } = entry;
     let entry = serde_json::to_string(&json!({
         "operation": operation,
         "status": status,

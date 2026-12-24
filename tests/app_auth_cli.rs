@@ -24,9 +24,9 @@ mod watch_support;
 
 use stub_github::{STUB_INSTALLATION_ID, STUB_TOKEN};
 use support::{
-    Harness, assert_graphql_used_installation_token, assert_mutation_sent, assert_no_app_secrets,
-    assert_scope, branch_pr, comment_thread, empty_reviews, empty_threads, init_git_checkout,
-    issue_body, read_file,
+    EmptyPage, Harness, assert_graphql_used_installation_token, assert_no_app_secrets,
+    assert_resolve_mutation_sent, assert_scope, branch_pr, comment_thread, empty_page,
+    init_git_checkout, issue_body, read_file,
 };
 use watch_support::PR_URL;
 
@@ -51,8 +51,12 @@ fn issue_uses_app_token_with_only_issue_permissions() {
 #[rstest]
 fn pr_empty_state_uses_only_read_permissions() {
     let harness = Harness::new();
-    harness.github.enqueue_graphql(&empty_threads());
-    harness.github.enqueue_graphql(&empty_reviews());
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Threads));
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Reviews));
 
     let run = harness.run(&["pr", PR_URL]);
 
@@ -123,8 +127,12 @@ fn pr_branch_lookup_uses_the_same_read_only_scope() {
     let harness = Harness::new();
     init_git_checkout(&harness.sandbox);
     harness.github.enqueue_graphql(&branch_pr(7));
-    harness.github.enqueue_graphql(&empty_threads());
-    harness.github.enqueue_graphql(&empty_reviews());
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Threads));
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Reviews));
 
     let run = harness.run(&["pr"]);
 
@@ -167,7 +175,7 @@ fn resolve_uses_app_token_and_never_posts_a_reply() {
         &json!({ "metadata": "read", "pull_requests": "write" }),
     );
     assert_graphql_used_installation_token(&harness);
-    assert_mutation_sent(&harness, "ResolveReviewThreadMutation", "PRRT_1");
+    assert_resolve_mutation_sent(&harness, "PRRT_1");
     assert!(
         harness
             .github
@@ -319,8 +327,12 @@ fn withheld_permission_names_the_grant_and_does_not_fall_back() {
 fn transcript_and_output_never_contain_the_key_or_token() {
     let mut harness = Harness::new();
     harness.sandbox.set_env("RUST_LOG", "vk=debug");
-    harness.github.enqueue_graphql(&empty_threads());
-    harness.github.enqueue_graphql(&empty_reviews());
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Threads));
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Reviews));
     let transcript = harness.sandbox.home().join("graphql.jsonl");
     let transcript_arg = transcript.to_str().expect("transcript path is UTF-8");
 
@@ -342,7 +354,9 @@ fn ledger_records_allowance_spent_by_commands() {
     let harness = Harness::new();
     harness.github.grant_graphql(5000);
     harness.github.enqueue_graphql(&issue_body("One", "Body"));
-    harness.github.enqueue_graphql(&empty_threads());
+    harness
+        .github
+        .enqueue_graphql(&empty_page(EmptyPage::Threads));
     harness.github.enqueue_graphql(&comment_thread());
     harness
         .github
