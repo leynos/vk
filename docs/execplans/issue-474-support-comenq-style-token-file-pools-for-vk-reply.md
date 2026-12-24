@@ -51,7 +51,10 @@ The preview prints `Posting as: @LOGIN` in human output and `posting_login` in
 `vk.reply.preview` JSON. The same chosen credential is used for the target
 read, the single POST, read-back and bounded reconciliation. A refusal, rate
 limit or uncertain write never falls through to another token. Invalid
-configuration, selection or credentials fail closed before any HTTP request.
+configuration, selection or locally invalid token files fail closed before any
+HTTP request. Remote authentication failures, such as an expired token rejected
+by `GET /user` with HTTP 401, occur during identity preflight and produce
+`authentication_failed` before any write.
 
 ## Conformance basis
 
