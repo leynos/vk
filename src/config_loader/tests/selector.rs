@@ -285,6 +285,7 @@ fn missing_selected_file_is_reported() {
 }
 
 mod filters;
+mod missing_sources;
 
 #[cfg(windows)]
 mod windows;
