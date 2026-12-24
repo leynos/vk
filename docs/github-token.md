@@ -55,8 +55,10 @@ file and the default configuration must have no group or other permission bits;
 newly created files can use mode `0600`. A read-only systemd `LoadCredential`
 copy can inherit an access-control list whose mask appears in the group mode
 bits, which `vk` rejects as over-permissive; copy it to an operator-owned
-`0600` file and reference that copy instead. Do not pass these tokens as global
-options, place them in the environment or share them with other commands.
+`0600` file and reference that copy instead. Refresh that copy whenever the
+service rotates or reloads its credential, before the next invocation, so `vk`
+does not keep using an old token. Do not pass these tokens as global options,
+place them in the environment or share them with other commands.
 
 A pool accepts one to 64 paths. Each path may be absolute, begin with `~/`, or
 begin with `${CREDENTIALS_DIRECTORY}/` for systemd `LoadCredential`

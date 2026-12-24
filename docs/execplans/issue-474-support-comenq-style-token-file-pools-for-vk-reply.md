@@ -287,6 +287,9 @@ second token available, and a copied body by the other account.
   distinguish the explicit CLI selector from the untrusted selector values
   configured at `reply-reviewer-b`, and asserted that JSON preview mode leaves
   standard error empty so no subscriber or recorder output appears.
+- [x] 2026-12-24. Resolved the next local CodeRabbit review: documented
+  refreshing the private copy when a systemd credential rotates or reloads, and
+  used `-ize` spellings in the reply BDD server comments.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -351,7 +354,7 @@ fixtures total 2,178 net lines across 27 Rust files. Including the 145-line
 Gherkin behavioural specification, test and fixture code totals 2,323 net
 lines, exceeding the 1,600-line code budget by 723 lines (45.2%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
-index) totals 266 net lines, within budget. Configuration changes: 0.
+index) totals 271 net lines, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design

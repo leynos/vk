@@ -64,7 +64,7 @@ struct Github {
     record: Arc<Mutex<Record>>,
 }
 
-/// Request fields needed to synthesise a read response.
+/// Request fields needed to synthesize a read response.
 #[derive(Clone, Copy)]
 struct ReadRequest<'a> {
     /// Requested API path.
@@ -73,7 +73,7 @@ struct ReadRequest<'a> {
     body: &'a str,
     /// Fixture login for the credential.
     login: &'static str,
-    /// Credential label, when recognised.
+    /// Credential label, when recognized.
     label: Option<&'static str>,
 }
 

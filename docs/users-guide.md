@@ -221,10 +221,12 @@ or other permission bits; operator-created files can use `chmod 600`. A copy
 supplied read-only by systemd's `LoadCredential` can inherit an access-control
 list (ACL) whose mask appears in the group mode bits, which `vk` rejects as
 over-permissive; copy that credential to an operator-owned `0600` file and
-point the configuration at the copy instead. Each token file must contain a
-single token, and the trimmed values must be distinct. Every pool member is
-checked, including unselected files. Pool paths may be absolute, begin with
-`~/`, or begin with `${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential`
+point the configuration at the copy instead. Refresh that copy whenever the
+service rotates or reloads its credential, before the next invocation, so `vk`
+does not keep using an old token. Each token file must contain a single token,
+and the trimmed values must be distinct. Every pool member is checked,
+including unselected files. Pool paths may be absolute, begin with `~/`, or
+begin with `${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential`
 directory; that directory value must be absolute and the relative suffix must
 not traverse parent directories, though leading `./` components are normalized
 away. Other leading placeholders are rejected before any token file is opened.
