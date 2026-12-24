@@ -80,7 +80,10 @@ identity and explicit token-pool selection.
   calls. Resolution steps emit debug spans via `tracing` to aid diagnostics;
   the binary initializes `tracing_subscriber::fmt()` with an environment
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
-  surfaces the spans on stderr.
+  surfaces the spans on stderr. The resolver constructs its GraphQL client
+  through the shared builder after any REST reply, so `--transcript` records
+  its thread lookup and resolve mutation; a transcript that cannot be opened
+  emits a warning and resolution continues without recording.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.

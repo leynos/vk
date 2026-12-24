@@ -201,6 +201,12 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, logs a
+warning and falls back to an unrecorded client. `vk pr`, `vk issue`, and
+`vk resolve` all use it so their transcript and fallback behaviour cannot drift.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code

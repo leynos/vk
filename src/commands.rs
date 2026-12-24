@@ -3,6 +3,7 @@
 //! This module owns the runtime flow for each subcommand, including token
 //! resolution, API client setup, and rendering output to the terminal.
 
+use crate::api::build_graphql_client;
 use crate::auth::resolve_github_token;
 use crate::branch_pr::fetch_pr_for_branch;
 use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs};
@@ -49,24 +50,6 @@ struct PrContext {
     comment_id: Option<u64>,
     /// GraphQL client used to fetch pull-request data.
     client: GraphQLClient,
-}
-
-/// Create a [`GraphQLClient`], falling back to no transcript on failure.
-///
-/// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it logs a warning and retries
-/// without one.
-fn build_graphql_client(
-    token: &str,
-    transcript: Option<&std::path::PathBuf>,
-) -> Result<GraphQLClient, VkError> {
-    match GraphQLClient::new(token, transcript.cloned()) {
-        Ok(c) => Ok(c),
-        Err(e) => {
-            warn!("failed to create transcript: {e}");
-            GraphQLClient::new(token, None)
-        }
-    }
 }
 
 /// Warn when authentication or a UTF-8 terminal locale is unavailable.
@@ -126,7 +109,7 @@ async fn setup_pr_output(
     if handle_banner(print_start_banner, "start") {
         return Ok(None);
     }
-    let client = build_graphql_client(&token, global.transcript.as_ref())?;
+    let client = build_graphql_client(&token, global.transcript.as_deref())?;
     let (repo, number, comment) =
         resolve_pr_reference(args.reference.as_deref(), global.repo.as_deref(), &client).await?;
     Ok(Some(PrContext {
@@ -263,7 +246,7 @@ pub async fn run_issue(
     let token = resolve_github_token(cli_token, global.github_token.as_deref());
     warn_on_missing_token_and_locale(&token);
 
-    let client = build_graphql_client(&token, global.transcript.as_ref())?;
+    let client = build_graphql_client(&token, global.transcript.as_deref())?;
     let issue = fetch_issue(&client, &repo, number).await?;
 
     let skin = MadSkin::default();
@@ -288,7 +271,8 @@ pub async fn run_issue(
 ///
 /// Parameters:
 /// - `args`: CLI arguments containing the discussion reference and message.
-/// - `global`: global CLI options, including repository defaults and timeouts.
+/// - `global`: global CLI options, including repository defaults, transcript
+///   output, and timeouts.
 /// - `cli_token`: optional authentication token from the CLI.
 ///
 /// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
@@ -323,6 +307,7 @@ pub async fn run_resolve(
                 pull_number: number,
                 comment_id,
             },
+            global.transcript.as_deref(),
             args.message,
             http_timeout,
             connect_timeout,
@@ -343,6 +328,7 @@ pub async fn run_resolve(
                 pull_number: number,
                 comment_id,
             },
+            global.transcript.as_deref(),
         )
         .await
     }
