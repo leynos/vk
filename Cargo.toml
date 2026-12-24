@@ -147,10 +147,14 @@ missing_docs_in_private_items = "deny"
 # allow_attributes                    = "deny"
 allow_attributes_without_reason     = "deny"
 blanket_clippy_restriction_lints    = "deny"
+disallowed_methods                  = "deny"
+needless_pass_by_value              = "deny"
+implicit_hasher                     = "deny"
+missing_assert_message              = "deny"
 
 # 2. debugging leftovers
+dbg_macro         = "deny"
 # Disabled pending further investigation into applicability.
-# dbg_macro       = "deny"
 # print_stdout    = "deny"
 # print_stderr    = "deny"
 
@@ -173,11 +177,29 @@ or_fun_call            = "deny"
 option_if_let_else     = "deny"
 use_self               = "deny"
 string_lit_as_bytes    = "deny"
+try_err                = "deny"
 
 # 6. numerical foot-guns
-float_arithmetic = "deny"
+float_arithmetic         = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap       = "deny"
+cast_precision_loss      = "deny"
+lossy_float_literal      = "deny"
+
+# 7. API ergonomics
+must_use_candidate = "deny"
+unused_async       = "deny"
+
+# 8. error handling
+missing_panics_doc = "deny"
+error_impl_error   = "deny"
+result_large_err   = "deny"
 
 [lints.rust]
+unknown_lints = "deny"
+renamed_and_removed_lints = "deny"
+unsafe_code = "forbid"
+unexpected_cfgs = "deny"
 missing_docs = "deny"
 
 [lints.rustdoc]
