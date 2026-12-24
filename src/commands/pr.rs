@@ -77,17 +77,31 @@ fn prepared_repo(prepared: &PreparedReference) -> &RepoInfo {
     }
 }
 
+/// A pull request resolved for the current invocation.
+struct ResolvedPr {
+    /// Repository containing the pull request.
+    repo: RepoInfo,
+    /// Pull request number.
+    number: u64,
+    /// Optional discussion comment to show.
+    comment: Option<u64>,
+}
+
 /// Resolve a prepared reference through `client`.
 async fn resolve_reference<E: GraphqlExecutor + ?Sized>(
     prepared: PreparedReference,
     client: &E,
-) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
+) -> Result<ResolvedPr, VkError> {
     match prepared {
         PreparedReference::Resolved {
             repo,
             number,
             comment,
-        } => Ok((repo, number, comment)),
+        } => Ok(ResolvedPr {
+            repo,
+            number,
+            comment,
+        }),
         PreparedReference::FromBranch { context, comment } => {
             let number = fetch_pr_for_branch_with(
                 client,
@@ -96,27 +110,29 @@ async fn resolve_reference<E: GraphqlExecutor + ?Sized>(
                 context.head_owner.as_deref(),
             )
             .await?;
-            Ok((context.repo, number, comment))
+            Ok(ResolvedPr {
+                repo: context.repo,
+                number,
+                comment,
+            })
         }
     }
 }
 
-/// Fetch threads and reviews, then render them for `repo` and `number`.
+/// Fetch threads and reviews, then render them for `resolved`.
 async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     args: &PrArgs,
-    repo: &RepoInfo,
-    number: u64,
-    comment: Option<u64>,
+    resolved: &ResolvedPr,
     client: &E,
 ) -> Result<(), VkError> {
     // When a discussion fragment is given, fetch ALL threads (resolved + unresolved)
     // and filter to the specific thread. Otherwise, fetch only unresolved threads
     // and apply file filters.
-    let include_resolved = comment.is_some();
+    let include_resolved = resolved.comment.is_some();
     let threads = fetch_review_threads_with_executor(
         client,
-        repo,
-        number,
+        &resolved.repo,
+        resolved.number,
         FetchOptions {
             include_resolved,
             include_outdated: args.show_outdated,
@@ -124,7 +140,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     )
     .await
     .map(|threads| {
-        if let Some(comment_id) = comment {
+        if let Some(comment_id) = resolved.comment {
             thread_for_comment(threads, comment_id)
                 .into_iter()
                 .collect()
@@ -134,11 +150,11 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     })?;
 
     if threads.is_empty() {
-        handle_empty_threads(&args.files, comment)?;
+        handle_empty_threads(&args.files, resolved.comment)?;
         return Ok(());
     }
 
-    let reviews = fetch_reviews_with(client, repo, number).await?;
+    let reviews = fetch_reviews_with(client, &resolved.repo, resolved.number).await?;
     generate_pr_output(threads, reviews);
     Ok(())
 }
@@ -218,8 +234,8 @@ pub async fn run_pr(
             }
             let client = build_graphql_client(&token, global.transcript.as_ref())?;
             let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
-            let (repo, number, comment) = resolve_reference(prepared, &client).await?;
-            finish_pr(&args, &repo, number, comment, &client).await
+            let resolved = resolve_reference(prepared, &client).await?;
+            finish_pr(&args, &resolved, &client).await
         }
         CommandIdentity::App(host) => {
             warn_on_locale(env);
@@ -232,8 +248,8 @@ pub async fn run_pr(
             let client = app
                 .graphql(token_scope(&scope_repo, PR_COMMAND_PERMISSIONS))
                 .await?;
-            let (repo, number, comment) = resolve_reference(prepared, &client).await?;
-            finish_pr(&args, &repo, number, comment, &client).await
+            let resolved = resolve_reference(prepared, &client).await?;
+            finish_pr(&args, &resolved, &client).await
         }
     }
 }

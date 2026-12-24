@@ -43,14 +43,7 @@ pub async fn fetch_reviews(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    let variables = reviews_variables(repo, reviewed_number(number)?);
-    client
-        .paginate_operation_as::<ReviewsQuery, ReviewData, PullRequestReview, _>(
-            variables,
-            None,
-            |data| Ok(review_page(data)),
-        )
-        .await
+    fetch_reviews_with(client, repo, number).await
 }
 
 /// Retrieve all reviews through any GraphQL executor.

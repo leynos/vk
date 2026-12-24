@@ -15,7 +15,7 @@ use crate::auth::resolve_github_token_in;
 use crate::github_app::auth::{Permission, TokenScope, load_signing_key};
 use crate::github_app::budget::LedgerStore;
 use crate::github_app::clock::SystemClock;
-use crate::github_app::graphql::{AppGraphql, AppRuntime};
+use crate::github_app::graphql::{AppGraphql, AppRuntime, AppRuntimeParts};
 use crate::github_app::host_config::{self, HostConfig};
 use crate::github_app::http::HyperHttp;
 
@@ -96,13 +96,13 @@ impl AppCommand {
                 None
             }
         };
-        let runtime = AppRuntime::new(
+        let runtime = AppRuntime::new(AppRuntimeParts {
             host,
             key,
-            HyperHttp::new(),
-            SystemClock::new(),
-            LedgerStore::locate(env),
-        );
+            http: HyperHttp::new(),
+            clock: SystemClock::new(),
+            store: LedgerStore::locate(env),
+        });
         Ok(Self {
             runtime,
             transcript,
