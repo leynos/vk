@@ -7,6 +7,7 @@
 //! tests can assert which credentials were presented, and it refuses reads
 //! that do not carry the installation token it issued.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +60,8 @@ pub struct Recorded {
 struct State {
     /// Status for the installation lookup; 200 when unset.
     installation_status: Option<u16>,
+    /// Command GraphQL responses to return in order.
+    command_pages: VecDeque<String>,
     /// GraphQL pages to return in order; the last one repeats.
     pages: checks::Pages,
     /// Scripted reads of a workflow run.
@@ -137,6 +140,15 @@ impl StubGitHub {
     /// Answer the installation lookup with `status` instead of success.
     pub fn fail_installation_lookup(&self, status: u16) {
         lock(&self.state).installation_status = Some(status);
+    }
+
+    /// Queue one raw GraphQL response for a one-shot command.
+    #[allow(
+        dead_code,
+        reason = "shared support used by the App command process tests"
+    )]
+    pub fn enqueue_graphql(&self, body: serde_json::Value) {
+        lock(&self.state).command_pages.push_back(body.to_string());
     }
 
     /// Queue one complete page of checks for a pull request at `head`.
@@ -377,6 +389,9 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
         return refusal;
     }
     state.quota.meter_graphql();
+    if let Some(body) = state.command_pages.pop_front() {
+        return (200, body);
+    }
     // The last page repeats, so a test scripts only the states it cares about.
     state.pages.answer(&request.body)
 }

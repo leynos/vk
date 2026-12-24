@@ -171,8 +171,11 @@ request token is requested with Metadata, Contents, Pull requests, Checks, and
 Commit statuses, all read, and Administration: read only under `--required`; a
 workflow run target requests Metadata and Actions alone. A personal token is
 refused. [ADR 003](adrs/adr-0003-watch-app-authentication.md) records the
-decision. The projection has been exercised against a local stand-in for GitHub
-only, so the probe below is still owed.
+decision. [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md)
+moves this host configuration, key provider, and ledger into `src/github_app/`
+so `pr`, `issue`, and `resolve` use the same trust boundary while watch scopes
+stay read-only. The projection has been exercised against a local stand-in for
+GitHub only, so the probe below is still owed.
 
 Prove the exact GraphQL projection with the proposed permissions before fixing
 the registration contract. GitHub explicitly directs app developers to test
@@ -463,11 +466,12 @@ JWT-authenticated minting necessarily uses the installation's core bucket.
 
 As implemented, `rest_reserve` and `graphql_reserve` in `watch-host.toml` name
 the two reserves, and a deferred request is retried on the next polling tick.
-The lock is a kernel advisory lock, taken with `fd-lock` on a file `cap_std`
-opens and never removes, so a process that dies holding it releases it. Two
-parts of this policy are not built yet: there is no pacing slot beyond the
-jittered polling interval and the single probe, and no division of the
-allowance between hosts that share an App.
+ADR 006 shares this ledger with the other App-authenticated commands, so they
+also count against the same allowance. The lock is a kernel advisory lock,
+taken with `fd-lock` on a file `cap_std` opens and never removes, so a process
+that dies holding it releases it. Two parts of this policy are not built yet:
+there is no pacing slot beyond the jittered polling interval and the single
+probe, and no division of the allowance between hosts that share an App.
 
 For 60 watchers, the arithmetic shows why per-request efficiency matters:
 
@@ -669,9 +673,10 @@ classes the runtime uses, and with the executable's own help.
 ## 10. Implementation fit
 
 Add `Commands::Watch(WatchArgs)` and a small `run_watch` composition entry
-point. Keep the implementation in a feature-owned `src/watch/` tree, with
-focused modules for target resolution, authentication, streaming, snapshots,
-state reduction, budgets, and output. Join `WatchArgs` to the existing
+point. Keep watch policy in a feature-owned `src/watch/` tree, with focused
+modules for target resolution, streaming, snapshots, state reduction, and
+output; shared App authentication, host configuration, transport, and budgets
+live in `src/github_app/` (ADR 006). Join `WatchArgs` to the existing
 subcommand merge adapter. Keep files small and defer a general observer
 framework until there is demonstrated reuse.[^R1][^R16]
 

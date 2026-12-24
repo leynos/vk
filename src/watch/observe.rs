@@ -12,13 +12,13 @@ use std::io;
 use std::pin::Pin;
 use std::time::Duration;
 
-use super::clock::Clock;
 use super::reducer::{
     Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, Progress, StreamPolicy,
     StreamSignal, Ticket, Transport, WatchState,
 };
 use super::snapshot::{Snapshot, SnapshotSource};
 use super::telemetry;
+use crate::github_app::clock::Clock;
 
 /// Shortest pause between safety reads while an event stream is attached.
 pub(crate) const SAFETY_MIN: Duration = Duration::from_secs(240);

@@ -144,6 +144,8 @@ where
         let mut cmd = Command::cargo_bin("vk").expect("binary");
         cmd.env("GITHUB_GRAPHQL_URL", addr_str)
             .env("VK_CONFIG_PATH", &config_path)
+            .env_remove("VK_WATCH_HOST_CONFIG")
+            .env("XDG_CONFIG_HOME", "/nonexistent/vk-test-config")
             .env("NO_COLOR", "1")
             .env("CLICOLOR_FORCE", "0")
             .env("RUST_LOG", "warn");
@@ -266,6 +268,8 @@ fn resolve_requires_token() {
     cmd.env_remove("GITHUB_TOKEN")
         .env_remove("VK_GITHUB_TOKEN")
         .env("VK_CONFIG_PATH", &config_path)
+        .env_remove("VK_WATCH_HOST_CONFIG")
+        .env("XDG_CONFIG_HOME", "/nonexistent/vk-test-config")
         .env("NO_COLOR", "1")
         .env("CLICOLOR_FORCE", "0")
         .args(["resolve", "https://github.com/o/r/pull/83#discussion_r1"]);

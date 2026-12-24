@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 
 use super::Silence;
 use super::result::{display_order, failed_required};
-use crate::watch::budget::DeferralReason;
+use crate::github_app::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport, Verdict};
 use crate::watch::sanitize::for_display;

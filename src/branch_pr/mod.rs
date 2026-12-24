@@ -10,7 +10,7 @@
 //! [`GraphQLClient`] call. This module owns the pagination traversal and the
 //! matching policy, and speaks only the domain shapes defined here.
 
-use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
+use crate::api::{CursorHistory, GraphqlExecutor, page_limit_error, page_limit_exceeded};
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, PageInfo, VkError};
 
@@ -100,6 +100,22 @@ pub async fn fetch_pr_for_branch(
     head_owner: Option<&str>,
 ) -> Result<u64, VkError> {
     find_pr_number(client, repo, branch, head_owner).await
+}
+
+/// Look up a branch's pull request through any GraphQL executor.
+pub(crate) async fn fetch_pr_for_branch_with<E: GraphqlExecutor + ?Sized>(
+    client: &E,
+    repo: &RepoInfo,
+    branch: &str,
+    head_owner: Option<&str>,
+) -> Result<u64, VkError> {
+    find_pr_number(
+        &wire::ExecutorFetcher { executor: client },
+        repo,
+        branch,
+        head_owner,
+    )
+    .await
 }
 
 /// Page through branch pull-request candidates until one matches.

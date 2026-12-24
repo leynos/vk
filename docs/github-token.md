@@ -1,7 +1,9 @@
 # Creating a GitHub Token for vk
 
-vk authenticates to the GitHub GraphQL API using a personal access token (PAT).
-Follow these steps to create one:
+Without a GitHub App host configuration, `vk` authenticates to the GitHub
+GraphQL API using a personal access token (PAT); see the
+[users' guide](users-guide.md#authenticate-with-github) for when the App is
+selected instead. Follow these steps to create a personal token:
 
 <!-- mdformat off -->
 
@@ -35,6 +37,10 @@ Token precedence (highest to lowest):
 - `GITHUB_TOKEN`
 - `~/.config/vk/config.toml` (or the file referenced by
   `VK_CONFIG_PATH`)
+
+When `watch-host.toml` configures a GitHub App, `vk pr`, `vk issue`, and
+`vk resolve` use the App unless you pass a non-empty `--github-token`. Hosts
+without that file keep using this personal token.
 
 Once set, `vk` can run normally:
 

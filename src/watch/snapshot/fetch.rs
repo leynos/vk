@@ -16,10 +16,10 @@ use super::model::{
 };
 use super::tokens::Tokens;
 use super::wire::{PullRequest, RollupNode, Suite, read_page};
-use crate::watch::api::{ApiClient, RequestCounts, Secret};
-use crate::watch::auth::TokenProvider;
-use crate::watch::clock::Clock;
-use crate::watch::http::HttpPort;
+use crate::github_app::api::{ApiClient, RequestCounts, Secret};
+use crate::github_app::auth::TokenProvider;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 

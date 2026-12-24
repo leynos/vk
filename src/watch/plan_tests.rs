@@ -3,7 +3,9 @@
 use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
 use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::cli_common::duration::DEFAULT_TIMEOUT;
-use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, REQUIRED_CHECKS_PERMISSIONS};
+use crate::github_app::auth::{
+    AuthError, PULL_REQUEST_PERMISSIONS, Permission, REQUIRED_CHECKS_PERMISSIONS,
+};
 use crate::watch::diagnostic::Diagnostic;
 use crate::watch::reducer::HeadPolicy;
 use crate::watch::target::Target;
@@ -223,13 +225,13 @@ fn only_required_checks_ask_to_read_branch_protection() {
         ("leynos", "vk"),
         "the token is still for the one repository"
     );
-    let extra: Vec<&&str> = REQUIRED_CHECKS_PERMISSIONS
+    let extra: Vec<&Permission> = REQUIRED_CHECKS_PERMISSIONS
         .iter()
         .filter(|permission| !PULL_REQUEST_PERMISSIONS.contains(permission))
         .collect();
     assert_eq!(
         extra,
-        vec![&"administration"],
+        vec![&Permission::read("administration")],
         "exactly one permission is added"
     );
 }
@@ -240,7 +242,7 @@ fn only_required_checks_ask_to_read_branch_protection() {
 #[case::target_unreadable(true, PULL_REQUEST_PERMISSIONS, 3, "permissions_unavailable")]
 fn missing_permissions_are_a_policy_loss_only_for_required_checks(
     #[case] is_required: bool,
-    #[case] permissions: &'static [&'static str],
+    #[case] permissions: &'static [Permission],
     #[case] exit_code: u8,
     #[case] code: &str,
 ) {

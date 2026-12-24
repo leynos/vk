@@ -212,8 +212,8 @@ uses non-blocking and no-controlling-terminal flags. The reply body reader in
 `src/reply/entry/discovery.rs` use `open_file`. The host configuration and
 token reader uses `read_private_file`. Other permitted callers are the GraphQL
 client's transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, the
-`vk watch` key loader in `watch/auth/local_key.rs`, and the quota ledger in
-`watch/budget/store.rs`, which creates and opens its state directory with
+shared key loader in `github_app/auth/local_key.rs`, and the quota ledger in
+`github_app/budget/store.rs`, which creates and opens its state directory with
 `open_owned_dir`. On Unix, `read_private_file` checks the permission bits on
 the open handle and refuses a file that group or other users can reach, so the
 file read is the file checked; platforms without Unix permission bits skip that
@@ -224,7 +224,7 @@ directory itself rather than a parent. `fs_access` is the main production
 caller of `ambient_authority`, because the transcript path comes from the
 command line and Git reports where `FETCH_HEAD` lives; it does not confine a
 path to a preselected root. One watch read bypasses it: `LedgerStore::peek` in
-`src/watch/budget/store.rs` opens the state directory with
+`src/github_app/budget/store.rs` opens the state directory with
 `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
 without the lock sees one complete ledger, and that read does not pass through
 `fs_access`. Integration tests call `ambient_authority` through
@@ -239,43 +239,75 @@ A transcript path or `FETCH_HEAD` that is itself such a symlink therefore
 fails, and the callers handle that like any other I/O error. The restriction is
 intentional, and a test records it.
 
+### Shared GitHub App module
+
+[src/github_app/](../src/github_app/) owns the GitHub App identity shared by
+`watch`, `pr`, `issue`, and `resolve`: the trusted `watch-host.toml` loader,
+the private-key token provider, the metered HTTP and API adapters, the
+permission types and per-command scopes, and the host-local request ledger. It
+does not depend on watch diagnostics or stream policy;
+`src/watch/diagnostic.rs` maps its errors into watch diagnostics.
+[ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md) records the
+boundary and identity-selection rules.
+
+Table: Ownership within `src/github_app/`.
+
+| Module        | Owns                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------- |
+| `host_config` | The trusted `watch-host.toml`. The only source of App identity, key path, and origin.   |
+| `auth`        | The `TokenProvider` port, token scopes, and the in-process key adapter.                 |
+| `permissions` | Permission access levels and the read-only watch and command scopes.                    |
+| `http`, `api` | The `HttpPort` every metered request crosses, origin validation, counting, and GraphQL. |
+| `budget`      | The `Budget` port, the pure admission model, and the ledger file processes share.       |
+| `clock`       | The injected `Clock` port and its system and fake implementations.                      |
+| `graphql`     | The App-authenticated GraphQL executor that owns the minted credential.                 |
+| `telemetry`   | Request and budget metrics shared by every App-authenticated command.                   |
+
+`src/commands/auth.rs` selects between the App and the existing personal-token
+path. An explicit non-empty `--github-token` keeps the personal path; otherwise
+a configured host selects the App and a missing default host file keeps the
+previous personal behaviour. A path named by `VK_WATCH_HOST_CONFIG` that is
+missing or invalid is reported, and App failures never fall back. The App
+adapter keeps the installation token inside the metered client and never routes
+it through the personal client's environment-selected endpoint or the REST
+reply helper.
+
 ### Watch observer
 
 `vk watch` lives under [src/watch/](../src/watch/) and is deliberately separate
-from the rest of the program: it authenticates as a GitHub App installation,
-owns its own HTTP port, and never reads a personal token. Its design is
+from the rest of the program: it authenticates only as a GitHub App
+installation through `src/github_app/`, owns its observation policy and output
+contract, and never reads a personal token. Its design is
 [VK watch design](vk-watch-design.md).
 
 Table: Ownership within `src/watch/`.
 
-| Module                        | Owns                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------ |
-| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
-| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
-| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
-| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
-| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
-| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
-| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
-| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
-| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
-| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
-| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
-| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
-| `output`                      | Result documents, diagnostics, and the human transcript.                                   |
+| Module                       | Owns                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `early_mode`, `entry`        | Framing decided from `argv` before parsing; the composition root for production adapters.  |
+| `plan`, `target`, `duration` | Validation of the invocation. Pure.                                                        |
+| `stream`                     | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
+| `policy`                     | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
+| `snapshot`                   | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
+| `verdict`, `reducer`         | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
+| `observe`, `session`         | The driver that performs the reducer's effects, and one whole session over injected ports. |
+| `outcome`, `diagnostic`      | Exit classes and the mapping from stops to diagnostics.                                    |
+| `output`, `telemetry`        | Result documents, diagnostics, the human transcript, and watch-specific metrics.           |
 
-Rules that hold across these modules:
+Rules that hold across watch and the shared App modules it uses:
 
 - The reducer decides; adapters do. A change to when a verdict is published
   belongs in `reducer` and must keep
   `verdicts_rest_only_on_verified_complete_evidence` passing. That property is
   checked for non-vacuity by `generated_sequences_reach_every_material_class`.
-- A credential is attached only to a URL that `api::ApiClient` builds from the
-  validated origin. A URL taken from a response is never authenticated.
-- `api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must not reach
-  logs, diagnostics, or snapshots.
-- Time comes from `clock::Clock`. Tests use `clock::fake::FakeClock`, which
-  advances only when something sleeps on it, so no watch unit test waits.
+- A credential is attached only to a URL that
+  `github_app::api::ApiClient` builds from the validated origin. A URL taken
+  from a response is never authenticated.
+- `github_app::api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must
+  not reach logs, diagnostics, or snapshots.
+- Time comes from `github_app::clock::Clock`. Tests use
+  `github_app::clock::fake::FakeClock`, which advances only when something
+  sleeps on it, so no watch unit test waits.
 - Unknown values from GitHub become `CheckState::Unknown`, which can never
   contribute to a passing verdict. The GraphQL response is decoded into the
   hand-written shapes in `snapshot/wire.rs` for that reason; the
@@ -284,33 +316,37 @@ Rules that hold across these modules:
 - Every snapshot reader takes its token from `snapshot::Tokens`, which the
   session builds, and passes each reply through `snapshot::response::usable`
   before decoding it. A new reader uses both instead of repeating renewal or
-  status classification. `auth::TokenScope` names the repository and the read
-  permissions a target needs, and a target asks for nothing more. `Tokens`
-  renews five minutes before expiry plus up to a minute of jitter drawn once
-  for each invocation. Anything that keeps a connection open asks
+  status classification. `github_app::auth::TokenScope` names the repository
+  and the read permissions a target needs, and a target asks for nothing more.
+  `Tokens` renews five minutes before expiry plus up to a minute of jitter
+  drawn once for each invocation. Anything that keeps a connection open asks
   `renewal_due_in` when it opens the connection and keeps that deadline,
   because another reader may renew the shared token first.
-- `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
-  names some limits only in the body, in a 403 message or a GraphQL error of an
-  answer with status 200, so it reads both, and `ApiClient::send` settles the
-  resulting pause with the ledger before any caller decodes the reply.
-- Every request is admitted by `budget::Budget` inside `api::ApiClient` (in
-  `send`, or `open_stream` for the event stream) and settled there with the
-  response's rate headers; nothing else reserves or settles, and no code sends
-  through `HttpPort` or `StreamPort` directly. A `Secret` knows whose allowance
-  it draws on, so a new call site cannot charge the wrong one. `budget::model`
-  is pure and owns the rules (`INV-budget`); `budget::store` owns the lock and
-  the file; `FileBudget` only joins them. A request that is not admitted
-  surfaces as `ApiError::Deferred`, and the reducer waits it out as
-  `Blocking::Deferred`. Tests use `budget::fake`.
-- `watch::telemetry` owns every watch metric, listed in the table below. Labels
-  are fixed classes, never paths, tokens, or raw errors. A `RequestRecord`
-  records each request or stream opening once, as `cancelled` if it is dropped.
-  Neither the library nor the watch command installs a recorder, so metrics are
-  collected only where an embedder installs one; the clock is still read and a
-  `debug` event is emitted for each, shown with
-  `RUST_LOG=vk::watch::telemetry=debug`. Tests capture counters and histogram
-  samples with `telemetry::recorded`.
+- `github_app::budget::headers::is_rate_limited` is the one test for a rate
+  limit. GitHub names some limits only in the body, in a 403 message or a
+  GraphQL error of an answer with status 200, so it reads both, and
+  `ApiClient::send` settles the resulting pause with the ledger before any
+  caller decodes the reply.
+- Every request is admitted by `github_app::budget::Budget` inside
+  `github_app::api::ApiClient` (in `send`, or `open_stream` for the event
+  stream) and settled there with the response's rate headers; nothing else
+  reserves or settles, and no code sends through `HttpPort` or `StreamPort`
+  directly. A `Secret` knows whose allowance it draws on, so a new call site
+  cannot charge the wrong one. `github_app::budget::model` is pure and owns the
+  rules (`INV-budget`); `github_app::budget::store` owns the lock and the file;
+  `FileBudget` only joins them. A request that is not admitted surfaces as
+  `ApiError::Deferred`, and the reducer waits it out as `Blocking::Deferred`.
+  Tests use `github_app::budget::fake`.
+- `github_app::telemetry` owns the request and budget metrics shared by every
+  App-authenticated command; the metric names retain their historical
+  `vk.watch.*` prefix for compatibility. `watch::telemetry` owns the
+  watch-specific stream, fallback, and token-renewal metrics. Labels are fixed
+  classes, never paths, tokens, or raw errors. A `RequestRecord` records each
+  request or stream opening once, as `cancelled` if it is dropped. Neither the
+  library nor the commands install a recorder, so metrics are collected only
+  where an embedder installs one; the clock is still read and a `debug` event
+  is emitted for each, shown with `RUST_LOG=vk::github_app::telemetry=debug`.
+  Tests capture counters and histogram samples with `telemetry::recorded`.
 - An event is a reason to read and nothing else. `stream::Listener` sends the
   driver only `StreamSignal`s (attached, detached, unavailable, hint) and never
   parses a payload; `reducer/stream.rs` owns what they mean, including
@@ -320,14 +356,14 @@ Rules that hold across these modules:
   the property is not vacuous. The Event Streams protocol is a preview: keep
   every fact about it inside `stream`.
 - Ports added for the stream, each with one production implementation and one
-  fake, and no other permitted use: `http::StreamPort` and `http::Chunks` (a
-  response body read as it arrives; reached only through
-  `ApiClient::open_stream`, so a stream request is admitted and counted like
-  any other), `observe::Hints` (what the driver listens to beside its read;
-  `NoHints` when polling), and `budget::StreamCapability` (the one-hour "not
-  enrolled" finding, kept in the ledger file by `FileBudget`). `stream::beside`
-  runs the listener in the session's task and drops it when the observation
-  ends; it is not a general task spawner.
+  fake, and no other permitted use: `github_app::http::StreamPort` and
+  `github_app::http::Chunks` (a response body read as it arrives; reached only
+  through `ApiClient::open_stream`, so a stream request is admitted and counted
+  like any other), `observe::Hints` (what the driver listens to beside its read;
+  `NoHints` when polling), and `github_app::budget::StreamCapability` (the
+  one-hour "not enrolled" finding, kept in the ledger file by `FileBudget`).
+  `stream::beside` runs the listener in the session's task and drops it when
+  the observation ends; it is not a general task spawner.
 - A subscription identifier is validated by `SubscriptionId` before it is
   placed in a path, and the stream address is built from it. `events_url` in a
   reply is never used.

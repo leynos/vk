@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use super::auth::{AuthError, REQUIRED_CHECKS_PERMISSIONS, TokenScope};
 use super::diagnostic::Diagnostic;
 use super::outcome::requirements_unavailable;
 use super::reducer::{HeadPolicy, PolicyLoss};
@@ -16,6 +15,7 @@ use super::target::{SUPPORTED_RESOURCES, Target, TargetError, parse_target};
 use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::cli_common::duration::{DEFAULT_TIMEOUT, DurationError, parse_timeout};
+use crate::github_app::auth::{AuthError, REQUIRED_CHECKS_PERMISSIONS, TokenScope};
 
 /// Check records displayed when `--limit` is absent.
 pub(crate) const DEFAULT_LIMIT: u32 = 50;

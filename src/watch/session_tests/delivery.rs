@@ -4,9 +4,9 @@ use std::future::{pending, ready};
 use std::io::{self, Write};
 
 use super::{Wiring, one_check, plan, run, run_with};
-use crate::watch::auth::fake::FakeProvider;
-use crate::watch::budget::fake::OpenBudget;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::auth::fake::FakeProvider;
+use crate::github_app::budget::fake::OpenBudget;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::plan::OutputMode;
 
 #[tokio::test]

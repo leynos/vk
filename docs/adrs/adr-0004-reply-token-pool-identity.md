@@ -2,7 +2,8 @@
 
 ## Status
 
-Amended by ADR-0005 (2026-12-19).
+Amended by ADR-0005 (2026-12-19) and
+[ADR 006](adr-0006-shared-app-authentication-for-commands.md) (2026-12-24).
 
 Accepted for the experimental command on 19 December 2026. The original 14
 December proposal was amended before implementation to exclude account
@@ -68,3 +69,9 @@ defend against another process able to rewrite both trusted files.
 [ADR 0005](adr-0005-isolate-reply-transport.md) replaces the shared certificate
 root selection above with a reply-specific Hyper client. The identity decision
 is unchanged.
+
+[ADR 006](adr-0006-shared-app-authentication-for-commands.md) moves `vk pr`,
+`vk issue`, and `vk resolve` to optional GitHub App authentication. Because ADR
+004 rejects the App for replies, `vk resolve --message` is refused whenever the
+App identity is selected; replies still use the dedicated posting identity
+above. The REST reply helper is never used with an App installation token.

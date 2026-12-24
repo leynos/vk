@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 
+use crate::api::GraphqlExecutor;
 use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, VkError};
@@ -97,6 +98,16 @@ pub async fn fetch_review_threads_with_options(
     number: u64,
     options: FetchOptions,
 ) -> Result<Vec<ReviewThread>, VkError> {
+    fetch_review_threads_with_executor(client, repo, number, options).await
+}
+
+/// Fetch review threads through any GraphQL executor.
+pub(crate) async fn fetch_review_threads_with_executor<E: GraphqlExecutor + ?Sized>(
+    client: &E,
+    repo: &RepoInfo,
+    number: u64,
+    options: FetchOptions,
+) -> Result<Vec<ReviewThread>, VkError> {
     // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
     // cannot be valid, so range-check as `i32` before widening.
     let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
@@ -108,8 +119,9 @@ pub async fn fetch_review_threads_with_options(
         cursor: None,
     };
 
-    let threads = client
-        .paginate_operation_as::<ThreadsQuery, ThreadData, ReviewThread, _>(
+    let threads =
+        crate::api::paginate_operation_as::<E, ThreadsQuery, ThreadData, ReviewThread, _>(
+            client,
             variables,
             None,
             |data: ThreadData| {
@@ -149,8 +161,8 @@ pub async fn fetch_review_threads_with_options(
 /// # Errors
 ///
 /// Propagates any API or pagination errors from the underlying client.
-async fn fetch_all_comments(
-    client: &GraphQLClient,
+async fn fetch_all_comments<E: GraphqlExecutor + ?Sized>(
+    client: &E,
     thread_id: &str,
     initial: CommentConnection,
 ) -> Result<CommentConnection, VkError> {
@@ -163,24 +175,30 @@ async fn fetch_all_comments(
             id: thread_id.to_string(),
             cursor: None,
         };
-        let more = client
-            .paginate_operation_as::<CommentQuery, NodeWrapper<CommentNode>, ReviewComment, _>(
-                variables,
-                Some(cursor.to_string()),
-                |wrapper: NodeWrapper<CommentNode>| {
-                    let conn = wrapper
-                        .node
-                        .ok_or_else(|| {
-                            VkError::BadResponse(
-                                format!("Missing comment node in response for thread {thread_id}")
-                                    .boxed(),
-                            )
-                        })?
-                        .comments;
-                    Ok((conn.nodes, conn.page_info))
-                },
-            )
-            .await?;
+        let more = crate::api::paginate_operation_as::<
+            E,
+            CommentQuery,
+            NodeWrapper<CommentNode>,
+            ReviewComment,
+            _,
+        >(
+            client,
+            variables,
+            Some(cursor.to_string()),
+            |wrapper: NodeWrapper<CommentNode>| {
+                let conn = wrapper
+                    .node
+                    .ok_or_else(|| {
+                        VkError::BadResponse(
+                            format!("Missing comment node in response for thread {thread_id}")
+                                .boxed(),
+                        )
+                    })?
+                    .comments;
+                Ok((conn.nodes, conn.page_info))
+            },
+        )
+        .await?;
         comments.extend(more);
     }
     Ok(CommentConnection {

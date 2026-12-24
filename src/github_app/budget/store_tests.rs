@@ -9,7 +9,7 @@ use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::{LEDGER_FILE, LOCK_FILE, LedgerStore, StoreError};
-use crate::watch::budget::model::{Allowance, Ledger};
+use crate::github_app::budget::model::{Allowance, Ledger};
 
 /// A state home that is removed when the test ends.
 #[fixture]

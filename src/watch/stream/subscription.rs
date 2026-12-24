@@ -11,9 +11,9 @@ use hyper::body::Bytes;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::budget::is_rate_limited;
-use crate::watch::http::{HttpError, HttpPort};
+use crate::github_app::api::{ApiClient, ApiError, Secret};
+use crate::github_app::budget::is_rate_limited;
+use crate::github_app::http::{HttpError, HttpPort};
 use crate::watch::reducer::StreamLoss;
 
 /// Events that are a reason to read the pull request again.

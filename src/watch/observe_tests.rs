@@ -12,8 +12,8 @@ use chrono::{DateTime, Utc};
 use rstest::rstest;
 
 use super::{Feeds, Limits, NoHints, ProgressSink, observe};
-use crate::watch::clock::Clock as _;
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::clock::Clock as _;
+use crate::github_app::clock::fake::FakeClock;
 use crate::watch::reducer::{
     Blocking, FetchFailure, HeadPolicy, Outcome, Progress, Stop, StreamPolicy, Verdict,
 };
