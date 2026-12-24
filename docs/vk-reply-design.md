@@ -616,7 +616,9 @@ checked is the file read:
   command with a safe permission diagnostic that includes the mode and
   `chmod 600`. The host configuration and token file have distinct codes. This
   is stricter than the shell helper, which makes no such check, and matches the
-  private-key rule adopted for `watch`;[^4]
+  private-key rule adopted for `watch`;[^4] a read-only systemd credential copy
+  whose ACL mask appears in the group bits is therefore rejected, so operators
+  should copy it to a private `0600` file;
 - it is at most 64 KiB, read through a bounded reader. A longer token file is
   `token_file_invalid`, and a longer configuration file is
   `invalid_configuration`.

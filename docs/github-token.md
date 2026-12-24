@@ -52,10 +52,11 @@ private ones. Store each token in a private regular file. Set
 `[reply].github_token_file` to its absolute path or a path beginning with `~/`,
 or name a pool of files in `[reply].github_token_files`. On Unix, every token
 file and the default configuration must have no group or other permission bits;
-newly created files can use mode `0600`, while read-only systemd
-`LoadCredential` copies are already private and should not be modified. Do not
-pass these tokens as global options, place them in the environment or share
-them with other commands.
+newly created files can use mode `0600`. A read-only systemd `LoadCredential`
+copy can inherit an access-control list whose mask appears in the group mode
+bits, which `vk` rejects as over-permissive; copy it to an operator-owned
+`0600` file and reference that copy instead. Do not pass these tokens as global
+options, place them in the environment or share them with other commands.
 
 A pool accepts one to 64 paths. Each path may be absolute, begin with `~/`, or
 begin with `${CREDENTIALS_DIRECTORY}/` for systemd `LoadCredential`
