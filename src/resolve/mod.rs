@@ -49,11 +49,12 @@ pub struct ResolveOptions<'a> {
 
 /// Resolve a pull request review comment and optionally post a reply.
 ///
-/// When `options.transcript` is provided, each GraphQL request and a response
-/// excerpt of at most 500 characters is recorded to that file. A transport
-/// failure before a response is received produces no entry. If the transcript
-/// file cannot be opened, a warning is logged (visible when `RUST_LOG` enables
-/// warnings) and resolution continues without recording.
+/// When `options.transcript` is provided, each GraphQL request and up to 500
+/// characters of the response body (with `...` appended when truncated) is
+/// recorded to that file. A transport failure, including a response-body read
+/// failure after headers arrive, produces no entry for that attempt. If the
+/// transcript file cannot be opened, a warning is logged (visible when
+/// `RUST_LOG` enables warnings) and resolution continues without recording.
 ///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
 /// Returns [`VkError::CommentNotFound`] if the comment cannot be located.
