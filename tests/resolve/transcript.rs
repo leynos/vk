@@ -5,7 +5,7 @@
 //! transcript creation failure falls back to an unrecorded client.
 
 use super::run_reply_flow_with_args;
-use crate::utils::{assert_transcript_operations, read_transcript};
+use crate::transcript_support::{assert_transcript_operations, read_transcript};
 use hyper::StatusCode;
 use serde_json::Value;
 

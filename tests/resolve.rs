@@ -14,6 +14,8 @@ use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
 mod resolve_async_mitm;
+#[path = "support/transcript.rs"]
+mod transcript_support;
 mod utils;
 use utils::{start_mitm, start_mitm_capture, vk_cmd};
 
