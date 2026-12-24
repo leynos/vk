@@ -56,11 +56,13 @@ configuration, selection or credentials fail closed before any HTTP request.
 ## Conformance basis
 
 Issue [#474](https://github.com/leynos/vk/issues/474), its CodeRabbit coding
-plan,
-[ADR 004](../adrs/adr-0004-reply-token-pool-identity.md), [ADR 005](../adrs/adr-0005-isolate-reply-transport.md),
-the [reply design](../vk-reply-design.md) sections 7, 8, 10 and 15, and the
+plan, [ADR 004][adr-004], [ADR 005][adr-005], the
+[reply design](../vk-reply-design.md) sections 7, 8, 10 and 15, and the
 completed [#473 ExecPlan](vk-reply.md). The new decision is recorded in ADR
 0006 and amends ADR 004. Completed ExecPlans are historical and are not edited.
+
+[adr-004]: ../adrs/adr-0004-reply-token-pool-identity.md
+[adr-005]: ../adrs/adr-0005-isolate-reply-transport.md
 
 ## Context and orientation
 
