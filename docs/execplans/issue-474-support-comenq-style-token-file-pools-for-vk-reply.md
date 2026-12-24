@@ -195,8 +195,9 @@ The obligations are:
 - **Invariant V1 (trust and selection):** host configuration and CLI selection
   fully determine one credential before token I/O and HTTP. Verified by unit
   tables that record every reader access and assert zero token reads before
-  validation completes, plus executable tests asserting zero HTTP requests for
-  invalid input.
+  validation completes, `proptest` properties over pool size, duplicate names
+  and paths, exact selector matching and credentials-suffix normalization, plus
+  executable tests asserting zero HTTP requests for invalid input.
 - **Invariant V2 (secret hygiene):** no diagnostic, snapshot, trace or fixture
   request log exposes token values, paths, supplied names or raw I/O errors.
   Verified by redacted `Debug` checks, loopback request labels and assertions
@@ -308,6 +309,11 @@ second token available, and a copied body by the other account.
   reply-design claim that the search can distinguish a landed write from one
   that never happened with wording that a match identifies an existing reply
   but a miss cannot establish the earlier write's final outcome.
+- [x] 2026-12-24. Addressed the formal CodeRabbit review: reworded the
+  reply-design passages on one-entry automatic selection and the
+  tracking-ID-conflict stop, rejected empty and inner current-directory
+  credentials-suffix components, and added `proptest` properties for the pool
+  invariants.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -335,9 +341,9 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
-- Record a code-budget escalation: test and fixture code totals 2,332 net lines
+- Record a code-budget escalation: test and fixture code totals 2,338 net lines
   against the 1,600-line tolerance once the Gherkin specification is included.
-  The 732-line overrun (45.8%) comes from lint-driven helper extraction,
+  The 738-line overrun (46.1%) comes from lint-driven helper extraction,
   CodeScene's structured-argument refactors, read-only permission coverage,
   exact route assertions and snapshots for both identities, the zeroizing
   bounded reader and its growth, UTF-8 and interrupted-read tests, and keeping
@@ -368,11 +374,11 @@ hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
 and `make nixie` all pass. Added or changed Rust source, tests and loopback
-fixtures total 2,187 net lines across 27 Rust files. Including the 145-line
-Gherkin behavioural specification, test and fixture code totals 2,332 net
-lines, exceeding the 1,600-line code budget by 732 lines (45.8%); the decision
+fixtures total 2,193 net lines across 27 Rust files. Including the 145-line
+Gherkin behavioural specification, test and fixture code totals 2,338 net
+lines, exceeding the 1,600-line code budget by 738 lines (46.1%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
-index) totals 283 net lines, within budget. Configuration changes: 0.
+index) totals 288 net lines, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design

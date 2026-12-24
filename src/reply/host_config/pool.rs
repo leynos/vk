@@ -150,30 +150,26 @@ fn pool_path(
 /// Validate a relative credential suffix, ignoring leading current-directory
 /// components while rejecting parent traversal and empty paths.
 fn credentials_suffix(rest: &str) -> Result<PathBuf, HostError> {
-    if rest.is_empty()
-        || rest
-            .chars()
-            .next_back()
-            .is_some_and(std::path::is_separator)
-    {
-        return Err(INVALID.into());
-    }
-    let suffix = Path::new(rest);
-    if !suffix.is_relative() {
-        return Err(INVALID.into());
-    }
     let mut normalized = PathBuf::new();
-    for component in suffix.components() {
-        match component {
-            Component::CurDir if normalized.as_os_str().is_empty() => {}
-            Component::Normal(part) => normalized.push(part),
-            _ => return Err(INVALID.into()),
+    for part in rest.split(std::path::is_separator) {
+        if part == "." && normalized.as_os_str().is_empty() {
+            continue;
         }
+        if !is_safe_component(part) {
+            return Err(INVALID.into());
+        }
+        normalized.push(part);
     }
     if normalized.as_os_str().is_empty() {
         return Err(INVALID.into());
     }
     Ok(normalized)
+}
+
+/// Whether `part` names one ordinary relative path component.
+fn is_safe_component(part: &str) -> bool {
+    let mut components = Path::new(part).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
 }
 
 /// Reject repeated locations or repeated final filenames before selection.

@@ -1,5 +1,7 @@
 //! Behaviour of trusted token-file pools, selection and duplicate rejection.
 
+mod properties;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -107,6 +109,14 @@ fn configure_pool(host: &Host, files: &str) -> std::io::Result<()> {
 )]
 #[case::placeholder_parent(
     "github_token_files=['${CREDENTIALS_DIRECTORY}/../key']\nlifecycle_login='owner'",
+    "invalid_configuration"
+)]
+#[case::placeholder_empty_component(
+    "github_token_files=['${CREDENTIALS_DIRECTORY}/a//key']\nlifecycle_login='owner'",
+    "invalid_configuration"
+)]
+#[case::placeholder_inner_current_directory(
+    "github_token_files=['${CREDENTIALS_DIRECTORY}/a/./key']\nlifecycle_login='owner'",
     "invalid_configuration"
 )]
 #[case::duplicate_path(

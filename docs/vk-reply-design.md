@@ -29,8 +29,10 @@ The posting account is distinct from the lifecycle account that manages the
 pull request. A single configured credential makes authorship predictable. The
 operator excluded randomized account selection on 19 December 2026. ADR 0006
 subsequently permitted an ordered pool of token files in the trusted host table
-with one explicit selection per invocation; there is still no rotation or
-fallback. This replaces the shell helper's routing policy.[^1]
+with one explicit selection per invocation for pools with several entries; a
+one-entry pool selects its sole file when `--posting-credential` is omitted.
+There is still no rotation or fallback. This replaces the shell helper's routing
+policy.[^1]
 
 ### Design invariants
 
@@ -984,9 +986,11 @@ so waiting before rerunning remains necessary.
 A caller holding `write_state` `unknown` reruns the same command with
 `--tracking-id <UUID>`. Before the write, the command then lists the whole
 discussion, up to 20 pages of 100 comments, and looks for the identifier. This
-rerun is not a read-only query: when the listing establishes that no exact
-match exists, the same invocation proceeds to post, and a delayed earlier write
-can still create a duplicate. The caller should wait for any in-flight write
+rerun is not a read-only query: when the complete listing shows that no comment
+carries the identifier, the same invocation proceeds to post, and a delayed
+earlier write can still create a duplicate. A comment that carries the
+identifier with a different body or in another place stops with
+`tracking_id_conflict` instead. The caller should wait for any in-flight write
 before rerunning:
 
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
@@ -1596,7 +1600,8 @@ test checks that the second origin receives no request.
   and read-back to the caller.
 - **Rotate or fall back among credentials.** The operator requires one posting
   identity per invocation. ADR 0006 permits a host pool only with explicit
-  selection by filename and no fallback after a refusal or uncertain write.
+  selection by filename for several entries (a sole entry is selected
+  automatically) and no fallback after a refusal or uncertain write.
 - **Reply to issue comments with a Markdown quotation of the target.** It
   copies untrusted text into the message and lengthens every reply; the URL
   identifies the target exactly.
