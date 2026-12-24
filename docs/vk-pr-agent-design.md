@@ -125,7 +125,9 @@ instructions inside reviews.
    appears with its root even when another event intervened.
 6. Apply selection and local visibility before pagination. Preserve the
    resulting order in every renderer. A successful empty selection produces a
-   short explanation or an empty JSON array.
+   short explanation in terminal and Markdown output. In JSON output, it
+   produces the versioned document with `"events": []` and
+   `"next_cursor": null`.
 
 ### Selection rules
 
@@ -241,8 +243,9 @@ For example, a review carrying no threads can fill a one-event page.
 
 - A review carries the original thread count and visible thread array. A
   suppressed banner with surviving threads becomes a `discussion` event with
-  the original ordering timestamp in `at` and the visible `threads`. Standalone
-  discussions use the same shape without a banner.
+  the original ordering timestamp in `at`, the original review's kind rank and
+  node ID as its sort key, and the visible `threads`. Standalone discussions
+  use the same shape without a banner.
 - Each thread has `id`, `path`, nullable `line` and `original_line`, boolean
   `resolved` and `outdated`, and ordered `comments`. Each comment carries `ref`,
   `url`, nullable `author`, `body`, `created_at`, nullable `reply_to` and
