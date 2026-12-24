@@ -48,8 +48,9 @@ pub(crate) struct ThreadForCommentQuery;
 
 /// Typed `ResolveReviewThreadMutation`: marks a review thread resolved.
 ///
-/// Uses the generated `ResponseData` directly ([`GraphQLClient::run_operation`])
-/// since nothing beyond a successful deserialization is consumed.
+/// Uses the generated `ResponseData` directly and requires a non-null
+/// `resolveReviewThread` payload so an ambiguous mutation result is not
+/// reported as success.
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",
@@ -266,9 +267,7 @@ pub(crate) async fn resolve_thread<E: GraphqlExecutor + ?Sized>(
     gql: &E,
     thread_id: &str,
 ) -> Result<(), VkError> {
-    // The mutation's response is intentionally unconsumed beyond a successful
-    // deserialization, so the generated `ResponseData` is discarded.
-    let _ = gql
+    let response = gql
         .run_mutation_as::<
             ResolveReviewThreadMutation,
             resolve_review_thread_mutation::ResponseData,
@@ -276,6 +275,9 @@ pub(crate) async fn resolve_thread<E: GraphqlExecutor + ?Sized>(
             id: thread_id.to_string(),
         })
         .await?;
+    if response.resolve_review_thread.is_none() {
+        return Err(gql.mutation_unconfirmed("ResolveReviewThreadMutation"));
+    }
     Ok(())
 }
 

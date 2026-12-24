@@ -42,6 +42,15 @@ pub(crate) trait GraphqlExecutor {
     {
         self.run_operation_as::<Q, T>(variables).await
     }
+
+    /// Report a mutation whose response did not confirm its effect.
+    ///
+    /// The personal client treats a missing payload as a bad response. The App
+    /// adapter overrides this to report an uncertain outcome because GitHub
+    /// may already have applied the mutation.
+    fn mutation_unconfirmed(&self, operation: &'static str) -> VkError {
+        VkError::BadResponse(format!("{operation} returned no payload").into_boxed_str())
+    }
 }
 
 impl GraphqlExecutor for GraphQLClient {

@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 
 use super::api::{ApiClient, RequestCounts, Secret};
 use super::auth::{AuthError, InstallationCredential, LocalKeyProvider, TokenProvider, TokenScope};
-use super::budget::{FileBudget, LedgerStore};
+use super::budget::{FileBudget, LedgerStore, is_rate_limited};
 use super::clock::Clock;
 use super::graphql_diagnostics::{
     AppRequestCause, AppRequestError, AppRequestKind, cause_from_api_error, cause_from_status,
@@ -232,11 +232,15 @@ impl<H: HttpPort, C: Clock> AppGraphql<'_, H, C> {
         )
         .await;
         if !(200..300).contains(&status) {
-            let cause = cause_from_status(status);
+            let cause = if is_rate_limited(&response) {
+                AppRequestCause::RateLimited
+            } else {
+                cause_from_status(status)
+            };
             return Err(attempt_status_failure(status, cause, kind));
         }
         let body = String::from_utf8_lossy(response.body());
-        decode_app_response(&body).map_err(AttemptFailure::Fatal)
+        decode_app_response(&body).map_err(|cause| attempt_decode_failure(cause, kind))
     }
 
     /// Execute an App read with bounded retries for transient failures.
@@ -300,6 +304,22 @@ fn attempt_api_failure(error: super::api::ApiError, kind: AttemptKind) -> Attemp
     }
 }
 
+/// Classify a decode failure for the operation kind.
+///
+/// A mutation whose 2xx response cannot be decoded, or reports only generic
+/// GraphQL errors, may already have been applied and is therefore uncertain.
+fn attempt_decode_failure(cause: AppRequestCause, kind: AttemptKind) -> AttemptFailure {
+    match (kind, cause) {
+        (
+            AttemptKind::Mutation,
+            AppRequestCause::InvalidResponse
+            | AppRequestCause::EmptyData
+            | AppRequestCause::GraphqlErrors(_),
+        ) => AttemptFailure::Uncertain(cause),
+        _ => AttemptFailure::Fatal(cause),
+    }
+}
+
 /// Classify a non-success HTTP status for the operation kind.
 fn attempt_status_failure(
     status: u16,
@@ -330,6 +350,10 @@ impl<H: HttpPort, C: Clock> GraphqlExecutor for AppGraphql<'_, H, C> {
     {
         let (operation, payload) = self.encode::<Q>(variables)?;
         self.mutate(&payload, &operation).await
+    }
+
+    fn mutation_unconfirmed(&self, operation: &'static str) -> VkError {
+        self.uncertain(operation, AppRequestCause::EmptyData)
     }
 }
 

@@ -11,10 +11,14 @@ use serde_json::{Value, json};
 mod ledger;
 #[path = "app_auth_cli/messages.rs"]
 mod messages;
+#[path = "app_auth_cli/mutations.rs"]
+mod mutations;
 #[path = "app_auth_cli/pagination.rs"]
 mod pagination;
 #[path = "app_auth_cli/redaction.rs"]
 mod redaction;
+#[path = "app_auth_cli/repository.rs"]
+mod repository;
 #[expect(
     dead_code,
     reason = "shared watch test support; this suite uses a subset"
