@@ -60,7 +60,7 @@ the App keep their previous personal-token behaviour, and an explicit
 - [x] `--message` refusal under the App implemented before any request.
 - [x] Process tests added for scopes, failures, ledger accounting, and secret
       redaction.
-- [ ] Unit tests, process tests, unstable-rest-resolve tests, and repository
+- [x] Unit tests, process tests, unstable-rest-resolve tests, and repository
       gates pass.
 - [ ] Live permission and mutation verification observed (pending operator
       authorisation).
