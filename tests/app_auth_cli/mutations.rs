@@ -31,7 +31,7 @@ fn resolve_null_mutation_payload_is_uncertain_without_retry() {
         "the error reports an uncertain mutation outcome: {}",
         run.stderr
     );
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stderr);
     assert_resolve_mutation_sent(&harness, "PRRT_1");
     assert_eq!(
         harness.github.graphql_requests(),

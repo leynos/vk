@@ -7,6 +7,8 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
+#[path = "app_auth_cli/endpoints.rs"]
+mod endpoints;
 #[path = "app_auth_cli/ledger.rs"]
 mod ledger;
 #[path = "app_auth_cli/messages.rs"]
@@ -55,8 +57,8 @@ fn issue_uses_app_token_with_only_issue_permissions() {
     assert_eq!(run.stderr, "", "no warning or error is written");
     assert_scope(&harness, &json!({ "metadata": "read", "issues": "read" }));
     assert_graphql_used_installation_token(&harness);
-    assert_no_app_secrets(&run.stdout);
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stdout);
+    assert_no_app_secrets(&harness, &run.stderr);
 }
 
 #[rstest]
@@ -253,7 +255,7 @@ fn app_not_installed_names_the_cause_and_does_not_fall_back() {
         "the error must not expose the personal token: {}",
         run.stderr
     );
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stderr);
     let requests = harness.github.requests();
     assert_eq!(
         requests.len(),
@@ -294,7 +296,7 @@ fn withheld_permission_names_the_grant_and_does_not_fall_back() {
         "the error must not expose the personal token: {}",
         run.stderr
     );
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stderr);
     assert_eq!(
         harness.github.graphql_requests(),
         0,
@@ -331,7 +333,7 @@ fn transcript_and_output_never_contain_the_key_or_token() {
         "debug logging is enabled for this credential check"
     );
     let recorded = read_file(&transcript).expect("transcript is written");
-    assert_no_app_secrets(&recorded);
+    assert_no_app_secrets(&harness, &recorded);
     assert!(
         !recorded.contains("reviewThreads") && !recorded.contains("\"request\""),
         "App transcripts record only operation and status metadata: {recorded}"
@@ -340,6 +342,6 @@ fn transcript_and_output_never_contain_the_key_or_token() {
         recorded.contains("\"operation\":\"ThreadsQuery\"") && recorded.contains("\"status\":200"),
         "the transcript records the operation and status: {recorded}"
     );
-    assert_no_app_secrets(&run.stdout);
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stdout);
+    assert_no_app_secrets(&harness, &run.stderr);
 }

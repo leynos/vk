@@ -27,9 +27,9 @@ fn graphql_error_echoing_token_is_redacted_from_output_and_transcript() {
         "the error names the GraphQL failure: {}",
         run.stderr
     );
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(&harness, &run.stderr);
     let recorded = read_file(&transcript).expect("transcript is written");
-    assert_no_app_secrets(&recorded);
+    assert_no_app_secrets(&harness, &recorded);
     assert!(
         !recorded.contains("\"response\"") && !recorded.contains("\"request\""),
         "App transcripts omit bodies and requests: {recorded}"

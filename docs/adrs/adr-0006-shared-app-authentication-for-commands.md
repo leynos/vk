@@ -122,13 +122,14 @@ apply across them.
 
 The behaviour is verified against a local GitHub stand-in and the existing
 watch suites. The process tests cover the per-command scopes, identity
-selection, shared ledger admission across commands and `vk watch`, paginated
-fork and resolved-discussion lookups, retries, uncertain mutation outcomes, and
-echoed-token redaction in errors and transcripts. Two GitHub-side facts remain
-acceptance checks for a configured App: that `pull_requests: read` covers
-review threads, reviews, and diff hunks in private repositories, and whether
-`resolveReviewThread` additionally requires `contents: write` on the registered
-App. Community reports indicate some installations need `contents: write` for
-that mutation; if confirmed, the grant must be revisited rather than widened
-silently. A live `vk resolve` run against a real pull request is recorded
-separately when an operator authorizes it.
+selection, endpoint isolation from environment overrides, shared ledger
+admission across commands and `vk watch`, paginated fork and
+resolved-discussion lookups, retries, uncertain mutation outcomes, and
+minted-JWT and echoed-token redaction in errors and transcripts. Two
+GitHub-side facts remain acceptance checks for a configured App: that
+`pull_requests: read` covers review threads, reviews, and diff hunks in private
+repositories, and whether `resolveReviewThread` additionally requires
+`contents: write` on the registered App. Community reports indicate some
+installations need `contents: write` for that mutation; if confirmed, the grant
+must be revisited rather than widened silently. A live `vk resolve` run against
+a real pull request is recorded separately when an operator authorizes it.
