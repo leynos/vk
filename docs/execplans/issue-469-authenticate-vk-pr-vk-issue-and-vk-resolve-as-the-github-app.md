@@ -13,14 +13,16 @@ the App keep their previous personal-token behaviour, and an explicit
 ## Constraints and out-of-scope
 
 - `vk watch` remains read-only, as ADR 003 requires.
-- Reply posting for `vk resolve --message` stays with the dedicated reply
-  identity in ADR 004. Under the App, `--message` is refused before any request.
+- Under the App, `vk resolve --message` is refused before any request. On the
+  personal path, `--message` posts with the personal token from
+  `--github-token`, configuration, or the environment. The dedicated reply
+  identity in ADR 004 belongs to `vk reply`.
 - The App credential stays inside the metered adapter; keys and tokens never
   appear in logs, errors, or transcripts.
 - Keep `watch-host.toml` and `VK_WATCH_HOST_CONFIG` for compatibility.
 - No new dependency. Shared module files stay within the 400-line limit.
 - Live changes to the GitHub App registration, installation grants, and a real
-  `vk resolve` mutation require separate operator authorisation.
+  `vk resolve` mutation require separate operator authorization.
 
 ## Decisions
 
@@ -48,7 +50,7 @@ the App keep their previous personal-token behaviour, and an explicit
    behaviour and refuse `--message` under the App.
 4. Verify unit and process tests, repository gates, documentation, and the
    accepted ADR updates.
-5. Obtain separate authorisation and observe live acceptance on a real private
+5. Obtain separate authorization and observe live acceptance on a real private
    pull request: required permissions for `vk pr`, a live `vk resolve`, and
    whether the registered App needs `contents: write` for `resolveReviewThread`.
 
@@ -63,7 +65,7 @@ the App keep their previous personal-token behaviour, and an explicit
 - [x] Unit tests, process tests, unstable-rest-resolve tests, and repository
       gates pass.
 - [ ] Live permission and mutation verification observed (pending operator
-      authorisation).
+      authorization).
 
 ## Acceptance commands
 

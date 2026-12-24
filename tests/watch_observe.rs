@@ -10,6 +10,10 @@ use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 
+#[expect(
+    dead_code,
+    reason = "shared stub helpers used only by the App command process tests"
+)]
 #[path = "support/watch/stub_github.rs"]
 mod stub_github;
 #[path = "support/watch/mod.rs"]

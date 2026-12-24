@@ -68,10 +68,6 @@ impl PolicyScript {
     }
 
     /// Refuse a token exchange asking for `permission`.
-    #[allow(
-        dead_code,
-        reason = "shared support used by the App command process tests"
-    )]
     pub fn withhold_permission(&mut self, permission: &str) {
         self.withheld_permissions.push(permission.to_owned());
     }

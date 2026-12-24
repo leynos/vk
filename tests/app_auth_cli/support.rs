@@ -206,6 +206,34 @@ pub(super) fn assert_graphql_used_installation_token(harness: &Harness) {
     );
 }
 
+/// Assert that one GraphQL mutation named `operation` was sent for `thread_id`.
+///
+/// # Panics
+///
+/// Panics when the mutation is absent, repeated, or names another thread.
+pub(super) fn assert_mutation_sent(harness: &Harness, operation: &str, thread_id: &str) {
+    let mutations: Vec<Value> = harness
+        .github
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/graphql")
+        .filter_map(|request| serde_json::from_str::<Value>(&request.body).ok())
+        .filter(|body| body.get("operationName") == Some(&json!(operation)))
+        .collect();
+    assert_eq!(
+        mutations.len(),
+        1,
+        "exactly one {operation} request is sent: {mutations:?}"
+    );
+    assert_eq!(
+        mutations
+            .first()
+            .and_then(|body| body.pointer("/variables/id")),
+        Some(&json!(thread_id)),
+        "the mutation names the located thread: {mutations:?}"
+    );
+}
+
 /// Create a tiny git checkout in the sandbox so branch auto-detection works.
 ///
 /// # Panics

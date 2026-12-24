@@ -25,8 +25,9 @@ cargo install --path .
 the host has a configured App (`watch-host.toml`; see
 [Set up the GitHub App](#set-up-the-github-app)). The token covers one
 repository and only the permissions that command needs. If no App is
-configured, or you pass a non-empty `--github-token`, they use a personal token
-from one of these sources, listed from highest to lowest precedence:
+configured, or an invocation supplies a non-empty `--github-token`, they use a
+personal token from one of these sources, listed from highest to lowest
+precedence:
 
 - `--github-token <TOKEN>`
 - `VK_GITHUB_TOKEN`
@@ -169,9 +170,9 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
 When `vk` resolves as the GitHub App, GitHub attributes the resolution to the
 App installation rather than to a person. This is expected, including for
 review bots that react to thread resolution. `--message` is refused before any
-request under the App identity because replies use a dedicated posting
-identity; omit `--message` or pass `--github-token` to post a reply with a
-personal token.
+request under the App identity; omit `--message` or pass `--github-token` to
+post a reply with a personal token. The dedicated reply posting identity in ADR
+004 belongs to `vk reply`.
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested

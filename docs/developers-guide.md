@@ -256,7 +256,7 @@ Table: Ownership within `src/github_app/`.
 | ------------- | --------------------------------------------------------------------------------------- |
 | `host_config` | The trusted `watch-host.toml`. The only source of App identity, key path, and origin.   |
 | `auth`        | The `TokenProvider` port, token scopes, and the in-process key adapter.                 |
-| `permissions` | Permission access levels and the read-only watch and command scopes.                    |
+| `permissions` | Permission access levels, read-only watch scopes, and per-command scopes.               |
 | `http`, `api` | The `HttpPort` every metered request crosses, origin validation, counting, and GraphQL. |
 | `budget`      | The `Budget` port, the pure admission model, and the ledger file processes share.       |
 | `clock`       | The injected `Clock` port and its system and fake implementations.                      |
