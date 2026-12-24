@@ -75,6 +75,9 @@ the App keep their previous personal-token behaviour, and an explicit
       errors without Git fallback, ambiguous or null mutation responses report
       an uncertain outcome, rate-limited HTTP 403 replies classify as rate
       limiting, and reverse-direction ledger admission is covered.
+- [x] Verification coverage added for App endpoint isolation with a second
+      listener and competing credentials, process-boundary JWT redaction, and
+      an empty configured `--message` value.
 - [ ] Live permission and mutation verification observed (pending operator
       authorization).
 
@@ -110,6 +113,19 @@ three defects and one coverage gap: an invalid explicit repository fell back to
 direction where commands exhaust the allowance before `vk watch`. Each is
 addressed in code and covered by unit or process tests. The earlier findings
 were confirmed repaired.
+
+The ExecPlan follow-up assessment on head `37d2116` (reply `8028913220`)
+confirmed those findings remain resolved and identified three verification
+gaps: an App-mode process test must show that `GITHUB_GRAPHQL_URL` and
+`GITHUB_API_URL` overrides with competing credentials cannot redirect App
+requests to a second listener; secret assertions must include the minted App
+JWT presented to the stub in successful and failed runs; and an empty configured
+`--message` value needs the same before-request refusal coverage as CLI and
+whitespace values. The new tests in `tests/app_auth_cli/endpoints.rs`,
+`tests/app_auth_cli/redaction.rs`, and `tests/app_auth_cli/messages.rs` cover
+those cases, with `assert_no_app_secrets` now capturing recorded JWTs. The
+assessment also reiterated that live GitHub verification remains separately
+authorized and unobserved.
 
 Community reports indicate `resolveReviewThread` may require `contents: write`
 on some installations even when `pull_requests: write` is granted. The

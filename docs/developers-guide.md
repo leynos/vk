@@ -305,7 +305,9 @@ Rules that hold across watch and the shared App modules it uses:
   `github_app::api::ApiClient` builds from the validated origin. A URL taken
   from a response is never authenticated.
 - `github_app::api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must
-  not reach logs, diagnostics, or snapshots. `github_app::graphql_diagnostics`
+  not reach logs, diagnostics, or snapshots. The App process tests derive the
+  JWTs recorded by the stub and assert those and the installation token are
+  absent from output and transcripts. `github_app::graphql_diagnostics`
   classifies App failures by status and GraphQL error class without retaining
   response text, and App transcripts record only the operation and status.
   `AppGraphql` retries transient read failures within a fixed attempt bound and

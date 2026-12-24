@@ -44,15 +44,39 @@ impl Harness {
     }
 }
 
-/// Assert `text` contains neither the stub installation token nor key material.
+/// Assert `text` contains no App credential recorded by the stub.
+///
+/// The stub records the JWTs presented for installation lookup and token
+/// exchange, so each minted JWT is checked alongside the installation token
+/// and private-key marker.
 ///
 /// # Panics
 ///
-/// Panics when `text` contains the installation token or key material.
-pub(super) fn assert_no_app_secrets(text: &str) {
+/// Panics when `text` contains a recorded JWT, the installation token, or key
+/// material.
+pub(super) fn assert_no_app_secrets(harness: &Harness, text: &str) {
+    let requests = harness.github.requests();
+    let jwts: Vec<String> = requests
+        .iter()
+        .filter_map(|request| {
+            request
+                .authorization
+                .strip_prefix("Bearer ")
+                .map(str::to_owned)
+        })
+        .filter(|token| token.split('.').count() == 3)
+        .collect();
+    if !requests.is_empty() {
+        assert!(
+            !jwts.is_empty(),
+            "the stub records the minted App JWT for credential checks"
+        );
+    }
     assert!(
-        !text.contains(STUB_TOKEN) && !text.contains("PRIVATE KEY"),
-        "App credentials must not appear in output: {text}"
+        !text.contains(STUB_TOKEN)
+            && !text.contains("PRIVATE KEY")
+            && jwts.iter().all(|jwt| !text.contains(jwt)),
+        "App credentials must not appear in output or transcript"
     );
 }
 

@@ -13,7 +13,7 @@ fn assert_refused_without_request(harness: &Harness, run: &super::watch_support:
         "the error explains the App reply restriction: {}",
         run.stderr
     );
-    assert_no_app_secrets(&run.stderr);
+    assert_no_app_secrets(harness, &run.stderr);
     assert!(
         harness.github.requests().is_empty(),
         "the refusal happens before any credential or request: {:?}",
@@ -38,6 +38,7 @@ fn resolve_refuses_cli_message_of_any_value_before_any_request(
 }
 
 #[rstest]
+#[case::empty("")]
 #[case::text("configured reply")]
 #[case::whitespace("   ")]
 fn resolve_refuses_configured_message_before_any_request(#[case] message: &str) {
