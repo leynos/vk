@@ -57,7 +57,12 @@ readable file in an enabled format; `vk` reports a configuration error when the
 file is missing, unreadable, or invalid, even when automatic discovery would
 have found another file. Leave `VK_CONFIG_PATH` unset or empty to use automatic
 discovery. An empty `--config-path=` is rejected because the option requires a
-non-empty path. See the
+non-empty path. When automatic discovery finds no configuration file, `vk` uses
+default values together with any environment and command-line values. An empty
+TOML configuration file contributes no settings, so required command inputs,
+such as a repository for a numeric pull request reference, must still come from
+another source. A selected file containing malformed TOML produces a
+configuration error. See the
 [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md)
 for the full configuration model.
 
