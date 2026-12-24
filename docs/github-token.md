@@ -50,9 +50,12 @@ separate account with permission to comment. The design assumes a classic
 personal access token with `public_repo` for public repositories or `repo` for
 private ones. Store each token in a private regular file. Set
 `[reply].github_token_file` to its absolute path or a path beginning with `~/`,
-or name a pool of files in `[reply].github_token_files`. Set every token file
-and the default configuration to mode 0600 on Unix. Do not pass these tokens as
-global options, place them in the environment or share them with other commands.
+or name a pool of files in `[reply].github_token_files`. On Unix, every token
+file and the default configuration must have no group or other permission bits;
+newly created files can use mode `0600`, while read-only systemd
+`LoadCredential` copies are already private and should not be modified. Do not
+pass these tokens as global options, place them in the environment or share
+them with other commands.
 
 A pool accepts one to 64 paths. Each path may be absolute, begin with `~/`, or
 begin with `${CREDENTIALS_DIRECTORY}/` for systemd `LoadCredential`

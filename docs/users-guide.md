@@ -211,10 +211,12 @@ github_token_files = [
 lifecycle_login = "octocat"
 ```
 
-On Unix, restrict every token file and the default configuration file to the
-owner with `chmod 600`. Each token file must contain a single token, and the
-trimmed values must be distinct. Every pool member is checked, including
-unselected files. Pool paths may be absolute, begin with `~/`, or begin with
+On Unix, every token file and the default configuration file must have no group
+or other permission bits; files you create can use `chmod 600`. Files supplied
+read-only by systemd's `LoadCredential` are already private and should not be
+modified. Each token file must contain a single token, and the trimmed values
+must be distinct. Every pool member is checked, including unselected files.
+Pool paths may be absolute, begin with `~/`, or begin with
 `${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential` directory; that
 directory value must be absolute and the relative suffix must not traverse
 parent directories. Other leading placeholders are rejected before any token
@@ -249,18 +251,27 @@ rejected.
 Preview the exact message first. A preview authenticates and reads the target.
 It sends no comment. Human preview output includes `Posting as: @LOGIN`, and
 JSON preview output adds a top-level `posting_login`. That login is verified
-once and used for the whole invocation. Use the same selector for preview and
-posting.
+once and used for the whole invocation.
+
+For `github_token_file` or a one-entry pool, no selector is needed:
+
+```bash
+vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
+  --dry-run
+vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md
+vk reply '123#discussion_r789' --repo OWNER/REPO --json -F - <<'EOF_REPLY'
+Fixed in `a1b2c3d`. The bound is now checked before the read.
+EOF_REPLY
+```
+
+For a multi-entry pool, pass `--posting-credential` for both preview and
+posting:
 
 ```bash
 vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
   --posting-credential reply-reviewer-a --dry-run
 vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
   --posting-credential reply-reviewer-a
-vk reply '123#discussion_r789' --repo OWNER/REPO \
-  --posting-credential reply-reviewer-a --json -F - <<'EOF_REPLY'
-Fixed in `a1b2c3d`. The bound is now checked before the read.
-EOF_REPLY
 ```
 
 The chosen credential is used for the target read, the single POST, read-back
