@@ -225,7 +225,7 @@ project:
 
       ```sh
       cargo clippy --all-targets --all-features -- -D warnings
-      RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo doc --no-deps
+      RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo doc --no-deps --all-features
       ```
 
       The defaults of `CLIPPY_FLAGS` and `RUSTDOC_FLAGS` supply the arguments

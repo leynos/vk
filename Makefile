@@ -90,7 +90,7 @@ lint: lint-clippy lint-whitaker ## Run Clippy, rustdoc and the Whitaker suite wi
 
 lint-clippy: ## Run Clippy and rustdoc with warnings denied
 	$(GATE_RUSTFLAGS) $(CARGO) clippy $(CLIPPY_FLAGS)
-	$(GATE_RUSTFLAGS) RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" $(CARGO) doc --no-deps
+	$(GATE_RUSTFLAGS) RUSTDOCFLAGS="$(RUSTDOC_FLAGS)" $(CARGO) doc --no-deps --all-features
 
 lint-whitaker: ## Run the Whitaker Dylint suite on LLVM with warnings denied
 	PATH="$${XDG_BIN_HOME:-$(HOME)/.local/bin}:$(USER_BIN_PATH):$(PATH)" CARGO_UNSTABLE_CODEGEN_BACKEND=true CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm RUSTFLAGS="-D warnings" whitaker --all -- --all-targets --all-features

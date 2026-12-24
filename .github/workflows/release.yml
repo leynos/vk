@@ -10,6 +10,11 @@ name: Release Binary
 env:
   REPO_NAME: ${{ github.event.repository.name }}
 
+# Building needs only to read the repository. The `release` job asks for the
+# write access it uses.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubicloud-standard-2
