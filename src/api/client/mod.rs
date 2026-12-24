@@ -44,8 +44,8 @@ mod tests;
 /// Create a [`GraphQLClient`], falling back to no transcript on failure.
 ///
 /// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it logs a warning and retries
-/// without one.
+/// If the transcript cannot be created, it emits a `WARN` event (visible when
+/// `RUST_LOG` enables warnings) and retries without one.
 ///
 /// # Examples
 ///

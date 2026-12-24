@@ -4,10 +4,34 @@
 //! they read JSON Lines transcripts and check recorded operations without
 //! widening the shared HTTP test utility module.
 
+use assert_cmd::prelude::*;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use serde_json::Value;
+use std::net::SocketAddr;
 use std::path::Path;
+use std::process::Command;
+
+/// Build an isolated `vk` command pointed at `addr` with discovery confined to
+/// `sandbox`.
+///
+/// The child starts from an empty environment so host configuration, tokens,
+/// and transcript settings cannot leak into the test.
+pub fn isolated_vk_command(addr: SocketAddr, sandbox: &Path) -> Command {
+    let mut command = Command::cargo_bin("vk").expect("binary");
+    command
+        .env_clear()
+        .env("GITHUB_GRAPHQL_URL", format!("http://{addr}/graphql"))
+        .env("GITHUB_API_URL", format!("http://{addr}"))
+        .env("GITHUB_TOKEN", "dummy")
+        .env("NO_COLOR", "1")
+        .env("CLICOLOR_FORCE", "0")
+        .env("HOME", sandbox)
+        .env("XDG_CONFIG_HOME", sandbox)
+        .env("XDG_CONFIG_DIRS", sandbox)
+        .current_dir(sandbox);
+    command
+}
 
 /// Read and parse a GraphQL transcript as JSON Lines.
 ///

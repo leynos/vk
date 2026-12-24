@@ -83,8 +83,11 @@ identity and explicit token-pool selection.
   surfaces the spans on stderr. The resolver constructs its GraphQL client
   through the shared builder after any REST reply, so `--transcript` records
   its thread lookup and resolve mutation; the REST reply itself is not
-  recorded, and a transcript that cannot be opened emits a warning and
-  resolution continues without recording.
+  recorded. Each transcript entry contains the request payload and a response
+  excerpt of at most 500 characters, and a transport failure before a response
+  arrives produces no entry. A transcript that cannot be opened emits a `WARN`
+  event, visible when `RUST_LOG` enables warnings, and resolution continues
+  without recording.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.

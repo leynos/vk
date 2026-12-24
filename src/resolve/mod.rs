@@ -49,25 +49,39 @@ pub struct ResolveOptions<'a> {
 
 /// Resolve a pull request review comment and optionally post a reply.
 ///
-/// When `options.transcript` is provided, each GraphQL request and response is
-/// recorded to that file. If the transcript file cannot be opened, a warning
-/// is logged and resolution continues without recording.
+/// When `options.transcript` is provided, each GraphQL request and a response
+/// excerpt of at most 500 characters is recorded to that file. A transport
+/// failure before a response is received produces no entry. If the transcript
+/// file cannot be opened, a warning is logged (visible when `RUST_LOG` enables
+/// warnings) and resolution continues without recording.
 ///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
 /// Returns [`VkError::CommentNotFound`] if the comment cannot be located.
 ///
 /// # Examples
 ///
-/// Basic usage:
+/// Basic usage (default features):
 ///
 /// ```no_run
 /// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ResolveOptions}, VkError};
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
+/// # #[cfg(not(feature = "unstable-rest-resolve"))]
+/// let options = ResolveOptions { transcript: None };
+/// # #[cfg(feature = "unstable-rest-resolve")]
+/// let options = {
+///     use std::time::Duration;
+///     ResolveOptions {
+///         transcript: None,
+///         message: None,
+///         timeout: Duration::from_secs(10),
+///         connect_timeout: Duration::from_secs(5),
+///     }
+/// };
 /// resolve_comment(
 ///     "token",
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     ResolveOptions { transcript: None },
+///     options,
 /// ).await?;
 /// # Ok(())
 /// # }
