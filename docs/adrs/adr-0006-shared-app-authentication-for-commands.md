@@ -122,9 +122,9 @@ apply across them.
 
 The behaviour is verified against a local GitHub stand-in and the existing
 watch suites. The process tests cover the per-command scopes, identity
-selection, endpoint isolation from environment overrides, shared ledger
-admission across commands and `vk watch`, paginated fork and
-resolved-discussion lookups, retries, uncertain mutation outcomes, and
+selection, endpoint isolation from environment overrides on both success and
+App failure, shared ledger admission across commands and `vk watch`, paginated
+fork and resolved-discussion lookups, retries, uncertain mutation outcomes, and
 minted-JWT and echoed-token redaction in errors and transcripts. Two
 GitHub-side facts remain acceptance checks for a configured App: that
 `pull_requests: read` covers review threads, reviews, and diff hunks in private

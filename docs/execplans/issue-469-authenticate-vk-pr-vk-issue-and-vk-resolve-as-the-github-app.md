@@ -76,8 +76,9 @@ the App keep their previous personal-token behaviour, and an explicit
       an uncertain outcome, rate-limited HTTP 403 replies classify as rate
       limiting, and reverse-direction ledger admission is covered.
 - [x] Verification coverage added for App endpoint isolation with a second
-      listener and competing credentials, process-boundary JWT redaction, and
-      an empty configured `--message` value.
+      listener and competing credentials, including the failure path,
+      process-boundary JWT redaction, and an empty configured `--message`
+      value.
 - [ ] Live permission and mutation verification observed (pending operator
       authorization).
 
@@ -126,6 +127,16 @@ whitespace values. The new tests in `tests/app_auth_cli/endpoints.rs`,
 those cases, with `assert_no_app_secrets` now capturing recorded JWTs. The
 assessment also reiterated that live GitHub verification remains separately
 authorized and unobserved.
+
+The ExecPlan follow-up assessment on head `ab77851` (reply `8030823493`)
+confirmed the three verification gaps were addressed and identified one further
+failure-path test gap: the second-listener and competing-credential isolation
+check exercised only a successful App request. The assessment requested an
+App-failure case with both endpoint overrides pointing at the second listener,
+asserting the App failure is reported and the second listener receives no
+requests. `tests/app_auth_cli/endpoints.rs` now includes that failure-path test
+alongside the success case, and the assessment again deferred live GitHub
+verification to separate authorization.
 
 Community reports indicate `resolveReviewThread` may require `contents: write`
 on some installations even when `pull_requests: write` is granted. The
