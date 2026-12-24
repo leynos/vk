@@ -33,7 +33,7 @@ impl GraphqlExecutor for GraphQLClient {
         Q: GraphQLQuery,
         T: DeserializeOwned,
     {
-        GraphQLClient::run_operation_as::<Q, T>(self, variables).await
+        Self::run_operation_as::<Q, T>(self, variables).await
     }
 }
 

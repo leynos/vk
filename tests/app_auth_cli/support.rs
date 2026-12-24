@@ -174,7 +174,7 @@ fn token_exchange(harness: &Harness) -> Value {
 /// # Panics
 ///
 /// Panics when the token exchange is missing or its scope differs.
-pub(super) fn assert_scope(harness: &Harness, expected_permissions: Value) {
+pub(super) fn assert_scope(harness: &Harness, expected_permissions: &Value) {
     assert_eq!(
         token_exchange(harness),
         json!({

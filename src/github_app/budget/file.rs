@@ -111,7 +111,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
 
     /// A reservation for one unit, distinct from every other this process
     /// or another has made.
-    fn lease(&self, now: DateTime<Utc>) -> Lease {
+    fn lease(now: DateTime<Utc>) -> Lease {
         let sequence = NEXT_LEASE.fetch_add(1, Ordering::Relaxed);
         Lease {
             id: format!("{}-{sequence}", std::process::id()),
@@ -124,7 +124,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
     fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let now = self.clock.now();
         let key = self.key(bucket);
-        let lease = self.lease(now);
+        let lease = Self::lease(now);
         let lease_id = lease.id.clone();
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {

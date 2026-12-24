@@ -202,9 +202,8 @@ mod tests {
         let env = MapEnv::new()
             .with_var("VK_WATCH_HOST_CONFIG", "/nonexistent/vk-test-host.toml")
             .with_var("GITHUB_TOKEN", "env-token");
-        let error = match CommandIdentity::select(None, Some("config-token"), &env) {
-            Ok(_) => panic!("a missing explicit host config must not fall back"),
-            Err(error) => error,
+        let Err(error) = CommandIdentity::select(None, Some("config-token"), &env) else {
+            panic!("a missing explicit host config must not fall back");
         };
         assert!(
             matches!(error, VkError::AppConfig(_)),
@@ -215,9 +214,8 @@ mod tests {
     #[test]
     fn invalid_host_config_is_reported_not_bypassed() {
         let (_home, env) = home_with_host("app_id = \"../bad\"\n");
-        let error = match CommandIdentity::select(None, Some("config-token"), &env) {
-            Ok(_) => panic!("invalid host config must not fall back"),
-            Err(error) => error,
+        let Err(error) = CommandIdentity::select(None, Some("config-token"), &env) else {
+            panic!("invalid host config must not fall back");
         };
         assert!(
             matches!(error, VkError::AppConfig(_)),

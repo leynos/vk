@@ -35,14 +35,14 @@ fn issue_uses_app_token_with_only_issue_permissions() {
     let harness = Harness::new();
     harness
         .github
-        .enqueue_graphql(issue_body("App issue", "Issue body"));
+        .enqueue_graphql(&issue_body("App issue", "Issue body"));
 
     let run = harness.run(&["issue", "https://github.com/leynos/example/issues/42"]);
 
     assert_eq!(run.code, 0, "the issue is printed: {run:?}");
     assert!(run.stdout.contains("App issue"), "stdout: {}", run.stdout);
     assert_eq!(run.stderr, "", "no warning or error is written");
-    assert_scope(&harness, json!({ "metadata": "read", "issues": "read" }));
+    assert_scope(&harness, &json!({ "metadata": "read", "issues": "read" }));
     assert_graphql_used_installation_token(&harness);
     assert_no_app_secrets(&run.stdout);
     assert_no_app_secrets(&run.stderr);
@@ -51,8 +51,8 @@ fn issue_uses_app_token_with_only_issue_permissions() {
 #[rstest]
 fn pr_empty_state_uses_only_read_permissions() {
     let harness = Harness::new();
-    harness.github.enqueue_graphql(empty_threads());
-    harness.github.enqueue_graphql(empty_reviews());
+    harness.github.enqueue_graphql(&empty_threads());
+    harness.github.enqueue_graphql(&empty_reviews());
 
     let run = harness.run(&["pr", PR_URL]);
 
@@ -61,7 +61,7 @@ fn pr_empty_state_uses_only_read_permissions() {
     assert_eq!(run.stderr, "", "no warning or error is written");
     assert_scope(
         &harness,
-        json!({ "metadata": "read", "pull_requests": "read" }),
+        &json!({ "metadata": "read", "pull_requests": "read" }),
     );
     assert_graphql_used_installation_token(&harness);
 }
@@ -69,7 +69,7 @@ fn pr_empty_state_uses_only_read_permissions() {
 #[rstest]
 fn pr_renders_review_threads_and_reviews_through_the_app_token() {
     let harness = Harness::new();
-    harness.github.enqueue_graphql(json!({
+    harness.github.enqueue_graphql(&json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
                 "id": "t1",
@@ -91,7 +91,7 @@ fn pr_renders_review_threads_and_reviews_through_the_app_token() {
             "pageInfo": {"hasNextPage": false, "endCursor": null}
         }}}}
     }));
-    harness.github.enqueue_graphql(json!({
+    harness.github.enqueue_graphql(&json!({
         "data": {"repository": {"pullRequest": {"reviews": {
             "nodes": [],
             "pageInfo": {"hasNextPage": false, "endCursor": null}
@@ -113,7 +113,7 @@ fn pr_renders_review_threads_and_reviews_through_the_app_token() {
     );
     assert_scope(
         &harness,
-        json!({ "metadata": "read", "pull_requests": "read" }),
+        &json!({ "metadata": "read", "pull_requests": "read" }),
     );
     assert_graphql_used_installation_token(&harness);
 }
@@ -122,9 +122,9 @@ fn pr_renders_review_threads_and_reviews_through_the_app_token() {
 fn pr_branch_lookup_uses_the_same_read_only_scope() {
     let harness = Harness::new();
     init_git_checkout(&harness.sandbox);
-    harness.github.enqueue_graphql(branch_pr(7));
-    harness.github.enqueue_graphql(empty_threads());
-    harness.github.enqueue_graphql(empty_reviews());
+    harness.github.enqueue_graphql(&branch_pr(7));
+    harness.github.enqueue_graphql(&empty_threads());
+    harness.github.enqueue_graphql(&empty_reviews());
 
     let run = harness.run(&["pr"]);
 
@@ -132,7 +132,7 @@ fn pr_branch_lookup_uses_the_same_read_only_scope() {
     assert!(run.stdout.contains("No unresolved comments."), "{run:?}");
     assert_scope(
         &harness,
-        json!({ "metadata": "read", "pull_requests": "read" }),
+        &json!({ "metadata": "read", "pull_requests": "read" }),
     );
     let requests = harness.github.requests();
     let first_graphql = requests
@@ -150,10 +150,10 @@ fn pr_branch_lookup_uses_the_same_read_only_scope() {
 #[rstest]
 fn resolve_uses_app_token_and_never_posts_a_reply() {
     let harness = Harness::new();
-    harness.github.enqueue_graphql(comment_thread());
+    harness.github.enqueue_graphql(&comment_thread());
     harness
         .github
-        .enqueue_graphql(json!({"data": {"resolveReviewThread": {"clientMutationId": null}}}));
+        .enqueue_graphql(&json!({"data": {"resolveReviewThread": {"clientMutationId": null}}}));
 
     let run = harness.run(&[
         "resolve",
@@ -164,7 +164,7 @@ fn resolve_uses_app_token_and_never_posts_a_reply() {
     assert_eq!(run.stderr, "", "no warning or error is written");
     assert_scope(
         &harness,
-        json!({ "metadata": "read", "pull_requests": "write" }),
+        &json!({ "metadata": "read", "pull_requests": "write" }),
     );
     assert_graphql_used_installation_token(&harness);
     assert!(
@@ -318,8 +318,8 @@ fn withheld_permission_names_the_grant_and_does_not_fall_back() {
 fn transcript_and_output_never_contain_the_key_or_token() {
     let mut harness = Harness::new();
     harness.sandbox.set_env("RUST_LOG", "vk=debug");
-    harness.github.enqueue_graphql(empty_threads());
-    harness.github.enqueue_graphql(empty_reviews());
+    harness.github.enqueue_graphql(&empty_threads());
+    harness.github.enqueue_graphql(&empty_reviews());
     let transcript = harness.sandbox.home().join("graphql.jsonl");
     let transcript_arg = transcript.to_str().expect("transcript path is UTF-8");
 
@@ -340,12 +340,12 @@ fn transcript_and_output_never_contain_the_key_or_token() {
 fn ledger_records_allowance_spent_by_commands() {
     let harness = Harness::new();
     harness.github.grant_graphql(5000);
-    harness.github.enqueue_graphql(issue_body("One", "Body"));
-    harness.github.enqueue_graphql(empty_threads());
-    harness.github.enqueue_graphql(comment_thread());
+    harness.github.enqueue_graphql(&issue_body("One", "Body"));
+    harness.github.enqueue_graphql(&empty_threads());
+    harness.github.enqueue_graphql(&comment_thread());
     harness
         .github
-        .enqueue_graphql(json!({"data": {"resolveReviewThread": {"clientMutationId": null}}}));
+        .enqueue_graphql(&json!({"data": {"resolveReviewThread": {"clientMutationId": null}}}));
 
     let issue = harness.run(&["issue", "https://github.com/leynos/example/issues/1"]);
     let pr = harness.run(&["pr", PR_URL]);
