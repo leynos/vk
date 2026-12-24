@@ -2,10 +2,19 @@
 
 use std::cell::RefCell;
 
-use rstest_bdd_macros::{given, then, when};
+use rstest_bdd_macros::{StepArgs, given, then, when};
 use serde_json::json;
 
 use super::{World, invoke, sandbox};
+
+/// Captures shared by reply and preview steps.
+#[derive(StepArgs)]
+struct ReplyStep {
+    /// Credential selector supplied in the feature.
+    credential: String,
+    /// Reference fragment supplied in the feature.
+    fragment: String,
+}
 
 #[given("a two-account token pool with {case:string}")]
 fn two_account_pool(world: &RefCell<World>, case: &str) {
@@ -22,25 +31,25 @@ fn single_entry_pool(world: &RefCell<World>, case: &str) {
 }
 
 #[when("I reply as {credential:string} to {fragment:string}")]
-fn reply_as(world: &RefCell<World>, credential: &str, fragment: &str) -> std::io::Result<()> {
-    world.borrow_mut().selector = Some(credential.to_owned());
-    invoke(world, fragment, false)
+fn reply_as(world: &RefCell<World>, #[step_args] step: ReplyStep) -> std::io::Result<()> {
+    world.borrow_mut().selector = Some(step.credential);
+    invoke(world, &step.fragment, false)
 }
 
 #[when("I repeat the reply as {credential:string} to {fragment:string}")]
-fn repeat_as(world: &RefCell<World>, credential: &str, fragment: &str) -> std::io::Result<()> {
-    world.borrow_mut().selector = Some(credential.to_owned());
-    invoke(world, fragment, true)
+fn repeat_as(world: &RefCell<World>, #[step_args] step: ReplyStep) -> std::io::Result<()> {
+    world.borrow_mut().selector = Some(step.credential);
+    invoke(world, &step.fragment, true)
 }
 
 #[when("I preview as {credential:string} to {fragment:string}")]
-fn preview_as(world: &RefCell<World>, credential: &str, fragment: &str) -> std::io::Result<()> {
+fn preview_as(world: &RefCell<World>, #[step_args] step: ReplyStep) -> std::io::Result<()> {
     {
         let mut world = world.borrow_mut();
-        world.selector = Some(credential.to_owned());
+        world.selector = Some(step.credential);
         world.dry_run = true;
     }
-    invoke(world, fragment, false)
+    invoke(world, &step.fragment, false)
 }
 
 #[then("the preview names {login:string} without writing")]

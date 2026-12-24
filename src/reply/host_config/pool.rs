@@ -36,14 +36,37 @@ pub(super) enum Source {
     },
 }
 
+/// Configured credential source and the operator's pool selector.
+#[derive(Clone, Copy)]
+pub(super) struct Request<'a> {
+    /// Singular token-file setting, when configured.
+    pub(super) file: Option<&'a str>,
+    /// Ordered token-file pool setting, when configured.
+    pub(super) files: Option<&'a [String]>,
+    /// Operator-supplied pool entry name, when present.
+    pub(super) selector: Option<&'a str>,
+}
+
+/// Platform directories used to resolve configured credential paths.
+#[derive(Clone, Copy)]
+pub(super) struct Paths<'a> {
+    /// Home directory for `~/` paths.
+    pub(super) home: Option<&'a Path>,
+    /// Systemd credentials directory for the placeholder.
+    pub(super) credentials_directory: Option<&'a Path>,
+}
+
 /// Validate the credential keys and choose one file without reading tokens.
-pub(super) fn resolve(
-    file: Option<&str>,
-    files: Option<&[String]>,
-    selector: Option<&str>,
-    home: Option<&Path>,
-    credentials_directory: Option<&Path>,
-) -> Result<Source, HostError> {
+pub(super) fn resolve(request: Request<'_>, paths: Paths<'_>) -> Result<Source, HostError> {
+    let Request {
+        file,
+        files,
+        selector,
+    } = request;
+    let Paths {
+        home,
+        credentials_directory,
+    } = paths;
     match (file, files) {
         (Some(text), None) => single(text, selector, home),
         (None, Some(texts)) => pool(texts, selector, home, credentials_directory),

@@ -95,6 +95,16 @@ pub(super) struct Pending {
     origin: String,
 }
 
+/// Checked default-config path and directories used to resolve credentials.
+struct HostPaths<'a> {
+    /// Default host configuration file.
+    config: &'a Path,
+    /// Home directory for `~/` credential paths.
+    home: Option<&'a Path>,
+    /// Systemd credentials directory for pool placeholders.
+    credentials_directory: Option<&'a Path>,
+}
+
 /// Report corrupt settings without identifying a file or disclosing its bytes.
 const INVALID: &str = "invalid_configuration";
 
@@ -125,13 +135,12 @@ pub(super) async fn load(
     timeout_at(
         deadline,
         tokio::task::spawn_blocking(move || {
-            read_host(
-                &config,
-                home.as_deref(),
-                credentials_directory.as_deref(),
-                selector.as_deref(),
-                reader,
-            )
+            let paths = HostPaths {
+                config: &config,
+                home: home.as_deref(),
+                credentials_directory: credentials_directory.as_deref(),
+            };
+            read_host(&paths, selector.as_deref(), reader)
         }),
     )
     .instrument(tracing::info_span!("credential_read"))
@@ -164,13 +173,11 @@ impl Pending {
 
 /// Parse only the bytes whose permissions and size were checked on the handle.
 fn read_host(
-    path: &Path,
-    home: Option<&Path>,
-    credentials_directory: Option<&Path>,
+    paths: &HostPaths<'_>,
     selector: Option<&str>,
     reader: impl Fn(&Path) -> Result<String, PrivateFileError>,
 ) -> Result<Pending, HostError> {
-    let contents = Zeroizing::new(read_configuration(path, &reader)?);
+    let contents = Zeroizing::new(read_configuration(paths.config, &reader)?);
     let Document { reply: settings } = toml::from_str(&contents).map_err(|_| INVALID)?;
     let origin = validate_origin(
         settings
@@ -179,11 +186,15 @@ fn read_host(
             .unwrap_or("https://api.github.com"),
     )?;
     let source = pool::resolve(
-        settings.github_token_file.as_deref(),
-        settings.github_token_files.as_deref(),
-        selector,
-        home,
-        credentials_directory,
+        pool::Request {
+            file: settings.github_token_file.as_deref(),
+            files: settings.github_token_files.as_deref(),
+            selector,
+        },
+        pool::Paths {
+            home: paths.home,
+            credentials_directory: paths.credentials_directory,
+        },
     )?;
     let token = match source {
         pool::Source::Single(path) => read_token(&path, &reader)?,

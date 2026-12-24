@@ -64,6 +64,19 @@ struct Github {
     record: Arc<Mutex<Record>>,
 }
 
+/// Request fields needed to synthesise a read response.
+#[derive(Clone, Copy)]
+struct ReadRequest<'a> {
+    /// Requested API path.
+    path: &'a str,
+    /// Last submitted comment body.
+    body: &'a str,
+    /// Fixture login for the credential.
+    login: &'static str,
+    /// Credential label, when recognised.
+    label: Option<&'static str>,
+}
+
 /// Serve until the test's private single-thread runtime is dropped.
 pub(super) async fn serve(
     listener: TcpListener,
@@ -190,7 +203,12 @@ impl Github {
         if path == ISSUE && self.case.starts_with("listing ") {
             return self.page(parts.uri.query().unwrap_or_default());
         }
-        self.read(path, &record.body, login, label)
+        self.read(ReadRequest {
+            path,
+            body: &record.body,
+            login,
+            label,
+        })
     }
 
     /// Map a synthetic credential label to its fixture login.
@@ -205,13 +223,13 @@ impl Github {
     }
 
     /// Serve the requested resource without inventing one for an unexpected URL.
-    fn read(
-        &self,
-        path: &str,
-        body: &str,
-        login: &'static str,
-        label: Option<&'static str>,
-    ) -> io::Result<Reply> {
+    fn read(&self, request: ReadRequest<'_>) -> io::Result<Reply> {
+        let ReadRequest {
+            path,
+            body,
+            login,
+            label,
+        } = request;
         let document = match path {
             "/user" => return self.identity(login, label),
             "/repos/acme/widgets/issues/comments/4001" => {

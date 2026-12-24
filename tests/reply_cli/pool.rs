@@ -1,6 +1,7 @@
 //! Executable diagnostics for pool validation, selection and hostile preferences.
 
 use std::io;
+use std::path::Path;
 use std::process::Command;
 
 use cap_std::fs::Dir;
@@ -11,7 +12,7 @@ use tempfile::TempDir;
 use super::{diagnostic, reply};
 
 /// Write one private host file inside a temporary home.
-fn write_file(dir: &Dir, name: &str, contents: &str, mode: u32) -> io::Result<()> {
+fn write_file(dir: &Dir, name: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
     dir.write(name, contents)?;
     #[cfg(unix)]
     {
@@ -28,9 +29,9 @@ fn home(config: &str, files: &[(&str, &str)]) -> Result<TempDir, Box<dyn std::er
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     dir.create_dir("vk")?;
-    write_file(&dir, "vk/config.toml", config, 0o600)?;
+    write_file(&dir, Path::new("vk/config.toml"), config.as_bytes(), 0o600)?;
     for (name, contents) in files {
-        write_file(&dir, name, contents, 0o600)?;
+        write_file(&dir, Path::new(name), contents.as_bytes(), 0o600)?;
     }
     Ok(home)
 }
@@ -240,8 +241,8 @@ fn project_preferences_cannot_select_a_pool_credential() -> Result<(), Box<dyn s
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     write_file(
         &dir,
-        "selected.toml",
-        "[cmds.reply]\njson = true\nposting_credential = 'reply-b'\n",
+        Path::new("selected.toml"),
+        "[cmds.reply]\njson = true\nposting_credential = 'reply-b'\n".as_bytes(),
         0o600,
     )?;
     let output = command(&home)

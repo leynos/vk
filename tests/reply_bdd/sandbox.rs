@@ -1,7 +1,8 @@
 //! Run the executable with a private host file, simulated gh, and loopback HTTP.
 
 use std::io;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
+use std::path::Path;
 use std::process::Output;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -49,6 +50,17 @@ pub(super) struct Options<'a> {
     pub(super) dry_run: bool,
 }
 
+/// Shared filesystem and loopback context for one scenario invocation.
+#[derive(Clone, Copy)]
+pub(super) struct Sandbox<'a> {
+    /// Private home directory capability.
+    pub(super) dir: &'a Dir,
+    /// Host path for `HOME` and credential expansion.
+    pub(super) home: &'a Path,
+    /// Independent trap listener address for redirects.
+    pub(super) sink: SocketAddr,
+}
+
 /// Run a fresh singular-credential command against two loopback origins.
 pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcome> {
     run_with(case, fragment, repeat, Options::default())
@@ -65,30 +77,24 @@ pub(super) fn run_with(
     listener.set_nonblocking(true)?;
     let sink = TcpListener::bind("127.0.0.1:0")?;
     sink.set_nonblocking(true)?;
-    let destination = format!("http://{}/user", sink.local_addr()?);
+    let sink_address = sink.local_addr()?;
+    let destination = format!("http://{sink_address}/user");
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     let origin = format!("http://{}", listener.local_addr()?);
+    let sandbox = Sandbox {
+        dir: &dir,
+        home: home.path(),
+        sink: sink_address,
+    };
     let scenario = Scenario {
         case,
         fragment,
         repeat,
         options,
     };
-    let mut command = prepare(
-        &dir,
-        scenario.case,
-        &origin,
-        scenario.options.pool,
-        home.path(),
-    )?;
-    configure_command(
-        &dir,
-        &mut command,
-        scenario,
-        home.path(),
-        sink.local_addr()?,
-    )?;
+    let mut command = prepare(sandbox, scenario.case, &origin, scenario.options.pool)?;
+    configure_command(sandbox, &mut command, scenario)?;
     let (output, record) = execute(listener, destination, scenario.case, command)?;
     decode(output, record, received_redirect(&sink)?)
 }
@@ -108,11 +114,9 @@ struct Scenario<'a> {
 
 /// Add invocation arguments and any hostile preference override.
 fn configure_command(
-    dir: &Dir,
+    sandbox: Sandbox<'_>,
     command: &mut Command,
     scenario: Scenario<'_>,
-    home: &std::path::Path,
-    sink: std::net::SocketAddr,
 ) -> io::Result<()> {
     let timeout = timeouts(command, scenario.case);
     let number = if scenario.case == "the wrong reference number" {
@@ -121,9 +125,9 @@ fn configure_command(
         ""
     };
     command
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home)
-        .env("PATH", home)
+        .env("HOME", sandbox.home)
+        .env("XDG_CONFIG_HOME", sandbox.home)
+        .env("PATH", sandbox.home)
         .args([
             "reply",
             &format!("{number}#{}", scenario.fragment),
@@ -140,7 +144,7 @@ fn configure_command(
     if let Some(selector) = scenario.options.selector {
         command.args(["--posting-credential", selector]);
     }
-    apply_preferences(dir, command, scenario, home, sink)?;
+    apply_preferences(sandbox, command, scenario)?;
     if scenario.options.dry_run || scenario.case == "a preview" {
         command.arg("--dry-run");
     }
@@ -152,11 +156,9 @@ fn configure_command(
 
 /// Select JSON preferences or a hostile selected configuration for the child.
 fn apply_preferences(
-    dir: &Dir,
+    sandbox: Sandbox<'_>,
     command: &mut Command,
     scenario: Scenario<'_>,
-    home: &std::path::Path,
-    sink: std::net::SocketAddr,
 ) -> io::Result<()> {
     let hostile = match scenario.case {
         "a hostile selected configuration" => Some(false),
@@ -165,7 +167,7 @@ fn apply_preferences(
     };
     if let Some(via_environment) = hostile {
         let lifecycle = selected_lifecycle(scenario.options.pool, scenario.options.selector);
-        return selected_config(dir, command, home, sink, via_environment, lifecycle);
+        return selected_config(command, sandbox, via_environment, lifecycle);
     }
     if scenario.case != "default command preferences" {
         command.arg("--json");
@@ -234,35 +236,29 @@ fn decode(output: Output, record: Record, redirected: bool) -> io::Result<Outcom
 }
 
 /// Never give the executable access to the real host's gh binary or config.
-fn prepare(
-    dir: &Dir,
-    case: &str,
-    origin: &str,
-    pool: TokenPool,
-    home: &std::path::Path,
-) -> io::Result<Command> {
+fn prepare(sandbox: Sandbox<'_>, case: &str, origin: &str, pool: TokenPool) -> io::Result<Command> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
     command.env_clear().timeout(Duration::from_secs(10));
-    dir.create_dir("vk")?;
+    sandbox.dir.create_dir("vk")?;
     let lifecycle = if case.ends_with("gh lookup") {
-        fake_gh(dir, &mut command, case)?;
+        fake_gh(sandbox.dir, &mut command, case)?;
         "trust_gh_lifecycle_account = true"
     } else {
         "lifecycle_login = 'octocat'"
     };
     let credentials = match pool {
         TokenPool::Singular => {
-            write(dir, "token", github::CREDENTIAL, 0o600)?;
+            write(sandbox.dir, "token", github::CREDENTIAL, 0o600)?;
             "github_token_file = '~/token'\n".to_owned()
         }
         TokenPool::One => {
-            write(dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
+            write(sandbox.dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
             format!("github_token_files = ['~/{}']\n", github::NAME_A)
         }
         TokenPool::Two => {
-            write(dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
-            write(dir, github::NAME_B, github::CREDENTIAL_B, 0o600)?;
-            command.env("CREDENTIALS_DIRECTORY", home);
+            write(sandbox.dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
+            write(sandbox.dir, github::NAME_B, github::CREDENTIAL_B, 0o600)?;
+            command.env("CREDENTIALS_DIRECTORY", sandbox.home);
             format!(
                 "github_token_files = ['${{CREDENTIALS_DIRECTORY}}/{}', \
                  '${{CREDENTIALS_DIRECTORY}}/{}']\n",
@@ -275,7 +271,7 @@ fn prepare(
     if case == "default command preferences" {
         config.push_str("[cmds.reply]\njson = true\nmention = true\n");
     }
-    write(dir, "vk/config.toml", &config, 0o600)?;
+    write(sandbox.dir, "vk/config.toml", &config, 0o600)?;
     Ok(command)
 }
 

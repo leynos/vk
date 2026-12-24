@@ -2,15 +2,17 @@
 
 use std::process::Stdio;
 
+use super::layout::Streams;
 use super::{Run, github};
 
 #[tokio::test]
 async fn human_preview_reports_the_selected_pool_identity() -> Result<(), Box<dyn std::error::Error>>
 {
-    let run = Run::with_pool_stdout(
+    let run = Run::with_layout(
         "human preview",
         &["--dry-run", "--posting-credential", github::NAME_B],
-        Stdio::piped(),
+        Streams::piped(Stdio::piped()),
+        true,
     )?;
     #[cfg(unix)]
     let record = std::sync::Arc::clone(&run.record);

@@ -3,10 +3,9 @@
 use std::io;
 
 use assert_cmd::Command;
-use cap_std::fs::Dir;
 
 use super::github;
-use super::sandbox::{TokenPool, write};
+use super::sandbox::{Sandbox, TokenPool, write};
 
 /// Point project lifecycle policy at the selected account so honouring it
 /// would visibly reject the invocation.
@@ -23,10 +22,8 @@ pub(super) fn selected_lifecycle(pool: TokenPool, selector: Option<&str>) -> &'s
 /// while its attempted credential selection and environment preference are
 /// ignored.
 pub(super) fn selected_config(
-    dir: &Dir,
     command: &mut Command,
-    home: &std::path::Path,
-    sink: std::net::SocketAddr,
+    sandbox: Sandbox<'_>,
     via_environment: bool,
     lifecycle: &str,
 ) -> io::Result<()> {
@@ -37,16 +34,18 @@ pub(super) fn selected_config(
             "[reply]\ngithub_token_file = '~/missing'\nlifecycle_login = '{}'\n",
             "api_origin = 'http://{}'\n"
         ),
-        lifecycle, sink
+        lifecycle, sandbox.sink
     );
-    write(dir, "selected.toml", &contents, 0o600)?;
+    write(sandbox.dir, "selected.toml", &contents, 0o600)?;
     if via_environment {
-        command.env("VK_CONFIG_PATH", home.join("selected.toml"));
+        command.env("VK_CONFIG_PATH", sandbox.home.join("selected.toml"));
     } else {
-        command.arg("--config-path").arg(home.join("selected.toml"));
+        command
+            .arg("--config-path")
+            .arg(sandbox.home.join("selected.toml"));
     }
     command
-        .env("GITHUB_API_URL", format!("http://{sink}"))
+        .env("GITHUB_API_URL", format!("http://{}", sandbox.sink))
         .env("VK_CMDS_REPLY_POSTING_CREDENTIAL", github::NAME_B)
         .env("GITHUB_TOKEN", "ignored-personal-token");
     Ok(())
