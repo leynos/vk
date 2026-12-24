@@ -973,11 +973,11 @@ ambiguous. The command never sends the `POST` a second time, and the diagnostic
 names the safe recovery: the caller waits long enough for any in-flight write
 to land, reruns with `--tracking-id` and the same body, and lets the
 across-invocation check below find the earlier reply instead of posting a
-second one. Only that check, which searches the whole discussion, can
-distinguish a landed write from one that never happened. It does not make the
-rerun read-only: a complete search with no match proceeds to a new POST, and a
-delayed earlier write can still land afterwards, so waiting before rerunning
-remains necessary.
+second one. Only that check, which searches the whole discussion, can identify
+a reply that is already present; a miss cannot establish the earlier write's
+final outcome. The rerun is not read-only: a complete search with no match
+proceeds to a new POST, and a delayed earlier write can still land afterwards,
+so waiting before rerunning remains necessary.
 
 ### Across invocations
 

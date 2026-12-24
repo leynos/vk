@@ -300,11 +300,14 @@ second token available, and a copied body by the other account.
 - [x] 2026-12-24. Addressed the ExecPlan and original-issue assessments:
   documented that an explicit `--tracking-id` recovery rerun is not read-only
   and can post when a complete search finds no match, and that a delayed
-  earlier write can still land; corrected the design text that overstated the
-  search's ability to distinguish a landed write from one that never happened.
+  earlier write can still land.
 - [x] 2026-12-24. Resolved the next local CodeRabbit review: gated the
   process-test fixture credential label to Unix so non-Unix lint and test runs
   stay warning-free.
+- [x] 2026-12-24. Addressed the renewed assessment replies: replaced the
+  reply-design claim that the search can distinguish a landed write from one
+  that never happened with wording that a match identifies an existing reply
+  but a miss cannot establish the earlier write's final outcome.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
