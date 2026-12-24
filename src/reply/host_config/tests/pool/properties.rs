@@ -95,8 +95,8 @@ proptest! {
             .get(index.index(names.len()))
             .cloned()
             .unwrap_or_default();
-        files.push(format!("~/{repeated}"));
-        files.push(format!("~/{repeated}"));
+        files.push(format!("~/first/{repeated}"));
+        files.push(format!("~/second/{repeated}"));
         let error = resolve_with(&files, Some(&repeated)).err().map(|error| error.code);
         prop_assert_eq!(error, Some("duplicate_token_name"));
     }

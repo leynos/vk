@@ -320,6 +320,12 @@ second token available, and a copied body by the other account.
 - [x] 2026-12-24. Resolved the next local CodeRabbit review: the property
   fixtures now use platform-absolute temporary directories, so they remain
   valid on non-Unix hosts.
+- [x] 2026-12-24. Addressed the ExecPlan assessment reply:
+  `rejects_repeated_final_names` now generates two distinct `~/first/NAME` and
+  `~/second/NAME` paths so it exercises duplicate-name detection across
+  directories rather than duplicate-path detection; the code-budget record was
+  corrected to the measured 2,540 net lines (2,395 Rust across 28 files plus
+  145 Gherkin) and its 940-line overrun (58.8%) recorded and accepted.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -347,14 +353,18 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
-- Record a code-budget escalation: test and fixture code totals 2,338 net lines
-  against the 1,600-line tolerance once the Gherkin specification is included.
-  The 738-line overrun (46.1%) comes from lint-driven helper extraction,
-  CodeScene's structured-argument refactors, read-only permission coverage,
-  exact route assertions and snapshots for both identities, the zeroizing
-  bounded reader and its growth, UTF-8 and interrupted-read tests, and keeping
-  the full pool scenario suite; it is accepted rather than suppressing lints or
-  removing behavioural coverage.
+- Record a code-budget escalation: the measured base-to-head diff across `src`
+  and `tests` totals 2,540 net code lines (2,395 Rust across 28 files plus 145
+  Gherkin) against the 1,600-line tolerance. The 940-line overrun (58.8%) comes
+  from lint-driven helper extraction, CodeScene's structured-argument
+  refactors, read-only permission coverage, exact route assertions and
+  snapshots for both identities, the zeroizing bounded reader and its growth,
+  UTF-8, interrupted-read and `proptest` property coverage, and keeping the
+  full pool scenario suite; it is accepted rather than suppressing lints or
+  removing behavioural coverage. An earlier revision of this record reported
+  2,338 net lines; the assessment reply identified the undercount, and the
+  corrected figure above is accepted, with the escalation recorded after the
+  initial overrun rather than before it.
 
 ## Outcomes & retrospective
 
@@ -374,17 +384,18 @@ to another pool entry after a refusal, rate limit or uncertain write, and
 project configuration cannot select a credential or override lifecycle policy
 or API origin. `vk resolve` is unchanged.
 
-Validation covers 78 host-config tests, 189 reply subsystem tests, 38 CLI
+Validation covers 87 host-config tests, 198 reply subsystem tests, 38 CLI
 diagnostics, and 87 end-to-end scenarios, including two synthetic identities,
 hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
 and `make nixie` all pass. Added or changed Rust source, tests and loopback
-fixtures total 2,193 net lines across 27 Rust files. Including the 145-line
-Gherkin behavioural specification, test and fixture code totals 2,338 net
-lines, exceeding the 1,600-line code budget by 738 lines (46.1%); the decision
-log records the required escalation. Documentation (guides, design, ADR and
-index) totals 288 net lines, within budget. Configuration changes: 0.
+fixtures total 2,395 net lines across 28 Rust files. Including the 145-line
+Gherkin behavioural specification, test and fixture code totals 2,540 net lines
+across 29 files, exceeding the 1,600-line code budget by 940 lines (58.8%); the
+decision log records the escalation and acceptance of the corrected overrun.
+Documentation (guides, design, ADR and index) totals 288 net lines across 10
+files, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design
