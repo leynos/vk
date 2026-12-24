@@ -68,6 +68,16 @@ impl fmt::Display for Permission {
     }
 }
 
+/// Render requested permissions for a diagnostic message.
+#[must_use]
+pub(crate) fn describe(permissions: &[Permission]) -> String {
+    permissions
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Repository permissions requested for a pull request watch, all read-only.
 /// Contents is what lets the token see the head commit, and with it the
 /// checks, of a private repository.

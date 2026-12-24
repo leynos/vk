@@ -124,7 +124,7 @@ fn fetch_failure(error: &AuthError) -> FetchFailure {
         | AuthError::KeyTooPermissive { .. }
         | AuthError::KeyInvalid { .. }
         | AuthError::Signing => FetchFailure::Signing,
-        AuthError::Protocol => FetchFailure::Protocol,
+        AuthError::Protocol | AuthError::InvalidRepository { .. } => FetchFailure::Protocol,
         AuthError::AppRejected
         | AuthError::NotInstalled { .. }
         | AuthError::PermissionsUnavailable { .. } => FetchFailure::AccessDenied,
@@ -143,7 +143,7 @@ const fn renewal_outcome(error: Option<&AuthError>) -> &'static str {
             | AuthError::KeyInvalid { .. }
             | AuthError::Signing,
         ) => "signing",
-        Some(AuthError::Protocol) => "protocol",
+        Some(AuthError::Protocol | AuthError::InvalidRepository { .. }) => "protocol",
         Some(
             AuthError::AppRejected
             | AuthError::NotInstalled { .. }

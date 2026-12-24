@@ -31,7 +31,10 @@ use self::types::GraphQLResponse;
 use super::retry::{RetryConfig, build_retry_builder, should_retry};
 
 pub(crate) use self::metrics::record_page_limit;
-pub(crate) use self::transcript::{Transcript, TranscriptEntry, open_transcript, write_transcript};
+pub(crate) use self::transcript::{
+    Transcript, TranscriptEntry, TranscriptMetadata, open_transcript, write_metadata_transcript,
+    write_transcript,
+};
 pub use self::types::{Endpoint, Token};
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ pub(crate) mod auth;
 pub(crate) mod budget;
 pub(crate) mod clock;
 pub(crate) mod graphql;
+pub(crate) mod graphql_diagnostics;
 pub(crate) mod host_config;
 pub(crate) mod http;
 pub(crate) mod permissions;

@@ -7,6 +7,14 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
+#[path = "app_auth_cli/ledger.rs"]
+mod ledger;
+#[path = "app_auth_cli/messages.rs"]
+mod messages;
+#[path = "app_auth_cli/pagination.rs"]
+mod pagination;
+#[path = "app_auth_cli/redaction.rs"]
+mod redaction;
 #[expect(
     dead_code,
     reason = "shared watch test support; this suite uses a subset"
@@ -22,7 +30,6 @@ mod support;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
 
-use stub_github::{STUB_INSTALLATION_ID, STUB_TOKEN};
 use support::{
     EmptyPage, Harness, assert_graphql_used_installation_token, assert_no_app_secrets,
     assert_resolve_mutation_sent, assert_scope, branch_pr, comment_thread, empty_page,
@@ -187,30 +194,6 @@ fn resolve_uses_app_token_and_never_posts_a_reply() {
 }
 
 #[rstest]
-fn resolve_refuses_message_before_any_request_under_the_app() {
-    let harness = Harness::new();
-
-    let run = harness.run(&[
-        "resolve",
-        "https://github.com/leynos/example/pull/7#discussion_r123",
-        "--message",
-        "Thanks!",
-    ]);
-
-    assert_ne!(run.code, 0, "the reply is refused: {run:?}");
-    assert!(
-        run.stderr.contains("GitHub App") && run.stderr.contains("--message"),
-        "the error explains the App reply restriction: {}",
-        run.stderr
-    );
-    assert!(
-        harness.github.requests().is_empty(),
-        "the refusal happens before any credential or request: {:?}",
-        harness.github.requests()
-    );
-}
-
-#[rstest]
 fn explicit_cli_token_still_selects_the_personal_path_on_an_app_host() {
     let mut harness = Harness::new();
     let origin = harness.github.origin();
@@ -345,54 +328,14 @@ fn transcript_and_output_never_contain_the_key_or_token() {
     );
     let recorded = read_file(&transcript).expect("transcript is written");
     assert_no_app_secrets(&recorded);
-    assert_no_app_secrets(&run.stdout);
-    assert_no_app_secrets(&run.stderr);
-}
-
-#[rstest]
-fn ledger_records_allowance_spent_by_commands() {
-    let harness = Harness::new();
-    harness.github.grant_graphql(5000);
-    harness.github.enqueue_graphql(&issue_body("One", "Body"));
-    harness
-        .github
-        .enqueue_graphql(&empty_page(EmptyPage::Threads));
-    harness.github.enqueue_graphql(&comment_thread());
-    harness
-        .github
-        .enqueue_graphql(&json!({"data": {"resolveReviewThread": {"clientMutationId": null}}}));
-
-    let issue = harness.run(&["issue", "https://github.com/leynos/example/issues/1"]);
-    let pr = harness.run(&["pr", PR_URL]);
-    let resolve = harness.run(&[
-        "resolve",
-        "https://github.com/leynos/example/pull/7#discussion_r123",
-    ]);
-
-    assert_eq!(
-        (issue.code, pr.code, resolve.code),
-        (0, 0, 0),
-        "every command succeeds: {issue:?} {pr:?} {resolve:?}"
-    );
-    let ledger_path = harness
-        .sandbox
-        .home()
-        .join(".local/state/vk/watch-ledger.json");
-    let text = read_file(&ledger_path).expect("shared ledger exists");
-    let ledger: Value = serde_json::from_str(&text).expect("ledger is JSON");
-    let authority = harness
-        .github
-        .origin()
-        .trim_start_matches("http://")
-        .to_owned();
-    let key = format!("{authority}|6169914|{STUB_INSTALLATION_ID}|graphql");
-    assert_eq!(
-        ledger.pointer(&format!("/allowances/{key}/remaining")),
-        Some(&json!(4996)),
-        "issue, pr, and resolve all count against the shared allowance: {text}"
+    assert!(
+        !recorded.contains("reviewThreads") && !recorded.contains("\"request\""),
+        "App transcripts record only operation and status metadata: {recorded}"
     );
     assert!(
-        !text.contains(STUB_TOKEN) && !text.contains("leynos/example"),
-        "the ledger stores no credential or repository: {text}"
+        recorded.contains("\"operation\":\"ThreadsQuery\"") && recorded.contains("\"status\":200"),
+        "the transcript records the operation and status: {recorded}"
     );
+    assert_no_app_secrets(&run.stdout);
+    assert_no_app_secrets(&run.stderr);
 }

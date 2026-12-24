@@ -116,6 +116,9 @@ pub enum VkError {
     /// A request made as the GitHub App failed.
     #[error("GitHub App request failed: {0}")]
     AppRequest(Box<dyn std::error::Error + Send + Sync>),
+    /// A GitHub App mutation may have been applied after its response was lost.
+    #[error("GitHub App mutation outcome is uncertain: {0}")]
+    AppMutationUncertain(Box<dyn std::error::Error + Send + Sync>),
     /// `vk resolve --message` cannot post a reply as the GitHub App.
     #[error(
         "vk resolve --message cannot post a reply as the GitHub App; omit --message or pass \
