@@ -84,4 +84,6 @@ one explicit account per invocation. This amends ADR 004's exclusion of a file
 list and selection, while preserving its dedicated identity, trust boundary and
 recovery rules.
 
-[^1]: [Comenq token-file configuration](https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml).
+[^1]: Comenq's [token-file configuration][comenq-config].
+
+[comenq-config]: https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml

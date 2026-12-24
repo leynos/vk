@@ -351,4 +351,6 @@ without suppressing lints.
 Initial plan created 24 December 2026 from issue #474, the CodeRabbit coding
 plan and the merged #473 implementation.
 
-[^1]: [Comenq token-file configuration](https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml).
+[^1]: Comenq's [token-file configuration][comenq-config].
+
+[comenq-config]: https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml
