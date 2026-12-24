@@ -19,8 +19,8 @@ reaches equilibrium.
 `vk reply` currently reads one posting credential from
 `[reply].github_token_file` in the checked default host configuration. The
 operator wants to name a pool of token files in the same trusted table,
-mirroring [Comenq's token-file configuration][comenq-config], so several
-dedicated reviewer accounts can be provisioned and selected explicitly for one
+mirroring [Comenq's token-file configuration][^1], so several dedicated
+reviewer accounts can be provisioned and selected explicitly for one
 invocation. This change keeps the singular setting working unchanged.
 
 After this change an operator can configure the following where systemd's
@@ -270,6 +270,10 @@ second token available, and a copied body by the other account.
   read, validate UTF-8 in place, and reuse the allocation for the returned
   zeroizing string; added growth and chunked UTF-8 tests and split the
   private-file tests into `src/fs_access/tests/private_file.rs`.
+- [x] 2026-12-24. Resolved the next local CodeRabbit review: retried
+  interrupted private-file reads without discarding partial progress, added
+  assertion diagnostics to the filesystem-access tests, and rendered the Comenq
+  configuration link as a GFM footnote in ADR 0006 and this plan.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -297,13 +301,14 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
-- Record a code-budget escalation: test and fixture code totals 2,219 net lines
+- Record a code-budget escalation: test and fixture code totals 2,302 net lines
   against the 1,600-line tolerance once the Gherkin specification is included.
-  The 619-line overrun comes from lint-driven helper extraction, CodeScene's
-  structured-argument refactors, read-only permission coverage, exact route
-  assertions and snapshots for both identities, the zeroizing bounded reader
-  and its growth/UTF-8 tests, and keeping the full pool scenario suite; it is
-  accepted rather than suppressing lints or removing behavioural coverage.
+  The 702-line overrun (43.9%) comes from lint-driven helper extraction,
+  CodeScene's structured-argument refactors, read-only permission coverage,
+  exact route assertions and snapshots for both identities, the zeroizing
+  bounded reader and its growth, UTF-8 and interrupted-read tests, and keeping
+  the full pool scenario suite; it is accepted rather than suppressing lints or
+  removing behavioural coverage.
 
 ## Outcomes & retrospective
 
@@ -329,9 +334,9 @@ hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
 and `make nixie` all pass. Added or changed Rust source, tests and loopback
-fixtures total 2,083 net lines across 27 Rust files. Including the 136-line
-Gherkin behavioural specification, test and fixture code totals 2,219 net
-lines, exceeding the 1,600-line code budget by 619 lines (38.7%); the decision
+fixtures total 2,166 net lines across 27 Rust files. Including the 136-line
+Gherkin behavioural specification, test and fixture code totals 2,302 net
+lines, exceeding the 1,600-line code budget by 702 lines (43.9%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
 index) totals 257 net lines, within budget. Configuration changes: 0.
 
@@ -346,4 +351,4 @@ without suppressing lints.
 Initial plan created 24 December 2026 from issue #474, the CodeRabbit coding
 plan and the merged #473 implementation.
 
-[comenq-config]: https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml
+[^1]: [Comenq token-file configuration](https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml).

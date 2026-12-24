@@ -17,7 +17,11 @@ fn a_file_round_trips_through_its_parent_directory() {
     file.write_all(b"hello").expect("write");
     drop(file);
 
-    assert_eq!(read_to_string(&path).expect("read"), "hello");
+    assert_eq!(
+        read_to_string(&path).expect("read"),
+        "hello",
+        "the written contents must round-trip"
+    );
 }
 
 #[test]
@@ -26,7 +30,11 @@ fn a_missing_file_is_not_found() {
 
     let error = read_to_string(&dir.path().join("absent")).expect_err("absent file");
 
-    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(
+        error.kind(),
+        ErrorKind::NotFound,
+        "a missing file must report NotFound"
+    );
 }
 
 #[test]
@@ -36,11 +44,13 @@ fn a_missing_parent_directory_fails_both_helpers() {
 
     assert_eq!(
         create_file(&path).expect_err("no parent").kind(),
-        ErrorKind::NotFound
+        ErrorKind::NotFound,
+        "create_file must reject a missing parent"
     );
     assert_eq!(
         read_to_string(&path).expect_err("no parent").kind(),
-        ErrorKind::NotFound
+        ErrorKind::NotFound,
+        "read_to_string must reject a missing parent"
     );
 }
 
@@ -52,7 +62,10 @@ fn a_directory_cannot_be_created_as_a_file() {
         .and_then(|root| root.create_dir("sub"))
         .expect("directory");
 
-    assert!(create_file(&target).is_err());
+    assert!(
+        create_file(&target).is_err(),
+        "a directory cannot be a file"
+    );
 }
 
 #[test]
@@ -66,7 +79,11 @@ fn invalid_utf8_contents_fail_the_read() {
 
     let error = read_to_string(&path).expect_err("not UTF-8");
 
-    assert_eq!(error.kind(), ErrorKind::InvalidData);
+    assert_eq!(
+        error.kind(),
+        ErrorKind::InvalidData,
+        "invalid UTF-8 must report InvalidData"
+    );
 }
 
 #[test]
@@ -75,11 +92,13 @@ fn a_path_without_a_file_name_is_refused_by_both_helpers() {
 
     assert_eq!(
         create_file(root).expect_err("no name").kind(),
-        ErrorKind::InvalidInput
+        ErrorKind::InvalidInput,
+        "create_file must reject a path without a file name"
     );
     assert_eq!(
         read_to_string(root).expect_err("no name").kind(),
-        ErrorKind::InvalidInput
+        ErrorKind::InvalidInput,
+        "read_to_string must reject a path without a file name"
     );
 }
 
@@ -87,8 +106,12 @@ fn a_path_without_a_file_name_is_refused_by_both_helpers() {
 fn a_bare_relative_name_falls_back_to_the_current_directory() {
     let (parent, name) = parent_and_name(Path::new("note.txt")).expect("split");
 
-    assert_eq!(parent, Path::new("."));
-    assert_eq!(name, "note.txt");
+    assert_eq!(
+        parent,
+        Path::new("."),
+        "a bare name has the current directory as parent"
+    );
+    assert_eq!(name, "note.txt", "the filename must be preserved");
 }
 
 #[test]
@@ -99,7 +122,11 @@ fn creating_an_existing_file_truncates_it() {
 
     write_string(&path, "short").expect("second write");
 
-    assert_eq!(read_to_string(&path).expect("read"), "short");
+    assert_eq!(
+        read_to_string(&path).expect("read"),
+        "short",
+        "truncating create must replace existing contents"
+    );
 }
 
 #[cfg(unix)]
@@ -113,7 +140,10 @@ fn a_symlink_whose_target_escapes_the_directory_is_refused() {
 
     // `cap-std` treats an absolute symlink target as leaving the opened
     // directory, which `std::fs` would follow. The restriction is intended.
-    assert!(read_to_string(&link).is_err());
+    assert!(
+        read_to_string(&link).is_err(),
+        "an escaping symlink must be refused"
+    );
 }
 
 #[cfg(unix)]

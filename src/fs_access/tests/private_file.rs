@@ -80,6 +80,53 @@ impl Read for Chunked<'_> {
     }
 }
 
+#[test]
+fn interrupted_reads_retry_without_losing_partial_progress() {
+    let chunks: [&[u8]; 2] = [b"secre", b"t"];
+    let mut reader = Interrupted {
+        chunks: &chunks,
+        index: 0,
+        saw_interrupt: false,
+    };
+    let text = read_bounded(&mut reader).expect("an interrupt must be retried");
+    assert_eq!(
+        text.as_str(),
+        "secret",
+        "all bytes must survive an interrupted read"
+    );
+}
+
+/// Yield a valid prefix, one `Interrupted` error, then the remaining bytes.
+struct Interrupted<'a> {
+    chunks: &'a [&'a [u8]],
+    index: usize,
+    saw_interrupt: bool,
+}
+
+impl Read for Interrupted<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.index == 1 && !self.saw_interrupt {
+            self.saw_interrupt = true;
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "interrupted".to_owned(),
+            ));
+        }
+        let chunk = self.chunks.get(self.index).copied().unwrap_or_default();
+        if chunk.is_empty() {
+            return Ok(0);
+        }
+        let count = chunk.len().min(out.len());
+        if let (Some(destination), Some(source)) = (out.get_mut(..count), chunk.get(..count)) {
+            destination.copy_from_slice(source);
+        }
+        if count == chunk.len() {
+            self.index += 1;
+        }
+        Ok(count)
+    }
+}
+
 /// The private-file size limit as a `usize`, for building test bodies.
 fn private_file_limit() -> usize {
     usize::try_from(MAX_PRIVATE_FILE_BYTES).expect("64 KiB fits in a usize")

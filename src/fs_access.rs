@@ -179,9 +179,11 @@ pub(super) fn read_bounded(reader: impl Read) -> Result<Zeroizing<String>, Priva
     let mut filled = 0;
     while filled < limit {
         let remaining = buffer.get_mut(filled..).ok_or_else(too_large)?;
-        match bounded.read(remaining)? {
-            0 => break,
-            read => filled += read,
+        match bounded.read(remaining) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
         }
     }
     if filled as u64 > MAX_PRIVATE_FILE_BYTES {
