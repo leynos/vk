@@ -193,6 +193,36 @@ async fn rejects_group_read(
     Ok(())
 }
 
+#[cfg(unix)]
+#[rstest]
+#[case(std::path::Path::new("credential"))]
+#[case(std::path::Path::new("vk/config.toml"))]
+#[tokio::test]
+async fn accepts_read_only_private_files(
+    host: std::io::Result<Host>,
+    #[case] file: &std::path::Path,
+) -> std::io::Result<()> {
+    let host = host?;
+    host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
+    crate::fs_access::set_mode(&host.directory.path().join(file), 0o400)?;
+    let credentials = load(
+        &host.env,
+        deadline(),
+        None,
+        crate::fs_access::read_private_file,
+    )
+    .await
+    .expect("private read-only file")
+    .resolve(async || panic!("configured login must skip gh"))
+    .await
+    .expect("valid login");
+    assert!(
+        credentials.token.as_str() == "synthetic",
+        "read-only private files must be accepted"
+    );
+    Ok(())
+}
+
 #[test]
 fn accepts_maximum_record() {
     let record = "x".repeat(255);

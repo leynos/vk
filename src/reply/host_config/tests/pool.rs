@@ -223,7 +223,7 @@ async fn expands_credentials_directory_and_selects_by_basename(
     host.write_file("secrets/reply-reviewer-b", "synthetic-b\n")?;
     configure_pool(
         &host,
-        "['${CREDENTIALS_DIRECTORY}/reply-reviewer-a', \
+        "['${CREDENTIALS_DIRECTORY}/./reply-reviewer-a', \
          '${CREDENTIALS_DIRECTORY}/reply-reviewer-b']",
     )?;
     let env = host.env_with("CREDENTIALS_DIRECTORY", &secrets);
@@ -237,6 +237,13 @@ async fn expands_credentials_directory_and_selects_by_basename(
     assert_eq!(
         selected.origin, "https://api.github.com",
         "pin the trusted origin"
+    );
+    let first = credentials(&env, Some("reply-reviewer-a"))
+        .await
+        .expect("select the normalized leading current-directory entry");
+    assert!(
+        first.token.as_str() == "synthetic-a",
+        "normalize leading current-directory components"
     );
     let missing = credentials(&env, Some("Reply-Reviewer-B"))
         .await

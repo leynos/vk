@@ -219,13 +219,13 @@ values must be distinct. Every pool member is checked, including unselected
 files. Pool paths may be absolute, begin with `~/`, or begin with
 `${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential` directory; that
 directory value must be absolute and the relative suffix must not traverse
-parent directories. Other leading placeholders are rejected before any token
-file is opened. Setting both credential keys is `conflicting_token_sources`,
-and an explicit empty list is `empty_token_pool`; both are usage errors with
-exit 2. Repeated paths or filenames are `duplicate_token_name`, repeated
-trimmed token values are `duplicate_token_value`, and unreadable,
-over-permissive, empty or malformed entries stop the command before any HTTP
-request.
+parent directories, though leading `./` components are normalized away. Other
+leading placeholders are rejected before any token file is opened. Setting both
+credential keys is `conflicting_token_sources`, and an explicit empty list is
+`empty_token_pool`; both are usage errors with exit 2. Repeated paths or
+filenames are `duplicate_token_name`, repeated trimmed token values are
+`duplicate_token_value`, and unreadable, over-permissive, empty or malformed
+entries stop the command before any HTTP request.
 
 A one-entry pool selects its sole file automatically. A larger pool requires
 `--posting-credential NAME`, matching the final filename exactly and case

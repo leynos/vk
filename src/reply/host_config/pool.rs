@@ -112,28 +112,45 @@ fn pool_path(
     credentials_directory: Option<&Path>,
 ) -> Result<PathBuf, HostError> {
     if let Some(rest) = text.strip_prefix(CREDENTIALS_PREFIX) {
-        let suffix = Path::new(rest);
-        let has_safe_suffix = !rest.is_empty()
-            && !rest
-                .chars()
-                .next_back()
-                .is_some_and(std::path::is_separator)
-            && suffix.is_relative()
-            && suffix
-                .components()
-                .all(|component| matches!(component, Component::Normal(_)));
+        let suffix = credentials_suffix(rest)?;
         let directory = credentials_directory
             .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute())
             .ok_or(INVALID)?;
-        if !has_safe_suffix {
-            return Err(INVALID.into());
-        }
         return Ok(directory.join(suffix));
     }
     if text.starts_with("${") {
         return Err(INVALID.into());
     }
     token_path(text, home).map_err(HostError::from)
+}
+
+/// Validate a relative credential suffix, ignoring leading current-directory
+/// components while rejecting parent traversal and empty paths.
+fn credentials_suffix(rest: &str) -> Result<PathBuf, HostError> {
+    if rest.is_empty()
+        || rest
+            .chars()
+            .next_back()
+            .is_some_and(std::path::is_separator)
+    {
+        return Err(INVALID.into());
+    }
+    let suffix = Path::new(rest);
+    if !suffix.is_relative() {
+        return Err(INVALID.into());
+    }
+    let mut normalized = PathBuf::new();
+    for component in suffix.components() {
+        match component {
+            Component::CurDir if normalized.as_os_str().is_empty() => {}
+            Component::Normal(part) => normalized.push(part),
+            _ => return Err(INVALID.into()),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        return Err(INVALID.into());
+    }
+    Ok(normalized)
 }
 
 /// Reject repeated locations or repeated final filenames before selection.

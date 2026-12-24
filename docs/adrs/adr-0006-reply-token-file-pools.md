@@ -50,8 +50,8 @@ or an invalid path produces `invalid_configuration`.
 Pool paths retain the existing absolute and `~/` rules and additionally expand
 a leading `${CREDENTIALS_DIRECTORY}/` through the injected `EnvSource`. The
 directory value must be absolute and non-empty, and the relative suffix must be
-non-empty without parent traversal. Other leading placeholders are rejected
-before any token file is opened.
+non-empty without parent traversal; leading `./` components are normalized
+away. Other leading placeholders are rejected before any token file is opened.
 
 Add the CLI-only `--posting-credential NAME` option to `vk reply`, read from
 the original CLI arguments rather than merged preferences. Names are the final

@@ -591,9 +591,10 @@ is resolved against the working directory.
 Pool paths also accept a leading `${CREDENTIALS_DIRECTORY}/` placeholder,
 expanded only for that prefix through the injected `EnvSource`. Its directory
 value must be absolute and non-empty, and the relative suffix must be non-empty
-without parent traversal. Other leading placeholders are rejected before any
-credential file is opened. The final filename is the selection name; repeated
-paths or basenames are `duplicate_token_name`.
+without parent traversal; leading `./` components are normalized away. Other
+leading placeholders are rejected before any credential file is opened. The
+final filename is the selection name; repeated paths or basenames are
+`duplicate_token_name`.
 
 A one-entry pool selects its sole file when `--posting-credential NAME` is
 omitted. A larger pool requires that option, matched against the final filename
