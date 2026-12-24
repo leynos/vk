@@ -10,7 +10,7 @@ use crate::config_loader::subcommand::load_subcommand_args_with_env;
 use proptest::prelude::*;
 use rstest::rstest;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 /// Valid selected configuration file carrying no subcommand settings.
 const CONFIG_WITHOUT_SUBCOMMAND_SETTINGS: &str = "repo = \"owner/repo\"\n";
@@ -35,13 +35,6 @@ fn sandbox_without_subcommand_settings() -> (tempfile::TempDir, Arc<ortho_config
         CONFIG_WITHOUT_SUBCOMMAND_SETTINGS,
     ))
 }
-
-/// Shared sandbox without subcommand settings for property tests.
-static SANDBOX_WITHOUT_SUBCOMMAND_SETTINGS: LazyLock<(
-    tempfile::TempDir,
-    Arc<ortho_config::MapEnv>,
-    PathBuf,
-)> = LazyLock::new(sandbox_without_subcommand_settings);
 
 #[test]
 fn selected_file_without_subcommand_settings_keeps_pr_cli_values() {
@@ -156,14 +149,14 @@ proptest! {
         }),
         resolve_message in prop::option::of("[ -~]{0,24}"),
     ) {
-        let (_dir, env, path) = &*SANDBOX_WITHOUT_SUBCOMMAND_SETTINGS;
+        let (_dir, env, path) = sandbox_without_subcommand_settings();
         let pr = PrArgs {
             reference: pr_reference.clone(),
             files: pr_files.clone(),
             show_outdated: pr_show_outdated,
         };
         let merged_pr =
-            load_subcommand_args_with_env(&pr, Some(path.as_path()), Arc::clone(env))
+            load_subcommand_args_with_env(&pr, Some(path.as_path()), Arc::clone(&env))
                 .expect("load selected pr configuration without env or file settings");
         prop_assert_eq!(merged_pr.reference, pr_reference);
         prop_assert_eq!(merged_pr.files, pr_files);
@@ -173,7 +166,7 @@ proptest! {
             reference: Some(issue_reference.clone()),
         };
         let merged_issue =
-            load_subcommand_args_with_env(&issue, Some(path.as_path()), Arc::clone(env))
+            load_subcommand_args_with_env(&issue, Some(path.as_path()), Arc::clone(&env))
                 .expect("load selected issue configuration without env or file settings");
         prop_assert_eq!(merged_issue.reference, Some(issue_reference));
 
@@ -182,7 +175,7 @@ proptest! {
             message: resolve_message.clone(),
         };
         let merged_resolve =
-            load_subcommand_args_with_env(&resolve, Some(path.as_path()), Arc::clone(env))
+            load_subcommand_args_with_env(&resolve, Some(path.as_path()), Arc::clone(&env))
                 .expect("load selected resolve configuration without env or file settings");
         prop_assert_eq!(merged_resolve.reference, resolve_reference);
         prop_assert_eq!(merged_resolve.message, resolve_message);

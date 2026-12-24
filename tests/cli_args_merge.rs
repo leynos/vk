@@ -14,7 +14,7 @@ use merge_support::to_owned_vec;
 use ortho_config::SubcmdConfigMerge;
 use proptest::prelude::*;
 use rstest::rstest;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use support::MergeEnv;
 use vk::cli_args::{IssueArgs, PrArgs, ResolveArgs};
 
@@ -45,18 +45,6 @@ const ABSENT_RESOLVE_ENV: &[(&str, Option<&str>)] = &[
     ("VK_CMDS_RESOLVE_REFERENCE", None),
     ("VK_CMDS_RESOLVE_MESSAGE", None),
 ];
-
-/// Shared `pr` environment with absent variable and file settings.
-static ABSENT_PR_MERGE_ENV: LazyLock<MergeEnv> =
-    LazyLock::new(|| MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_PR_ENV));
-
-/// Shared `issue` environment with absent variable and file settings.
-static ABSENT_ISSUE_MERGE_ENV: LazyLock<MergeEnv> =
-    LazyLock::new(|| MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_ISSUE_ENV));
-
-/// Shared `resolve` environment with absent variable and file settings.
-static ABSENT_RESOLVE_MERGE_ENV: LazyLock<MergeEnv> =
-    LazyLock::new(|| MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_RESOLVE_ENV));
 
 /// Run `assertions` against the case's expectation and injected environment.
 fn with_case_environment(
@@ -327,8 +315,9 @@ proptest! {
             files: pr_files.clone(),
             show_outdated: pr_show_outdated,
         };
+        let pr_env = MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_PR_ENV);
         let merged_pr = pr
-            .load_and_merge_with_env(ABSENT_PR_MERGE_ENV.env())
+            .load_and_merge_with_env(pr_env.env())
             .expect("merge pr args without env or file settings");
         prop_assert_eq!(merged_pr.reference, pr_reference);
         prop_assert_eq!(merged_pr.files, pr_files);
@@ -337,8 +326,9 @@ proptest! {
         let issue = IssueArgs {
             reference: Some(issue_reference.clone()),
         };
+        let issue_env = MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_ISSUE_ENV);
         let merged_issue = issue
-            .load_and_merge_with_env(ABSENT_ISSUE_MERGE_ENV.env())
+            .load_and_merge_with_env(issue_env.env())
             .expect("merge issue args without env or file settings");
         prop_assert_eq!(merged_issue.reference, Some(issue_reference));
 
@@ -346,8 +336,9 @@ proptest! {
             reference: resolve_reference.clone(),
             message: resolve_message.clone(),
         };
+        let resolve_env = MergeEnv::new(CONFIG_WITHOUT_SUBCOMMAND_SETTINGS, ABSENT_RESOLVE_ENV);
         let merged_resolve = resolve
-            .load_and_merge_with_env(ABSENT_RESOLVE_MERGE_ENV.env())
+            .load_and_merge_with_env(resolve_env.env())
             .expect("merge resolve args without env or file settings");
         prop_assert_eq!(merged_resolve.reference, resolve_reference);
         prop_assert_eq!(merged_resolve.message, resolve_message);
