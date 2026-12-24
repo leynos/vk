@@ -988,10 +988,10 @@ A caller holding `write_state` `unknown` reruns the same command with
 discussion, up to 20 pages of 100 comments, and looks for the identifier. This
 rerun is not a read-only query: when the complete listing shows that no comment
 carries the identifier, the same invocation proceeds to post, and a delayed
-earlier write can still create a duplicate. A comment that carries the
-identifier with a different body or in another place stops with
-`tracking_id_conflict` instead. The caller should wait for any in-flight write
-before rerunning:
+earlier write can still create a duplicate. When no correctly placed exact
+match exists but a comment carries the identifier with a different body or in
+another place, the command stops with `tracking_id_conflict` instead. The
+caller should wait for any in-flight write before rerunning:
 
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
   and post nothing;

@@ -314,6 +314,9 @@ second token available, and a copied body by the other account.
   tracking-ID-conflict stop, rejected empty and inner current-directory
   credentials-suffix components, and added `proptest` properties for the pool
   invariants.
+- [x] 2026-12-24. Resolved the next local CodeRabbit review: qualified the
+  recovery description so a tracking-ID conflict applies only when no correctly
+  placed exact match exists, preserving deduplication precedence.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
