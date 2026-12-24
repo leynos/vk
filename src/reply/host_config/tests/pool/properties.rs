@@ -5,7 +5,7 @@
 //! locations or names, exact selector matching and relative suffix
 //! normalization.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -15,7 +15,7 @@ use crate::reply::host_config::pool::{self, Paths, Request, Source};
 
 /// A valid lowercase credential filename.
 fn name() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9]{0,7}".prop_map(|value| value)
+    "[a-z][a-z0-9]{0,7}"
 }
 
 /// Between one and the maximum number of distinct credential names.
@@ -26,24 +26,36 @@ fn unique_names() -> impl Strategy<Value = Vec<String>> {
     })
 }
 
-/// Absolute home and credentials directories for path resolution.
-fn paths() -> Paths<'static> {
-    Paths {
-        home: Some(Path::new("/home/operator")),
-        credentials_directory: Some(Path::new("/run/credentials")),
-    }
+/// Platform-absolute home directory for path resolution.
+fn home() -> PathBuf {
+    std::env::temp_dir().join("vk-properties-home")
 }
 
-/// Resolve a pool made from the supplied configured paths and selector.
-fn resolve_files(files: &[String], selector: Option<&str>) -> Result<Source, HostError> {
+/// Platform-absolute systemd credentials directory for path resolution.
+fn credentials() -> PathBuf {
+    std::env::temp_dir().join("vk-properties-credentials")
+}
+
+/// Resolve a pool using temporary directories that are absolute on every host.
+fn resolve_with(files: &[String], selector: Option<&str>) -> Result<Source, HostError> {
+    let home = home();
+    let credentials = credentials();
     pool::resolve(
         Request {
             file: None,
             files: Some(files),
             selector,
         },
-        paths(),
+        Paths {
+            home: Some(&home),
+            credentials_directory: Some(&credentials),
+        },
     )
+}
+
+/// Platform-absolute paths for path expectations.
+fn paths() -> (PathBuf, PathBuf) {
+    (home(), credentials())
 }
 
 /// Render distinct home-relative pool paths for `names`.
@@ -57,14 +69,7 @@ proptest! {
         let files = home_files(&names);
         let first = names.first().map(String::as_str);
         let selector = if files.len() == 1 { None } else { first };
-        let selected = pool::resolve(
-            Request {
-                file: None,
-                files: Some(&files),
-                selector,
-            },
-            paths(),
-        )
+        let selected = resolve_with(&files, selector)
         .map(|source| match source {
             Source::Pool { entries, selected } => Some((entries.len(), selected)),
             Source::Single(_) => None,
@@ -76,7 +81,7 @@ proptest! {
     #[test]
     fn rejects_pools_over_the_entry_limit(names in prop::collection::vec(name(), pool::MAX_ENTRIES + 1)) {
         let files = home_files(&names);
-        let error = resolve_files(&files, None).err().map(|error| error.code);
+        let error = resolve_with(&files, None).err().map(|error| error.code);
         prop_assert_eq!(error, Some("invalid_configuration"));
     }
 
@@ -92,7 +97,7 @@ proptest! {
             .unwrap_or_default();
         files.push(format!("~/{repeated}"));
         files.push(format!("~/{repeated}"));
-        let error = resolve_files(&files, Some(&repeated)).err().map(|error| error.code);
+        let error = resolve_with(&files, Some(&repeated)).err().map(|error| error.code);
         prop_assert_eq!(error, Some("duplicate_token_name"));
     }
 
@@ -108,7 +113,7 @@ proptest! {
             .unwrap_or_default();
         files.push(repeated);
         let selector = names.first().map(String::as_str);
-        let error = resolve_files(&files, selector).err().map(|error| error.code);
+        let error = resolve_with(&files, selector).err().map(|error| error.code);
         prop_assert_eq!(error, Some("duplicate_token_name"));
     }
 
@@ -129,7 +134,7 @@ proptest! {
             1 => Some(existing.clone()),
             _ => Some(fresh.clone()),
         };
-        let result = resolve_files(&files, selector.as_deref()).map(|source| match source {
+        let result = resolve_with(&files, selector.as_deref()).map(|source| match source {
             Source::Pool { selected, .. } => Some(selected),
             Source::Single(_) => None,
         });
@@ -154,8 +159,9 @@ proptest! {
         let suffix = parts.join("/");
         let file = format!("${{CREDENTIALS_DIRECTORY}}/{suffix}");
         let files = [file];
-        let source = resolve_files(&files, None).ok();
-        let expected = tail.iter().fold(Path::new("/run/credentials").to_path_buf(), |path, part| path.join(part));
+        let source = resolve_with(&files, None).ok();
+        let (_, credentials) = paths();
+        let expected = tail.iter().fold(credentials, |path, part| path.join(part));
         let actual = match source {
             Some(Source::Pool { entries, .. }) => entries.first().map(|entry| entry.path.clone()),
             _ => None,
@@ -190,7 +196,7 @@ proptest! {
             _ => format!("/{}", tail.join("/")),
         };
         let files = [format!("${{CREDENTIALS_DIRECTORY}}/{suffix}")];
-        let error = resolve_files(&files, None).err().map(|error| error.code);
+        let error = resolve_with(&files, None).err().map(|error| error.code);
         prop_assert_eq!(error, Some("invalid_configuration"));
     }
 }

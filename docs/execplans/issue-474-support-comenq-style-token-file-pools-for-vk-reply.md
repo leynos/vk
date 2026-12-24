@@ -317,6 +317,9 @@ second token available, and a copied body by the other account.
 - [x] 2026-12-24. Resolved the next local CodeRabbit review: qualified the
   recovery description so a tracking-ID conflict applies only when no correctly
   placed exact match exists, preserving deduplication precedence.
+- [x] 2026-12-24. Resolved the next local CodeRabbit review: the property
+  fixtures now use platform-absolute temporary directories, so they remain
+  valid on non-Unix hosts.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
