@@ -337,13 +337,15 @@ interrupted. A 201 response establishes `posted` immediately.
 **Read `write_state` before retrying.** For `posted`, inspect the comment. For
 `unknown`, inspect the discussion before retrying; allow time for the write to
 land. For `not_posted`, correct the error first. Respect `retry_after_seconds`.
-The command never retries a write and never switches to another pool
-credential. To check an earlier attempt, inspect the discussion first, then
-reuse the same selector, target, body and options with `--tracking-id UUID`. An
-exact match in the right place returns `deduplicated: true` with its original
-author; a conflicting or incomplete search stops the write. If an accepted
-reply was returned but verification failed, inspect that reply rather than
-posting again. Concurrent attempts can still race.
+The command never retries a write and never switches to another pool credential
+during an invocation. To check an earlier attempt, inspect the discussion
+first, then reuse the same target, body and options with `--tracking-id UUID`;
+use the original selector when it is still valid, or a different valid pool
+selector if the original credential has expired. An exact match in the right
+place returns `deduplicated: true` with its original author even when the
+account changed; a conflicting or incomplete search stops the write. If an
+accepted reply was returned but verification failed, inspect that reply rather
+than posting again. Concurrent attempts can still race.
 
 ## Watch CI for a pull request
 

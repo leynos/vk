@@ -75,6 +75,10 @@ fn assert_human_preview(
         stdout.contains(&format!("Posting as: @{}\n", selected.login)),
         "human preview must name the selected account: {stdout}"
     );
+    assert!(
+        stdout.contains("Private body."),
+        "human preview must include the composed body"
+    );
     for field in [
         "run_id",
         "identity_preflight",
@@ -89,17 +93,19 @@ fn assert_human_preview(
         stdout: &stdout,
         stderr: &stderr,
     });
-    let snapshot = stdout.replace(
-        &format!("Posting as: @{}", selected.login),
-        "Posting as: @LOGIN",
-    );
+    let snapshot = stdout
+        .replace(
+            &format!("Posting as: @{}", selected.login),
+            "Posting as: @LOGIN",
+        )
+        .replace("Private body.", "MESSAGE_BODY");
     insta::allow_duplicates! {
         insta::assert_snapshot!(snapshot, @r"
         issue_comment https://github.com/acme/widgets/pull/123#issuecomment-4002
         ---
         @mona https://github.com/acme/widgets/pull/123#issuecomment-4002
 
-        Private body.
+        MESSAGE_BODY
 
         <!-- vk-reply:6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a -->
         ---
