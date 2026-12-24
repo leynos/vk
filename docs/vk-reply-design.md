@@ -622,7 +622,9 @@ checked is the file read:
   `invalid_configuration`.
 
 `watch` already provides that reader as `fs_access::read_private_file`, the one
-module permitted to acquire ambient authority, and `reply` reuses it. The
+module permitted to acquire ambient authority, and `reply` reuses it. That
+reader fills one preallocated zeroizing buffer without reallocating and returns
+a zeroizing string, so secret bytes are cleared on success and failure. The
 `[reply]` table is parsed from the bytes that this reader returned, so the file
 checked is the file parsed.
 

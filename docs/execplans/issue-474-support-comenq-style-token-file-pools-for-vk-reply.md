@@ -265,6 +265,11 @@ second token available, and a copied body by the other account.
   preview, posting, refusal, rate-limit, reconciliation and deduplication
   outcomes, and added redacted human and JSON preview snapshots for both
   synthetic identities.
+- [x] 2026-12-24. Made the private-file reader fill one preallocated zeroizing
+  byte buffer (64 KiB plus one growth byte), reject a growing file after the
+  read, validate UTF-8 in place, and reuse the allocation for the returned
+  zeroizing string; added growth and chunked UTF-8 tests and split the
+  private-file tests into `src/fs_access/tests/private_file.rs`.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -292,13 +297,13 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
-- Record a code-budget escalation: test and fixture code totals 2,133 net lines
+- Record a code-budget escalation: test and fixture code totals 2,219 net lines
   against the 1,600-line tolerance once the Gherkin specification is included.
-  The 533-line overrun comes from lint-driven helper extraction, CodeScene's
+  The 619-line overrun comes from lint-driven helper extraction, CodeScene's
   structured-argument refactors, read-only permission coverage, exact route
-  assertions and snapshots for both identities, and keeping the full pool
-  scenario suite; it is accepted rather than suppressing lints or removing
-  behavioural coverage.
+  assertions and snapshots for both identities, the zeroizing bounded reader
+  and its growth/UTF-8 tests, and keeping the full pool scenario suite; it is
+  accepted rather than suppressing lints or removing behavioural coverage.
 
 ## Outcomes & retrospective
 
@@ -324,11 +329,11 @@ hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
 and `make nixie` all pass. Added or changed Rust source, tests and loopback
-fixtures total 1,997 net lines across 25 Rust files. Including the 136-line
-Gherkin behavioural specification, test and fixture code totals 2,133 net
-lines, exceeding the 1,600-line code budget by 533 lines (33.3%); the decision
+fixtures total 2,083 net lines across 27 Rust files. Including the 136-line
+Gherkin behavioural specification, test and fixture code totals 2,219 net
+lines, exceeding the 1,600-line code budget by 619 lines (38.7%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
-index) totals 252 net lines, within budget. Configuration changes: 0.
+index) totals 257 net lines, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design
