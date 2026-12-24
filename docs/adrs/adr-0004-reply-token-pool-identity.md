@@ -78,6 +78,7 @@ lifecycle exclusion remain unchanged.
 
 [ADR 0012](adr-0012-shared-app-authentication-for-commands.md) moves `vk pr`,
 `vk issue`, and `vk resolve` to optional GitHub App authentication. Because ADR
-004 rejects the App for replies, `vk resolve --message` is refused whenever the
-App identity is selected; replies still use the dedicated posting identity
-above. The REST reply helper is never used with an App installation token.
+004 rejects the App for the `vk reply` command, `vk resolve --message` is
+refused whenever the App identity is selected; on the personal path,
+`--message` keeps posting with the personal token. The REST reply helper is
+never used with an App installation token.
