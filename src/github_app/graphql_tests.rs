@@ -1,16 +1,14 @@
-//! Tests for App GraphQL retries, redaction, and mutation outcomes.
+//! Tests for App GraphQL retries and redaction.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use graphql_client::GraphQLQuery;
 use octocrab::jsonwebtoken::EncodingKey;
 use ortho_config::MapEnv;
 use serde_json::{Value, json};
 
 use super::{AppGraphql, AppRuntime, AppRuntimeParts, MAX_READ_ATTEMPTS, READ_RETRY_BASE_DELAY};
-use crate::VkError;
-use crate::api::{GraphqlExecutor, Transcript, open_transcript};
+use crate::api::{Transcript, open_transcript};
 use crate::fs_access::read_to_string;
 use crate::github_app::api::{ApiOrigin, Secret};
 use crate::github_app::budget::{LedgerStore, Reserves};
@@ -19,16 +17,6 @@ use crate::github_app::clock::fake::FakeClock;
 use crate::github_app::host_config::HostConfig;
 use crate::github_app::http::{HttpError, fake::FakeHttp};
 use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
-
-/// Minimal paginated operation used to exercise the executor trait.
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/schema.docs.graphql",
-    query_path = "graphql/test_pagination.graphql",
-    variables_derives = "Clone",
-    response_derives = "Debug, Clone, PartialEq"
-)]
-struct PageTestQuery;
 
 /// A successful GraphQL response with the given data.
 fn ok_body(data: &Value) -> Value {
@@ -77,6 +65,9 @@ fn payload() -> Value {
         "variables": { "secret": "payload-sentinel" }
     })
 }
+
+#[path = "graphql_outcome_tests.rs"]
+mod outcome_tests;
 
 #[tokio::test]
 async fn reads_retry_transient_transport_failure() {
@@ -225,36 +216,6 @@ async fn responses_echoing_a_token_are_redacted_and_not_transcribed() {
 }
 
 #[tokio::test]
-async fn mutation_reports_uncertain_outcome_when_response_is_lost() {
-    let http = FakeHttp::default();
-    http.fail(HttpError::Timeout);
-    let temp = tempfile::tempdir().expect("create state directory");
-    let runtime = runtime(http, temp.path());
-    let client = client(&runtime, None);
-
-    let error = client
-        .mutate::<Value>(&payload(), "ResolveMutation")
-        .await
-        .expect_err("a lost mutation response is uncertain");
-
-    assert!(
-        matches!(error, VkError::AppMutationUncertain(_)),
-        "the error is an uncertain mutation outcome: {error:?}"
-    );
-    assert!(
-        error
-            .to_string()
-            .contains("check the review thread before retrying"),
-        "the error tells the caller what to check: {error}"
-    );
-    assert_eq!(
-        runtime.http.sent().len(),
-        1,
-        "a mutation is never retried automatically"
-    );
-}
-
-#[tokio::test]
 async fn transcript_records_only_operation_and_status() {
     let http = FakeHttp::default();
     http.reply(
@@ -282,31 +243,5 @@ async fn transcript_records_only_operation_and_status() {
     assert!(
         !recorded.contains("response-sentinel") && !recorded.contains("payload-sentinel"),
         "neither request variables nor response content are recorded: {recorded}"
-    );
-}
-
-#[tokio::test]
-async fn executor_mutation_uses_one_attempt_and_reports_uncertainty() {
-    let http = FakeHttp::default();
-    http.fail(HttpError::Transport);
-    let temp = tempfile::tempdir().expect("create state directory");
-    let runtime = runtime(http, temp.path());
-    let client = client(&runtime, None);
-
-    let error = <AppGraphql<'_, FakeHttp, FakeClock> as GraphqlExecutor>::run_mutation_as::<
-        PageTestQuery,
-        Value,
-    >(&client, page_test_query::Variables { cursor: None })
-    .await
-    .expect_err("a lost mutation response is uncertain");
-
-    assert!(
-        matches!(error, VkError::AppMutationUncertain(_)),
-        "the executor preserves uncertainty through its trait method: {error:?}"
-    );
-    assert_eq!(
-        runtime.http.sent().len(),
-        1,
-        "the trait mutation path never retries"
     );
 }

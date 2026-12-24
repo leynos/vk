@@ -71,6 +71,10 @@ the App keep their previous personal-token behaviour, and an explicit
 - [x] Process coverage added for shared ledger admission across commands and
       `vk watch`, paginated fork branch lookup, resolved discussion fragments,
       and echoed-token redaction in errors and transcripts.
+- [x] Follow-up assessment repairs implemented: an invalid explicit repository
+      errors without Git fallback, ambiguous or null mutation responses report
+      an uncertain outcome, rate-limited HTTP 403 replies classify as rate
+      limiting, and reverse-direction ledger admission is covered.
 - [ ] Live permission and mutation verification observed (pending operator
       authorization).
 
@@ -97,6 +101,15 @@ revision updated for the follow-up assessment. The assessment's verification
 gaps for cross-command/watch admission, multi-page fork and fragment lookups,
 and failed-response redaction now have process coverage; live GitHub
 verification remains pending separate authorization.
+
+The ExecPlan follow-up assessment on head `4e47bcb` (reply `8026876654`) found
+three defects and one coverage gap: an invalid explicit repository fell back to
+`FETCH_HEAD` or `origin`; ambiguous successful mutation responses and a null
+`resolveReviewThread` payload were not uniformly uncertain; a rate-limited HTTP
+403 was classified as a permission refusal; and the ledger tests lacked the
+direction where commands exhaust the allowance before `vk watch`. Each is
+addressed in code and covered by unit or process tests. The earlier findings
+were confirmed repaired.
 
 Community reports indicate `resolveReviewThread` may require `contents: write`
 on some installations even when `pull_requests: write` is granted. The

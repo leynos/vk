@@ -119,6 +119,17 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
+    fn rejects_invalid_default_repo_without_fallback(git_repo_on_feature_branch: ResolverFixture) {
+        let Err(error) = git_repo_on_feature_branch.resolve(Some("owner/repo?x")) else {
+            panic!("an invalid --repo must not fall back to git");
+        };
+        assert!(
+            matches!(error, VkError::InvalidRef),
+            "invalid repository must be an invalid reference: {error:?}"
+        );
+    }
+
+    #[rstest]
     fn returns_repo_from_default_repo_when_provided(git_repo_on_feature_branch: ResolverFixture) {
         let result = git_repo_on_feature_branch.resolve(Some("owner/repo"));
         let ctx = result.expect("should resolve successfully");

@@ -270,6 +270,26 @@ fn bare_number_falls_back_to_origin_without_fetch_head(#[case] resource_type: Re
 #[rstest]
 #[case::pull_request(ResourceType::PullRequest)]
 #[case::issue(ResourceType::Issues)]
+fn bare_number_rejects_invalid_explicit_repo_without_fallback(#[case] resource_type: ResourceType) {
+    let fixture = fork_and_upstream_fixture();
+
+    let error = parse_reference(
+        "3",
+        DefaultRepo::from(Some("owner/repo?x")),
+        resource_type,
+        Some(fixture.path()),
+    )
+    .expect_err("invalid explicit repo must not fall back to FETCH_HEAD or origin");
+
+    assert!(
+        matches!(error, VkError::InvalidRef),
+        "invalid explicit repo is an invalid reference: {error:?}"
+    );
+}
+
+#[rstest]
+#[case::pull_request(ResourceType::PullRequest)]
+#[case::issue(ResourceType::Issues)]
 fn bare_number_prefers_fetch_head_over_origin(#[case] resource_type: ResourceType) {
     let fixture = fork_and_upstream_fixture();
 

@@ -95,12 +95,15 @@ data it later reads.
   identity in ADR 004 belongs to `vk reply`.
 - App GraphQL reads retry transient transport failures and server errors for at
   most three attempts, with a fresh ledger admission for each attempt.
-  Mutations are sent once. When a mutation response is lost or ambiguous,
-  `vk resolve` reports an uncertain outcome and tells the user to check the
-  review thread before retrying.
+  Mutations are sent once. When a mutation response is lost, fails to decode,
+  or carries no resolved-thread payload, `vk resolve` reports an uncertain
+  outcome and tells the user to check the review thread before retrying. A
+  rate-limited HTTP 403 reply is classified as a rate limit rather than a
+  permission refusal.
 - Repository owner and name segments are validated as path-safe before an App
   request is signed or sent, so repository text cannot change the request
-  target.
+  target. An explicitly supplied default repository that fails validation is
+  rejected rather than replaced by `FETCH_HEAD` or `origin`.
 - The App credential stays inside the metered adapter. Installation tokens are
   sent only through `ApiClient` and admitted and settled by the shared
   `FileBudget`; they never pass through the personal GraphQL client's
