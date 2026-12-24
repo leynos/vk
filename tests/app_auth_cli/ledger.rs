@@ -119,3 +119,31 @@ fn command_sends_nothing_when_watch_left_allowance_at_the_reserve() {
         "the command sends no request while the ledger refuses admission"
     );
 }
+
+#[test]
+fn watch_sends_nothing_when_command_left_allowance_at_the_reserve() {
+    let harness = Harness::new();
+    harness.github.grant_graphql(1001);
+    harness.github.enqueue_graphql(&issue_body("One", "Body"));
+
+    let issue = harness.run(&["issue", ISSUE_URL]);
+    assert_eq!(issue.code, 0, "the issue is printed: {issue:?}");
+    harness
+        .github
+        .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    let before = harness.github.graphql_requests();
+    let watch = harness.run(&["watch", PR_URL, "--json", "--timeout", "3s"]);
+
+    assert_eq!(watch.code, 8, "the watch stops at the reserve: {watch:?}");
+    let document = watch.stderr_document();
+    assert_eq!(
+        document.pointer("/last_observation/blocking"),
+        Some(&json!("quota_reserve")),
+        "the watch reports the shared reserve: {document}"
+    );
+    assert_eq!(
+        harness.github.graphql_requests(),
+        before,
+        "the watch sends no checks read after the command consumed the allowance"
+    );
+}

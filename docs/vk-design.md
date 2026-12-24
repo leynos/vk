@@ -160,10 +160,11 @@ App sign-in, `watch-host.toml` loader, and request ledger under
 [src/github_app/](../src/github_app/); [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md)
 records that boundary and the per-command permissions. The App GraphQL adapter
 keeps response text out of diagnostics and transcripts, retries transient read
-failures within a fixed bound, and sends mutations once with an uncertain
-outcome reported when the response is lost. Commands without App configuration
-keep the personal-token path. `vk context` writes a machine-readable
-description of every command, assembled in
+failures within a fixed bound, classifies rate-limited 403 replies as rate
+limits, and sends mutations once with an uncertain outcome reported when the
+response is lost, ambiguous, or lacks the expected payload. Commands without
+App configuration keep the personal-token path. `vk context` writes a
+machine-readable description of every command, assembled in
 [src/agent_context.rs](../src/agent_context.rs) from the parser's own grammar.
 
 ### CLI arguments
@@ -402,7 +403,8 @@ order, when they have to map a bare PR or issue number to a GitHub repository:
 
 1. **`--repo` flag or `VK_REPO`** — the configured default, parsed via
    `parse_repo_str`. Highest precedence because the user has stated it
-   explicitly.
+   explicitly. A value that fails validation is an error; it never falls
+   through to the Git-derived sources.
 2. **`.git/FETCH_HEAD`** — populated by `git fetch`. In fork workflows it
    continues to point at the upstream repository where pull requests live, so
    it must beat `origin`.

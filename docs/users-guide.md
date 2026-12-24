@@ -59,6 +59,10 @@ The same value can be supplied through `VK_REPO` or a configuration file:
 repo = "leynos/vk"
 ```
 
+An explicitly supplied repository value that fails validation is rejected as an
+invalid reference; `vk` does not fall back to `FETCH_HEAD` or `origin`. Only an
+absent default repository uses those Git sources.
+
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's
 `[cmds.<name>]` section, and it replaces automatic file discovery; environment
@@ -178,8 +182,9 @@ to `vk reply`.
 App reads retry transient transport failures and server errors for up to three
 attempts, each admitted through the shared request ledger. Mutations are sent
 once and never retried automatically. If a mutation response is lost,
-`vk resolve` reports that the outcome is uncertain and tells you to check the
-review thread before running it again.
+ambiguous, or carries no resolved-thread payload, `vk resolve` reports that the
+outcome is uncertain and tells you to check the review thread before running it
+again.
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested
@@ -493,9 +498,10 @@ configured reserve unspent, send at most four requests at once, and all honour
 a pause that GitHub asked any one of them for.
 
 App diagnostics report the failure class and requested permissions without
-quoting GitHub response bodies. With `--transcript`, App-authenticated requests
-record only the GraphQL operation name and HTTP status, never request variables
-or response content.
+quoting GitHub response bodies. A rate-limited HTTP 403 response is reported as
+rate limiting rather than as a missing permission. With `--transcript`,
+App-authenticated requests record only the GraphQL operation name and HTTP
+status, never request variables or response content.
 
 A request the ledger does not admit is not sent. The watch waits and asks
 again, and if the deadline arrives first it exits with code 8 and one of these

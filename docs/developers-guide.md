@@ -310,8 +310,11 @@ Rules that hold across watch and the shared App modules it uses:
   response text, and App transcripts record only the operation and status.
   `AppGraphql` retries transient read failures within a fixed attempt bound and
   fresh ledger admission per attempt; mutations are single-attempt and report a
-  lost response as `VkError::AppMutationUncertain`. Repository owner and name
-  segments pass `repo_segment::is_valid_segment` before URL construction.
+  lost, undecodable, or null-payload response as
+  `VkError::AppMutationUncertain`. Repository owner and name segments pass
+  `repo_segment::is_valid_segment` before URL construction. An explicitly
+  supplied default repository that fails validation returns `InvalidRef`
+  instead of falling back to `FETCH_HEAD` or `origin`.
 - Time comes from `github_app::clock::Clock`. Tests use
   `github_app::clock::fake::FakeClock`, which advances only when something
   sleeps on it, so no watch unit test waits.
@@ -333,7 +336,9 @@ Rules that hold across watch and the shared App modules it uses:
   limit. GitHub names some limits only in the body, in a 403 message or a
   GraphQL error of an answer with status 200, so it reads both, and
   `ApiClient::send` settles the resulting pause with the ledger before any
-  caller decodes the reply.
+  caller decodes the reply. `AppGraphql` applies the same test before mapping a
+  non-success status, so a rate-limited 403 is reported as `RateLimited`, not
+  `PermissionDenied`.
 - Every request is admitted by `github_app::budget::Budget` inside
   `github_app::api::ApiClient` (in `send`, or `open_stream` for the event
   stream) and settled there with the response's rate headers; nothing else
