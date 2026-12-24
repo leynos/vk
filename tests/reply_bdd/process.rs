@@ -229,7 +229,13 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         assert!(!trace.contains(private), "trace exposed a private field");
     }
-    insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains("Posting as: @writer"),
+        "preview must name the verified posting login"
+    );
+    let snapshot = stdout.replace("Posting as: @writer", "Posting as: @LOGIN");
+    insta::assert_snapshot!(snapshot, @r"
     issue_comment https://github.com/acme/widgets/pull/123#issuecomment-4002
     ---
     @mona https://github.com/acme/widgets/pull/123#issuecomment-4002
@@ -238,7 +244,7 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
 
     <!-- vk-reply:6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a -->
     ---
-    Posting as: @writer
+    Posting as: @LOGIN
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
     Ok(())

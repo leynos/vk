@@ -48,11 +48,15 @@ fn preview(world: &RefCell<World>) {
         message.ends_with(&format!("<!-- vk-reply:{} -->", github::PREVIOUS)),
         "place the supplied ID in the hidden marker"
     );
-    insta::assert_snapshot!(contract(document, &["/schema_version", "/kind", "/posting_login",
+    assert_eq!(
+        document.get("posting_login"),
+        Some(&json!(github::LOGIN_A)),
+        "preview must report the verified posting login"
+    );
+    insta::assert_snapshot!(contract(document, &["/schema_version", "/kind",
         "/tracking/placement", "/tracking/response_requested", "/requests/rest", "/exit_code"]), @r#"
     /schema_version = "1"
     /kind = "vk.reply.preview"
-    /posting_login = "writer"
     /tracking/placement = "marker"
     /tracking/response_requested = false
     /requests/rest = 2

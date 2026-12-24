@@ -25,7 +25,9 @@ so several dedicated reviewer accounts can be provisioned and selected
 explicitly for one invocation. This change keeps the singular setting working
 unchanged.
 
-After this change an operator can configure:
+After this change an operator can configure the following where systemd's
+`LoadCredential` supplies `CREDENTIALS_DIRECTORY`; outside systemd, replace the
+`${CREDENTIALS_DIRECTORY}/` prefix with a `~/` path:
 
 ```toml
 [reply]
@@ -264,7 +266,7 @@ second token available, and a copied body by the other account.
 - Follow the CodeRabbit coding plan: selection by credential basename through
   a CLI-only flag, fail-closed conflict/empty handling, and restricted
   `${CREDENTIALS_DIRECTORY}/` expansion through the injected environment.
-- Keep singular configuration behavior unchanged and reject mixing the two
+- Keep singular configuration behaviour unchanged and reject mixing the two
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.

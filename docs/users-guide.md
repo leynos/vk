@@ -198,7 +198,9 @@ lifecycle_login = "octocat"
 ```
 
 To provision several dedicated reviewer accounts, list their private token
-files instead and omit `github_token_file`:
+files instead and omit `github_token_file`. The example below assumes systemd's
+`LoadCredential` supplies `CREDENTIALS_DIRECTORY`; outside systemd, replace the
+`${CREDENTIALS_DIRECTORY}/` prefix with a `~/` path:
 
 ```toml
 [reply]
@@ -255,7 +257,8 @@ vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md 
   --posting-credential reply-reviewer-a --dry-run
 vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
   --posting-credential reply-reviewer-a
-vk reply '123#discussion_r789' --repo OWNER/REPO --json -F - <<'EOF_REPLY'
+vk reply '123#discussion_r789' --repo OWNER/REPO \
+  --posting-credential reply-reviewer-a --json -F - <<'EOF_REPLY'
 Fixed in `a1b2c3d`. The bound is now checked before the read.
 EOF_REPLY
 ```
