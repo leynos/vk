@@ -94,7 +94,9 @@ impl PolicyScript {
         let asks_for_withheld = permissions
             .keys()
             .any(|name| self.withheld_permissions.contains(name));
-        !(self.is_administration_withheld && asks_for_administration) && !asks_for_withheld
+        let is_refused =
+            asks_for_withheld || (self.is_administration_withheld && asks_for_administration);
+        !is_refused
     }
 
     /// Answer a read of `part` of the policy.
