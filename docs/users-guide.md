@@ -212,11 +212,11 @@ lifecycle_login = "octocat"
 ```
 
 On Unix, every token file and the default configuration file must have no group
-or other permission bits; files you create can use `chmod 600`. Files supplied
-read-only by systemd's `LoadCredential` are already private and should not be
-modified. Each token file must contain a single token, and the trimmed values
-must be distinct. Every pool member is checked, including unselected files.
-Pool paths may be absolute, begin with `~/`, or begin with
+or other permission bits; operator-created files can use `chmod 600`. Files
+supplied read-only by systemd's `LoadCredential` are already private and should
+not be modified. Each token file must contain a single token, and the trimmed
+values must be distinct. Every pool member is checked, including unselected
+files. Pool paths may be absolute, begin with `~/`, or begin with
 `${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential` directory; that
 directory value must be absolute and the relative suffix must not traverse
 parent directories. Other leading placeholders are rejected before any token
