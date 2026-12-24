@@ -19,11 +19,9 @@ reaches equilibrium.
 `vk reply` currently reads one posting credential from
 `[reply].github_token_file` in the checked default host configuration. The
 operator wants to name a pool of token files in the same trusted table,
-mirroring
-[Comenq's token-file configuration](https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml),
-so several dedicated reviewer accounts can be provisioned and selected
-explicitly for one invocation. This change keeps the singular setting working
-unchanged.
+mirroring [Comenq's token-file configuration][comenq-config], so several
+dedicated reviewer accounts can be provisioned and selected explicitly for one
+invocation. This change keeps the singular setting working unchanged.
 
 After this change an operator can configure the following where systemd's
 `LoadCredential` supplies `CREDENTIALS_DIRECTORY`; outside systemd, replace the
@@ -342,3 +340,5 @@ without suppressing lints.
 
 Initial plan created 24 December 2026 from issue #474, the CodeRabbit coding
 plan and the merged #473 implementation.
+
+[comenq-config]: https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml

@@ -15,10 +15,8 @@ decisions stay in force.
 `vk reply` was implemented with one dedicated posting credential in
 `[reply].github_token_file`. Operators provisioning several reviewer accounts
 want to configure a pool of token files in the same trusted host table,
-mirroring
-[Comenq's token-file configuration](https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml).
-A pool must not make attribution unpredictable or turn a refusal into a
-credential rotation.
+mirroring [Comenq's token-file configuration][comenq-config]. A pool must not
+make attribution unpredictable or turn a refusal into a credential rotation.
 
 ## Decision drivers
 
@@ -85,3 +83,5 @@ credential fails the identity preflight before any write. Authorship remains
 one explicit account per invocation. This amends ADR 004's exclusion of a file
 list and selection, while preserving its dedicated identity, trust boundary and
 recovery rules.
+
+[comenq-config]: https://github.com/leynos/comenq/blob/main/packaging/config/comenqd.toml
