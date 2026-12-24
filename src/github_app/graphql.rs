@@ -17,7 +17,8 @@ use super::host_config::HostConfig;
 use super::http::HttpPort;
 use crate::VkError;
 use crate::api::{
-    GraphqlExecutor, Transcript, decode_graphql_response, non_success_error, write_transcript,
+    GraphqlExecutor, Transcript, TranscriptEntry, decode_graphql_response, non_success_error,
+    write_transcript,
 };
 
 /// Shared host, transport, clock, and ledger state for one App-backed command.
@@ -36,22 +37,30 @@ pub(crate) struct AppRuntime<H, C> {
     store: LedgerStore,
 }
 
+/// Already validated dependencies for one App runtime.
+pub(crate) struct AppRuntimeParts<H, C> {
+    /// Validated host configuration.
+    pub(crate) host: HostConfig,
+    /// Signing key for installation-token requests.
+    pub(crate) key: EncodingKey,
+    /// Transport used for every request.
+    pub(crate) http: H,
+    /// Time source for JWT claims and ledger leases.
+    pub(crate) clock: C,
+    /// Shared request ledger.
+    pub(crate) store: LedgerStore,
+}
+
 impl<H: HttpPort, C: Clock> AppRuntime<H, C> {
     /// Build a runtime from already validated parts.
-    pub(crate) fn new(
-        host: HostConfig,
-        key: EncodingKey,
-        http: H,
-        clock: C,
-        store: LedgerStore,
-    ) -> Self {
+    pub(crate) fn new(parts: AppRuntimeParts<H, C>) -> Self {
         Self {
-            host,
-            key,
-            http,
+            host: parts.host,
+            key: parts.key,
+            http: parts.http,
             counts: RequestCounts::default(),
-            clock,
-            store,
+            clock: parts.clock,
+            store: parts.store,
         }
     }
 
@@ -135,10 +144,12 @@ impl<H: HttpPort, C: Clock> GraphqlExecutor for AppGraphql<'_, H, C> {
         let body = String::from_utf8_lossy(response.body());
         write_transcript(
             self.transcript.as_ref(),
-            &payload,
-            &operation,
-            status,
-            &body,
+            TranscriptEntry {
+                payload: &payload,
+                operation: &operation,
+                status,
+                body: &body,
+            },
         )
         .await;
         if !(200..300).contains(&status) {

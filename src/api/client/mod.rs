@@ -31,7 +31,7 @@ use self::types::GraphQLResponse;
 use super::retry::{RetryConfig, build_retry_builder, should_retry};
 
 pub(crate) use self::metrics::record_page_limit;
-pub(crate) use self::transcript::{Transcript, open_transcript, write_transcript};
+pub(crate) use self::transcript::{Transcript, TranscriptEntry, open_transcript, write_transcript};
 pub use self::types::{Endpoint, Token};
 
 #[cfg(test)]
@@ -212,10 +212,12 @@ impl GraphQLClient {
             .await?;
         write_transcript(
             self.transcript.as_ref(),
-            payload,
-            operation,
-            resp.status,
-            &resp.body,
+            TranscriptEntry {
+                payload,
+                operation,
+                status: resp.status,
+                body: &resp.body,
+            },
         )
         .await;
         if !(200..300).contains(&resp.status) {
