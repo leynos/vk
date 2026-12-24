@@ -13,6 +13,7 @@ struct Preview {
     /// Fixture login for the selected credential.
     login: &'static str,
     /// Fixture credential label used on every request.
+    #[cfg(unix)]
     label: &'static str,
 }
 
@@ -20,11 +21,13 @@ const PREVIEWS: [Preview; 2] = [
     Preview {
         selector: github::NAME_A,
         login: github::LOGIN_A,
+        #[cfg(unix)]
         label: github::LABEL_A,
     },
     Preview {
         selector: github::NAME_B,
         login: github::LOGIN_B,
+        #[cfg(unix)]
         label: github::LABEL_B,
     },
 ];
