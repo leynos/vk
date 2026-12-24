@@ -33,6 +33,16 @@ pub fn read_transcript(path: &Path) -> Vec<Value> {
         .collect()
 }
 
+/// Return whether a transcript file exists at `path`.
+pub fn transcript_exists(path: &Path) -> bool {
+    let name = path.file_name().expect("transcript path has a file name");
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Dir::open_ambient_dir(parent, ambient_authority()).is_ok_and(|directory| directory.exists(name))
+}
+
 /// Assert transcript entries record the expected operations in order.
 ///
 /// # Panics

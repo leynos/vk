@@ -267,6 +267,29 @@ pub async fn run_issue(
     Ok(())
 }
 
+/// Build resolve options from global and subcommand arguments.
+///
+/// The reply message, timeout, and connection timeout are present only when
+/// the `unstable-rest-resolve` feature is enabled.
+fn resolve_options(
+    global: &GlobalArgs,
+    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
+) -> resolve::ResolveOptions<'_> {
+    resolve::ResolveOptions {
+        transcript: global.transcript.as_deref(),
+        #[cfg(feature = "unstable-rest-resolve")]
+        message,
+        #[cfg(feature = "unstable-rest-resolve")]
+        timeout: Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS)),
+        #[cfg(feature = "unstable-rest-resolve")]
+        connect_timeout: Duration::from_secs(
+            global
+                .connect_timeout
+                .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
+        ),
+    }
+}
+
 /// Run the `resolve` command to resolve a pull request comment.
 ///
 /// Parameters:
@@ -291,47 +314,21 @@ pub async fn run_resolve(
     if token.is_empty() {
         return Err(VkError::MissingAuth);
     }
-    #[cfg(feature = "unstable-rest-resolve")]
-    {
-        let http_timeout =
-            Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS));
-        let connect_timeout = Duration::from_secs(
-            global
-                .connect_timeout
-                .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
-        );
-        resolve::resolve_comment(
-            &token,
-            resolve::CommentRef {
-                repo: &repo,
-                pull_number: number,
-                comment_id,
-            },
-            global.transcript.as_deref(),
-            args.message,
-            http_timeout,
-            connect_timeout,
-        )
-        .await
-    }
-    #[cfg(not(feature = "unstable-rest-resolve"))]
-    {
-        #[expect(
-            unused_variables,
-            reason = "message is only used with unstable-rest-resolve enabled"
-        )]
-        let message = args.message;
-        resolve::resolve_comment(
-            &token,
-            resolve::CommentRef {
-                repo: &repo,
-                pull_number: number,
-                comment_id,
-            },
-            global.transcript.as_deref(),
-        )
-        .await
-    }
+    let options = resolve_options(
+        global,
+        #[cfg(feature = "unstable-rest-resolve")]
+        args.message,
+    );
+    resolve::resolve_comment(
+        &token,
+        resolve::CommentRef {
+            repo: &repo,
+            pull_number: number,
+            comment_id,
+        },
+        options,
+    )
+    .await
 }
 
 /// Return whether `value` names a UTF-8 locale according to `pattern`.

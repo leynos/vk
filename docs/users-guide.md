@@ -175,10 +175,14 @@ with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic.
 
-The global `--transcript PATH` option records each GraphQL request and response
-made during resolution as JSON Lines, after any reply that is posted. If the
-transcript file cannot be opened, `vk` logs a warning and continues without
-recording, matching the other GraphQL commands.
+The global `--transcript PATH` option, also configurable through
+`VK_TRANSCRIPT`, records each GraphQL request and response made during
+resolution as JSON Lines, after any reply that is posted. REST reply traffic is
+not included. The transcript file is created or truncated after any reply that
+is posted, before the GraphQL lookup starts, and its entries contain request
+and response data that may include sensitive repository content; protect the
+file accordingly. If the transcript cannot be opened, `vk` logs a warning and
+continues without recording, matching the other GraphQL commands.
 
 ### GraphQL networking limitations
 

@@ -30,9 +30,26 @@ pub struct CommentRef<'a> {
     pub comment_id: u64,
 }
 
+/// Options controlling comment resolution.
+#[derive(Debug)]
+pub struct ResolveOptions<'a> {
+    /// Optional path for recording GraphQL requests and responses as JSON
+    /// Lines.
+    pub transcript: Option<&'a Path>,
+    /// Reply text to post before resolving.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub message: Option<String>,
+    /// Total deadline applied to the REST reply.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub timeout: Duration,
+    /// Connection deadline applied to the REST reply.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub connect_timeout: Duration,
+}
+
 /// Resolve a pull request review comment and optionally post a reply.
 ///
-/// When `transcript` is provided, each GraphQL request and response is
+/// When `options.transcript` is provided, each GraphQL request and response is
 /// recorded to that file. If the transcript file cannot be opened, a warning
 /// is logged and resolution continues without recording.
 ///
@@ -44,13 +61,13 @@ pub struct CommentRef<'a> {
 /// Basic usage:
 ///
 /// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ResolveOptions}, VkError};
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
 /// resolve_comment(
 ///     "token",
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     None,
+///     ResolveOptions { transcript: None },
 /// ).await?;
 /// # Ok(())
 /// # }
@@ -60,7 +77,7 @@ pub struct CommentRef<'a> {
 /// `unstable-rest-resolve`):
 ///
 /// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ResolveOptions}, VkError};
 /// use std::path::Path;
 /// use std::time::Duration;
 /// # async fn run() -> Result<(), VkError> {
@@ -68,10 +85,12 @@ pub struct CommentRef<'a> {
 /// resolve_comment(
 ///     "token",
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     Some(Path::new("graphql.jsonl")),
-///     Some(String::from("Thanks")),
-///     Duration::from_secs(10),
-///     Duration::from_secs(5),
+///     ResolveOptions {
+///         transcript: Some(Path::new("graphql.jsonl")),
+///         message: Some(String::from("Thanks")),
+///         timeout: Duration::from_secs(10),
+///         connect_timeout: Duration::from_secs(5),
+///     },
 /// ).await?;
 /// # Ok(())
 /// # }
@@ -80,10 +99,7 @@ pub struct CommentRef<'a> {
 pub async fn resolve_comment(
     token: &str,
     reference: CommentRef<'_>,
-    transcript: Option<&Path>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-    #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
-    #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
+    options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
     let span = debug_span!(
         "resolve_comment",
@@ -93,6 +109,15 @@ pub async fn resolve_comment(
         comment_id = reference.comment_id
     );
     let _enter = span.enter();
+    #[cfg(feature = "unstable-rest-resolve")]
+    let ResolveOptions {
+        transcript,
+        message,
+        timeout,
+        connect_timeout,
+    } = options;
+    #[cfg(not(feature = "unstable-rest-resolve"))]
+    let ResolveOptions { transcript } = options;
     #[cfg(feature = "unstable-rest-resolve")]
     if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
         let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
