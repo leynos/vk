@@ -268,13 +268,14 @@ pub(crate) async fn resolve_thread<E: GraphqlExecutor + ?Sized>(
 ) -> Result<(), VkError> {
     // The mutation's response is intentionally unconsumed beyond a successful
     // deserialization, so the generated `ResponseData` is discarded.
-    let _ = run_operation::<E, ResolveReviewThreadMutation>(
-        gql,
-        resolve_review_thread_mutation::Variables {
+    let _ = gql
+        .run_mutation_as::<
+            ResolveReviewThreadMutation,
+            resolve_review_thread_mutation::ResponseData,
+        >(resolve_review_thread_mutation::Variables {
             id: thread_id.to_string(),
-        },
-    )
-    .await?;
+        })
+        .await?;
     Ok(())
 }
 

@@ -116,22 +116,43 @@ pub(super) fn empty_page(page: EmptyPage) -> Value {
     })
 }
 
-/// A branch lookup returning pull request 7.
+/// A branch lookup page returning one candidate from `owner`.
 #[must_use]
-pub(super) fn branch_pr(number: u64) -> Value {
+pub(super) fn branch_pr_page(number: u64, owner: &str, next_cursor: Option<&str>) -> Value {
     json!({
         "data": {
             "repository": {
                 "pullRequests": {
                     "nodes": [{
                         "number": number,
-                        "headRepository": { "owner": { "login": "leynos" } }
+                        "headRepository": { "owner": { "login": owner } }
                     }],
-                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                    "pageInfo": {
+                        "hasNextPage": next_cursor.is_some(),
+                        "endCursor": next_cursor
+                    }
                 }
             }
         }
     })
+}
+
+/// A branch lookup returning pull request 7 from the checkout's owner.
+#[must_use]
+pub(super) fn branch_pr(number: u64) -> Value {
+    branch_pr_page(number, "leynos", None)
+}
+
+/// Parse every GraphQL request body sent to the stub.
+#[must_use]
+pub(super) fn graphql_bodies(harness: &Harness) -> Vec<Value> {
+    harness
+        .github
+        .requests()
+        .into_iter()
+        .filter(|request| request.path == "/graphql")
+        .filter_map(|request| serde_json::from_str::<Value>(&request.body).ok())
+        .collect()
 }
 
 /// A thread lookup containing comment 123 in thread `PRRT_1`.

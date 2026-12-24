@@ -27,6 +27,7 @@ mod main_tests;
 mod printer;
 mod ref_parser;
 mod reply;
+mod repo_segment;
 mod resolve;
 mod review_threads;
 mod reviews;
