@@ -255,6 +255,14 @@ fn pool_ignores_project_configuration(world: RefCell<World>) {
 
 #[scenario(
     path = "tests/features/reply.feature",
+    name = "Host pool selection ignores an environment-selected project file"
+)]
+fn pool_ignores_environment_selected_configuration(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
     name = "Refuse the lifecycle account without trying another pool entry"
 )]
 fn pool_lifecycle_account(world: RefCell<World>) {
