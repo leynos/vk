@@ -641,8 +641,9 @@ of whitespace and control characters, and at most 255 bytes long. Then:
   shape, is `token_file_invalid`.
 
 Diagnostics omit paths, contents and supplied names. Missing or unknown
-settings and a wrongly typed list are configuration errors. No automatic
-selection, rotation or fallback exists.
+settings and a wrongly typed list are configuration errors. A pool with more
+than one entry has no automatic selection, rotation or fallback; a one-entry
+pool selects its sole file when `--posting-credential` is omitted.
 
 ### Establishing the lifecycle identity
 
