@@ -80,8 +80,8 @@ Existing installations need no migration. A host with multiple pool entries
 must pass `--posting-credential` on each invocation; the selector cannot come
 from project configuration or an environment preference. Every pool member must
 be readable, private and valid even when unselected, so an unreadable, exposed
-or malformed file stops the command before any request; an expired credential
-fails the identity preflight before any write. Authorship remains one explicit
-account per invocation. This amends ADR 004's exclusion of a file list and
-selection, while preserving its dedicated identity, trust boundary and recovery
-rules.
+or malformed file stops the command before any request; an expired selected
+credential fails the identity preflight before any write. Authorship remains
+one explicit account per invocation. This amends ADR 004's exclusion of a file
+list and selection, while preserving its dedicated identity, trust boundary and
+recovery rules.

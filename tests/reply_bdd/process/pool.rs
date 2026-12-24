@@ -25,8 +25,12 @@ async fn human_preview_reports_the_selected_pool_identity() -> Result<(), Box<dy
     for private in [
         github::CREDENTIAL_A,
         github::CREDENTIAL_B,
+        github::LOGIN_A,
         github::LOGIN_B,
+        github::NAME_A,
         github::NAME_B,
+        "octocat",
+        "Private body.",
     ] {
         assert!(!trace.contains(private), "trace exposed {private}");
     }
