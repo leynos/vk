@@ -88,8 +88,10 @@
     Records the living plan for the v0.11.0 to v0.12.0 migration.
   - [Implement `vk watch`](execplans/watch-subcommand.md):
     Records the living plan for the stand-alone CI observation command.
-  - [Support token-file pools for `vk reply`](execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md):
+  - [Support token-file pools for `vk reply`][execplan-474]:
     Records the living plan for explicit pool selection in the reply command.
+
+[execplan-474]: execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md
 
 ## Vendored OrthoConfig documents
 

@@ -24,6 +24,16 @@ async fn human_preview_reports_the_selected_pool_identity() -> Result<(), Box<dy
         "human preview must name the selected account: {stdout}"
     );
     let trace = String::from_utf8(output.stderr)?;
+    for field in [
+        "run_id",
+        "identity_preflight",
+        "target_read",
+        "preview",
+        "vk_reply_attempts_total=1",
+        "vk_reply_stage_duration_seconds",
+    ] {
+        assert!(trace.contains(field), "trace should contain {field}");
+    }
     for private in [
         github::CREDENTIAL_A,
         github::CREDENTIAL_B,
