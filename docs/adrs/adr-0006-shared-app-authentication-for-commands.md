@@ -89,9 +89,9 @@ data it later reads.
   (`chmod 600`), host configuration remains outside worktrees, and operators
   should approve the added grants before upgrading App-configured hosts.
 - Under the App identity, `vk resolve --message` is refused before any request.
-  ADR 004 reserves replies for the dedicated reply identity, so the App adapter
-  does not use the REST reply helper. Personal-token `--message` behaviour is
-  unchanged.
+  The App adapter does not use the REST reply helper: on the non-App path,
+  `--message` continues to post with the personal token. The dedicated reply
+  identity in ADR 004 belongs to `vk reply`.
 - The App credential stays inside the metered adapter. Installation tokens are
   sent only through `ApiClient` and admitted and settled by the shared
   `FileBudget`; they never pass through the personal GraphQL client's
@@ -114,4 +114,4 @@ in private repositories, and whether `resolveReviewThread` additionally requires
 `contents: write` on the registered App. Community reports indicate some
 installations need `contents: write` for that mutation; if confirmed, the grant
 must be revisited rather than widened silently. A live `vk resolve` run against
-a real pull request is recorded separately when an operator authorises it.
+a real pull request is recorded separately when an operator authorizes it.

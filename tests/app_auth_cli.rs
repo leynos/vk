@@ -24,9 +24,9 @@ mod watch_support;
 
 use stub_github::{STUB_INSTALLATION_ID, STUB_TOKEN};
 use support::{
-    Harness, assert_graphql_used_installation_token, assert_no_app_secrets, assert_scope,
-    branch_pr, comment_thread, empty_reviews, empty_threads, init_git_checkout, issue_body,
-    read_file,
+    Harness, assert_graphql_used_installation_token, assert_mutation_sent, assert_no_app_secrets,
+    assert_scope, branch_pr, comment_thread, empty_reviews, empty_threads, init_git_checkout,
+    issue_body, read_file,
 };
 use watch_support::PR_URL;
 
@@ -167,6 +167,7 @@ fn resolve_uses_app_token_and_never_posts_a_reply() {
         &json!({ "metadata": "read", "pull_requests": "write" }),
     );
     assert_graphql_used_installation_token(&harness);
+    assert_mutation_sent(&harness, "ResolveReviewThreadMutation", "PRRT_1");
     assert!(
         harness
             .github

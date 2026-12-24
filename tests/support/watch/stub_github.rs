@@ -143,10 +143,6 @@ impl StubGitHub {
     }
 
     /// Queue one raw GraphQL response for a one-shot command.
-    #[allow(
-        dead_code,
-        reason = "shared support used by the App command process tests"
-    )]
     pub fn enqueue_graphql(&self, body: &serde_json::Value) {
         lock(&self.state).command_pages.push_back(body.to_string());
     }

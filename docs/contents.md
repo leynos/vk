@@ -58,8 +58,8 @@
 - [ADR 0007](adrs/adr-0007-project-one-review-timeline.md) proposes a shared
   review timeline for all output modes.
 - [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md) records
-  shared GitHub App sign-in, per-command permissions, identity selection, and
-  the `--message` restriction for `pr`, `issue`, and `resolve`.
+  shared GitHub App sign-in, per-command permissions, and identity selection for
+  `pr`, `issue`, and `resolve`, plus the `--message` restriction for `resolve`.
 
 ## Migration guides
 
