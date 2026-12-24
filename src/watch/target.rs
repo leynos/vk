@@ -10,7 +10,7 @@
 use thiserror::Error;
 use url::Url;
 
-use super::auth::{PULL_REQUEST_PERMISSIONS, RUN_PERMISSIONS, TokenScope};
+use crate::github_app::auth::{PULL_REQUEST_PERMISSIONS, RUN_PERMISSIONS, TokenScope};
 
 /// Resource paths a watch target may name.
 pub(crate) const SUPPORTED_RESOURCES: &[&str] = &["pull", "actions/runs"];

@@ -12,8 +12,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::Requirement;
-use crate::watch::api::{ApiClient, Secret};
-use crate::watch::http::HttpPort;
+use crate::github_app::api::{ApiClient, Secret};
+use crate::github_app::http::HttpPort;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
 use crate::watch::snapshot::answered;
 use crate::watch::target::PullRequestTarget;

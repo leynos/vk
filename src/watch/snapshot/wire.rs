@@ -16,8 +16,8 @@ use serde::de::IgnoredAny;
 
 use super::response::usable;
 use crate::api::scalars::DateTime;
-use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::http::HttpPort;
+use crate::github_app::api::{ApiClient, ApiError, Secret};
+use crate::github_app::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 

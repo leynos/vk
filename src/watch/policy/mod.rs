@@ -19,15 +19,15 @@ use std::time::Duration;
 pub(crate) use read::read;
 pub(crate) use select::select;
 
-use super::api::ApiClient;
-use super::auth::TokenProvider;
-use super::clock::Clock;
-use super::http::HttpPort;
 use super::reducer::FetchFailure;
 pub(crate) use super::snapshot::Requirement;
 use super::snapshot::{Base, Completeness, PrState, Snapshot, SnapshotSource, Tokens};
 use super::target::PullRequestTarget;
 use super::verdict::{Evaluation, evaluate};
+use crate::github_app::api::ApiClient;
+use crate::github_app::auth::TokenProvider;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::HttpPort;
 
 /// How long a policy that was read is used while the checks are pending.
 const MAX_POLICY_AGE: Duration = Duration::from_secs(300);

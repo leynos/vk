@@ -21,10 +21,10 @@ use super::model::{
 use super::response::usable;
 use super::tokens::Tokens;
 use super::{MAX_RECORDS, SnapshotSource};
-use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::auth::TokenProvider;
-use crate::watch::clock::Clock;
-use crate::watch::http::HttpPort;
+use crate::github_app::api::{ApiClient, ApiError, Secret};
+use crate::github_app::auth::TokenProvider;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::RunTarget;
 

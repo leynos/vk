@@ -14,11 +14,11 @@ use serde::Deserialize;
 use super::Signals;
 use super::parser::{Item, Parser};
 use super::subscription::{Refusal, SubscriptionId, refusal, subscribe};
-use crate::watch::api::ApiClient;
-use crate::watch::auth::TokenProvider;
-use crate::watch::budget::StreamCapability;
-use crate::watch::clock::Clock;
-use crate::watch::http::{Chunks, HttpPort, Opened, StreamPort};
+use crate::github_app::api::ApiClient;
+use crate::github_app::auth::TokenProvider;
+use crate::github_app::budget::StreamCapability;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::{Chunks, HttpPort, Opened, StreamPort};
 use crate::watch::reducer::{FetchFailure, StreamLoss, StreamSignal};
 use crate::watch::snapshot::Tokens;
 

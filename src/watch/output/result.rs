@@ -7,7 +7,7 @@
 use chrono::SecondsFormat;
 use serde::Serialize;
 
-use crate::watch::api::RequestCounts;
+use crate::github_app::api::RequestCounts;
 use crate::watch::diagnostic::SCHEMA_VERSION;
 use crate::watch::reducer::{Transport, Verdict};
 use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};

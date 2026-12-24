@@ -1,7 +1,7 @@
-//! A request budget shared by every `vk watch` process on this host.
+//! A request budget shared by every App-authenticated `vk` process on this host.
 //!
 //! GitHub gives an App installation one allowance however many processes
-//! use it. Every watch request therefore asks a [`Budget`] for admission
+//! use it. Every metered request therefore asks a [`Budget`] for admission
 //! first and reports back afterwards. The production budget
 //! ([`FileBudget`]) keeps its ledger in a small file under the user's state
 //! directory; it has no daemon, listener, or leader. A request that is not

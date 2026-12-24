@@ -14,7 +14,6 @@ use backon::Retryable;
 // submodule, which would otherwise shadow it.
 use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
-use std::sync::Arc;
 use tokio::time::sleep;
 use tracing::warn;
 
@@ -31,6 +30,8 @@ use self::transport::{PostJsonRequest, Transport};
 use self::types::GraphQLResponse;
 use super::retry::{RetryConfig, build_retry_builder, should_retry};
 
+pub(crate) use self::metrics::record_page_limit;
+pub(crate) use self::transcript::{Transcript, open_transcript, write_transcript};
 pub use self::types::{Endpoint, Token};
 
 #[cfg(test)]
@@ -48,11 +49,82 @@ pub struct GraphQLClient {
     /// GraphQL endpoint targeted by this client.
     endpoint: Endpoint,
     /// Optional writer for request and response transcripts.
-    transcript: Option<Arc<std::sync::Mutex<std::io::BufWriter<cap_std::fs::File>>>>,
+    transcript: Option<Transcript>,
     /// Retry and timeout settings for requests.
     retry: RetryConfig,
     /// Pooled direct HTTP transport for GraphQL requests.
     transport: Transport,
+}
+
+/// Build the error for a completed GraphQL HTTP response with a non-success status.
+pub(crate) fn non_success_error(status: u16, body: &str) -> VkError {
+    // The transport surfaces every completed HTTP response, so a non-2xx
+    // status is classified here. The source carries the status for callers
+    // that inspect it, while the context keeps the response snippet bounded.
+    let source: Box<dyn std::error::Error + Send + Sync> =
+        Box::new(std::io::Error::other(format!("HTTP status {status}")));
+    VkError::RequestContext {
+        context: format!(
+            "HTTP status {status} | body snippet: {}",
+            snippet(body, BODY_SNIPPET_LEN)
+        )
+        .boxed(),
+        source,
+    }
+}
+
+/// Decode a GraphQL response envelope, mapping transport and GraphQL errors.
+///
+/// # Errors
+///
+/// Returns a [`VkError`] if the body cannot be deserialized, carries GraphQL
+/// errors, has no data, or does not match `T`.
+pub(crate) fn decode_graphql_response<T>(
+    status: u16,
+    body: &str,
+    operation: &str,
+) -> Result<T, VkError>
+where
+    T: DeserializeOwned,
+{
+    let resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body).map_err(|e| {
+        let snippet = snippet(body, BODY_SNIPPET_LEN);
+        VkError::BadResponseSerde {
+            status,
+            message: e.to_string().boxed(),
+            snippet: snippet.boxed(),
+        }
+    })?;
+    if let Some(errs) = resp.errors {
+        return Err(handle_graphql_errors(errs));
+    }
+    let Some(value) = resp.data else {
+        let body_snippet = snippet(body, BODY_SNIPPET_LEN);
+        return Err(VkError::EmptyResponse {
+            status,
+            operation: operation.to_string().boxed(),
+            snippet: body_snippet.boxed(),
+        });
+    };
+    match serde_path_to_error::deserialize::<_, T>(value.clone()) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            let snippet = match serde_json::to_string_pretty(&value) {
+                Ok(json) => snippet(&json, VALUE_SNIPPET_LEN),
+                Err(e) => {
+                    warn!("Failed to serialize error snippet: {e}");
+                    "<failed to serialize error snippet>".to_string()
+                }
+            };
+            let path = e.path().to_string();
+            let inner = e.into_inner();
+            Err(VkError::BadResponseSerde {
+                status,
+                message: format!("{inner} at {path}").boxed(),
+                snippet: snippet.boxed(),
+            })
+        }
+    }
 }
 
 impl GraphQLClient {
@@ -106,13 +178,7 @@ impl GraphQLClient {
     ) -> Result<Self, VkError> {
         let token = token.into();
         let endpoint = endpoint.into();
-        let transcript = transcript
-            .map(|p| {
-                crate::fs_access::create_file(&p)
-                    .map(|file| Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
-            })
-            .transpose()
-            .map_err(|e| VkError::Io(Box::new(e)))?;
+        let transcript = open_transcript(transcript).map_err(|e| VkError::Io(Box::new(e)))?;
         let headers = build_headers(&token)?;
         Ok(Self {
             transport: Transport::new()?,
@@ -144,25 +210,16 @@ impl GraphQLClient {
                 timeout: self.retry.request_timeout,
             })
             .await?;
-        self.log_transcript(payload, operation, &resp).await;
+        write_transcript(
+            self.transcript.as_ref(),
+            payload,
+            operation,
+            resp.status,
+            &resp.body,
+        )
+        .await;
         if !(200..300).contains(&resp.status) {
-            // The transport surfaces every completed HTTP response, so a
-            // non-2xx status is classified here. reqwest gave this a
-            // status-specific source error via `error_for_status_ref`; an
-            // `io::Error` carrying the same status reproduces the displayed
-            // information without the reqwest dependency.
-            let source: Box<dyn std::error::Error + Send + Sync> = Box::new(std::io::Error::other(
-                format!("HTTP status {}", resp.status),
-            ));
-            return Err(VkError::RequestContext {
-                context: format!(
-                    "HTTP status {} | body snippet: {}",
-                    resp.status,
-                    snippet(&resp.body, BODY_SNIPPET_LEN)
-                )
-                .boxed(),
-                source,
-            });
+            return Err(non_success_error(resp.status, &resp.body));
         }
         Ok(resp)
     }
@@ -177,46 +234,7 @@ impl GraphQLClient {
     where
         T: DeserializeOwned,
     {
-        let body = &resp.body;
-        let status = resp.status;
-        let resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body).map_err(|e| {
-            let snippet = snippet(body, BODY_SNIPPET_LEN);
-            VkError::BadResponseSerde {
-                status,
-                message: e.to_string().boxed(),
-                snippet: snippet.boxed(),
-            }
-        })?;
-        if let Some(errs) = resp.errors {
-            return Err(handle_graphql_errors(errs));
-        }
-        let Some(value) = resp.data else {
-            let body_snippet = snippet(body, BODY_SNIPPET_LEN);
-            return Err(VkError::EmptyResponse {
-                status,
-                operation: operation.to_string().boxed(),
-                snippet: body_snippet.boxed(),
-            });
-        };
-        match serde_path_to_error::deserialize::<_, T>(value.clone()) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                let snippet = match serde_json::to_string_pretty(&value) {
-                    Ok(json) => snippet(&json, VALUE_SNIPPET_LEN),
-                    Err(e) => {
-                        warn!("Failed to serialize error snippet: {e}");
-                        "<failed to serialize error snippet>".to_string()
-                    }
-                };
-                let path = e.path().to_string();
-                let inner = e.into_inner();
-                Err(VkError::BadResponseSerde {
-                    status,
-                    message: format!("{inner} at {path}").boxed(),
-                    snippet: snippet.boxed(),
-                })
-            }
-        }
+        decode_graphql_response(resp.status, &resp.body, operation)
     }
 
     /// Send `payload` for `operation`, applying the shared retry loop and

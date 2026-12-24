@@ -1,22 +1,8 @@
 //! Pagination helpers for the GraphQL client.
 
 use super::GraphQLClient;
-use super::metrics::record_page_limit;
 use crate::VkError;
-use crate::api::{CursorHistory, CursorVariables, page_limit_error, page_limit_exceeded};
 use serde::de::DeserializeOwned;
-
-/// Advance pagination only when the API returned a new cursor.
-fn next_cursor(
-    cursor_history: &mut CursorHistory,
-    page_info: &crate::PageInfo,
-) -> Result<Option<String>, VkError> {
-    let Some(next) = page_info.next_cursor()? else {
-        return Ok(None);
-    };
-    cursor_history.record_next(next)?;
-    Ok(Some(next.to_string()))
-}
 
 impl GraphQLClient {
     /// Fetch and concatenate all pages of a codegen'd operation, decoding each
@@ -44,36 +30,21 @@ impl GraphQLClient {
         &self,
         variables: Q::Variables,
         start_cursor: Option<String>,
-        mut map: Mapper,
+        map: Mapper,
     ) -> Result<Vec<Item>, VkError>
     where
         Q: graphql_client::GraphQLQuery,
-        Q::Variables: CursorVariables + Clone,
+        Q::Variables: crate::api::CursorVariables + Clone,
         T: DeserializeOwned,
         Mapper: FnMut(T) -> Result<(Vec<Item>, crate::PageInfo), VkError>,
     {
-        let mut items = Vec::new();
-        let mut cursor = start_cursor;
-        let mut cursor_history = CursorHistory::new(cursor.as_deref());
-        let mut pages_seen = 0usize;
-        loop {
-            pages_seen += 1;
-            if page_limit_exceeded(pages_seen) {
-                record_page_limit();
-                return Err(page_limit_error());
-            }
-            let mut vars = variables.clone();
-            let request_cursor = cursor.take();
-            vars.set_cursor(request_cursor.clone());
-            let data = self.run_operation_as::<Q, T>(vars).await?;
-            let (mut page, info) = map(data)?;
-            items.append(&mut page);
-            let Some(next) = next_cursor(&mut cursor_history, &info)? else {
-                break;
-            };
-            cursor = Some(next);
-        }
-        Ok(items)
+        crate::api::paginate_operation_as::<Self, Q, T, Item, Mapper>(
+            self,
+            variables,
+            start_cursor,
+            map,
+        )
+        .await
     }
 }
 

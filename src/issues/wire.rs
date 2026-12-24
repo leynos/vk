@@ -6,9 +6,10 @@
 //! call into [`GraphQLClient`]. The mapping returns the parent module's
 //! [`Issue`] domain type, so no generated type escapes this submodule.
 
+use crate::VkError;
+use crate::api::{GraphqlExecutor, run_operation};
 use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
-use crate::{GraphQLClient, VkError};
 use graphql_client::GraphQLQuery;
 
 use super::Issue;
@@ -62,13 +63,13 @@ pub(super) fn issue_variables(
 }
 
 /// Fetch a single issue by repository and number.
-pub(super) async fn fetch_issue(
-    client: &GraphQLClient,
+pub(super) async fn fetch_issue<E: GraphqlExecutor + ?Sized>(
+    client: &E,
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Issue, VkError> {
     let variables = issue_variables(repo, number)?;
-    let data = client.run_operation::<IssueQuery>(variables).await?;
+    let data = run_operation::<E, IssueQuery>(client, variables).await?;
     issue_from_response(data, number)
 }
 

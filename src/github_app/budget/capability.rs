@@ -9,7 +9,7 @@ use chrono::Duration as ChronoDuration;
 
 use super::StoreError;
 use super::file::FileBudget;
-use crate::watch::clock::Clock;
+use crate::github_app::clock::Clock;
 
 /// Minutes for which a "not enrolled" finding is believed.
 const DISABLED_FOR_MINUTES: i64 = 60;

@@ -1,7 +1,7 @@
 //! Inputs, effects, and outcomes of the observation state machine.
 
-use super::super::budget::DeferralReason;
 use super::super::snapshot::{CheckChange, Counts, IncompleteReason, PrState, Snapshot};
+use crate::github_app::budget::DeferralReason;
 
 /// Identifies one snapshot request, so a late response can be recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

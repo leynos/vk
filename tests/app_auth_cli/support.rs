@@ -1,0 +1,233 @@
+//! Shared helpers for the App-authentication process tests.
+
+use std::io;
+use std::path::Path;
+use std::process::Command as StdCommand;
+
+use cap_std::ambient_authority;
+use cap_std::fs::Dir;
+use serde_json::{Value, json};
+
+use crate::stub_github::{STUB_TOKEN, StubGitHub};
+use crate::watch_support::{WatchRun, WatchSandbox};
+
+/// A sandbox whose host configuration points at a running stub.
+pub(super) struct Harness {
+    /// Sandbox the binary runs in.
+    pub(super) sandbox: WatchSandbox,
+    /// Stand-in for the GitHub API.
+    pub(super) github: StubGitHub,
+}
+
+impl Harness {
+    /// Start a stub and configure a fresh sandbox to trust it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the sandbox or stub server cannot be created.
+    #[must_use]
+    pub(super) fn new() -> Self {
+        let sandbox = WatchSandbox::new();
+        let github = StubGitHub::start();
+        github.configure(&sandbox);
+        Self { sandbox, github }
+    }
+
+    /// Run `vk` with `arguments` in the sandbox.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the binary cannot be started or is killed by a signal.
+    #[must_use]
+    pub(super) fn run(&self, arguments: &[&str]) -> WatchRun {
+        self.sandbox.run(arguments)
+    }
+}
+
+/// Assert `text` contains neither the stub installation token nor key material.
+///
+/// # Panics
+///
+/// Panics when `text` contains the installation token or key material.
+pub(super) fn assert_no_app_secrets(text: &str) {
+    assert!(
+        !text.contains(STUB_TOKEN) && !text.contains("PRIVATE KEY"),
+        "App credentials must not appear in output: {text}"
+    );
+}
+
+/// Read the file at `path` as UTF-8 text through its parent capability.
+pub(super) fn read_file(path: &Path) -> io::Result<String> {
+    let name = path.file_name().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} does not name a file", path.display()),
+        )
+    })?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Dir::open_ambient_dir(parent, ambient_authority())?.read_to_string(name)
+}
+
+/// An empty issue response.
+#[must_use]
+pub(super) fn issue_body(title: &str, body: &str) -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "issue": { "title": title, "body": body }
+            }
+        }
+    })
+}
+
+/// An empty review-thread page.
+#[must_use]
+pub(super) fn empty_threads() -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "nodes": [],
+                        "pageInfo": { "hasNextPage": false, "endCursor": null }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// An empty reviews page.
+#[must_use]
+pub(super) fn empty_reviews() -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviews": {
+                        "nodes": [],
+                        "pageInfo": { "hasNextPage": false, "endCursor": null }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// A branch lookup returning pull request 7.
+#[must_use]
+pub(super) fn branch_pr(number: u64) -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "pullRequests": {
+                    "nodes": [{
+                        "number": number,
+                        "headRepository": { "owner": { "login": "leynos" } }
+                    }],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                }
+            }
+        }
+    })
+}
+
+/// A thread lookup containing comment 123 in thread `PRRT_1`.
+#[must_use]
+pub(super) fn comment_thread() -> Value {
+    json!({
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewThreads": {
+                        "pageInfo": { "endCursor": null, "hasNextPage": false },
+                        "nodes": [{
+                            "id": "PRRT_1",
+                            "comments": {
+                                "nodes": [{ "fullDatabaseId": "123" }],
+                                "pageInfo": { "endCursor": null, "hasNextPage": false }
+                            }
+                        }]
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// The token-exchange request made against the stub.
+fn token_exchange(harness: &Harness) -> Value {
+    let request = harness
+        .github
+        .requests()
+        .into_iter()
+        .find(|request| request.path.ends_with("/access_tokens"))
+        .expect("a token exchange request");
+    serde_json::from_str(&request.body).expect("token exchange body is JSON")
+}
+
+/// Assert the exact scope of the token request.
+///
+/// # Panics
+///
+/// Panics when the token exchange is missing or its scope differs.
+pub(super) fn assert_scope(harness: &Harness, expected_permissions: Value) {
+    assert_eq!(
+        token_exchange(harness),
+        json!({
+            "repositories": ["example"],
+            "permissions": expected_permissions
+        }),
+        "the token is narrowed to one repository and this command's permissions"
+    );
+}
+
+/// Assert that GraphQL requests were made and every one presented the stub
+/// installation token.
+///
+/// # Panics
+///
+/// Panics when no GraphQL request was made or one used another credential.
+pub(super) fn assert_graphql_used_installation_token(harness: &Harness) {
+    let requests = harness.github.requests();
+    let graphql: Vec<_> = requests
+        .iter()
+        .filter(|request| request.path == "/graphql")
+        .collect();
+    assert!(!graphql.is_empty(), "at least one GraphQL request was made");
+    assert!(
+        graphql
+            .iter()
+            .all(|request| request.authorization == format!("Bearer {STUB_TOKEN}")),
+        "every GraphQL request presents the installation token: {graphql:?}"
+    );
+}
+
+/// Create a tiny git checkout in the sandbox so branch auto-detection works.
+///
+/// # Panics
+///
+/// Panics when `git` cannot be run or a setup command fails.
+pub(super) fn init_git_checkout(sandbox: &WatchSandbox) {
+    let run = |arguments: &[&str]| {
+        let status = StdCommand::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .args(arguments)
+            .current_dir(sandbox.home())
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {arguments:?} failed");
+    };
+    run(&["-c", "init.defaultBranch=main", "init"]);
+    run(&["symbolic-ref", "HEAD", "refs/heads/feature"]);
+    run(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/leynos/example.git",
+    ]);
+}
