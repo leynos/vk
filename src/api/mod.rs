@@ -15,8 +15,7 @@ pub(crate) use client::record_page_limit;
 pub(crate) use client::status_class;
 pub use client::{Endpoint, GraphQLClient, Token};
 pub(crate) use client::{
-    Transcript, TranscriptEntry, decode_graphql_response, non_success_error, open_transcript,
-    write_transcript,
+    Transcript, TranscriptMetadata, open_transcript, write_metadata_transcript,
 };
 pub(crate) use executor::{
     GraphqlExecutor, paginate_operation_as, run_operation, run_operation_as,

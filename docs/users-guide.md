@@ -169,10 +169,17 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
 
 When `vk` resolves as the GitHub App, GitHub attributes the resolution to the
 App installation rather than to a person. This is expected, including for
-review bots that react to thread resolution. `--message` is refused before any
-request under the App identity; omit `--message` or pass `--github-token` to
-post a reply with a personal token. The dedicated reply posting identity in ADR
-004 belongs to `vk reply`.
+review bots that react to thread resolution. Any supplied `--message` value,
+including an empty or whitespace-only one, is refused before any request under
+the App identity; omit `--message` or pass `--github-token` to post a reply
+with a personal token. The dedicated reply posting identity in ADR 004 belongs
+to `vk reply`.
+
+App reads retry transient transport failures and server errors for up to three
+attempts, each admitted through the shared request ledger. Mutations are sent
+once and never retried automatically. If a mutation response is lost,
+`vk resolve` reports that the outcome is uncertain and tells you to check the
+review thread before running it again.
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested
@@ -484,6 +491,11 @@ ledger in `$XDG_STATE_HOME/vk/watch-ledger.json` (by default
 repository name. Through it, concurrent invocations together leave the
 configured reserve unspent, send at most four requests at once, and all honour
 a pause that GitHub asked any one of them for.
+
+App diagnostics report the failure class and requested permissions without
+quoting GitHub response bodies. With `--transcript`, App-authenticated requests
+record only the GraphQL operation name and HTTP status, never request variables
+or response content.
 
 A request the ledger does not admit is not sent. The watch waits and asks
 again, and if the deadline arrives first it exits with code 8 and one of these

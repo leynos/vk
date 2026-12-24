@@ -75,6 +75,22 @@ fn parse_repo_str_git_suffix() {
 }
 
 #[test]
+fn parse_repo_str_rejects_unsafe_segments() {
+    for input in [
+        "owner/repo?x",
+        "owner?x/repo",
+        "owner/repo#fragment",
+        "owner/..",
+        "owner/repo%3Fx",
+    ] {
+        assert!(
+            parse_repo_str(input).is_none(),
+            "unsafe repository text must not be parsed: {input:?}"
+        );
+    }
+}
+
+#[test]
 fn parse_issue_url() {
     let (repo, number) =
         parse_issue_reference("https://github.com/owner/repo/issues/3", None).expect("valid ref");

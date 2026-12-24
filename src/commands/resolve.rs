@@ -82,11 +82,7 @@ pub async fn run_resolve(
             }
         }
         CommandIdentity::App(host) => {
-            if args
-                .message
-                .as_deref()
-                .is_some_and(|text| !text.trim().is_empty())
-            {
+            if args.message.is_some() {
                 return Err(VkError::AppReplyUnsupported);
             }
             let app = AppCommand::new(host, env, global.transcript.as_ref())?;

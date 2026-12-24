@@ -88,16 +88,26 @@ data it later reads.
   key can mint a token that writes pull requests. The key remains owner-only
   (`chmod 600`), host configuration remains outside worktrees, and operators
   should approve the added grants before upgrading App-configured hosts.
-- Under the App identity, `vk resolve --message` is refused before any request.
+- Under the App identity, any supplied `vk resolve --message` value, including
+  empty or whitespace-only text, is refused before any credential or request.
   The App adapter does not use the REST reply helper: on the non-App path,
   `--message` continues to post with the personal token. The dedicated reply
   identity in ADR 004 belongs to `vk reply`.
+- App GraphQL reads retry transient transport failures and server errors for at
+  most three attempts, with a fresh ledger admission for each attempt.
+  Mutations are sent once. When a mutation response is lost or ambiguous,
+  `vk resolve` reports an uncertain outcome and tells the user to check the
+  review thread before retrying.
+- Repository owner and name segments are validated as path-safe before an App
+  request is signed or sent, so repository text cannot change the request
+  target.
 - The App credential stays inside the metered adapter. Installation tokens are
   sent only through `ApiClient` and admitted and settled by the shared
   `FileBudget`; they never pass through the personal GraphQL client's
   environment-selected endpoint or the REST reply helper. Keys, JWTs, and
-  tokens are redacted in `Debug` output, and transcripts record only GraphQL
-  request and response envelopes.
+  tokens are redacted in `Debug` output. App diagnostics classify failures
+  without retaining response text, and App transcript entries record only the
+  GraphQL operation and HTTP status.
 
 ## Consequences
 
@@ -108,10 +118,14 @@ counts requests from all App-authenticated commands, so reserves and cooldowns
 apply across them.
 
 The behaviour is verified against a local GitHub stand-in and the existing
-watch suites. Two GitHub-side facts remain acceptance checks for a configured
-App: that `pull_requests: read` covers review threads, reviews, and diff hunks
-in private repositories, and whether `resolveReviewThread` additionally requires
-`contents: write` on the registered App. Community reports indicate some
-installations need `contents: write` for that mutation; if confirmed, the grant
-must be revisited rather than widened silently. A live `vk resolve` run against
-a real pull request is recorded separately when an operator authorizes it.
+watch suites. The process tests cover the per-command scopes, identity
+selection, shared ledger admission across commands and `vk watch`, paginated
+fork and resolved-discussion lookups, retries, uncertain mutation outcomes, and
+echoed-token redaction in errors and transcripts. Two GitHub-side facts remain
+acceptance checks for a configured App: that `pull_requests: read` covers
+review threads, reviews, and diff hunks in private repositories, and whether
+`resolveReviewThread` additionally requires `contents: write` on the registered
+App. Community reports indicate some installations need `contents: write` for
+that mutation; if confirmed, the grant must be revisited rather than widened
+silently. A live `vk resolve` run against a real pull request is recorded
+separately when an operator authorizes it.

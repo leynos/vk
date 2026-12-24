@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 
 use super::api::Secret;
 use super::budget::DeferralReason;
+use super::permissions::describe;
 pub(crate) use super::permissions::{
     PULL_REQUEST_PERMISSIONS, Permission, REQUIRED_CHECKS_PERMISSIONS, RUN_PERMISSIONS,
 };
@@ -58,6 +59,13 @@ pub(crate) enum AuthError {
     Signing,
     /// GitHub rejected the App's signature or identity.
     AppRejected,
+    /// The repository owner or name is not a safe path segment.
+    InvalidRepository {
+        /// Repository owner.
+        owner: String,
+        /// Repository name.
+        repo: String,
+    },
     /// The App is not installed on the repository.
     NotInstalled {
         /// Repository owner.
@@ -101,6 +109,10 @@ impl fmt::Display for AuthError {
             Self::Signing => formatter.write_str("the App token request could not be signed"),
             Self::AppRejected => formatter
                 .write_str("GitHub rejected the App credentials; check app_id and the private key"),
+            Self::InvalidRepository { owner, repo } => write!(
+                formatter,
+                "the repository {owner}/{repo} is not a valid GitHub repository"
+            ),
             Self::NotInstalled { owner, repo } => write!(
                 formatter,
                 "the GitHub App is not installed on {owner}/{repo}, or the repository does not exist"
@@ -108,7 +120,7 @@ impl fmt::Display for AuthError {
             Self::PermissionsUnavailable { permissions } => write!(
                 formatter,
                 "the GitHub App installation cannot grant the permissions requested: {}",
-                requested_permissions(permissions)
+                describe(permissions)
             ),
             Self::Unavailable => formatter
                 .write_str("GitHub could not be reached while obtaining an installation token"),
@@ -125,15 +137,6 @@ impl fmt::Display for AuthError {
 }
 
 impl std::error::Error for AuthError {}
-
-/// Render requested permissions for an error message.
-fn requested_permissions(permissions: &[Permission]) -> String {
-    permissions
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
-}
 
 /// What an installation token must be able to access.
 ///
@@ -158,6 +161,7 @@ impl AuthError {
             Self::KeyInvalid { .. } => "private_key_invalid",
             Self::Signing => "signing_failed",
             Self::AppRejected => "app_rejected",
+            Self::InvalidRepository { .. } => "invalid_repository",
             Self::NotInstalled { .. } => "app_not_installed",
             Self::PermissionsUnavailable { .. } => "permissions_unavailable",
             Self::Unavailable => "github_unavailable",

@@ -158,9 +158,12 @@ contract; [VK watch design](vk-watch-design.md) describes it and
 authenticates as a GitHub App. `vk pr`, `vk issue`, and `vk resolve` share the
 App sign-in, `watch-host.toml` loader, and request ledger under
 [src/github_app/](../src/github_app/); [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md)
-records that boundary and the per-command permissions. Commands without App
-configuration keep the personal-token path. `vk context` writes a
-machine-readable description of every command, assembled in
+records that boundary and the per-command permissions. The App GraphQL adapter
+keeps response text out of diagnostics and transcripts, retries transient read
+failures within a fixed bound, and sends mutations once with an uncertain
+outcome reported when the response is lost. Commands without App configuration
+keep the personal-token path. `vk context` writes a machine-readable
+description of every command, assembled in
 [src/agent_context.rs](../src/agent_context.rs) from the parser's own grammar.
 
 ### CLI arguments

@@ -252,16 +252,17 @@ boundary and identity-selection rules.
 
 Table: Ownership within `src/github_app/`.
 
-| Module        | Owns                                                                                    |
-| ------------- | --------------------------------------------------------------------------------------- |
-| `host_config` | The trusted `watch-host.toml`. The only source of App identity, key path, and origin.   |
-| `auth`        | The `TokenProvider` port, token scopes, and the in-process key adapter.                 |
-| `permissions` | Permission access levels, read-only watch scopes, and per-command scopes.               |
-| `http`, `api` | The `HttpPort` every metered request crosses, origin validation, counting, and GraphQL. |
-| `budget`      | The `Budget` port, the pure admission model, and the ledger file processes share.       |
-| `clock`       | The injected `Clock` port and its system and fake implementations.                      |
-| `graphql`     | The App-authenticated GraphQL executor that owns the minted credential.                 |
-| `telemetry`   | Request and budget metrics shared by every App-authenticated command.                   |
+| Module                | Owns                                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| `host_config`         | The trusted `watch-host.toml`. The only source of App identity, key path, and origin.         |
+| `auth`                | The `TokenProvider` port, token scopes, and the in-process key adapter.                       |
+| `permissions`         | Permission access levels, read-only watch scopes, and per-command scopes.                     |
+| `http`, `api`         | The `HttpPort` every metered request crosses, origin validation, counting, and GraphQL.       |
+| `budget`              | The `Budget` port, the pure admission model, and the ledger file processes share.             |
+| `clock`               | The injected `Clock` port and its system and fake implementations.                            |
+| `graphql`             | App-authenticated GraphQL executor: owns the credential, retries reads, sends mutations once. |
+| `graphql_diagnostics` | Sanitized App request failures that classify responses without quoting them.                  |
+| `telemetry`           | Request and budget metrics shared by every App-authenticated command.                         |
 
 `src/commands/auth.rs` selects between the App and the existing personal-token
 path. An explicit non-empty `--github-token` keeps the personal path; otherwise
@@ -304,7 +305,13 @@ Rules that hold across watch and the shared App modules it uses:
   `github_app::api::ApiClient` builds from the validated origin. A URL taken
   from a response is never authenticated.
 - `github_app::api::Secret` has a redacting `Debug`. Keys, JWTs, and tokens must
-  not reach logs, diagnostics, or snapshots.
+  not reach logs, diagnostics, or snapshots. `github_app::graphql_diagnostics`
+  classifies App failures by status and GraphQL error class without retaining
+  response text, and App transcripts record only the operation and status.
+  `AppGraphql` retries transient read failures within a fixed attempt bound and
+  fresh ledger admission per attempt; mutations are single-attempt and report a
+  lost response as `VkError::AppMutationUncertain`. Repository owner and name
+  segments pass `repo_segment::is_valid_segment` before URL construction.
 - Time comes from `github_app::clock::Clock`. Tests use
   `github_app::clock::fake::FakeClock`, which advances only when something
   sleeps on it, so no watch unit test waits.

@@ -67,6 +67,14 @@ pub(crate) struct TranscriptEntry<'a> {
     pub(crate) body: &'a str,
 }
 
+/// Metadata-only entry for an App-authenticated request.
+pub(crate) struct TranscriptMetadata<'a> {
+    /// GraphQL operation name.
+    pub(crate) operation: &'a str,
+    /// HTTP status returned by GitHub.
+    pub(crate) status: u16,
+}
+
 /// Write one request and its response to `transcript`, if enabled.
 ///
 /// Only the GraphQL operation envelope and a bounded response snippet are
@@ -81,13 +89,34 @@ pub(crate) async fn write_transcript(transcript: Option<&Transcript>, entry: Tra
         status,
         body,
     } = entry;
-    let entry = serde_json::to_string(&json!({
+    let value = json!({
         "operation": operation,
         "status": status,
         "request": payload,
         "response": snippet(body, BODY_SNIPPET_LEN)
-    }))
-    .map_err(|error| {
+    });
+    write_entry(transcript, operation, &value).await;
+}
+
+/// Write only the operation and status for an App-authenticated request.
+///
+/// App responses stay out of transcripts so echoed credentials cannot reach
+/// the transcript file.
+pub(crate) async fn write_metadata_transcript(
+    transcript: Option<&Transcript>,
+    metadata: TranscriptMetadata<'_>,
+) {
+    let Some(transcript) = transcript else {
+        return;
+    };
+    let TranscriptMetadata { operation, status } = metadata;
+    let value = json!({ "operation": operation, "status": status });
+    write_entry(transcript, operation, &value).await;
+}
+
+/// Serialize and append one transcript value.
+async fn write_entry(transcript: &Transcript, operation: &str, value: &serde_json::Value) {
+    let entry = serde_json::to_string(value).map_err(|error| {
         record_transcript_failure(TranscriptFailure::Serialization);
         warn!(%operation, stage = "serialization", %error, "failed to record GraphQL transcript");
     });

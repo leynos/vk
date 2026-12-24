@@ -64,6 +64,13 @@ the App keep their previous personal-token behaviour, and an explicit
       redaction.
 - [x] Unit tests, process tests, unstable-rest-resolve tests, and repository
       gates pass.
+- [x] Assessment repairs implemented: sanitized App diagnostics and
+      metadata-only App transcripts, uncertain mutation outcomes, repository
+      segment validation, refusal of every supplied App `--message`, and
+      bounded read retries with fresh ledger admission per attempt.
+- [x] Process coverage added for shared ledger admission across commands and
+      `vk watch`, paginated fork branch lookup, resolved discussion fragments,
+      and echoed-token redaction in errors and transcripts.
 - [ ] Live permission and mutation verification observed (pending operator
       authorization).
 
@@ -80,6 +87,16 @@ make markdownlint
 ```
 
 ## Notes
+
+The ExecPlan assessment on head `5b73905` found five defects: App response text
+could reach errors and transcripts; a lost mutation response was not reported
+as uncertain; repository segments were not validated before App requests; empty
+or whitespace-only App `--message` values were accepted; and App reads had no
+bounded retries. Each is addressed in code and covered by tests, with the plan
+revision updated for the follow-up assessment. The assessment's verification
+gaps for cross-command/watch admission, multi-page fork and fragment lookups,
+and failed-response redaction now have process coverage; live GitHub
+verification remains pending separate authorization.
 
 Community reports indicate `resolveReviewThread` may require `contents: write`
 on some installations even when `pull_requests: write` is granted. The

@@ -3,7 +3,12 @@
 //! The installation token stays inside this adapter: it is minted through the
 //! shared request budget and attached only by the metered [`ApiClient`]. The
 //! adapter never consults the personal client's environment-based endpoint or
-//! the REST reply helper.
+//! the REST reply helper. App reads retry a bounded number of transient
+//! failures, while a mutation is sent once and a lost response is reported as
+//! an uncertain outcome. Diagnostics and transcripts never quote response
+//! bodies.
+
+use std::time::Duration;
 
 use graphql_client::GraphQLQuery;
 use octocrab::jsonwebtoken::EncodingKey;
@@ -13,13 +18,20 @@ use super::api::{ApiClient, RequestCounts, Secret};
 use super::auth::{AuthError, InstallationCredential, LocalKeyProvider, TokenProvider, TokenScope};
 use super::budget::{FileBudget, LedgerStore};
 use super::clock::Clock;
+use super::graphql_diagnostics::{
+    AppRequestCause, AppRequestError, AppRequestKind, cause_from_api_error, cause_from_status,
+    decode_app_response, is_transient_api_error, is_transient_status, is_uncertain_api_error,
+};
 use super::host_config::HostConfig;
 use super::http::HttpPort;
+use super::permissions::Permission;
 use crate::VkError;
-use crate::api::{
-    GraphqlExecutor, Transcript, TranscriptEntry, decode_graphql_response, non_success_error,
-    write_transcript,
-};
+use crate::api::{GraphqlExecutor, Transcript, TranscriptMetadata, write_metadata_transcript};
+
+/// Maximum attempts for one App read operation.
+const MAX_READ_ATTEMPTS: usize = 3;
+/// Delay before the first App read retry; doubled for the next retry.
+const READ_RETRY_BASE_DELAY: Duration = Duration::from_millis(200);
 
 /// Shared host, transport, clock, and ledger state for one App-backed command.
 pub(crate) struct AppRuntime<H, C> {
@@ -93,6 +105,7 @@ impl<H: HttpPort, C: Clock> AppRuntime<H, C> {
         scope: TokenScope<'_>,
         transcript: Option<Transcript>,
     ) -> Result<AppGraphql<'_, H, C>, VkError> {
+        let permissions = scope.permissions;
         let credential = self
             .mint(scope)
             .await
@@ -101,7 +114,41 @@ impl<H: HttpPort, C: Clock> AppRuntime<H, C> {
             runtime: self,
             token: credential.token,
             transcript,
+            permissions,
         })
+    }
+}
+
+/// Whether the operation may safely be retried or has a side effect.
+#[derive(Clone, Copy)]
+enum AttemptKind {
+    /// A read may retry transient failures.
+    Read,
+    /// A mutation is sent once and its lost response is uncertain.
+    Mutation,
+}
+
+/// A sanitized failure from one GraphQL attempt.
+enum AttemptFailure {
+    /// The read may succeed when tried again.
+    Retryable(AppRequestCause),
+    /// The failure will not improve by repeating the request.
+    Fatal(AppRequestCause),
+    /// A mutation response was lost or ambiguous.
+    Uncertain(AppRequestCause),
+}
+
+impl AttemptFailure {
+    /// The safe cause to report if no retry recovers.
+    const fn cause(&self) -> AppRequestCause {
+        match self {
+            Self::Retryable(cause) | Self::Fatal(cause) | Self::Uncertain(cause) => *cause,
+        }
+    }
+
+    /// Whether retrying a read may succeed.
+    const fn is_retryable(&self) -> bool {
+        matches!(self, Self::Retryable(_))
     }
 }
 
@@ -112,8 +159,158 @@ pub(crate) struct AppGraphql<'a, H, C> {
     runtime: &'a AppRuntime<H, C>,
     /// Installation token for this repository and command.
     token: Secret,
-    /// Optional transcript writer for request and response envelopes.
+    /// Optional transcript writer for metadata-only entries.
     transcript: Option<Transcript>,
+    /// Permissions requested for this operation.
+    permissions: &'static [Permission],
+}
+
+impl<H: HttpPort, C: Clock> AppGraphql<'_, H, C> {
+    /// Build the operation name and JSON payload for `variables`.
+    fn encode<Q: GraphQLQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<(String, serde_json::Value), VkError> {
+        let request = Q::build_query(variables);
+        let operation = request.operation_name.to_string();
+        let payload = serde_json::to_value(&request).map_err(|_| {
+            AppRequestError::new(
+                operation.clone(),
+                AppRequestCause::InvalidRequest,
+                self.permissions,
+                AppRequestKind::Failed,
+            )
+            .into_vk()
+        })?;
+        Ok((operation, payload))
+    }
+
+    /// Report a failed operation with no response text.
+    fn failed(&self, operation: &str, cause: AppRequestCause) -> VkError {
+        AppRequestError::new(
+            operation.to_owned(),
+            cause,
+            self.permissions,
+            AppRequestKind::Failed,
+        )
+        .into_vk()
+    }
+
+    /// Report an uncertain mutation outcome and what to check before retrying.
+    fn uncertain(&self, operation: &str, cause: AppRequestCause) -> VkError {
+        AppRequestError::new(
+            operation.to_owned(),
+            cause,
+            self.permissions,
+            AppRequestKind::MutationUncertain,
+        )
+        .into_vk()
+    }
+
+    /// Send one App GraphQL attempt through a fresh budget admission.
+    async fn attempt<T: DeserializeOwned>(
+        &self,
+        payload: &serde_json::Value,
+        operation: &str,
+        kind: AttemptKind,
+    ) -> Result<T, AttemptFailure> {
+        let budget = self.runtime.budget();
+        let api = ApiClient::new(
+            &self.runtime.http,
+            &self.runtime.host.api_origin,
+            &self.runtime.counts,
+            &budget,
+        );
+        let response = match api.graphql(&self.token, payload).await {
+            Ok(response) => response,
+            Err(error) => return Err(attempt_api_failure(error, kind)),
+        };
+        let status = response.status().as_u16();
+        write_metadata_transcript(
+            self.transcript.as_ref(),
+            TranscriptMetadata { operation, status },
+        )
+        .await;
+        if !(200..300).contains(&status) {
+            let cause = cause_from_status(status);
+            return Err(attempt_status_failure(status, cause, kind));
+        }
+        let body = String::from_utf8_lossy(response.body());
+        decode_app_response(&body).map_err(AttemptFailure::Fatal)
+    }
+
+    /// Execute an App read with bounded retries for transient failures.
+    async fn read<T: DeserializeOwned>(
+        &self,
+        payload: &serde_json::Value,
+        operation: &str,
+    ) -> Result<T, VkError> {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let failure = match self
+                .attempt::<T>(payload, operation, AttemptKind::Read)
+                .await
+            {
+                Ok(value) => return Ok(value),
+                Err(failure) => failure,
+            };
+            let cause = failure.cause();
+            if failure.is_retryable() && attempt < MAX_READ_ATTEMPTS {
+                self.runtime.clock.sleep(retry_delay(attempt)).await;
+                continue;
+            }
+            return Err(self.failed(operation, cause));
+        }
+    }
+
+    /// Execute an App mutation once, reporting a lost response as uncertain.
+    async fn mutate<T: DeserializeOwned>(
+        &self,
+        payload: &serde_json::Value,
+        operation: &str,
+    ) -> Result<T, VkError> {
+        match self
+            .attempt::<T>(payload, operation, AttemptKind::Mutation)
+            .await
+        {
+            Ok(value) => Ok(value),
+            Err(AttemptFailure::Uncertain(cause)) => Err(self.uncertain(operation, cause)),
+            Err(failure) => Err(self.failed(operation, failure.cause())),
+        }
+    }
+}
+
+/// Backoff before the retry following `attempt`.
+fn retry_delay(attempt: usize) -> Duration {
+    if attempt == 1 {
+        READ_RETRY_BASE_DELAY
+    } else {
+        READ_RETRY_BASE_DELAY.saturating_mul(2)
+    }
+}
+
+/// Classify a transport or admission failure for the operation kind.
+fn attempt_api_failure(error: super::api::ApiError, kind: AttemptKind) -> AttemptFailure {
+    let cause = cause_from_api_error(error);
+    match kind {
+        AttemptKind::Read if is_transient_api_error(&error) => AttemptFailure::Retryable(cause),
+        AttemptKind::Mutation if is_uncertain_api_error(&error) => AttemptFailure::Uncertain(cause),
+        AttemptKind::Read | AttemptKind::Mutation => AttemptFailure::Fatal(cause),
+    }
+}
+
+/// Classify a non-success HTTP status for the operation kind.
+fn attempt_status_failure(
+    status: u16,
+    cause: AppRequestCause,
+    kind: AttemptKind,
+) -> AttemptFailure {
+    match (kind, is_transient_status(status)) {
+        (AttemptKind::Read, true) => AttemptFailure::Retryable(cause),
+        (AttemptKind::Mutation, true) => AttemptFailure::Uncertain(cause),
+        _ => AttemptFailure::Fatal(cause),
+    }
 }
 
 impl<H: HttpPort, C: Clock> GraphqlExecutor for AppGraphql<'_, H, C> {
@@ -122,40 +319,20 @@ impl<H: HttpPort, C: Clock> GraphqlExecutor for AppGraphql<'_, H, C> {
         Q: GraphQLQuery,
         T: DeserializeOwned,
     {
-        let body = Q::build_query(variables);
-        let operation = body.operation_name.to_string();
-        let payload = serde_json::to_value(&body).map_err(|error| {
-            VkError::BadResponse(
-                format!("serializing {operation} variables: {error}").into_boxed_str(),
-            )
-        })?;
-        let budget = self.runtime.budget();
-        let api = ApiClient::new(
-            &self.runtime.http,
-            &self.runtime.host.api_origin,
-            &self.runtime.counts,
-            &budget,
-        );
-        let response = api
-            .graphql(&self.token, &payload)
-            .await
-            .map_err(|error| VkError::AppRequest(Box::new(error)))?;
-        let status = response.status().as_u16();
-        let body = String::from_utf8_lossy(response.body());
-        write_transcript(
-            self.transcript.as_ref(),
-            TranscriptEntry {
-                payload: &payload,
-                operation: &operation,
-                status,
-                body: &body,
-            },
-        )
-        .await;
-        if !(200..300).contains(&status) {
-            return Err(non_success_error(status, &body));
-        }
-        let decoded = decode_graphql_response(status, &body, &operation)?;
-        Ok(decoded)
+        let (operation, payload) = self.encode::<Q>(variables)?;
+        self.read(&payload, &operation).await
+    }
+
+    async fn run_mutation_as<Q, T>(&self, variables: Q::Variables) -> Result<T, VkError>
+    where
+        Q: GraphQLQuery,
+        T: DeserializeOwned,
+    {
+        let (operation, payload) = self.encode::<Q>(variables)?;
+        self.mutate(&payload, &operation).await
     }
 }
+
+#[cfg(test)]
+#[path = "graphql_tests.rs"]
+mod tests;

@@ -25,6 +25,23 @@ pub(crate) trait GraphqlExecutor {
     where
         Q: GraphQLQuery,
         T: DeserializeOwned;
+
+    /// Execute mutation `Q`, decoding the response into `T`.
+    ///
+    /// The personal client keeps its existing retry behaviour. The App
+    /// adapter overrides this to send a mutation once and report a lost
+    /// response as an uncertain outcome.
+    ///
+    /// # Errors
+    ///
+    /// Propagates request, decoding, or GraphQL error responses.
+    async fn run_mutation_as<Q, T>(&self, variables: Q::Variables) -> Result<T, VkError>
+    where
+        Q: GraphQLQuery,
+        T: DeserializeOwned,
+    {
+        self.run_operation_as::<Q, T>(variables).await
+    }
 }
 
 impl GraphqlExecutor for GraphQLClient {
