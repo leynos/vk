@@ -16,8 +16,10 @@ use std::sync::{Arc, Mutex};
 #[path = "support/transcript.rs"]
 mod transcript_support;
 mod utils;
-use transcript_support::{assert_transcript_operations, read_transcript, transcript_exists};
-use utils::{start_mitm, vk_cmd};
+use transcript_support::{
+    assert_transcript_operations, isolated_vk_command, read_transcript, transcript_exists,
+};
+use utils::start_mitm;
 
 const RESOLVE_URL: &str = "https://github.com/o/r/pull/83#discussion_r1";
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];
@@ -99,8 +101,9 @@ async fn run_resolve(
             .body(Full::from(body))
             .expect("build GraphQL response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        let mut command = vk_cmd(addr);
+        let mut command = isolated_vk_command(addr, sandbox.path());
         if let Some(filter) = rust_log {
             command.env("RUST_LOG", filter);
         }
@@ -218,6 +221,37 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
     assert!(
         stderr.contains("failed to create transcript"),
         "stderr: {stderr}"
+    );
+    assert_eq!(
+        calls, EXPECTED_CALLS,
+        "resolution must continue without a transcript"
+    );
+    assert!(
+        !transcript_exists(&transcript),
+        "an uncreatable transcript must not appear"
+    );
+}
+
+#[tokio::test]
+async fn resolve_continues_silently_when_rust_log_is_unset() {
+    let directory = tempfile::tempdir().expect("create transcript directory");
+    let transcript = directory.path().join("missing").join("graphql.jsonl");
+    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), None).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(
+        output.status.success(),
+        "status: {:?}, stderr: {stderr}",
+        output.status
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "unexpected stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        stderr.is_empty(),
+        "default log filter should hide WARN events; stderr: {stderr}"
     );
     assert_eq!(
         calls, EXPECTED_CALLS,

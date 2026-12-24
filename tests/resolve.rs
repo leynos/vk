@@ -17,7 +17,8 @@ mod resolve_async_mitm;
 #[path = "support/transcript.rs"]
 mod transcript_support;
 mod utils;
-use utils::{start_mitm, start_mitm_capture, vk_cmd};
+use transcript_support::isolated_vk_command;
+use utils::{start_mitm, start_mitm_capture};
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
@@ -90,8 +91,9 @@ async fn run_reply_flow_with_args(
             .expect("response")
     });
     let api_uri = format!("http://{addr}{api_uri_suffix}");
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let (stdout, stderr, status) = tokio::task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = isolated_vk_command(addr, sandbox.path());
         cmd.env("GITHUB_API_URL", api_uri);
         if let Some(filter) = rust_log {
             cmd.env("RUST_LOG", filter);
@@ -212,8 +214,9 @@ async fn resolve_reply_not_found_exits_with_code_3() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -292,8 +295,9 @@ async fn resolve_reply_honours_total_http_timeout() {
         }
         .boxed()
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "--http-timeout",
                 "1",
@@ -346,8 +350,9 @@ async fn resolve_skips_empty_reply() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
