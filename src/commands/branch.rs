@@ -47,7 +47,8 @@ pub(super) struct BranchContext {
 /// # Errors
 ///
 /// Returns `VkError::DetachedHead` when the repository is in detached HEAD
-/// state, or `VkError::RepoNotFound` when the repository cannot be determined.
+/// state, `VkError::InvalidRef` when an explicit `--repo` is invalid, or
+/// `VkError::RepoNotFound` when the repository cannot be determined.
 pub(super) fn resolve_branch_and_repo(
     default_repo: Option<&str>,
     dir: Option<&Path>,
@@ -57,18 +58,20 @@ pub(super) fn resolve_branch_and_repo(
     // one `debug!` runs and it identifies the winning source. The chain stops
     // short-circuiting at the first match, so subsequent sources are not
     // consulted (and not logged).
-    let repo = default_repo
-        .and_then(parse_repo_str)
-        .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from --repo"))
-        .or_else(|| {
-            repo_from_fetch_head_impl(dir)
-                .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from FETCH_HEAD"))
-        })
-        .or_else(|| {
-            repo_from_origin_impl(dir)
-                .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from origin remote"))
-        })
-        .ok_or(VkError::RepoNotFound)?;
+    let repo = match default_repo {
+        Some(text) => {
+            let repo = parse_repo_str(text).ok_or(VkError::InvalidRef)?;
+            debug!(repo = %format_repo(&repo), "resolved repo from --repo");
+            repo
+        }
+        None => repo_from_fetch_head_impl(dir)
+            .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from FETCH_HEAD"))
+            .or_else(|| {
+                repo_from_origin_impl(dir)
+                    .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from origin remote"))
+            })
+            .ok_or(VkError::RepoNotFound)?,
+    };
     let head_owner = repo_from_origin_impl(dir).map(|r| r.owner);
     Ok(BranchContext {
         repo,

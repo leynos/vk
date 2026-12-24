@@ -17,7 +17,7 @@ pub(crate) const LEDGER_VERSION: u32 = 1;
 /// Limits applied when a request asks to be admitted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Policy {
-    /// Allowance that watch never spends, left for other uses of the App.
+    /// Allowance that App commands never spend, left for other uses of the App.
     pub(crate) reserve: u32,
     /// Most requests in flight at once against one allowance.
     pub(crate) max_in_flight: usize,

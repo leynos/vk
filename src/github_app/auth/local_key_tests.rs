@@ -10,14 +10,15 @@ use rstest::{fixture, rstest};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{LocalKeyProvider, load_signing_key, parse_signing_key};
+use super::{LocalKeyProvider, load_signing_key};
 use crate::fs_access::{read_to_string, write_string};
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
-use crate::watch::budget::fake::OpenBudget;
-use crate::watch::clock::fake::FakeClock;
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts};
+use crate::github_app::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider, TokenScope};
+use crate::github_app::budget::fake::OpenBudget;
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::http::HttpError;
+use crate::github_app::http::fake::FakeHttp;
+use crate::github_app::permissions::RESOLVE_COMMAND_PERMISSIONS;
 use crate::watch::target::PullRequestTarget;
 
 /// App ID used as the JWT issuer.
@@ -51,11 +52,11 @@ struct Claims {
     exp: i64,
 }
 
-/// Mint a token against `http` and return the result.
-async fn mint(
+/// Mint a token for `scope` against `http` and return the result.
+async fn mint_scope(
     http: &FakeHttp,
-    target: &PullRequestTarget,
-) -> Result<crate::watch::auth::InstallationCredential, AuthError> {
+    scope: TokenScope<'_>,
+) -> Result<crate::github_app::auth::InstallationCredential, AuthError> {
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let budget = OpenBudget::default();
@@ -69,7 +70,15 @@ async fn mint(
         ApiClient::new(http, &origin, &counts, &budget),
         &clock,
     );
-    provider.installation_token(target.token_scope()).await
+    provider.installation_token(scope).await
+}
+
+/// Mint a watch token against `http` and return the result.
+async fn mint(
+    http: &FakeHttp,
+    target: &PullRequestTarget,
+) -> Result<crate::github_app::auth::InstallationCredential, AuthError> {
+    mint_scope(http, target.token_scope()).await
 }
 
 #[rstest]
@@ -122,6 +131,73 @@ async fn mints_a_repository_scoped_read_only_token(target: PullRequestTarget) {
             }
         }),
         "the token is narrowed to one repository and read-only permissions"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn requests_each_permission_at_its_scope_access_level() {
+    let http = FakeHttp::default();
+    http.reply(200, &json!({ "id": 42 })).reply(
+        201,
+        &json!({ "token": "ghs_fixture", "expires_at": "2027-01-15T09:00:00Z" }),
+    );
+    let scope = TokenScope {
+        owner: "octo",
+        repo: "widgets",
+        permissions: RESOLVE_COMMAND_PERMISSIONS,
+    };
+
+    mint_scope(&http, scope).await.expect("token is minted");
+
+    let sent = http.sent();
+    let exchange = sent.get(1).expect("token exchange is sent second");
+    assert_eq!(
+        exchange.body,
+        json!({
+            "repositories": ["widgets"],
+            "permissions": {
+                "metadata": "read",
+                "pull_requests": "write"
+            }
+        }),
+        "each permission carries its own access level"
+    );
+}
+
+#[rstest]
+#[case::query_in_owner("owner?x", "widgets")]
+#[case::query_in_repo("octo", "widgets?x")]
+#[case::traversal("..", "widgets")]
+#[tokio::test]
+async fn rejects_unsafe_repository_segments_before_signing_or_sending(
+    #[case] owner: &str,
+    #[case] repo: &str,
+) {
+    let http = FakeHttp::default();
+
+    let error = mint_scope(
+        &http,
+        TokenScope {
+            owner,
+            repo,
+            permissions: PULL_REQUEST_PERMISSIONS,
+        },
+    )
+    .await
+    .expect_err("unsafe segments are refused");
+
+    assert_eq!(
+        error,
+        AuthError::InvalidRepository {
+            owner: owner.to_owned(),
+            repo: repo.to_owned(),
+        },
+        "the invalid repository is named without a request"
+    );
+    assert!(
+        http.sent().is_empty(),
+        "nothing is signed or sent for an unsafe repository"
     );
 }
 
@@ -266,75 +342,6 @@ async fn the_token_never_appears_in_debug_output(target: PullRequestTarget) {
     );
 }
 
-#[test]
-fn a_file_that_is_not_a_key_is_rejected_without_quoting_it() {
-    let directory = tempfile::tempdir().expect("create temporary directory");
-    let path = directory.path().join("not-a-key.txt");
-    write_string(&path, "hunter2\n").expect("write file");
-    set_mode(&path, 0o600);
-    let Err(error) = load_signing_key(&path) else {
-        panic!("the key must be rejected: the file is not a key");
-    };
-    assert!(
-        matches!(error, AuthError::KeyInvalid { .. }),
-        "unexpected error: {error:?}"
-    );
-    assert!(
-        !error.to_string().contains("hunter2"),
-        "file content must not be quoted: {error}"
-    );
-}
-
-#[test]
-fn an_rsa_header_over_a_body_that_cannot_sign_is_rejected() {
-    // The DER body is SEQUENCE { INTEGER 0 }: well-formed, but no key.
-    let pem = concat!(
-        "-----BEGIN RSA PRIVATE KEY-----\n",
-        "MAMCAQA=\n",
-        "-----END RSA PRIVATE KEY-----\n"
-    );
-
-    let parsed = parse_signing_key(pem);
-
-    assert!(
-        parsed.is_none(),
-        "a body that cannot sign must fail at load, not at the first signature"
-    );
-}
-
-#[test]
-fn a_missing_key_reports_its_path() {
-    let directory = tempfile::tempdir().expect("create temporary directory");
-    let path = directory.path().join("absent.txt");
-    let Err(error) = load_signing_key(&path) else {
-        panic!("the key must be rejected: the key is absent");
-    };
-    assert!(
-        matches!(&error, AuthError::KeyUnreadable { kind, .. } if *kind == std::io::ErrorKind::NotFound),
-        "unexpected error: {error:?}"
-    );
-}
-
-#[cfg(unix)]
-#[rstest]
-#[case::group_readable(0o640)]
-#[case::world_readable(0o604)]
-#[case::other_writable(0o602)]
-fn a_key_other_users_can_reach_is_refused(#[case] mode: u32) {
-    let (_directory, path) = owner_only_key_copy(mode);
-    let Err(error) = load_signing_key(&path) else {
-        panic!("the key must be rejected: the key is too open");
-    };
-    assert_eq!(
-        error,
-        AuthError::KeyTooPermissive {
-            path: path.display().to_string(),
-            mode
-        },
-        "a key readable or writable by others must be refused"
-    );
-}
-
 /// Copy the fixture key into a temporary directory with `mode`.
 ///
 /// Git does not preserve owner-only permissions, so the checked-in fixture
@@ -356,3 +363,6 @@ fn set_mode(path: &Path, mode: u32) {
     #[cfg(not(unix))]
     let _ = (path, mode);
 }
+
+#[path = "local_key_tests/key_tests.rs"]
+mod key_tests;

@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 
 use super::{one_check, plan, run};
-use crate::watch::auth::fake::FakeProvider;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::auth::fake::FakeProvider;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::plan::OutputMode;
 
 /// Parse stdout as JSON Lines.

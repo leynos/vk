@@ -3,6 +3,7 @@
 //! This module coordinates REST and GraphQL helpers to optionally post a reply
 //! and mark the comment's thread as resolved.
 
+use crate::api::GraphqlExecutor;
 use crate::ref_parser::RepoInfo;
 use crate::{VkError, api::GraphQLClient};
 use tracing::{Instrument, debug_span};
@@ -79,21 +80,47 @@ pub async fn resolve_comment(
         pull_number = reference.pull_number,
         comment_id = reference.comment_id
     );
-    let _enter = span.enter();
-    #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
-        rest::post_reply(&rest_client, reference, body)
-            .instrument(debug_span!("post_reply"))
-            .await?;
-    }
+    async move {
+        #[cfg(feature = "unstable-rest-resolve")]
+        if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+            rest::post_reply(&rest_client, reference, body)
+                .instrument(debug_span!("post_reply"))
+                .await?;
+        }
 
-    let gql = GraphQLClient::new(token, None)?;
-    let thread_id = graphql::get_thread_id(&gql, reference)
-        .instrument(debug_span!("thread_lookup"))
-        .await?;
-    graphql::resolve_thread(&gql, &thread_id)
-        .instrument(debug_span!("resolve_thread"))
-        .await?;
-    Ok(())
+        let gql = GraphQLClient::new(token, None)?;
+        resolve_with(&gql, reference).await
+    }
+    .instrument(span)
+    .await
+}
+
+/// Resolve the comment's thread through any GraphQL executor.
+///
+/// This performs only the GraphQL lookup and mutation. Callers using the App
+/// identity must refuse `--message` before reaching this function so a reply is
+/// never posted as the App.
+pub(crate) async fn resolve_with<E: GraphqlExecutor + ?Sized>(
+    gql: &E,
+    reference: CommentRef<'_>,
+) -> Result<(), VkError> {
+    let span = debug_span!(
+        "resolve_with",
+        owner = reference.repo.owner,
+        repo = reference.repo.name,
+        pull_number = reference.pull_number,
+        comment_id = reference.comment_id
+    );
+    async move {
+        let thread_id = graphql::get_thread_id_with(gql, reference)
+            .instrument(debug_span!("thread_lookup"))
+            .await?;
+        graphql::resolve_thread(gql, &thread_id)
+            .instrument(debug_span!("resolve_thread"))
+            .await?;
+        Ok(())
+    }
+    .instrument(span)
+    .await
 }

@@ -11,12 +11,12 @@ use super::{
     EXPIRED, HEARTBEAT, INSTALLATION, LOST, Setting, heard, listen, requests, subscribe_ok,
     with_listener,
 };
-use crate::watch::api::Secret;
-use crate::watch::auth::AuthError;
-use crate::watch::auth::fake::FakeProvider;
-use crate::watch::budget::DeferralReason;
-use crate::watch::budget::fake::{ClosedBudget, FakeCapability};
-use crate::watch::http::fake::{FakeBody, FakeHttp};
+use crate::github_app::api::Secret;
+use crate::github_app::auth::AuthError;
+use crate::github_app::auth::fake::FakeProvider;
+use crate::github_app::budget::DeferralReason;
+use crate::github_app::budget::fake::{ClosedBudget, FakeCapability};
+use crate::github_app::http::fake::{FakeBody, FakeHttp};
 use crate::watch::reducer::{StreamLoss, StreamSignal};
 use crate::watch::stream::parser::MAX_FRAME_BYTES;
 

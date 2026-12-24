@@ -2,9 +2,11 @@
 
 ## Status
 
-Accepted (2026-12-11). `vk watch` authenticates only as an installation of a
-GitHub App whose private key the host operator holds; it never uses a personal
-token, and each invocation mints its own short-lived, narrowly scoped token.
+Accepted (2026-12-11). Amended by
+[ADR 006](adr-0006-shared-app-authentication-for-commands.md) (2026-12-24).
+`vk watch` authenticates only as an installation of a GitHub App whose private
+key the host operator holds; it never uses a personal token, and each
+invocation mints its own short-lived, narrowly scoped token.
 
 ## Date
 
@@ -89,3 +91,13 @@ Adopt option C.
 - The behaviour against GitHub is established by tests against a local stand-in
   for its API. The permission set is to be confirmed by a run against GitHub
   before this record is treated as settled for the preview endpoints.
+
+## Amendments
+
+[ADR 006](adr-0006-shared-app-authentication-for-commands.md) moves the App
+sign-in, `watch-host.toml` loader, and shared request ledger into
+`src/github_app/` so `vk pr`, `vk issue`, and `vk resolve` can use them. The
+watch decisions above are unchanged: `vk watch` still uses read-only scopes,
+never reads a personal token, and keeps `watch-host.toml` and
+`VK_WATCH_HOST_CONFIG` for compatibility. ADR 006 records the per-command
+grants and the no-silent-fallback rule.

@@ -24,10 +24,9 @@ use crate::boxed::BoxedStr;
 /// but the documented behaviour is that threads missing `isOutdated` are
 /// treated as current (see `docs/vk-design.md`). The response is therefore
 /// decoded into the hand-written [`ThreadData`] via
-/// [`GraphQLClient::paginate_operation_as`], which keeps that `#[serde(default)]`
+/// [`paginate_operation_as`](crate::api::paginate_operation_as), which keeps that `#[serde(default)]`
 /// leniency while still validating the query against the vendored schema.
 ///
-/// [`GraphQLClient::paginate_operation_as`]: crate::GraphQLClient::paginate_operation_as
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",

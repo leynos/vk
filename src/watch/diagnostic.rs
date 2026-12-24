@@ -9,6 +9,8 @@
 use serde::Serialize;
 
 use super::snapshot::Counts;
+use crate::github_app::auth::AuthError;
+use crate::github_app::host_config::HostConfigError;
 
 /// Schema version of the watch documents.
 pub(crate) const SCHEMA_VERSION: &str = "1";
@@ -167,6 +169,25 @@ pub(crate) struct DiagnosticDocument<'a> {
     /// Last state seen, for a timeout.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_observation: Option<&'a LastObservation>,
+}
+
+impl From<AuthError> for Diagnostic {
+    fn from(error: AuthError) -> Self {
+        let class = match &error {
+            // Nothing was refused: the request was never sent.
+            AuthError::Deferred(_) => DiagnosticClass::ObservationUnavailable,
+            _ => DiagnosticClass::Authentication,
+        };
+        let mut diagnostic = Self::new(class, error.code(), error.to_string());
+        diagnostic.retryable = error.is_retryable();
+        diagnostic
+    }
+}
+
+impl From<HostConfigError> for Diagnostic {
+    fn from(error: HostConfigError) -> Self {
+        Self::usage(error.code(), error.to_string())
+    }
 }
 
 #[cfg(test)]

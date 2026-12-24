@@ -49,6 +49,9 @@
   posting identity used by `vk reply`.
 - [ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates certificate
   trust between `reply` and `resolve`.
+- [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md) records
+  shared GitHub App sign-in, per-command permissions, and identity selection for
+  `pr`, `issue`, and `resolve`, plus the `--message` restriction for `resolve`.
 
 ## Migration guides
 
@@ -84,6 +87,9 @@
     Records the living plan for the v0.11.0 to v0.12.0 migration.
   - [Implement `vk watch`](execplans/watch-subcommand.md):
     Records the living plan for the stand-alone CI observation command.
+  - [Authenticate commands as the GitHub App](execplans/issue-469-authenticate-vk-pr-vk-issue-and-vk-resolve-as-the-github-app.md):
+    Records the plan for sharing App authentication with `pr`, `issue`, and
+    `resolve`.
 
 ## Vendored OrthoConfig documents
 

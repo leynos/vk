@@ -1,8 +1,8 @@
 //! Tests for command helper utilities.
 
-use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
+use super::output::handle_banner;
 use ortho_config::MapEnv;
 use rstest::rstest;
 
@@ -61,7 +61,7 @@ mod resolve_branch_and_repo_tests {
     //! Tests for branch and repository auto-detection.
 
     use super::super::branch::BranchContext;
-    use super::super::resolve_branch_and_repo;
+    use super::super::branch::resolve_branch_and_repo;
     use crate::VkError;
     use crate::test_utils::GitRepoFixture;
     use rstest::{fixture, rstest};
@@ -116,6 +116,17 @@ mod resolve_branch_and_repo_tests {
             .and_then(|f| f.with_origin("https://github.com/leynos/chutoro.git"))
             .expect("build origin-only fixture");
         ResolverFixture::enter(repo)
+    }
+
+    #[rstest]
+    fn rejects_invalid_default_repo_without_fallback(git_repo_on_feature_branch: ResolverFixture) {
+        let Err(error) = git_repo_on_feature_branch.resolve(Some("owner/repo?x")) else {
+            panic!("an invalid --repo must not fall back to git");
+        };
+        assert!(
+            matches!(error, VkError::InvalidRef),
+            "invalid repository must be an invalid reference: {error:?}"
+        );
     }
 
     #[rstest]

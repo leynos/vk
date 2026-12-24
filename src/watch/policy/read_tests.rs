@@ -4,10 +4,10 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::{Requirement, branch_path, read};
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
-use crate::watch::budget::fake::OpenBudget;
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
+use crate::github_app::budget::fake::OpenBudget;
+use crate::github_app::http::HttpError;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
 use crate::watch::target::PullRequestTarget;
 

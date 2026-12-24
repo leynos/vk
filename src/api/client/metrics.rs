@@ -65,7 +65,7 @@ pub(super) fn record_retry() {
 }
 
 /// Record a traversal stopped by the GraphQL pagination page limit.
-pub(super) fn record_page_limit() {
+pub(crate) fn record_page_limit() {
     counter!(
         description: "Count GraphQL paginations stopped by the configured page limit.",
         PAGE_LIMIT_COUNT

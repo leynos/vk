@@ -21,17 +21,27 @@ cargo install --path .
 
 ## Authenticate with GitHub
 
-`vk` uses the GitHub GraphQL API. Provide a token using one of these sources,
-listed from highest to lowest precedence:
+`vk pr`, `vk issue`, and `vk resolve` use a GitHub App installation token when
+the host has a configured App (`watch-host.toml`; see
+[Set up the GitHub App](#set-up-the-github-app)). The token covers one
+repository and only the permissions that command needs. If no App is
+configured, or an invocation supplies a non-empty `--github-token`, they use a
+personal token from one of these sources, listed from highest to lowest
+precedence:
 
 - `--github-token <TOKEN>`
 - `VK_GITHUB_TOKEN`
 - `GITHUB_TOKEN`
 - `github_token` in the active configuration file
 
-The token needs read access for pull request and issue data. Use `public_repo`
-for public repositories or `repo` for private repositories. See the
-[GitHub token guide](github-token.md) for token creation and storage details.
+A configured App that is not installed, rejects the requested permission, or
+fails to authenticate reports the cause; `vk` does not silently fall back to a
+personal token. Without an App configuration, the commands keep this existing
+personal-token behaviour. The personal token needs read access for pull request
+and issue data; use `public_repo` for public repositories or `repo` for private
+repositories. See the [GitHub token guide](github-token.md) for token creation
+and storage details and [GitHub App permissions](#github-app-permissions) for
+the grants each command requests.
 
 ## Configure default values
 
@@ -48,6 +58,10 @@ The same value can be supplied through `VK_REPO` or a configuration file:
 ```toml
 repo = "leynos/vk"
 ```
+
+An explicitly supplied repository value that fails validation is rejected as an
+invalid reference; `vk` does not fall back to `FETCH_HEAD` or `origin`. Only an
+absent default repository uses those Git sources.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's
@@ -161,6 +175,21 @@ resolving:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
   --message "Addressed in the latest commit."
 ```
+
+When `vk` resolves as the GitHub App, GitHub attributes the resolution to the
+App installation rather than to a person. This is expected, including for
+review bots that react to thread resolution. Any supplied `--message` value,
+including an empty or whitespace-only one, is refused before any request under
+the App identity; omit `--message` or pass `--github-token` to post a reply
+with a personal token. The dedicated reply posting identity in ADR 004 belongs
+to `vk reply`.
+
+App reads retry transient transport failures and server errors for up to three
+attempts, each admitted through the shared request ledger. Mutations are sent
+once and never retried automatically. If a mutation response is lost,
+ambiguous, or carries no resolved-thread payload, `vk resolve` reports that the
+outcome is uncertain and tells you to check the review thread before running it
+again.
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested
@@ -395,13 +424,20 @@ to metadata and Actions, and asks for no other permission.
 
 `vk watch` authenticates as a GitHub App installation and never uses a personal
 token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
-key are ignored, and `--github-token` is refused. The App must be installed on
-the repository with read access to metadata, contents, pull requests, checks,
-and commit statuses, to Actions when workflow runs are watched, and to
-administration when [required checks](#watch-only-the-required-checks) are
-watched. Contents is what lets the App see the head commit of a private
-repository; without it GitHub refuses the token and the watch exits 3. Set
-`RUST_LOG=vk=debug` to see why a response could not be interpreted.
+key are ignored, and `--github-token` is refused. `vk pr`, `vk issue`, and
+`vk resolve` also use this App when the host file below exists; an explicit
+`--github-token` selects a personal token instead. The App must be installed on
+the repository with the grants listed under
+[GitHub App permissions](#github-app-permissions). Contents is what lets a pull
+request watch see the head commit of a private repository; without it GitHub
+refuses the token and the watch exits 3. Set `RUST_LOG=vk=debug` to see why a
+response could not be interpreted.
+
+Operators upgrading a host that already has `watch-host.toml` should approve
+the additional `issues: read` and `pull_requests: write` grants on the App and
+its installation before upgrading `vk`; the next `vk issue` or `vk resolve`
+reports the withheld grant rather than falling back. Hosts without this file do
+not change identity. The file name stays `watch-host.toml` for compatibility.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):
@@ -411,11 +447,11 @@ app_id = 123456
 ```
 
 The App's private key is read from `github-app.pem` in the same directory. The
-key file must be readable by its owner only (`chmod 600`); `vk watch` refuses a
-key that other users can read or write. A key that cannot be parsed or used to
-sign ends the watch with exit code 3 and the code `signing_failed`, which names
-the key rather than the repository access; a token GitHub refuses, or an
-installation that cannot read the target, is `access_denied` instead.
+key file must be readable by its owner only (`chmod 600`); `vk` refuses a key
+that other users can read or write. A key that cannot be read, parsed, or used
+to sign fails as an App authentication error naming the key; a watch exits 3
+with the matching authentication code. A token GitHub refuses, or an
+installation that cannot read the target, is `access_denied` for a watch.
 
 Table: Keys of `watch-host.toml`.
 
@@ -426,23 +462,51 @@ Table: Keys of `watch-host.toml`.
 | `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
 | `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
 | `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
-| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
-| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                      |
+| `rest_reserve`      | `1500`                   | REST calls per hour that App commands leave unspent.                     |
+| `graphql_reserve`   | `1000`                   | GraphQL points per hour that App commands leave unspent.                 |
 
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
 or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
 `VK_WATCH_HOST_CONFIG` names an alternative file, so whoever sets the
-environment chooses the key: set it only where they are trusted to.
+environment chooses the key: set it only where they are trusted to. If that
+variable names a path with no file, `vk pr`, `vk issue`, and `vk resolve`
+report a GitHub App configuration error instead of falling back to a personal
+token.
+
+#### GitHub App permissions
+
+Each command mints an installation token for one repository:
+
+| Command                   | Requested repository permissions                                    |
+| ------------------------- | ------------------------------------------------------------------- |
+| `vk pr`                   | `metadata: read`, `pull_requests: read`                             |
+| `vk issue`                | `metadata: read`, `issues: read`                                    |
+| `vk resolve`              | `metadata: read`, `pull_requests: write`                            |
+| `vk watch` (pull request) | `metadata`, `contents`, `pull_requests`, `checks`, `statuses`: read |
+| `vk watch --required`     | the pull-request grants plus `administration: read`                 |
+| `vk watch` (workflow run) | `metadata`, `actions`: read                                         |
+
+The `vk pr` grant also covers finding the pull request for the current branch
+when no reference is given. Watch grants remain read-only. Approving
+`pull_requests: write` means a holder of the App private key can mint a token
+that can modify pull requests; keep the key readable by its owner only.
 
 ### Shared request allowance
 
-Every watch on a host spends the same GitHub App allowance, so watches keep a
-small ledger in `$XDG_STATE_HOME/vk/watch-ledger.json` (by default
+Every App-authenticated command on a host spends the same GitHub App allowance,
+including `vk pr`, `vk issue`, `vk resolve`, and `vk watch`. They keep a small
+ledger in `$XDG_STATE_HOME/vk/watch-ledger.json` (by default
 `~/.local/state/vk/`). It holds counts and times only, never a credential or a
-repository name. Through it, concurrent watches together leave the configured
-reserve unspent, send at most four requests at once, and all honour a pause
-that GitHub asked any one of them for.
+repository name. Through it, concurrent invocations together leave the
+configured reserve unspent, send at most four requests at once, and all honour
+a pause that GitHub asked any one of them for.
+
+App diagnostics report the failure class and requested permissions without
+quoting GitHub response bodies. A rate-limited HTTP 403 response is reported as
+rate limiting rather than as a missing permission. With `--transcript`,
+App-authenticated requests record only the GraphQL operation name and HTTP
+status, never request variables or response content.
 
 A request the ledger does not admit is not sent. The watch waits and asks
 again, and if the deadline arrives first it exits with code 8 and one of these
@@ -450,8 +514,8 @@ again, and if the deadline arrives first it exits with code 8 and one of these
 window resets), `rate_limit_cooldown`, `quota_busy`, or
 `quota_ledger_unavailable`. A ledger that cannot be locked or parsed stops all
 requests instead of allowing unmetered polling. To start again from GitHub's
-next reply, stop every watch on the host, since the file holds their requests
-in flight, and then delete it.
+next reply, stop every App-authenticated command on the host, since the file
+holds their requests in flight, and then delete it.
 
 ### Event streams
 
