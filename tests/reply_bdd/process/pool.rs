@@ -118,6 +118,10 @@ fn assert_json_preview(
     assert!(output.status.success(), "pool preview should succeed");
     let stdout = String::from_utf8(output.stdout)?;
     let stderr = String::from_utf8(output.stderr)?;
+    assert!(
+        stderr.is_empty(),
+        "JSON mode must install no subscriber or recorder: {stderr}"
+    );
     assert_redacted(&Captured {
         stdout: &stdout,
         stderr: &stderr,

@@ -195,20 +195,20 @@ Feature: Reply as one verified dedicated account
 
   Scenario: Host pool selection ignores project configuration
     Given a two-account token pool with "a hostile selected configuration"
-    When I reply as "reply-reviewer-b" to "discussion_r5002"
+    When I reply as "reply-reviewer-a" to "discussion_r5002"
     Then the command exits 0 after 1 write
     And only the selected preferences affected the reply
-    And the reply author is "writer-b"
-    And only credential "b" was used
+    And the reply author is "writer"
+    And only credential "a" was used
     And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002, POST /repos/acme/widgets/pulls/123/comments/5001/replies, GET /repos/acme/widgets/pulls/comments/6001"
 
   Scenario: Host pool selection ignores an environment-selected project file
     Given a two-account token pool with "a hostile environment-selected configuration"
-    When I reply as "reply-reviewer-b" to "discussion_r5002"
+    When I reply as "reply-reviewer-a" to "discussion_r5002"
     Then the command exits 0 after 1 write
     And only the selected preferences affected the reply
-    And the reply author is "writer-b"
-    And only credential "b" was used
+    And the reply author is "writer"
+    And only credential "a" was used
     And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002, POST /repos/acme/widgets/pulls/123/comments/5001/replies, GET /repos/acme/widgets/pulls/comments/6001"
 
   Scenario: Refuse the lifecycle account without trying another pool entry
