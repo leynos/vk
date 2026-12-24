@@ -197,9 +197,42 @@ github_token_file = "~/.config/vk/reply-token"
 lifecycle_login = "octocat"
 ```
 
-On Unix, restrict both files to the owner with `chmod 600`. The token file must
-contain a single token. The posting login must differ from the lifecycle login.
-To use the operating-system account's active GitHub CLI login instead, omit
+To provision several dedicated reviewer accounts, list their private token
+files instead and omit `github_token_file`:
+
+```toml
+[reply]
+github_token_files = [
+  "${CREDENTIALS_DIRECTORY}/reply-reviewer-a",
+  "${CREDENTIALS_DIRECTORY}/reply-reviewer-b",
+]
+lifecycle_login = "octocat"
+```
+
+On Unix, restrict every token file and the default configuration file to the
+owner with `chmod 600`. Each token file must contain a single token, and the
+trimmed values must be distinct. Every pool member is checked, including
+unselected files. Pool paths may be absolute, begin with `~/`, or begin with
+`${CREDENTIALS_DIRECTORY}/` for a systemd `LoadCredential` directory; that
+directory value must be absolute and the relative suffix must not traverse
+parent directories. Other leading placeholders are rejected before any token
+file is opened. Setting both credential keys is `conflicting_token_sources`,
+and an explicit empty list is `empty_token_pool`; both are usage errors with
+exit 2. Repeated paths or filenames are `duplicate_token_name`, repeated
+trimmed token values are `duplicate_token_value`, and unreadable,
+over-permissive, empty or malformed entries stop the command before any HTTP
+request.
+
+A one-entry pool selects its sole file automatically. A larger pool requires
+`--posting-credential NAME`, matching the final filename exactly and case
+sensitively. Omitting it gives `credential_selection_required`, and an unknown
+name or using the flag with `github_token_file` gives
+`unknown_reply_credential`; both exit 2. The selector is a command-line option
+only. Project configuration and `VK_CMDS_REPLY_*` environment preferences
+cannot choose an account.
+
+The posting login must differ from the lifecycle login. To use the
+operating-system account's active GitHub CLI login instead, omit
 `lifecycle_login` and set `trust_gh_lifecycle_account = true` only if that
 login reliably identifies the lifecycle account. This requires an installed,
 authenticated `gh`.
@@ -207,18 +240,30 @@ authenticated `gh`.
 A selected project configuration can set `json`, `track`, `mention` and
 `timeout` under `[cmds.reply]`. Environment preferences such as
 `VK_CMDS_REPLY_TRACK` override those values, and command-line options take
-precedence. Only the default host file controls credentials and the API origin.
-Personal token and transcript flags are rejected.
+precedence. Only the default host file controls credentials, the pool,
+lifecycle policy and the API origin. Personal token and transcript flags are
+rejected.
 
 Preview the exact message first. A preview authenticates and reads the target.
-It sends no comment.
+It sends no comment. Human preview output includes `Posting as: @LOGIN`, and
+JSON preview output adds a top-level `posting_login`. That login is verified
+once and used for the whole invocation. Use the same selector for preview and
+posting.
 
 ```bash
-vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md --dry-run
+vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
+  --posting-credential reply-reviewer-a --dry-run
+vk reply 'https://github.com/OWNER/REPO/pull/123#issuecomment-456' -F answer.md \
+  --posting-credential reply-reviewer-a
 vk reply '123#discussion_r789' --repo OWNER/REPO --json -F - <<'EOF_REPLY'
 Fixed in `a1b2c3d`. The bound is now checked before the read.
 EOF_REPLY
 ```
+
+The chosen credential is used for the target read, the single POST, read-back
+and reconciliation. A refusal, rate limit or uncertain write never falls back
+to another pool entry, and a copied body from another account cannot satisfy
+reconciliation.
 
 Use a GitHub pull request URL with either fragment or an issue URL with
 `#issuecomment-ID`. A short reference can omit the number. Quote bare fragments
@@ -251,10 +296,11 @@ always suppresses tracing, even with `RUST_LOG=trace`.
 
 With `--json`, stdout contains one `vk.reply.result` with target, reply,
 tracking, verification, duplicate status and request count, or one
-`vk.reply.preview` with the composed message. Failures produce one
-`vk.reply.diagnostic` on stderr. Exit 0 indicates success, 1 rejection or other
-failure, 2 usage, 3 authentication, 4 unavailable target, 5 unverified outcome,
-6 rate limit, 7 upstream failure, 8 timeout and 130 interruption.
+`vk.reply.preview` with the composed message and `posting_login`. Failures
+produce one `vk.reply.diagnostic` on stderr. Exit 0 indicates success, 1
+rejection or other failure, 2 usage, 3 authentication, 4 unavailable target, 5
+unverified outcome, 6 rate limit, 7 upstream failure, 8 timeout and 130
+interruption.
 
 The deadline includes delivery to stdout. If stdout fails or remains blocked,
 `output_failed` on stderr includes the tracking ID and any verified reply URL.
@@ -266,12 +312,15 @@ A refusal from GitHub remains `not_posted` even if the response body is
 interrupted. A 201 response establishes `posted` immediately.
 
 **Read `write_state` before retrying.** For `posted`, inspect the comment. For
-`unknown`, allow time for the write to land and inspect the discussion. For
-`not_posted`, correct the error first. Respect `retry_after_seconds`. The
-command never retries a write. To check an earlier attempt, use the same
-target, body and options with `--tracking-id UUID`. An exact match in the right
-place returns `deduplicated: true`. A conflicting or incomplete search stops
-the write. Concurrent attempts can still race.
+`unknown`, inspect the discussion before retrying; allow time for the write to
+land. For `not_posted`, correct the error first. Respect `retry_after_seconds`.
+The command never retries a write and never switches to another pool
+credential. To check an earlier attempt, inspect the discussion first, then
+reuse the same selector, target, body and options with `--tracking-id UUID`. An
+exact match in the right place returns `deduplicated: true` with its original
+author; a conflicting or incomplete search stops the write. If an accepted
+reply was returned but verification failed, inspect that reply rather than
+posting again. Concurrent attempts can still race.
 
 ## Watch CI for a pull request
 

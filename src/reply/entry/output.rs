@@ -17,6 +17,9 @@ pub(crate) struct ReplyResult {
     pub(crate) reply: Option<PostedResult>,
     /// Correlation metadata.
     pub(crate) tracking: TrackingResult,
+    /// Verified posting login for previews.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) posting_login: Option<String>,
     /// Whether an existing matching reply was found.
     pub(crate) deduplicated: bool,
     /// Whether read-back matched the write.
@@ -101,6 +104,7 @@ impl ReplyResult {
             author_is_reply_author,
             deduplicated,
             preview,
+            posting_login,
             reconciliation: _,
         } = completion;
         let is_inline = target.kind == CommentKind::Inline;
@@ -150,6 +154,7 @@ impl ReplyResult {
                     "marker"
                 },
             },
+            posting_login,
             deduplicated,
             verified: is_verified,
             requests: RequestCount { rest: requests },

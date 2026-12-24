@@ -112,6 +112,9 @@ fn render(out: &mut impl Write, json: bool, result: &ReplyResult) -> io::Result<
     } else if let Some(reply) = &result.reply {
         writeln!(out, "{}", reply.url)?;
     }
+    if let Some(login) = &result.posting_login {
+        writeln!(out, "Posting as: @{login}")?;
+    }
     writeln!(out, "Tracking-ID: {}", result.tracking.id)
 }
 

@@ -1,0 +1,49 @@
+//! Human preview output for the selected pool account.
+
+use std::process::Stdio;
+
+use super::{Run, github};
+
+#[tokio::test]
+async fn human_preview_reports_the_selected_pool_identity() -> Result<(), Box<dyn std::error::Error>>
+{
+    let run = Run::with_pool_stdout(
+        "human preview",
+        &["--dry-run", "--posting-credential", github::NAME_B],
+        Stdio::piped(),
+    )?;
+    #[cfg(unix)]
+    let record = std::sync::Arc::clone(&run.record);
+    let output = run.finish().await?;
+    assert!(output.status.success(), "pool preview should succeed");
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains("Posting as: @writer-b\n"),
+        "human preview must name the selected account: {stdout}"
+    );
+    let trace = String::from_utf8(output.stderr)?;
+    for private in [
+        github::CREDENTIAL_A,
+        github::CREDENTIAL_B,
+        github::LOGIN_B,
+        github::NAME_B,
+    ] {
+        assert!(!trace.contains(private), "trace exposed {private}");
+    }
+    #[cfg(unix)]
+    {
+        let log = record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(
+            log.credentials,
+            [github::LABEL_B, github::LABEL_B],
+            "every preview request must use the selected credential"
+        );
+        assert!(
+            log.routes.iter().all(|route| route.starts_with("GET ")),
+            "preview must not post"
+        );
+    }
+    Ok(())
+}

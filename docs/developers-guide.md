@@ -846,11 +846,14 @@ added, renamed, or removed.
 ## Maintaining comment replies
 
 The binary routes `Commands::Reply` through `src/reply/entry.rs` before
-personal authentication. Keep body sources, the reference, the tracking ID and
-preview selection on the command line. Only ordinary preferences enter the
-subcommand merge. The checked host file independently supplies identity and
-origin. The shared early-mode scanner skips option values and decides whether a
-parse failure needs JSON.
+personal authentication. Keep body sources, the reference, the tracking ID,
+preview selection and `--posting-credential` on the command line. Only ordinary
+preferences enter the subcommand merge. The checked host file independently
+supplies credentials or the token pool and the origin. Keep pool path,
+placeholder and name validation in `host_config/pool.rs` before any token file
+is opened, and pass only the selected token to the REST adapter. The shared
+early-mode scanner skips option values and decides whether a parse failure
+needs JSON.
 
 Use the injected repository lookup only after the parser has reported a valid
 short reference with no explicit repository. The reply-specific adapter

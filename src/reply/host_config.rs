@@ -1,15 +1,17 @@
-//! Load a single dedicated reply identity from private host files.
+//! Load one dedicated reply identity from private host files.
 //!
-//! The default host file alone determines the credential and its destination.
-//! The selected project configuration and environment overrides for normal
-//! command options have no authority over either value.
+//! The default host file alone determines the credential source and its
+//! destination. The selected project configuration and environment overrides
+//! for normal command options have no authority over either value.
 
 mod gh;
 pub(super) use gh::lookup;
 mod lifecycle;
+mod pool;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -70,8 +72,10 @@ struct Document {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    /// Path to the only credential permitted to post.
-    github_token_file: String,
+    /// Path to the singular credential permitted to post.
+    github_token_file: Option<String>,
+    /// Ordered pool of credential files permitted to post.
+    github_token_files: Option<Vec<String>>,
     /// Explicit operator-supplied account to exclude.
     lifecycle_login: Option<String>,
     /// Permission to consult the OS user's GitHub CLI account.
@@ -96,11 +100,12 @@ const INVALID: &str = "invalid_configuration";
 
 /// Load the host credential before the first API request.
 ///
-/// For example, `load(&env, deadline, reader).await` rejects a missing configuration
-/// with `invalid_configuration`, even if `GITHUB_TOKEN` is set.
+/// For example, `load(&env, deadline, None, reader).await` rejects a missing
+/// configuration with `invalid_configuration`, even if `GITHUB_TOKEN` is set.
 pub(super) async fn load(
     env: &impl EnvSource,
     deadline: Instant,
+    selector: Option<&str>,
     reader: impl Fn(&Path) -> Result<String, PrivateFileError> + Send + 'static,
 ) -> Result<Pending, HostError> {
     let home = env.get("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
@@ -111,10 +116,23 @@ pub(super) async fn load(
         .or_else(|| home.as_ref().map(|path| path.join(".config")))
         .filter(|path| path.is_absolute())
         .ok_or(INVALID)?;
+    let credentials_directory = env
+        .get("CREDENTIALS_DIRECTORY")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let selector = selector.map(str::to_owned);
     let config = directory.join("vk/config.toml");
     timeout_at(
         deadline,
-        tokio::task::spawn_blocking(move || read_host(&config, home.as_deref(), reader)),
+        tokio::task::spawn_blocking(move || {
+            read_host(
+                &config,
+                home.as_deref(),
+                credentials_directory.as_deref(),
+                selector.as_deref(),
+                reader,
+            )
+        }),
     )
     .instrument(tracing::info_span!("credential_read"))
     .await
@@ -148,17 +166,56 @@ impl Pending {
 fn read_host(
     path: &Path,
     home: Option<&Path>,
+    credentials_directory: Option<&Path>,
+    selector: Option<&str>,
     reader: impl Fn(&Path) -> Result<String, PrivateFileError>,
 ) -> Result<Pending, HostError> {
-    let contents = Zeroizing::new(reader(path).map_err(|error| match error {
+    let contents = Zeroizing::new(read_configuration(path, &reader)?);
+    let Document { reply: settings } = toml::from_str(&contents).map_err(|_| INVALID)?;
+    let origin = validate_origin(
+        settings
+            .api_origin
+            .as_deref()
+            .unwrap_or("https://api.github.com"),
+    )?;
+    let source = pool::resolve(
+        settings.github_token_file.as_deref(),
+        settings.github_token_files.as_deref(),
+        selector,
+        home,
+        credentials_directory,
+    )?;
+    let token = match source {
+        pool::Source::Single(path) => read_token(&path, &reader)?,
+        pool::Source::Pool { entries, selected } => read_pool_token(&entries, selected, &reader)?,
+    };
+    Ok(Pending {
+        settings,
+        token,
+        origin,
+    })
+}
+
+/// Read the host configuration through the checked private-file boundary.
+fn read_configuration(
+    path: &Path,
+    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
+) -> Result<String, HostError> {
+    reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "config_too_permissive",
             mode: Some(mode),
         },
         PrivateFileError::Io(_) => INVALID.into(),
-    })?);
-    let (settings, origin, path) = parse_settings(&contents, home)?;
-    let raw = Zeroizing::new(reader(&path).map_err(|error| match error {
+    })
+}
+
+/// Read and validate one token file through the checked private-file boundary.
+fn read_token(
+    path: &Path,
+    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
+) -> Result<Zeroizing<String>, HostError> {
+    let raw = Zeroizing::new(reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "token_file_too_permissive",
             mode: Some(mode),
@@ -168,34 +225,39 @@ fn read_host(
         }
         PrivateFileError::Io(_) => "token_file_unreadable".into(),
     })?);
-    let token = Zeroizing::new(validate_token(&raw)?.to_owned());
-    Ok(Pending {
-        settings,
-        token,
-        origin,
-    })
+    let token = validate_token(&raw)?;
+    Ok(Zeroizing::new(token.to_owned()))
+}
+
+/// Validate every pool member, reject duplicates and retain only the selection.
+fn read_pool_token(
+    entries: &[pool::Entry],
+    selected: usize,
+    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
+) -> Result<Zeroizing<String>, HostError> {
+    let mut tokens = Vec::with_capacity(entries.len());
+    for entry in entries {
+        tokens.push(read_token(&entry.path, reader)?);
+    }
+    reject_duplicate_values(&tokens)?;
+    Ok(tokens.into_iter().nth(selected).ok_or(INVALID)?)
+}
+
+/// Reject equal trimmed token values without retaining or reporting them.
+fn reject_duplicate_values(tokens: &[Zeroizing<String>]) -> Result<(), HostError> {
+    let mut seen = HashSet::with_capacity(tokens.len());
+    for token in tokens {
+        if !seen.insert(token.as_str()) {
+            return Err("duplicate_token_value".into());
+        }
+    }
+    Ok(())
 }
 
 impl fmt::Debug for Pending {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Pending").finish_non_exhaustive()
     }
-}
-
-/// Validate the trusted destination before requesting token bytes.
-fn parse_settings(
-    contents: &str,
-    home: Option<&Path>,
-) -> Result<(Settings, String, PathBuf), HostError> {
-    let Document { reply: settings } = toml::from_str(contents).map_err(|_| INVALID)?;
-    let origin = validate_origin(
-        settings
-            .api_origin
-            .as_deref()
-            .unwrap_or("https://api.github.com"),
-    )?;
-    let path = token_path(&settings.github_token_file, home)?;
-    Ok((settings, origin, path))
 }
 
 /// Reject working-directory-relative paths even when HOME is relative.

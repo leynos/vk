@@ -26,7 +26,9 @@
   command: stand-alone CI observation, GitHub App credentials, quota admission,
   and the machine output contract, with notes on what was delivered.
 - [VK reply design](vk-reply-design.md) describes the experimental comment
-  command and its [implementation plan](execplans/vk-reply.md).
+  command and its [implementation plan](execplans/vk-reply.md), with
+  [ADR 0006](adrs/adr-0006-reply-token-file-pools.md) covering explicit pool
+  selection.
 - [Repository layout](repository-layout.md): Use this to understand where source
   code, tests, documentation, fixtures, and build tooling live.
 - [Documentation style guide](documentation-style-guide.md): Use this for
@@ -49,6 +51,8 @@
   posting identity used by `vk reply`.
 - [ADR 0005](adrs/adr-0005-isolate-reply-transport.md) isolates certificate
   trust between `reply` and `resolve`.
+- [ADR 0006](adrs/adr-0006-reply-token-file-pools.md) allows an explicitly
+  selected token-file pool for `vk reply` and amends ADR 004.
 
 ## Migration guides
 
@@ -84,6 +88,8 @@
     Records the living plan for the v0.11.0 to v0.12.0 migration.
   - [Implement `vk watch`](execplans/watch-subcommand.md):
     Records the living plan for the stand-alone CI observation command.
+  - [Support token-file pools for `vk reply`](execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md):
+    Records the living plan for explicit pool selection in the reply command.
 
 ## Vendored OrthoConfig documents
 

@@ -20,6 +20,8 @@ use super::sandbox::write;
 mod backpressure;
 #[path = "process/observations.rs"]
 mod observations;
+#[path = "process/pool.rs"]
+mod pool;
 
 /// Keep the temporary home alive until the child exits.
 struct Run {
@@ -41,16 +43,44 @@ impl Run {
 
     /// Supply live peers before spawning so backpressure exists from startup.
     fn with_streams(case: &str, args: &[&str], stdout: Stdio, stderr: Stdio) -> io::Result<Self> {
+        Self::with_layout(case, args, stdout, stderr, false)
+    }
+
+    /// Use a two-entry pool and `.env` only for the selected account.
+    fn with_pool_stdout(case: &str, args: &[&str], stdout: Stdio) -> io::Result<Self> {
+        Self::with_layout(case, args, stdout, Stdio::piped(), true)
+    }
+
+    /// Build a private home with either singular or pooled credentials.
+    fn with_layout(
+        case: &str,
+        args: &[&str],
+        stdout: Stdio,
+        stderr: Stdio,
+        pool: bool,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
         let address = listener.local_addr()?;
         let home = tempfile::tempdir()?;
         let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
         dir.create_dir("vk")?;
-        write(&dir, "token", github::CREDENTIAL, 0o600)?;
-        let config = format!(
-            "[reply]\ngithub_token_file='~/token'\nlifecycle_login='octocat'\napi_origin='http://{address}'\n"
-        );
+        let config = if pool {
+            write(&dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
+            write(&dir, github::NAME_B, github::CREDENTIAL_B, 0o600)?;
+            format!(
+                "[reply]\ngithub_token_files=['${{CREDENTIALS_DIRECTORY}}/{}', \
+                 '${{CREDENTIALS_DIRECTORY}}/{}']\nlifecycle_login='octocat'\n\
+                 api_origin='http://{address}'\n",
+                github::NAME_A,
+                github::NAME_B
+            )
+        } else {
+            write(&dir, "token", github::CREDENTIAL, 0o600)?;
+            format!(
+                "[reply]\ngithub_token_file='~/token'\nlifecycle_login='octocat'\napi_origin='http://{address}'\n"
+            )
+        };
         write(&dir, "vk/config.toml", &config, 0o600)?;
         let record = Arc::new(Mutex::new(Record::default()));
         tokio::spawn(github::serve(
@@ -65,10 +95,15 @@ impl Run {
         } else {
             "Private body.".to_owned()
         };
-        let child = Command::new(env!("CARGO_BIN_EXE_vk"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
+        command
             .env_clear()
             .env("HOME", home.path())
-            .env("XDG_CONFIG_HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path());
+        if pool {
+            command.env("CREDENTIALS_DIRECTORY", home.path());
+        }
+        let child = command
             .env(
                 "VK_REPLY_TRACE",
                 if case == "same author" { "0" } else { "1" },
@@ -203,6 +238,7 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
 
     <!-- vk-reply:6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a -->
     ---
+    Posting as: @writer
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
     Ok(())

@@ -93,6 +93,20 @@ fn message(error: &Failure) -> String {
         "tracking_id_conflict" => {
             "This tracking ID already occurs with a different message or placement."
         }
+        "conflicting_token_sources" => {
+            "Set exactly one of [reply].github_token_file or [reply].github_token_files."
+        }
+        "empty_token_pool" => "[reply].github_token_files must name at least one token file.",
+        "duplicate_token_name" => {
+            "Each [reply].github_token_files entry must have a unique file name."
+        }
+        "credential_selection_required" => {
+            "Supply --posting-credential NAME to choose a file from [reply].github_token_files."
+        }
+        "unknown_reply_credential" => {
+            "The requested --posting-credential does not name a configured token file."
+        }
+        "duplicate_token_value" => "Two configured token files contain the same token.",
         "rate_limited" => "GitHub has rate-limited this request.",
         _ => code,
     }

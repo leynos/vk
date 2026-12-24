@@ -133,3 +133,119 @@ Feature: Reply as one verified dedicated account
     When I reply to "issuecomment-4002"
     Then the command exits 5 after 1 write
     And the diagnostic reports "read_back_failed" and "posted"
+
+  Scenario: Preview a pool account without writing
+    Given a two-account token pool with "a valid conversation"
+    When I preview as "reply-reviewer-b" to "discussion_r5002"
+    Then the preview names "writer-b" without writing
+    And only credential "b" was used
+
+  Scenario: Post as the first pool account
+    Given a two-account token pool with "a valid conversation"
+    When I reply as "reply-reviewer-a" to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the reply author is "writer"
+    And only credential "a" was used
+
+  Scenario: Post as the second pool account
+    Given a two-account token pool with "a valid conversation"
+    When I reply as "reply-reviewer-b" to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the reply author is "writer-b"
+    And only credential "b" was used
+
+  Scenario: Select the sole entry in a single-entry token pool
+    Given a single-entry token pool with "a valid conversation"
+    When I reply to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the reply author is "writer"
+    And only credential "a" was used
+
+  Scenario: Require explicit selection for a multi-entry pool
+    Given a two-account token pool with "a valid conversation"
+    When I reply to "issuecomment-4002"
+    Then the command exits 2 after 0 writes
+    And the diagnostic reports "credential_selection_required" and "not_posted"
+    And no request was sent
+
+  Scenario: Ignore a project-selected pool credential
+    Given a two-account token pool with "a hostile selected configuration"
+    When I reply to "discussion_r5002"
+    Then the command exits 2 after 0 writes
+    And the diagnostic reports "credential_selection_required" and "not_posted"
+    And no request was sent
+
+  Scenario: Ignore an environment-selected project file for pool selection
+    Given a two-account token pool with "a hostile environment-selected configuration"
+    When I reply to "discussion_r5002"
+    Then the command exits 2 after 0 writes
+    And the diagnostic reports "credential_selection_required" and "not_posted"
+    And no request was sent
+
+  Scenario: Host pool selection ignores project configuration
+    Given a two-account token pool with "a hostile selected configuration"
+    When I reply as "reply-reviewer-b" to "discussion_r5002"
+    Then the command exits 0 after 1 write
+    And only the selected preferences affected the reply
+    And the reply author is "writer-b"
+    And only credential "b" was used
+
+  Scenario: Refuse the lifecycle account without trying another pool entry
+    Given a two-account token pool with "the lifecycle account"
+    When I reply as "reply-reviewer-a" to "issuecomment-4002"
+    Then the command exits 3 after 0 writes
+    And the diagnostic reports "unexpected_owner_identity" and "not_posted"
+    And only credential "a" was used
+
+  Scenario: Never switch credential after a refused preflight
+    Given a two-account token pool with "a selected preflight refusal"
+    When I reply as "reply-reviewer-a" to "issuecomment-4002"
+    Then the command exits 3 after 0 writes
+    And the diagnostic reports "permission_denied" and "not_posted"
+    And only credential "a" was used
+
+  Scenario: Never retry a rate-limited write with another pool entry
+    Given a two-account token pool with "a rate limit"
+    When I reply as "reply-reviewer-a" to "issuecomment-4002"
+    Then the command exits 6 after 1 write
+    And the diagnostic reports "rate_limited" and "not_posted"
+    And the retry delay is 60 seconds
+    And only credential "a" was used
+
+  Scenario: Never retry a refused write with another pool entry
+    Given a two-account token pool with "post status 422"
+    When I reply as "reply-reviewer-b" to "issuecomment-4002"
+    Then the command exits 1 after 1 write
+    And the diagnostic reports "rejected" and "not_posted"
+    And only credential "b" was used
+
+  Scenario: Recover a pool write after a disconnect
+    Given a two-account token pool with "a stored write and a disconnect"
+    When I reply as "reply-reviewer-b" to "issuecomment-4002"
+    Then the command exits 0 after 1 write
+    And the discussion was checked for the uncertain write
+    And the reply author is "writer-b"
+    And only credential "b" was used
+
+  Scenario: Reject a copied body from another account during reconciliation
+    Given a two-account token pool with "a copied write and a disconnect"
+    When I reply as "reply-reviewer-b" to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the discussion was checked for the uncertain write
+    And the diagnostic reports "write_outcome_unknown" and "unknown"
+    And only credential "b" was used
+
+  Scenario: Keep an ambiguous pool write unknown without switching
+    Given a two-account token pool with "a disconnect without storage"
+    When I reply as "reply-reviewer-a" to "issuecomment-4002"
+    Then the command exits 5 after 1 write
+    And the discussion was checked for the uncertain write
+    And the diagnostic reports "write_outcome_unknown" and "unknown"
+    And only credential "a" was used
+
+  Scenario: Reuse an earlier reply from another identity in a pool
+    Given a two-account token pool with "a tracking ID echo and the original"
+    When I repeat the reply as "reply-reviewer-b" to "discussion_r5002"
+    Then the command exits 0 after 0 writes
+    And the earlier reply was identified
+    And only credential "b" was used

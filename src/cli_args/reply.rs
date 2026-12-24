@@ -106,6 +106,10 @@ pub struct ReplyArgs {
     #[arg(long)]
     #[serde(skip)]
     pub dry_run: bool,
+    /// Select a host token-pool entry by its final filename.
+    #[arg(long, value_name = "NAME")]
+    #[serde(skip)]
+    pub posting_credential: Option<String>,
     /// Overall deadline (default 60s, maximum 10m).
     #[arg(long, value_name = "DURATION")]
     pub timeout: Option<String>,

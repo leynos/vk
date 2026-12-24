@@ -60,6 +60,8 @@ pub(crate) struct Completion {
     pub(crate) deduplicated: bool,
     /// Composed message for a preview, absent for a verified write.
     pub(crate) preview: Option<String>,
+    /// Verified posting login, present for a preview only.
+    pub(crate) posting_login: Option<String>,
     /// Outcome of a recovery listing when one was needed.
     pub(crate) reconciliation: Option<&'static str>,
 }
@@ -184,6 +186,7 @@ async fn execute(
             tracking_id: input.tracking_id.clone(),
             deduplicated: false,
             preview: input.dry_run.then(|| body.clone()),
+            posting_login: input.dry_run.then(|| login.clone()),
             reconciliation: None,
         };
         if input.dry_run {

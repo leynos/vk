@@ -8,10 +8,16 @@ use serde_json::{Value, json};
 
 #[path = "reply_bdd/github.rs"]
 mod github;
+#[path = "reply_bdd/hostile.rs"]
+mod hostile;
 #[path = "reply_bdd/listing.rs"]
 mod listing;
+#[path = "reply_bdd/pool_steps.rs"]
+mod pool_steps;
 #[path = "reply_bdd/process.rs"]
 mod process;
+#[path = "reply_bdd/result_steps.rs"]
+mod result_steps;
 #[path = "reply_bdd/sandbox.rs"]
 mod sandbox;
 #[path = "reply_bdd/scenarios.rs"]
@@ -24,6 +30,12 @@ mod status;
 struct World {
     /// Scenario precondition.
     case: String,
+    /// Host credential layout.
+    pool: sandbox::TokenPool,
+    /// CLI credential selector supplied by the scenario.
+    selector: Option<String>,
+    /// Whether the command should preview without posting.
+    dry_run: bool,
     /// Observed process and server behaviour.
     result: sandbox::Outcome,
 }
@@ -51,10 +63,25 @@ fn repeat(world: &RefCell<World>, fragment: &str) -> std::io::Result<()> {
 /// Verify the common transport contract whatever the provider answered.
 fn invoke(world: &RefCell<World>, fragment: &str, repeat: bool) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    let result = sandbox::run(&world.case, fragment, repeat)?;
+    let selector = world.selector.clone();
+    let options = sandbox::Options {
+        selector: selector.as_deref(),
+        pool: world.pool,
+        dry_run: world.dry_run,
+    };
+    let result = sandbox::run_with(&world.case, fragment, repeat, options)?;
     assert_eq!(
         result.record.bad_headers, 0,
-        "every request must use the dedicated credential and pinned API version"
+        "every request must use a dedicated credential and pinned API version"
+    );
+    assert_eq!(
+        result.record.credentials.len(),
+        result.record.routes.len(),
+        "record one credential label per request"
+    );
+    assert!(
+        !result.record.credentials.contains(&"invalid"),
+        "every request must use a configured credential"
     );
     assert_eq!(
         result.document.get("exit_code"),
@@ -234,10 +261,16 @@ fn reconcile(world: &RefCell<World>) {
 
 #[then("the earlier reply was identified")]
 fn duplicate(world: &RefCell<World>) {
+    let world = world.borrow();
     assert_eq!(
-        world.borrow().result.document.get("deduplicated"),
+        world.result.document.get("deduplicated"),
         Some(&json!(true)),
         "the original wins over an echo"
+    );
+    assert_eq!(
+        world.result.document.pointer("/reply/author"),
+        Some(&json!(github::LOGIN_A)),
+        "deduplication must return the original author"
     );
 }
 
@@ -252,138 +285,4 @@ fn redirect(world: &RefCell<World>) {
     );
     assert_ne!(result.code, 0, "a redirect must fail closed");
     assert!(!result.redirected, "no connection may reach the new origin");
-}
-
-/// Project only stable fields so snapshots never include identities, bodies or
-/// credentials, even when an unrelated response field is accidentally added.
-fn contract(document: &Value, fields: &[&str]) -> String {
-    fields
-        .iter()
-        .map(|pointer| {
-            let value = document.pointer(pointer).unwrap_or(&Value::Null);
-            format!("{pointer} = {value}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[then("the preview contains the requested marker and no write")]
-fn preview(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
-    assert_eq!(result.code, 0, "a valid preview must succeed");
-    assert_eq!(
-        result.record.routes,
-        ["GET /user", "GET /repos/acme/widgets/issues/comments/4002"],
-        "preview reads the target without posting or searching for duplicates"
-    );
-    let document = &result.document;
-    assert!(
-        document.get("reply").is_none(),
-        "a preview must omit the reply field"
-    );
-    assert_eq!(
-        document.pointer("/tracking/id"),
-        Some(&json!(github::PREVIOUS)),
-        "preserve the supplied tracking ID"
-    );
-    let message = document
-        .get("message")
-        .and_then(Value::as_str)
-        .expect("preview must include the message");
-    assert!(
-        message.ends_with(&format!("<!-- vk-reply:{} -->", github::PREVIOUS)),
-        "place the supplied ID in the hidden marker"
-    );
-    insta::assert_snapshot!(contract(document, &["/schema_version", "/kind", "/tracking/placement",
-        "/tracking/response_requested", "/requests/rest", "/exit_code"]), @r#"
-    /schema_version = "1"
-    /kind = "vk.reply.preview"
-    /tracking/placement = "marker"
-    /tracking/response_requested = false
-    /requests/rest = 2
-    /exit_code = 0
-    "#);
-}
-
-#[then("only the selected preferences affected the reply")]
-fn preferences(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
-    assert!(
-        !result.redirected,
-        "the selected origin and environment override must be ignored"
-    );
-    assert!(
-        result.record.body.starts_with("@mona\n\nApplied."),
-        "selected inline mention must be used"
-    );
-    let id = result
-        .document
-        .pointer("/tracking/id")
-        .and_then(Value::as_str)
-        .expect("tracking ID");
-    assert!(
-        result.record.body.ends_with(&format!("Tracking-ID: {id}")),
-        "selected tracking must be visible"
-    );
-    insta::assert_snapshot!(contract(&result.document, &["/kind", "/tracking/placement",
-        "/tracking/response_requested", "/reply/in_reply_to_id", "/verified", "/deduplicated"]), @r#"
-    /kind = "vk.reply.result"
-    /tracking/placement = "trailer"
-    /tracking/response_requested = true
-    /reply/in_reply_to_id = "5001"
-    /verified = true
-    /deduplicated = false
-    "#);
-}
-
-#[then("the last request fetched the referenced comment")]
-fn target_read(world: &RefCell<World>) {
-    assert_eq!(
-        world.borrow().result.record.routes,
-        ["GET /user", "GET /repos/acme/widgets/issues/comments/4002"],
-        "verify the supplied number against the returned owner before any write"
-    );
-}
-
-#[then("the missing target stopped the write without verification")]
-fn missing(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
-    assert_eq!(
-        result.record.routes,
-        [
-            "GET /user",
-            "GET /repos/acme/widgets/issues/comments/4002",
-            "POST /repos/acme/widgets/issues/123/comments"
-        ],
-        "a 404 on the write must not trigger a read-back or reconciliation"
-    );
-    insta::assert_snapshot!(contract(&result.document, &["/kind", "/class", "/code", "/write_state", "/retryable", "/exit_code"]), @r#"
-    /kind = "vk.reply.diagnostic"
-    /class = "target_unavailable"
-    /code = "target_gone"
-    /write_state = "not_posted"
-    /retryable = false
-    /exit_code = 4
-    "#);
-}
-
-#[then("the default file enabled JSON and an inline mention")]
-fn default_file(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
-    assert_eq!(
-        result.document.get("kind"),
-        Some(&json!("vk.reply.result")),
-        "the default command table supplies JSON without an explicit selector"
-    );
-    assert!(
-        result
-            .record
-            .body
-            .starts_with("@mona\n\nApplied.\n\n<!-- vk-reply:"),
-        "default preferences enable a mention without requesting a response"
-    );
 }

@@ -48,8 +48,24 @@ For the experimental
 [reply command](users-guide.md#reply-to-a-comment-experimental), provision a
 separate account with permission to comment. The design assumes a classic
 personal access token with `public_repo` for public repositories or `repo` for
-private ones. Store a single token in a private regular file. Set
-`[reply].github_token_file` to its absolute path or a path beginning with `~/`.
-Set both the file and the default configuration to mode 0600 on Unix. Do not
-pass this token as a global option, place it in the environment or share it
-with other commands.
+private ones. Store each token in a private regular file. Set
+`[reply].github_token_file` to its absolute path or a path beginning with `~/`,
+or name a pool of files in `[reply].github_token_files`. Set every token file
+and the default configuration to mode 0600 on Unix. Do not pass these tokens as
+global options, place them in the environment or share them with other commands.
+
+A pool accepts one to 64 paths. Each path may be absolute, begin with `~/`, or
+begin with `${CREDENTIALS_DIRECTORY}/` for systemd `LoadCredential`
+directories; the directory value must be absolute. Do not set both
+`github_token_file` and `github_token_files`, and do not supply an empty list.
+Each file must contain one distinct trimmed token, and every file is checked
+even when another entry is selected. Name collisions and duplicate token values
+stop the command before any HTTP request.
+
+With one entry the sole file is selected automatically. With multiple entries,
+select one by its final filename using `--posting-credential NAME`, for example
+`--posting-credential reply-reviewer-a`. The selector is a command-line option
+only; project configuration and `VK_CMDS_REPLY_*` preferences cannot choose an
+account. The command authenticates that file once and uses the same account for
+preview, posting, read-back and reconciliation. It never tries another pool
+entry after a refusal, rate limit or uncertain write.

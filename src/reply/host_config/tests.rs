@@ -10,6 +10,8 @@ use tokio::time::Instant;
 use super::{HostError, load, validate_origin, validate_token};
 use crate::fs_access::{open_owned_dir, write_string};
 
+mod pool;
+
 /// A private default config and token under an injected home.
 struct Host {
     /// Owns the synthetic home directory for the duration of each test.
@@ -29,6 +31,25 @@ impl Host {
         #[cfg(unix)]
         crate::fs_access::set_mode(&path, 0o600)?;
         Ok(())
+    }
+
+    /// Write a private credential file beneath the temporary home.
+    fn write_file(&self, relative: &str, contents: &str) -> std::io::Result<std::path::PathBuf> {
+        let path = self.directory.path().join(relative);
+        if let Some(parent) = path.parent() {
+            open_owned_dir(parent)?;
+        }
+        write_string(&path, contents)?;
+        #[cfg(unix)]
+        crate::fs_access::set_mode(&path, 0o600)?;
+        Ok(path)
+    }
+
+    /// Clone the injected environment with one additional variable.
+    fn env_with(&self, key: &str, value: impl AsRef<std::ffi::OsStr>) -> MapEnv {
+        let mut env = self.env.clone();
+        env.insert(key, value);
+        env
     }
 }
 
@@ -60,12 +81,17 @@ fn deadline() -> Instant {
 async fn override_uses_only_default_host_file(host: std::io::Result<Host>) -> std::io::Result<()> {
     let host = host?;
     host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
-    let credentials = load(&host.env, deadline(), crate::fs_access::read_private_file)
-        .await
-        .expect("valid credential")
-        .resolve(async || panic!("configured login must skip gh"))
-        .await
-        .expect("valid login");
+    let credentials = load(
+        &host.env,
+        deadline(),
+        None,
+        crate::fs_access::read_private_file,
+    )
+    .await
+    .expect("valid credential")
+    .resolve(async || panic!("configured login must skip gh"))
+    .await
+    .expect("valid login");
     assert_eq!(credentials.lifecycle, "owner", "explicit login must win");
     assert_eq!(
         credentials.origin, "https://api.github.com",
@@ -85,10 +111,6 @@ async fn override_uses_only_default_host_file(host: std::io::Result<Host>) -> st
 #[rstest]
 #[case::unknown_key(
     "github_token_file = '~/credential'\nunknown = 1",
-    HostError::from("invalid_configuration")
-)]
-#[case::list(
-    "github_token_files = ['~/credential']",
     HostError::from("invalid_configuration")
 )]
 #[case::absent("", HostError::from("invalid_configuration"))]
@@ -125,7 +147,13 @@ async fn rejects_untrusted_settings(
     let host = host?;
     host.configure(settings)?;
     let result = async {
-        let pending = load(&host.env, deadline(), crate::fs_access::read_private_file).await?;
+        let pending = load(
+            &host.env,
+            deadline(),
+            None,
+            crate::fs_access::read_private_file,
+        )
+        .await?;
         pending
             .resolve(async || Err("lifecycle_identity_unavailable"))
             .await
@@ -152,9 +180,14 @@ async fn rejects_group_read(
     let host = host?;
     host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
     crate::fs_access::set_mode(&host.directory.path().join(file), 0o640)?;
-    let code = load(&host.env, deadline(), crate::fs_access::read_private_file)
-        .await
-        .expect_err("shared file");
+    let code = load(
+        &host.env,
+        deadline(),
+        None,
+        crate::fs_access::read_private_file,
+    )
+    .await
+    .expect_err("shared file");
     assert_eq!(code.mode, Some(0o640), "report the exposed permissions");
     assert_eq!(code.code, expected, "reject non-private {file:?}");
     Ok(())
@@ -270,7 +303,7 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
     let home = tempfile::tempdir().expect("absolute home");
     let env = MapEnv::new().with_var("HOME", home.path());
     let (sender, paths) = std::sync::mpsc::channel();
-    let error = load(&env, deadline(), move |path| {
+    let error = load(&env, deadline(), None, move |path| {
         let _ = sender.send(path.to_path_buf());
         Ok("[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into())
     })
