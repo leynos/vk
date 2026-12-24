@@ -14,6 +14,7 @@ use backon::Retryable;
 // submodule, which would otherwise shadow it.
 use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
+use std::path::Path;
 use std::sync::Arc;
 use tokio::time::sleep;
 use tracing::warn;
@@ -37,6 +38,35 @@ pub use self::types::{Endpoint, Token};
 mod client_response_tests;
 #[cfg(test)]
 mod tests;
+
+/// Create a [`GraphQLClient`], falling back to no transcript on failure.
+///
+/// This attempts to initialize the client with the provided `transcript`.
+/// If the transcript cannot be created, it logs a warning and retries
+/// without one.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use crate::api::build_graphql_client;
+/// # fn demo(token: &str, transcript: Option<&std::path::Path>) -> Result<(), crate::VkError> {
+/// let client = build_graphql_client(token, transcript)?;
+/// # let _ = client;
+/// # Ok(())
+/// # }
+/// ```
+pub(crate) fn build_graphql_client(
+    token: &str,
+    transcript: Option<&Path>,
+) -> Result<GraphQLClient, VkError> {
+    match GraphQLClient::new(token, transcript.map(Path::to_path_buf)) {
+        Ok(client) => Ok(client),
+        Err(error) => {
+            warn!("failed to create transcript: {error}");
+            GraphQLClient::new(token, None)
+        }
+    }
+}
 
 /// Client for communicating with the GitHub GraphQL API.
 ///

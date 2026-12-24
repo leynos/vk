@@ -4,7 +4,8 @@
 //! and mark the comment's thread as resolved.
 
 use crate::ref_parser::RepoInfo;
-use crate::{VkError, api::GraphQLClient};
+use crate::{VkError, api::build_graphql_client};
+use std::path::Path;
 use tracing::{Instrument, debug_span};
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -31,6 +32,10 @@ pub struct CommentRef<'a> {
 
 /// Resolve a pull request review comment and optionally post a reply.
 ///
+/// When `transcript` is provided, each GraphQL request and response is
+/// recorded to that file. If the transcript file cannot be opened, a warning
+/// is logged and resolution continues without recording.
+///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
 /// Returns [`VkError::CommentNotFound`] if the comment cannot be located.
 ///
@@ -42,21 +47,28 @@ pub struct CommentRef<'a> {
 /// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment("token", CommentRef { repo: &repo, pull_number: 1, comment_id: 2 }).await?;
+/// resolve_comment(
+///     "token",
+///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
+///     None,
+/// ).await?;
 /// # Ok(())
 /// # }
 /// ```
 ///
-/// Resolving and posting a reply (requires `unstable-rest-resolve`):
+/// Resolving and posting a reply with transcript recording (requires
+/// `unstable-rest-resolve`):
 ///
 /// ```no_run
 /// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// use std::path::Path;
 /// use std::time::Duration;
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
 /// resolve_comment(
 ///     "token",
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
+///     Some(Path::new("graphql.jsonl")),
 ///     Some(String::from("Thanks")),
 ///     Duration::from_secs(10),
 ///     Duration::from_secs(5),
@@ -68,6 +80,7 @@ pub struct CommentRef<'a> {
 pub async fn resolve_comment(
     token: &str,
     reference: CommentRef<'_>,
+    transcript: Option<&Path>,
     #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
     #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
     #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
@@ -88,7 +101,7 @@ pub async fn resolve_comment(
             .await?;
     }
 
-    let gql = GraphQLClient::new(token, None)?;
+    let gql = build_graphql_client(token, transcript)?;
     let thread_id = graphql::get_thread_id(&gql, reference)
         .instrument(debug_span!("thread_lookup"))
         .await?;

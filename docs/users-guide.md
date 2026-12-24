@@ -175,6 +175,11 @@ with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic.
 
+The global `--transcript PATH` option records each GraphQL request and response
+made during resolution as JSON Lines, after any reply that is posted. If the
+transcript file cannot be opened, `vk` logs a warning and continues without
+recording, matching the other GraphQL commands.
+
 ### GraphQL networking limitations
 
 The GraphQL client sends requests directly through Hyper and rustls. It does

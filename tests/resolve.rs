@@ -19,6 +19,8 @@ use utils::{start_mitm, start_mitm_capture, vk_cmd};
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
+#[path = "resolve/transcript.rs"]
+mod transcript;
 
 fn assert_reply_request(req: &Request<Bytes>) {
     assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
@@ -45,6 +47,15 @@ fn assert_reply_request(req: &Request<Bytes>) {
 async fn run_reply_flow(
     rest_status: StatusCode,
     api_uri_suffix: &str,
+) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
+    run_reply_flow_with_args(rest_status, api_uri_suffix, Vec::new(), None).await
+}
+
+async fn run_reply_flow_with_args(
+    rest_status: StatusCode,
+    api_uri_suffix: &str,
+    global_args: Vec<String>,
+    rust_log: Option<&'static str>,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -78,8 +89,13 @@ async fn run_reply_flow(
     });
     let api_uri = format!("http://{addr}{api_uri_suffix}");
     let (stdout, stderr, status) = tokio::task::spawn_blocking(move || {
-        let output = vk_cmd(addr)
-            .env("GITHUB_API_URL", api_uri)
+        let mut cmd = vk_cmd(addr);
+        cmd.env("GITHUB_API_URL", api_uri);
+        if let Some(filter) = rust_log {
+            cmd.env("RUST_LOG", filter);
+        }
+        let output = cmd
+            .args(global_args)
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
