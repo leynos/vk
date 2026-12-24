@@ -12,8 +12,11 @@ use std::path::Path;
 use std::process::Output;
 use std::sync::{Arc, Mutex};
 
+#[path = "support/transcript.rs"]
+mod transcript_support;
 mod utils;
-use utils::{assert_transcript_operations, read_transcript, start_mitm, vk_cmd};
+use transcript_support::{assert_transcript_operations, read_transcript};
+use utils::{start_mitm, vk_cmd};
 
 const RESOLVE_URL: &str = "https://github.com/o/r/pull/83#discussion_r1";
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];

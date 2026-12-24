@@ -18,6 +18,8 @@ mod capture;
 #[path = "utils/command.rs"]
 mod command;
 mod resolve_async_mitm;
+#[path = "support/transcript.rs"]
+mod transcript_support;
 mod utils;
 use capture::start_mitm_capture;
 use command::vk_cmd;
