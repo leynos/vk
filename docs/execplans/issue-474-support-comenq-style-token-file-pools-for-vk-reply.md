@@ -272,6 +272,11 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
+- Record a code-budget escalation: test and fixture code totals 1,671 net lines
+  against the 1,600-line tolerance once the Gherkin specification is included.
+  The 71-line overrun comes from lint-driven helper extraction and keeping the
+  full pool scenario suite; it is accepted rather than suppressing lints or
+  removing behavioural coverage.
 
 ## Outcomes & retrospective
 
@@ -296,10 +301,12 @@ diagnostics, and 84 end-to-end scenarios, including two synthetic identities,
 hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
-and `make nixie` all pass. Added or changed source, tests and loopback fixtures
-total 1,555 net lines (1,671 including the 116-line Gherkin specification) in
-23 Rust files, within the code budget; documentation and the feature
-specification total 345 net lines, within budget. Configuration changes: 0.
+and `make nixie` all pass. Added or changed Rust source, tests and loopback
+fixtures total 1,555 net lines across 23 Rust files. Including the 116-line
+Gherkin behavioural specification, test and fixture code totals 1,671 net
+lines, exceeding the 1,600-line code budget by 71 lines (4.4%); the decision
+log records the required escalation. Documentation (guides, design, ADR and
+index) totals 229 net lines, within budget. Configuration changes: 0.
 
 The main lesson is to keep pool validation and fixture selection helpers small
 from the start so Clippy and Whitaker's complexity limits shape the design
