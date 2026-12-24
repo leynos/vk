@@ -9,7 +9,7 @@ use rstest::rstest;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use super::{diagnostic, reply};
+use super::{diagnostic, reply, stub::StubServer};
 
 /// Write one private host file inside a temporary home.
 fn write_file(dir: &Dir, name: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
@@ -25,7 +25,15 @@ fn write_file(dir: &Dir, name: &Path, contents: &[u8], mode: u32) -> io::Result<
 }
 
 /// Create a private home with a vk config and optional credential files.
-fn home(config: &str, files: &[(&str, &str)]) -> Result<TempDir, Box<dyn std::error::Error>> {
+///
+/// The config's placeholder API origin is replaced with a recording loopback
+/// server so each test can prove that invalid input sends no HTTP request.
+fn home(
+    config: &str,
+    files: &[(&str, &str)],
+) -> Result<(TempDir, StubServer), Box<dyn std::error::Error>> {
+    let stub = StubServer::start();
+    let config = config.replace("http://127.0.0.1:9", stub.url());
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     dir.create_dir("vk")?;
@@ -33,7 +41,7 @@ fn home(config: &str, files: &[(&str, &str)]) -> Result<TempDir, Box<dyn std::er
     for (name, contents) in files {
         write_file(&dir, Path::new(name), contents.as_bytes(), 0o600)?;
     }
-    Ok(home)
+    Ok((home, stub))
 }
 
 /// Build a reply invocation whose host home is the supplied temporary directory.
@@ -43,6 +51,15 @@ fn command(home: &TempDir) -> Command {
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path());
     command
+}
+
+/// Assert that an invalid host configuration never reached the origin.
+fn assert_no_requests(stub: &StubServer) {
+    let requests = stub.requests();
+    assert!(
+        requests.is_empty(),
+        "invalid input must not send HTTP requests: {requests:?}"
+    );
 }
 
 /// Two valid synthetic credentials in a loopback pool.
@@ -151,7 +168,7 @@ fn rejects_invalid_host_pool_configuration(
     #[case] exit: i32,
     #[case] code: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let home = home(config, &SECRETS)?;
+    let (home, stub) = home(config, &SECRETS)?;
     let mut command = command(&home);
     if let Some(selector) = selector {
         command.args(["--posting-credential", selector]);
@@ -169,13 +186,14 @@ fn rejects_invalid_host_pool_configuration(
             "private-selector",
         ],
     );
+    assert_no_requests(&stub);
     Ok(())
 }
 
 #[test]
 fn rejects_duplicate_token_values_without_exposing_them() -> Result<(), Box<dyn std::error::Error>>
 {
-    let home = home(
+    let (home, stub) = home(
         POOL,
         &[
             ("reply-a", " synthetic-secret-a \n"),
@@ -187,6 +205,7 @@ fn rejects_duplicate_token_values_without_exposing_them() -> Result<(), Box<dyn 
         .output()?;
     let error = diagnostic(&output, 3)?;
     assert_safe_diagnostic(&error, "duplicate_token_value", &["synthetic-secret-a"]);
+    assert_no_requests(&stub);
     Ok(())
 }
 
@@ -202,12 +221,13 @@ fn rejects_invalid_unselected_pool_members(
     if let Some(contents) = second {
         files.push(("reply-b", contents));
     }
-    let home = home(POOL, &files)?;
+    let (home, stub) = home(POOL, &files)?;
     let output = command(&home)
         .args(["--posting-credential", "reply-a", "-m", "hello"])
         .output()?;
     let error = diagnostic(&output, 3)?;
     assert_safe_diagnostic(&error, code, &["synthetic-secret-a", "reply-b"]);
+    assert_no_requests(&stub);
     Ok(())
 }
 
@@ -216,7 +236,7 @@ fn rejects_invalid_unselected_pool_members(
 fn rejects_permissive_unselected_pool_member() -> Result<(), Box<dyn std::error::Error>> {
     use cap_std::fs::{Permissions, PermissionsExt};
 
-    let home = home(POOL, &SECRETS)?;
+    let (home, stub) = home(POOL, &SECRETS)?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     dir.set_permissions("reply-b", Permissions::from_mode(0o640))?;
     let output = command(&home)
@@ -232,12 +252,13 @@ fn rejects_permissive_unselected_pool_member() -> Result<(), Box<dyn std::error:
         message.contains("640") && message.contains("chmod 600"),
         "missing safe permissions remedy: {message}"
     );
+    assert_no_requests(&stub);
     Ok(())
 }
 
 #[test]
 fn project_preferences_cannot_select_a_pool_credential() -> Result<(), Box<dyn std::error::Error>> {
-    let home = home(POOL, &SECRETS)?;
+    let (home, stub) = home(POOL, &SECRETS)?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     write_file(
         &dir,
@@ -253,6 +274,7 @@ fn project_preferences_cannot_select_a_pool_credential() -> Result<(), Box<dyn s
         .output()?;
     let error = diagnostic(&output, 2)?;
     assert_safe_diagnostic(&error, "credential_selection_required", &["reply-b"]);
+    assert_no_requests(&stub);
     Ok(())
 }
 
@@ -264,12 +286,13 @@ fn rejects_relative_credentials_directory() -> Result<(), Box<dyn std::error::Er
         "lifecycle_login = 'owner'\n",
         "api_origin = 'http://127.0.0.1:9'\n"
     );
-    let home = home(config, &[("reply-a", "synthetic-secret-a")])?;
+    let (home, stub) = home(config, &[("reply-a", "synthetic-secret-a")])?;
     let output = command(&home)
         .env("CREDENTIALS_DIRECTORY", "relative")
         .args(["-m", "hello"])
         .output()?;
     let error = diagnostic(&output, 2)?;
     assert_safe_diagnostic(&error, "invalid_configuration", &["synthetic-secret-a"]);
+    assert_no_requests(&stub);
     Ok(())
 }

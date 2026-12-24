@@ -335,7 +335,9 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
     let (sender, paths) = std::sync::mpsc::channel();
     let error = load(&env, deadline(), None, move |path| {
         let _ = sender.send(path.to_path_buf());
-        Ok("[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into())
+        Ok(zeroize::Zeroizing::new(
+            "[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into(),
+        ))
     })
     .await
     .expect_err("reject remote plaintext origin");

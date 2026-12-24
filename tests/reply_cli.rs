@@ -8,6 +8,8 @@ use serde_json::Value;
 
 #[path = "reply_cli/pool.rs"]
 mod pool;
+#[path = "support/stub.rs"]
+mod stub;
 
 /// Build a child with no access to ambient GitHub settings or credentials.
 fn reply() -> Command {

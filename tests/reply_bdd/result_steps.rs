@@ -9,7 +9,7 @@ use super::{World, github};
 
 /// Project only stable fields so snapshots never include identities, bodies or
 /// credentials, even when an unrelated response field is accidentally added.
-fn contract(document: &Value, fields: &[&str]) -> String {
+pub(super) fn contract(document: &Value, fields: &[&str]) -> String {
     fields
         .iter()
         .map(|pointer| {
@@ -18,6 +18,20 @@ fn contract(document: &Value, fields: &[&str]) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Replace the verified preview login with a stable placeholder for snapshots.
+pub(super) fn redacted_login(document: &Value, login: &str) -> Value {
+    let mut redacted = document.clone();
+    if let Some(field) = redacted.get_mut("posting_login") {
+        let placeholder = if field.as_str() == Some(login) {
+            "@LOGIN"
+        } else {
+            "@UNEXPECTED"
+        };
+        *field = json!(placeholder);
+    }
+    redacted
 }
 
 #[then("the preview contains the requested marker and no write")]
@@ -53,10 +67,13 @@ fn preview(world: &RefCell<World>) {
         Some(&json!(github::LOGIN_A)),
         "preview must report the verified posting login"
     );
-    insta::assert_snapshot!(contract(document, &["/schema_version", "/kind",
-        "/tracking/placement", "/tracking/response_requested", "/requests/rest", "/exit_code"]), @r#"
+    let redacted = redacted_login(document, github::LOGIN_A);
+    insta::assert_snapshot!(contract(&redacted, &["/schema_version", "/kind",
+        "/posting_login", "/tracking/placement", "/tracking/response_requested",
+        "/requests/rest", "/exit_code"]), @r#"
     /schema_version = "1"
     /kind = "vk.reply.preview"
+    /posting_login = "@LOGIN"
     /tracking/placement = "marker"
     /tracking/response_requested = false
     /requests/rest = 2

@@ -191,6 +191,14 @@ fn pool_preview(world: RefCell<World>) {
 
 #[scenario(
     path = "tests/features/reply.feature",
+    name = "Preview the first pool account without writing"
+)]
+fn pool_preview_first(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
     name = "Post as the first pool account"
 )]
 fn pool_post_first(world: RefCell<World>) {

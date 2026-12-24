@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{StepArgs, given, then, when};
 use serde_json::json;
 
+use super::result_steps::{contract, redacted_login};
 use super::{World, invoke, sandbox};
 
 /// Captures shared by reply and preview steps.
@@ -86,6 +87,30 @@ fn preview_names(world: &RefCell<World>, login: &str) {
             .iter()
             .any(|route| route == "GET /user"),
         "preview must authenticate first"
+    );
+    let redacted = redacted_login(&result.document, login);
+    insta::allow_duplicates! {
+        insta::assert_snapshot!(contract(&redacted, &[
+            "/schema_version", "/kind", "/posting_login", "/tracking/placement",
+            "/tracking/response_requested", "/requests/rest", "/exit_code"]), @r#"
+        /schema_version = "1"
+        /kind = "vk.reply.preview"
+        /posting_login = "@LOGIN"
+        /tracking/placement = "marker"
+        /tracking/response_requested = false
+        /requests/rest = 2
+        /exit_code = 0
+        "#);
+    }
+}
+
+#[then("the requests were {routes:string}")]
+fn requests(world: &RefCell<World>, routes: &str) {
+    let expected = routes.split(", ").collect::<Vec<_>>();
+    assert_eq!(
+        world.borrow().result.record.routes,
+        expected,
+        "unexpected ordered request sequence"
     );
 }
 

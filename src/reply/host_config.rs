@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 use crate::fs_access::PrivateFileError;
 
 /// Read only permission-checked, bounded files selected by the host adapter.
-pub(super) type Reader = fn(&Path) -> Result<String, PrivateFileError>;
+pub(super) type Reader = fn(&Path) -> Result<Zeroizing<String>, PrivateFileError>;
 
 /// A safe diagnostic that never retains a path, token or underlying error.
 #[derive(Debug)]
@@ -116,7 +116,7 @@ pub(super) async fn load(
     env: &impl EnvSource,
     deadline: Instant,
     selector: Option<&str>,
-    reader: impl Fn(&Path) -> Result<String, PrivateFileError> + Send + 'static,
+    reader: impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError> + Send + 'static,
 ) -> Result<Pending, HostError> {
     let home = env.get("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     let directory = env
@@ -175,10 +175,10 @@ impl Pending {
 fn read_host(
     paths: &HostPaths<'_>,
     selector: Option<&str>,
-    reader: impl Fn(&Path) -> Result<String, PrivateFileError>,
+    reader: impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError>,
 ) -> Result<Pending, HostError> {
-    let contents = Zeroizing::new(read_configuration(paths.config, &reader)?);
-    let Document { reply: settings } = toml::from_str(&contents).map_err(|_| INVALID)?;
+    let contents = read_configuration(paths.config, &reader)?;
+    let Document { reply: settings } = toml::from_str(contents.as_str()).map_err(|_| INVALID)?;
     let origin = validate_origin(
         settings
             .api_origin
@@ -210,8 +210,8 @@ fn read_host(
 /// Read the host configuration through the checked private-file boundary.
 fn read_configuration(
     path: &Path,
-    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
-) -> Result<String, HostError> {
+    reader: &impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError>,
+) -> Result<Zeroizing<String>, HostError> {
     reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "config_too_permissive",
@@ -224,9 +224,9 @@ fn read_configuration(
 /// Read and validate one token file through the checked private-file boundary.
 fn read_token(
     path: &Path,
-    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
+    reader: &impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError>,
 ) -> Result<Zeroizing<String>, HostError> {
-    let raw = Zeroizing::new(reader(path).map_err(|error| match error {
+    let raw = reader(path).map_err(|error| match error {
         PrivateFileError::TooPermissive { mode } => HostError {
             code: "token_file_too_permissive",
             mode: Some(mode),
@@ -235,8 +235,8 @@ fn read_token(
             "token_file_invalid".into()
         }
         PrivateFileError::Io(_) => "token_file_unreadable".into(),
-    })?);
-    let token = validate_token(&raw)?;
+    })?;
+    let token = validate_token(raw.as_str())?;
     Ok(Zeroizing::new(token.to_owned()))
 }
 
@@ -244,7 +244,7 @@ fn read_token(
 fn read_pool_token(
     entries: &[pool::Entry],
     selected: usize,
-    reader: &impl Fn(&Path) -> Result<String, PrivateFileError>,
+    reader: &impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError>,
 ) -> Result<Zeroizing<String>, HostError> {
     let mut tokens = Vec::with_capacity(entries.len());
     for entry in entries {

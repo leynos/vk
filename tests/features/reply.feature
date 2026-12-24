@@ -139,6 +139,14 @@ Feature: Reply as one verified dedicated account
     When I preview as "reply-reviewer-b" to "discussion_r5002"
     Then the preview names "writer-b" without writing
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002"
+
+  Scenario: Preview the first pool account without writing
+    Given a two-account token pool with "a valid conversation"
+    When I preview as "reply-reviewer-a" to "discussion_r5002"
+    Then the preview names "writer" without writing
+    And only credential "a" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002"
 
   Scenario: Post as the first pool account
     Given a two-account token pool with "a valid conversation"
@@ -146,6 +154,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 0 after 1 write
     And the reply author is "writer"
     And only credential "a" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/comments/6001"
 
   Scenario: Post as the second pool account
     Given a two-account token pool with "a valid conversation"
@@ -153,6 +162,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 0 after 1 write
     And the reply author is "writer-b"
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/comments/6001"
 
   Scenario: Select the sole entry in a single-entry token pool
     Given a single-entry token pool with "a valid conversation"
@@ -160,6 +170,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 0 after 1 write
     And the reply author is "writer"
     And only credential "a" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/comments/6001"
 
   Scenario: Require explicit selection for a multi-entry pool
     Given a two-account token pool with "a valid conversation"
@@ -189,6 +200,7 @@ Feature: Reply as one verified dedicated account
     And only the selected preferences affected the reply
     And the reply author is "writer-b"
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002, POST /repos/acme/widgets/pulls/123/comments/5001/replies, GET /repos/acme/widgets/pulls/comments/6001"
 
   Scenario: Refuse the lifecycle account without trying another pool entry
     Given a two-account token pool with "the lifecycle account"
@@ -196,6 +208,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 3 after 0 writes
     And the diagnostic reports "unexpected_owner_identity" and "not_posted"
     And only credential "a" was used
+    And the requests were "GET /user"
 
   Scenario: Never switch credential after a refused preflight
     Given a two-account token pool with "a selected preflight refusal"
@@ -203,6 +216,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 3 after 0 writes
     And the diagnostic reports "permission_denied" and "not_posted"
     And only credential "a" was used
+    And the requests were "GET /user"
 
   Scenario: Never retry a rate-limited write with another pool entry
     Given a two-account token pool with "a rate limit"
@@ -211,6 +225,7 @@ Feature: Reply as one verified dedicated account
     And the diagnostic reports "rate_limited" and "not_posted"
     And the retry delay is 60 seconds
     And only credential "a" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments"
 
   Scenario: Never retry a refused write with another pool entry
     Given a two-account token pool with "post status 422"
@@ -218,6 +233,7 @@ Feature: Reply as one verified dedicated account
     Then the command exits 1 after 1 write
     And the diagnostic reports "rejected" and "not_posted"
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments"
 
   Scenario: Recover a pool write after a disconnect
     Given a two-account token pool with "a stored write and a disconnect"
@@ -226,6 +242,7 @@ Feature: Reply as one verified dedicated account
     And the discussion was checked for the uncertain write
     And the reply author is "writer-b"
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/comments/6001"
 
   Scenario: Reject a copied body from another account during reconciliation
     Given a two-account token pool with "a copied write and a disconnect"
@@ -234,6 +251,7 @@ Feature: Reply as one verified dedicated account
     And the discussion was checked for the uncertain write
     And the diagnostic reports "write_outcome_unknown" and "unknown"
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/123/comments"
 
   Scenario: Keep an ambiguous pool write unknown without switching
     Given a two-account token pool with "a disconnect without storage"
@@ -242,6 +260,7 @@ Feature: Reply as one verified dedicated account
     And the discussion was checked for the uncertain write
     And the diagnostic reports "write_outcome_unknown" and "unknown"
     And only credential "a" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/issues/comments/4002, POST /repos/acme/widgets/issues/123/comments, GET /repos/acme/widgets/issues/123/comments"
 
   Scenario: Reuse an earlier reply from another identity in a pool
     Given a two-account token pool with "a tracking ID echo and the original"
@@ -249,3 +268,4 @@ Feature: Reply as one verified dedicated account
     Then the command exits 0 after 0 writes
     And the earlier reply was identified
     And only credential "b" was used
+    And the requests were "GET /user, GET /repos/acme/widgets/pulls/comments/5002, GET /repos/acme/widgets/pulls/123/comments"

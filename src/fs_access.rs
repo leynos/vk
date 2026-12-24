@@ -25,6 +25,7 @@ use std::path::Path;
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File};
+use zeroize::Zeroizing;
 
 /// Split `path` into the directory that holds it and the file name.
 fn parent_and_name(path: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
@@ -141,14 +142,15 @@ pub(crate) fn open_file(path: &Path) -> io::Result<File> {
 ///
 /// The check is made on the open handle, so the file that is read is the file
 /// that was checked. On platforms without Unix permission bits the check is
-/// skipped.
+/// skipped. The backing buffer is zeroized on every exit path, including a
+/// failed UTF-8 read or a file that grows past the limit.
 ///
 /// # Errors
 ///
 /// Returns [`PrivateFileError::TooPermissive`] when any group or other
 /// permission bit is set, and [`PrivateFileError::Io`] for I/O failures,
 /// invalid UTF-8, or a file larger than 64 KiB.
-pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError> {
+pub(crate) fn read_private_file(path: &Path) -> Result<Zeroizing<String>, PrivateFileError> {
     let file = open_file(path)?;
     let metadata = file.metadata()?;
     if let Some(mode) = shared_access_mode(&metadata) {
@@ -159,7 +161,7 @@ pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError>
     }
     // Read one byte past the limit so a file that grows after the metadata
     // check is still caught: `take` alone would silently truncate it.
-    let mut contents = String::new();
+    let mut contents = Zeroizing::new(String::new());
     let mut bounded = file.take(MAX_PRIVATE_FILE_BYTES + 1);
     bounded.read_to_string(&mut contents)?;
     if contents.len() as u64 > MAX_PRIVATE_FILE_BYTES {
@@ -356,7 +358,9 @@ mod tests {
         write_with_private_mode(&path, body.as_bytes());
 
         assert_eq!(
-            read_private_file(&path).expect("read at the limit"),
+            read_private_file(&path)
+                .expect("read at the limit")
+                .as_str(),
             body,
             "a file exactly at the limit is not rejected"
         );

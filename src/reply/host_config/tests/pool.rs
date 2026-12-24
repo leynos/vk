@@ -7,6 +7,7 @@ use std::time::Duration;
 use ortho_config::MapEnv;
 use rstest::rstest;
 use tokio::time::Instant;
+use zeroize::Zeroizing;
 
 use super::{Host, host};
 use crate::fs_access::{PrivateFileError, read_private_file};
@@ -28,7 +29,8 @@ async fn credentials(env: &MapEnv, selector: Option<&str>) -> Result<Credentials
 /// Paths opened by the recording reader.
 type PathLog = Arc<Mutex<Vec<PathBuf>>>;
 /// Permission-checked reader that records every path opened.
-type RecordingRead = Box<dyn Fn(&Path) -> Result<String, PrivateFileError> + Send + 'static>;
+type RecordingRead =
+    Box<dyn Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError> + Send + 'static>;
 
 /// Opened paths and the reader that observed them.
 struct RecordedReader {

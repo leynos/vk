@@ -261,6 +261,12 @@ second token available, and a copied body by the other account.
 - [x] 2026-12-24. Resolved local CodeRabbit review findings: wrapped the
   documentation index link, removed vacuous `HostError` debug assertions and
   added positive trace-field checks to the pooled preview test.
+- [x] 2026-12-24. Addressed the ExecPlan assessment: returned zeroizing
+  private-file buffers on every exit path, added recording-origin zero-request
+  assertions to pool CLI diagnostics, asserted exact ordered routes for pooled
+  preview, posting, refusal, rate-limit, reconciliation and deduplication
+  outcomes, and added redacted human and JSON preview snapshots for both
+  synthetic identities.
 - [ ] In progress: clear hosted CodeScene, complete CodeRabbit assessment and
   review, and merge once equilibrium is reached.
 
@@ -288,12 +294,13 @@ second token available, and a copied body by the other account.
   forms rather than defining a precedence winner.
 - Split pool validation, command configuration and hostile preference setup
   into helpers rather than suppressing Clippy or Whitaker lints.
-- Record a code-budget escalation: test and fixture code totals 1,863 net lines
+- Record a code-budget escalation: test and fixture code totals 2,133 net lines
   against the 1,600-line tolerance once the Gherkin specification is included.
-  The 263-line overrun comes from lint-driven helper extraction, CodeScene's
-  structured-argument refactors, read-only permission coverage and keeping the
-  full pool scenario suite; it is accepted rather than suppressing lints or
-  removing behavioural coverage.
+  The 533-line overrun comes from lint-driven helper extraction, CodeScene's
+  structured-argument refactors, read-only permission coverage, exact route
+  assertions and snapshots for both identities, and keeping the full pool
+  scenario suite; it is accepted rather than suppressing lints or removing
+  behavioural coverage.
 
 ## Outcomes & retrospective
 
@@ -314,14 +321,14 @@ project configuration cannot select a credential or override lifecycle policy
 or API origin. `vk resolve` is unchanged.
 
 Validation covers 78 host-config tests, 189 reply subsystem tests, 38 CLI
-diagnostics, and 84 end-to-end scenarios, including two synthetic identities,
+diagnostics, and 86 end-to-end scenarios, including two synthetic identities,
 hostile selected configuration through file and environment, refusal, rate
 limit, copied-body rejection, ambiguous writes and cross-invocation
 deduplication. `make check-fmt`, `make lint`, `make test`, `make markdownlint`
 and `make nixie` all pass. Added or changed Rust source, tests and loopback
-fixtures total 1,747 net lines across 24 Rust files. Including the 116-line
-Gherkin behavioural specification, test and fixture code totals 1,863 net
-lines, exceeding the 1,600-line code budget by 263 lines (16.4%); the decision
+fixtures total 1,997 net lines across 25 Rust files. Including the 136-line
+Gherkin behavioural specification, test and fixture code totals 2,133 net
+lines, exceeding the 1,600-line code budget by 533 lines (33.3%); the decision
 log records the required escalation. Documentation (guides, design, ADR and
 index) totals 252 net lines, within budget. Configuration changes: 0.
 
