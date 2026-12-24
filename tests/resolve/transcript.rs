@@ -5,7 +5,7 @@
 //! transcript creation failure falls back to an unrecorded client.
 
 use super::run_reply_flow_with_args;
-use crate::transcript_support::{assert_transcript_operations, read_transcript};
+use crate::transcript_support::{assert_transcript_operations, read_transcript, transcript_exists};
 use hyper::StatusCode;
 use serde_json::Value;
 
@@ -14,6 +14,7 @@ const EXPECTED_CALLS: &[&str] = &[
     "POST /graphql",
     "POST /graphql",
 ];
+const ONLY_REPLY_CALL: &[&str] = &["POST /repos/o/r/pulls/83/comments/1/replies"];
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];
 
 #[tokio::test]
@@ -117,5 +118,50 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
         calls.as_slice(),
         EXPECTED_CALLS,
         "resolution must continue without a transcript"
+    );
+    assert!(
+        !transcript_exists(&transcript),
+        "an uncreatable transcript must not appear"
+    );
+}
+
+#[tokio::test]
+async fn resolve_fatal_reply_skips_graphql_and_transcript_creation() {
+    let directory = tempfile::tempdir().expect("create transcript directory");
+    let transcript = directory.path().join("graphql.jsonl");
+    let transcript_arg = transcript
+        .to_str()
+        .expect("UTF-8 transcript path")
+        .to_owned();
+    let (calls, stdout, stderr, status) = run_reply_flow_with_args(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "",
+        vec!["--transcript".to_owned(), transcript_arg],
+        None,
+    )
+    .await;
+    let stderr_text = String::from_utf8_lossy(&stderr);
+
+    assert!(
+        !status.success(),
+        "a fatal reply must fail the command; stderr: {stderr_text}"
+    );
+    assert!(
+        stdout.is_empty(),
+        "unexpected stdout: {}",
+        String::from_utf8_lossy(&stdout)
+    );
+    assert!(
+        stderr_text.contains("replies") && stderr_text.contains("500"),
+        "stderr: {stderr_text}"
+    );
+    assert_eq!(
+        calls.as_slice(),
+        ONLY_REPLY_CALL,
+        "GraphQL must not run after a fatal reply"
+    );
+    assert!(
+        !transcript_exists(&transcript),
+        "a fatal reply must not create the GraphQL transcript"
     );
 }

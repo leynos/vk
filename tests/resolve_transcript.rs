@@ -1,25 +1,50 @@
 //! GraphQL-only transcript tests for `vk resolve`.
 //!
 //! These run in the default feature configuration, without the REST reply
-//! path, and verify that `--transcript` records both GraphQL operations and
-//! that transcript creation failure falls back to an unrecorded client.
+//! path, and verify that `--transcript` and `VK_TRANSCRIPT` record both
+//! GraphQL operations and that transcript creation failure falls back to an
+//! unrecorded client.
 
 use http_body_util::Full;
 use hyper::{Response, StatusCode, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use std::path::Path;
-use std::process::Output;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 #[path = "support/transcript.rs"]
 mod transcript_support;
 mod utils;
-use transcript_support::{assert_transcript_operations, read_transcript};
+use transcript_support::{assert_transcript_operations, read_transcript, transcript_exists};
 use utils::{start_mitm, vk_cmd};
 
 const RESOLVE_URL: &str = "https://github.com/o/r/pull/83#discussion_r1";
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];
+const EXPECTED_CALLS: &[&str] = &["POST /graphql", "POST /graphql"];
+
+/// Select how the child process receives the transcript path.
+enum TranscriptSetting {
+    Flag(PathBuf),
+    Env(PathBuf),
+    Unset,
+}
+
+impl TranscriptSetting {
+    /// Configure the child process with this transcript setting.
+    fn configure(self, command: &mut Command) {
+        command.env_remove("VK_TRANSCRIPT");
+        match self {
+            Self::Flag(path) => {
+                command.arg("--transcript").arg(path);
+            }
+            Self::Env(path) => {
+                command.env("VK_TRANSCRIPT", path);
+            }
+            Self::Unset => {}
+        }
+    }
+}
 
 /// GraphQL responses for the thread lookup followed by the resolve mutation.
 fn scripted_responses() -> Vec<String> {
@@ -47,8 +72,11 @@ fn scripted_responses() -> Vec<String> {
     ]
 }
 
-/// Run `vk resolve` with a transcript path against the GraphQL stub.
-async fn run_resolve(transcript: &Path, rust_log: Option<&'static str>) -> (Output, Vec<String>) {
+/// Run `vk resolve` with the supplied transcript setting against the stub.
+async fn run_resolve(
+    setting: TranscriptSetting,
+    rust_log: Option<&'static str>,
+) -> (Output, Vec<String>) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let recorded = Arc::clone(&calls);
@@ -71,22 +99,14 @@ async fn run_resolve(transcript: &Path, rust_log: Option<&'static str>) -> (Outp
             .body(Full::from(body))
             .expect("build GraphQL response")
     });
-    let transcript_arg = transcript
-        .to_str()
-        .expect("UTF-8 transcript path")
-        .to_owned();
     let output = tokio::task::spawn_blocking(move || {
         let mut command = vk_cmd(addr);
         if let Some(filter) = rust_log {
             command.env("RUST_LOG", filter);
         }
+        setting.configure(&mut command);
         command
-            .args([
-                "--transcript",
-                transcript_arg.as_str(),
-                "resolve",
-                RESOLVE_URL,
-            ])
+            .args(["resolve", RESOLVE_URL])
             .output()
             .expect("run command")
     })
@@ -97,31 +117,9 @@ async fn run_resolve(transcript: &Path, rust_log: Option<&'static str>) -> (Outp
     (output, calls)
 }
 
-#[tokio::test]
-async fn resolve_records_graphql_transcript() {
-    let directory = tempfile::tempdir().expect("create transcript directory");
-    let transcript = directory.path().join("graphql.jsonl");
-    let (output, calls) = run_resolve(&transcript, None).await;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-
-    assert!(
-        output.status.success(),
-        "status: {:?}, stderr: {stderr}",
-        output.status
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "unexpected stdout: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    assert!(output.stderr.is_empty(), "unexpected stderr: {stderr}");
-    assert_eq!(
-        calls.as_slice(),
-        ["POST /graphql", "POST /graphql"],
-        "unexpected request sequence"
-    );
-
-    let entries = read_transcript(&transcript);
+/// Assert the recorded transcript has both GraphQL operations and outcomes.
+fn assert_recorded_transcript(path: &Path) {
+    let entries = read_transcript(path);
     assert_transcript_operations(&entries, EXPECTED_OPERATIONS);
     let first = entries.first().expect("thread lookup transcript entry");
     assert_eq!(
@@ -155,11 +153,56 @@ async fn resolve_records_graphql_transcript() {
     );
 }
 
+/// Assert successful resolve output and request sequence.
+fn assert_successful_resolve(output: &Output, calls: &[String]) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "status: {:?}, stderr: {stderr}",
+        output.status
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "unexpected stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(output.stderr.is_empty(), "unexpected stderr: {stderr}");
+    assert_eq!(calls, EXPECTED_CALLS, "unexpected request sequence");
+}
+
+#[tokio::test]
+async fn resolve_records_graphql_transcript_from_flag() {
+    let directory = tempfile::tempdir().expect("create transcript directory");
+    let transcript = directory.path().join("graphql.jsonl");
+    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), None).await;
+
+    assert_successful_resolve(&output, &calls);
+    assert_recorded_transcript(&transcript);
+}
+
+#[tokio::test]
+async fn resolve_records_graphql_transcript_from_environment() {
+    let directory = tempfile::tempdir().expect("create transcript directory");
+    let transcript = directory.path().join("graphql.jsonl");
+    let (output, calls) = run_resolve(TranscriptSetting::Env(transcript.clone()), None).await;
+
+    assert_successful_resolve(&output, &calls);
+    assert_recorded_transcript(&transcript);
+}
+
+#[tokio::test]
+async fn resolve_succeeds_without_a_configured_transcript() {
+    let (output, calls) = run_resolve(TranscriptSetting::Unset, None).await;
+
+    assert_successful_resolve(&output, &calls);
+}
+
 #[tokio::test]
 async fn resolve_continues_when_transcript_cannot_be_created() {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("missing").join("graphql.jsonl");
-    let (output, calls) = run_resolve(&transcript, Some("warn")).await;
+    let (output, calls) =
+        run_resolve(TranscriptSetting::Flag(transcript.clone()), Some("warn")).await;
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(
@@ -177,8 +220,11 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
         "stderr: {stderr}"
     );
     assert_eq!(
-        calls.as_slice(),
-        ["POST /graphql", "POST /graphql"],
+        calls, EXPECTED_CALLS,
         "resolution must continue without a transcript"
+    );
+    assert!(
+        !transcript_exists(&transcript),
+        "an uncreatable transcript must not appear"
     );
 }

@@ -35,6 +35,8 @@ use super::retry::{RetryConfig, build_retry_builder, should_retry};
 pub use self::types::{Endpoint, Token};
 
 #[cfg(test)]
+mod builder_tests;
+#[cfg(test)]
 mod client_response_tests;
 #[cfg(test)]
 mod tests;

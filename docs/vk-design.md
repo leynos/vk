@@ -82,8 +82,9 @@ identity and explicit token-pool selection.
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
   surfaces the spans on stderr. The resolver constructs its GraphQL client
   through the shared builder after any REST reply, so `--transcript` records
-  its thread lookup and resolve mutation; a transcript that cannot be opened
-  emits a warning and resolution continues without recording.
+  its thread lookup and resolve mutation; the REST reply itself is not
+  recorded, and a transcript that cannot be opened emits a warning and
+  resolution continues without recording.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.
