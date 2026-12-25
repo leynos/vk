@@ -180,3 +180,147 @@ fn stalled_post(world: RefCell<World>) {
 fn missing_timestamp(world: RefCell<World>) {
     drop(world);
 }
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Preview a pool account without writing"
+)]
+fn pool_preview(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Preview the first pool account without writing"
+)]
+fn pool_preview_first(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Post as the first pool account"
+)]
+fn pool_post_first(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Post as the second pool account"
+)]
+fn pool_post_second(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Select the sole entry in a single-entry token pool"
+)]
+fn single_entry_pool(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Require explicit selection for a multi-entry pool"
+)]
+fn selection_required(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Ignore a project-selected pool credential"
+)]
+fn project_selected_credential(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Ignore an environment-selected project file for pool selection"
+)]
+fn environment_selected_config(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Host pool selection ignores project configuration"
+)]
+fn pool_ignores_project_configuration(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Host pool selection ignores an environment-selected project file"
+)]
+fn pool_ignores_environment_selected_configuration(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Refuse the lifecycle account without trying another pool entry"
+)]
+fn pool_lifecycle_account(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Never switch credential after a refused preflight"
+)]
+fn pool_refused_preflight(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Never retry a rate-limited write with another pool entry"
+)]
+fn pool_rate_limit(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Never retry a refused write with another pool entry"
+)]
+fn pool_refused_write(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Recover a pool write after a disconnect"
+)]
+fn pool_recovered_write(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Reject a copied body from another account during reconciliation"
+)]
+fn pool_copied_body(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Keep an ambiguous pool write unknown without switching"
+)]
+fn pool_unknown_write(world: RefCell<World>) {
+    drop(world);
+}
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Reuse an earlier reply from another identity in a pool"
+)]
+fn pool_cross_invocation_duplicate(world: RefCell<World>) {
+    drop(world);
+}

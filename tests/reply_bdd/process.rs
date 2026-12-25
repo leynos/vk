@@ -9,7 +9,7 @@ use std::time::Duration;
 use cap_std::fs::Dir;
 #[cfg(unix)]
 use rstest::rstest;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::time::timeout;
 
 use super::github::{self, Record};
@@ -18,8 +18,14 @@ use super::sandbox::write;
 #[cfg(unix)]
 #[path = "process/backpressure.rs"]
 mod backpressure;
+#[path = "process/layout.rs"]
+mod layout;
 #[path = "process/observations.rs"]
 mod observations;
+#[path = "process/pool.rs"]
+mod pool;
+
+use layout::{ReplyProcess, Streams, layout_config, reply_body, spawn_reply};
 
 /// Keep the temporary home alive until the child exits.
 struct Run {
@@ -36,21 +42,23 @@ impl Run {
     /// Each test owns a single-thread runtime that drops the server at teardown.
     /// Configure stdout before spawning so failure tests have no reader race.
     fn with_stdout(case: &str, args: &[&str], stdout: Stdio) -> io::Result<Self> {
-        Self::with_streams(case, args, stdout, Stdio::piped())
+        Self::with_layout(case, args, Streams::piped(stdout), false)
     }
 
     /// Supply live peers before spawning so backpressure exists from startup.
     fn with_streams(case: &str, args: &[&str], stdout: Stdio, stderr: Stdio) -> io::Result<Self> {
+        Self::with_layout(case, args, Streams { stdout, stderr }, false)
+    }
+
+    /// Build a private home with either singular or pooled credentials.
+    fn with_layout(case: &str, args: &[&str], streams: Streams, pool: bool) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
-        let address = listener.local_addr()?;
+        let origin = format!("http://{}", listener.local_addr()?);
         let home = tempfile::tempdir()?;
         let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
         dir.create_dir("vk")?;
-        write(&dir, "token", github::CREDENTIAL, 0o600)?;
-        let config = format!(
-            "[reply]\ngithub_token_file='~/token'\nlifecycle_login='octocat'\napi_origin='http://{address}'\n"
-        );
+        let config = layout_config(&dir, &origin, pool)?;
         write(&dir, "vk/config.toml", &config, 0o600)?;
         let record = Arc::new(Mutex::new(Record::default()));
         tokio::spawn(github::serve(
@@ -59,36 +67,15 @@ impl Run {
             case.into(),
             Arc::clone(&record),
         ));
-        let body = if case == "large preview" {
-            // Each of these characters expands to six bytes on the JSON wire.
-            "\u{1}".repeat(60_000)
-        } else {
-            "Private body.".to_owned()
-        };
-        let child = Command::new(env!("CARGO_BIN_EXE_vk"))
-            .env_clear()
-            .env("HOME", home.path())
-            .env("XDG_CONFIG_HOME", home.path())
-            .env(
-                "VK_REPLY_TRACE",
-                if case == "same author" { "0" } else { "1" },
-            )
-            .env("RUST_LOG", "trace")
-            .args([
-                "reply",
-                "123#issuecomment-4002",
-                "--repo",
-                "acme/widgets",
-                "-m",
-                &body,
-                "--tracking-id",
-                github::PREVIOUS,
-            ])
-            .args(args)
-            .kill_on_drop(true)
-            .stdout(stdout)
-            .stderr(stderr)
-            .spawn()?;
+        let body = reply_body(case);
+        let child = spawn_reply(ReplyProcess {
+            case,
+            args,
+            body: &body,
+            home: home.path(),
+            pool,
+            streams,
+        })?;
         Ok(Self {
             _home: home,
             child,
@@ -194,7 +181,13 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         assert!(!trace.contains(private), "trace exposed a private field");
     }
-    insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(
+        stdout.contains("Posting as: @writer"),
+        "preview must name the verified posting login"
+    );
+    let snapshot = stdout.replace("Posting as: @writer", "Posting as: @LOGIN");
+    insta::assert_snapshot!(snapshot, @r"
     issue_comment https://github.com/acme/widgets/pull/123#issuecomment-4002
     ---
     @mona https://github.com/acme/widgets/pull/123#issuecomment-4002
@@ -203,6 +196,7 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
 
     <!-- vk-reply:6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a -->
     ---
+    Posting as: @LOGIN
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
     Ok(())

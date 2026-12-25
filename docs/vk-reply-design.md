@@ -1,10 +1,11 @@
 # VK reply: replies from a dedicated account
 
 **Status:** experimental, pending complete provider evidence. **Updated:**
-19 December 2026. **Audience:** VK implementors, reviewers and host operators.
+24 December 2026. **Audience:** VK implementors, reviewers and host operators.
 **Inspected VK revision:** `101744e6d1146933c913cac2c4f8311f814cc4ac`  
-**Takes precedence:** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) for
-the posting identity, and
+**Takes precedence:** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) and
+its amendment [ADR 0006](adrs/adr-0006-reply-token-file-pools.md) for the
+posting identity, and
 [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) for the choice of
 GitHub client
 
@@ -26,14 +27,18 @@ reports to its caller.
 
 The posting account is distinct from the lifecycle account that manages the
 pull request. A single configured credential makes authorship predictable. The
-operator excluded account selection on 19 December 2026. This amends the
-original proposal and replaces the shell helper's routing policy.[^1]
+operator excluded randomized account selection on 19 December 2026. ADR 0006
+subsequently permitted an ordered pool of token files in the trusted host table
+with one explicit selection per invocation for pools with several entries; a
+one-entry pool selects its sole file when `--posting-credential` is omitted.
+There is still no rotation or fallback. This replaces the shell helper's routing
+policy.[^1]
 
 ### Design invariants
 
 - One invocation performs at most one `POST`. Nothing beneath the command
   retries a write.
-- All requests use one configured posting token. There is no fallback.
+- All requests use one selected posting token. There is no fallback.
 - A token that authenticates as the lifecycle account, or whose identity
   cannot be established, posts nothing.
 - Every generated part of the message comes from validated API fields; the
@@ -236,15 +241,16 @@ are not read from configuration files or the environment.
 
 ### Options
 
-| Option                 | Behaviour                                                                                                                                           |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--mention`            | Inline threads only: begin the reply with an @-mention of the referenced comment's author. Issue-comment replies always carry the mention (§5).     |
-| `--track`              | Add the tracking request where it is not mandatory: an inline thread, or an issue comment whose author is not a bot (§6).                           |
-| `--tracking-id <UUID>` | Use this identifier instead of generating one, and check the discussion for it before posting (§9). Intended for a rerun after an ambiguous result. |
-| `--dry-run`            | Resolve the target with the posting token after the identity checks, compose the message, print it, and post nothing.                               |
-| `--timeout <DURATION>` | Overall deadline for the invocation; default 60 seconds, maximum 10 minutes. Covers every request, including verification.                          |
-| `--json`               | One result document on success, one diagnostic document on failure (below).                                                                         |
-| `--no-input`           | Accepted and always honoured. The command never prompts.                                                                                            |
+| Option                        | Behaviour                                                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--mention`                   | Inline threads only: begin the reply with an @-mention of the referenced comment's author. Issue-comment replies always carry the mention (§5).     |
+| `--track`                     | Add the tracking request where it is not mandatory: an inline thread, or an issue comment whose author is not a bot (§6).                           |
+| `--tracking-id <UUID>`        | Use this identifier instead of generating one, and check the discussion for it before posting (§9). Intended for a rerun after an ambiguous result. |
+| `--dry-run`                   | Resolve the target with the posting token after the identity checks, compose the message, print it, and post nothing.                               |
+| `--posting-credential <NAME>` | Select a host pool entry by its final filename. Command-line only; required when the pool has more than one entry (§7, §10).                        |
+| `--timeout <DURATION>`        | Overall deadline for the invocation; default 60 seconds, maximum 10 minutes. Covers every request, including verification.                          |
+| `--json`                      | One result document on success, one diagnostic document on failure (below).                                                                         |
+| `--no-input`                  | Accepted and always honoured. The command never prompts.                                                                                            |
 
 _Table 3: Options of `vk reply`._
 
@@ -270,11 +276,13 @@ and any verified reply URL and `posted` state.
 
 Without `--json`, a successful reply prints the new comment's URL on the first
 line of standard output, as the shell helper does, followed by a
-`Tracking-ID: <UUID>` line even for a hidden marker (§6). Warnings and errors
-go to standard error as `Error: <message>`, in the existing style. A dry run
-prints the composed message between two rule lines, preceded by the target kind
-and URL. With `--json`, a dry run emits one document of kind `vk.reply.preview`
-that carries `target`, `tracking`, and the composed `message`, and no `reply`.
+`Tracking-ID: <UUID>` line even for a hidden marker (§6). A dry run prints the
+composed message between two rule lines, preceded by the target kind and URL,
+followed by `Posting as: @LOGIN` and the tracking ID. With `--json`, a dry run
+emits one document of kind `vk.reply.preview` that carries `target`,
+`tracking`, the composed `message`, and the top-level `posting_login`, and no
+`reply`. Warnings and errors go to standard error as `Error: <message>`, in the
+existing style.
 
 ### Machine output
 
@@ -571,11 +579,31 @@ This section gives the mechanics.
 
 ### Reading the configuration and token files
 
-The default configuration names one token file under `[reply]` (§10). The path
-must be an absolute path or start with `~/`. A path that starts with `~/` is
-expanded against the home directory that `HOME` supplies through the injected
-environment. `~user/` is not expanded, and a relative path is rejected with
-`invalid_configuration`. Nothing is resolved against the working directory.
+The default configuration names either one token file under
+`[reply].github_token_file` or an ordered pool under
+`[reply].github_token_files` (§10). Setting both keys produces
+`conflicting_token_sources` even when the list is empty; a list alone that is
+empty produces `empty_token_pool`; absence, a bad type, an oversized list or an
+invalid path produces `invalid_configuration`. These are usage errors (class
+2). The singular path must be absolute or start with `~/`; `~/` is expanded
+against the home directory that `HOME` supplies through the injected
+environment. `~user/` is not expanded, and a relative path is rejected. Nothing
+is resolved against the working directory.
+
+Pool paths also accept a leading `${CREDENTIALS_DIRECTORY}/` placeholder,
+expanded only for that prefix through the injected `EnvSource`. Its directory
+value must be absolute and non-empty, and the relative suffix must be non-empty
+without parent traversal; leading `./` components are normalized away. Other
+leading placeholders are rejected before any credential file is opened. The
+final filename is the selection name; repeated paths or basenames are
+`duplicate_token_name`.
+
+A one-entry pool selects its sole file when `--posting-credential NAME` is
+omitted. A larger pool requires that option, matched against the final filename
+exactly and case sensitively. Omission with multiple entries is
+`credential_selection_required`; a non-matching name or use with the singular
+setting is `unknown_reply_credential` (both class 2). The selector is read from
+the original command-line arguments, never from merged preferences.
 
 The configuration file and each token file are opened through a `cap_std`
 directory capability on their parent, as `src/fs_access.rs` does for every
@@ -590,15 +618,26 @@ checked is the file read:
   command with a safe permission diagnostic that includes the mode and
   `chmod 600`. The host configuration and token file have distinct codes. This
   is stricter than the shell helper, which makes no such check, and matches the
-  private-key rule adopted for `watch`;[^4]
+  private-key rule adopted for `watch`;[^4] a read-only systemd credential copy
+  whose ACL mask appears in the group bits is therefore rejected, so operators
+  should copy it to a private `0600` file and refresh that copy whenever the
+  service reloads its credential;
 - it is at most 64 KiB, read through a bounded reader. A longer token file is
   `token_file_invalid`, and a longer configuration file is
   `invalid_configuration`.
 
 `watch` already provides that reader as `fs_access::read_private_file`, the one
-module permitted to acquire ambient authority, and `reply` reuses it. The
+module permitted to acquire ambient authority, and `reply` reuses it. That
+reader fills one preallocated zeroizing buffer without reallocating and returns
+a zeroizing string, so secret bytes are cleared on success and failure. The
 `[reply]` table is parsed from the bytes that this reader returned, so the file
 checked is the file parsed.
+
+After selection is valid, every pool member is validated with that reader and
+the token parser, including unselected members. A failure in any member stops
+the command with its existing diagnostic. Equal trimmed token values produce
+`duplicate_token_value` (class 3). Only the selected token leaves the host
+loader.
 
 A token file has no comment lines: `#` has no special meaning in it. A trailing
 carriage return is removed, and surrounding whitespace is removed from the
@@ -609,9 +648,10 @@ of whitespace and control characters, and at most 255 bytes long. Then:
 - a file that holds more than one record, or any byte outside that record
   shape, is `token_file_invalid`.
 
-Diagnostics omit paths and contents. Missing or unknown settings and a list
-instead of a single string are configuration errors. No selection step or
-alternative credential exists.
+Diagnostics omit paths, contents and supplied names. Missing or unknown
+settings and a wrongly typed list are configuration errors. A pool with more
+than one entry has no automatic selection, rotation or fallback; a one-entry
+pool selects its sole file when `--posting-credential` is omitted.
 
 ### Establishing the lifecycle identity
 
@@ -750,10 +790,12 @@ should prefer `lifecycle_login`, which needs no such claim.
 
 ### Identity preflight
 
-With the configured token and no other credential, the command sends
-`GET /user`. The preflight succeeds only when the response is a success, its
-`login` matches the login pattern, and that login differs from the lifecycle
-login under ASCII case folding. Otherwise:
+With the selected token and no other credential, the command sends `GET /user`.
+Only the selected pool entry is probed; no other member is tried. The preflight
+succeeds only when the response is a success, its `login` matches the login
+pattern, and that login differs from the lifecycle login under ASCII case
+folding. That verified login is displayed in preview output and retained for
+the invocation. Otherwise:
 
 | Condition                        | Code                            | Class |
 | -------------------------------- | ------------------------------- | ----- |
@@ -804,8 +846,10 @@ runs in this order:
 
 1. Parse the reference and the options; validate the body. No posting
    credential is needed for this step.
-2. Read the checked host configuration and its one private token file.
-3. Resolve the lifecycle login (§7), then preflight the token's identity.
+2. Read the checked host configuration, validate any token pool and read the
+   selected private token file.
+3. Resolve the lifecycle login (§7), then preflight the selected token's
+   identity.
 4. Read the target and check that it belongs to the named pull request or
    issue.
 5. Compose the message.
@@ -931,14 +975,23 @@ ambiguous. The command never sends the `POST` a second time, and the diagnostic
 names the safe recovery: the caller waits long enough for any in-flight write
 to land, reruns with `--tracking-id` and the same body, and lets the
 across-invocation check below find the earlier reply instead of posting a
-second one. Only that check, which searches the whole discussion, can
-distinguish a landed write from one that never happened.
+second one. Only that check, which searches the whole discussion, can identify
+a reply that is already present; a miss cannot establish the earlier write's
+final outcome. The rerun is not read-only: a complete search with no match
+proceeds to a new POST, and a delayed earlier write can still land afterwards,
+so waiting before rerunning remains necessary.
 
 ### Across invocations
 
 A caller holding `write_state` `unknown` reruns the same command with
 `--tracking-id <UUID>`. Before the write, the command then lists the whole
-discussion, up to 20 pages of 100 comments, and looks for the identifier:
+discussion, up to 20 pages of 100 comments, and looks for the identifier. This
+rerun is not a read-only query: when the complete listing shows that no comment
+carries the identifier, the same invocation proceeds to post, and a delayed
+earlier write can still create a duplicate. When no correctly placed exact
+match exists but a comment carries the identifier with a different body or in
+another place, the command stops with `tracking_id_conflict` instead. The
+caller should wait for any in-flight write before rerunning:
 
 - the listing is incomplete: stop with `duplicate_check_incomplete` (class 5)
   and post nothing;
@@ -1010,8 +1063,9 @@ mention = false
 ```
 
 The corresponding environment variables are `VK_CMDS_REPLY_JSON` and so on. The
-reference, the body sources, `--tracking-id`, and `--dry-run` are marked so
-that they are never read from a file or the environment.
+reference, the body sources, `--tracking-id`, `--posting-credential`, and
+`--dry-run` are marked so that they are never read from a file or the
+environment.
 
 Identity settings are a separate trust boundary. They live in a `[reply]` table
 of the default configuration file, not in `[cmds.reply]`:
@@ -1020,6 +1074,11 @@ of the default configuration file, not in `[cmds.reply]`:
 # $XDG_CONFIG_HOME/vk/config.toml, else $HOME/.config/vk/config.toml
 [reply]
 github_token_file = "~/.config/vk/reply-token"
+# Or, instead of github_token_file, name a pool of 1–64 token files:
+# github_token_files = [
+#   "${CREDENTIALS_DIRECTORY}/reply-reviewer-a",
+#   "${CREDENTIALS_DIRECTORY}/reply-reviewer-b",
+# ]
 # Optional; when absent, `gh api user` supplies the lifecycle login only if
 # `trust_gh_lifecycle_account` is also true.
 # lifecycle_login = "octocat"
@@ -1027,18 +1086,23 @@ github_token_file = "~/.config/vk/reply-token"
 # api_origin = "https://api.github.com"
 ```
 
-| Key                          | Default                  | Rule                                                                                                                                |
-| ---------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `github_token_file`          | None; required           | One token file. Absolute, or starts with `~/`.                                                                                      |
-| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                            |
-| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error. |
-| `api_origin`                 | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.                                                                        |
+| Key                          | Default                  | Rule                                                                                                                                    |
+| ---------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `github_token_file`          | None; one key required   | One token file. Absolute, or starts with `~/`. Mutually exclusive with `github_token_files`.                                            |
+| `github_token_files`         | None; one key required   | Ordered pool of 1–64 files. Paths are absolute, `~/`, or leading `${CREDENTIALS_DIRECTORY}/`. Mutually exclusive with the singular key. |
+| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                                |
+| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error.     |
+| `api_origin`                 | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.                                                                            |
 
 _Table 11: Keys of the `[reply]` table. Unknown keys in it are rejected._
 
 A path in `github_token_file` that starts with `~/` is expanded against the
 home directory that `HOME` supplies through the injected environment. No other
-form of `~` is expanded, and a relative path is rejected (§7).
+form of `~` is expanded, and a relative path is rejected (§7). Pool paths use
+the same rule, with the additional leading `${CREDENTIALS_DIRECTORY}/`
+expansion described in §7. A one-entry pool selects its sole file; a larger
+pool requires `--posting-credential NAME`, which is never read from
+`[cmds.reply]` or its environment preferences.
 
 The `[reply]` table is read from the default file only. `VK_CONFIG_PATH` and
 `--config-path` select the file for the ordinary settings in `[cmds.reply]`,
@@ -1068,8 +1132,8 @@ One `tracing` span covers the invocation and one child span covers each stage:
 `duplicate_check`, `post`, and `read_back`. The middle four names are the
 helper's, so existing log habits carry over. Spans are attached with
 `Instrument::instrument`, never held across an await. `credential_read` covers
-the `[reply]` table and its token file, and `lifecycle_identity` covers the
-`lifecycle_login` override or the `gh` child.
+the `[reply]` table and its selected token file or token pool, and
+`lifecycle_identity` covers the `lifecycle_login` override or the `gh` child.
 
 | Field                                                 | Value                                                       |
 | ----------------------------------------------------- | ----------------------------------------------------------- |
@@ -1121,7 +1185,8 @@ installs neither subscriber nor recorder.
   removed, is bounded by the deadline, and is found through `PATH` like any
   other executable. A shadowed `gh` is the ambient authority that §2 excludes.
   Its output is validated before use and never echoed.
-- **One identity.** No other token can be selected, including after failure.
+- **One identity.** Pool selection happens once before preflight; no other
+  token is tried, including after failure.
 - **Least authority.** The command needs comment-creation rights only. It
   does not use the caller's token, cannot resolve, merge, approve, or push, and
   never changes `gh` or Git authentication state.
@@ -1165,24 +1230,27 @@ supersede its reply path afterwards.
 The binary dispatches `Commands::Reply(ReplyArgs)` before loading global
 credentials. The following modules live under `src/reply/`.
 
-| Module                | Responsibility                                                               |
-| --------------------- | ---------------------------------------------------------------------------- |
-| `reference/inbound`   | Parse URLs and fragments into a typed reference for this command.            |
-| `entry`               | Merge preferences, read bounded input, compose adapters and render results.  |
-| `core`                | Normalize text, classify authors and compose the tracking marker or request. |
-| `host_config`         | Check the host and credential files and establish the lifecycle identity.    |
-| `service`             | Own the API port and order preflight, target reads and composition.          |
-| `service/publication` | Search for duplicates, dispatch once and verify the result.                  |
-| `entry/output`        | Construct the result document from validated metadata.                       |
-| `api`                 | Implement REST operations with Hyper.                                        |
-| `runtime`             | Enforce deadlines and cancellation and record stage observations.            |
-| `entry/diagnostic`    | Map failure categories to messages, exit codes and JSON.                     |
-| `outcome`             | Keep write state and stable failure fields together.                         |
+| Module                | Responsibility                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------ |
+| `reference/inbound`   | Parse URLs and fragments into a typed reference for this command.                                |
+| `entry`               | Merge preferences, read bounded input, compose adapters and render results.                      |
+| `core`                | Normalize text, classify authors and compose the tracking marker or request.                     |
+| `host_config`         | Check the host and credential files, select one pool entry and establish the lifecycle identity. |
+| `host_config/pool`    | Validate pool paths, placeholders, names, duplicates and CLI selection before token reads.       |
+| `service`             | Own the API port and order preflight, target reads and composition.                              |
+| `service/publication` | Search for duplicates, dispatch once and verify the result.                                      |
+| `entry/output`        | Construct the result document from validated metadata.                                           |
+| `api`                 | Implement REST operations with Hyper.                                                            |
+| `runtime`             | Enforce deadlines and cancellation and record stage observations.                                |
+| `entry/diagnostic`    | Map failure categories to messages, exit codes and JSON.                                         |
+| `outcome`             | Keep write state and stable failure fields together.                                             |
 
 _Table 13: Reply module responsibilities._
 
 The entry adapter supplies a checked private-file reader to the host loader.
-The loader validates the origin before reading the token. The caller then
+The loader validates the origin, pool shape, paths, names and selected entry
+before reading any token. It reads every pool member only after selection is
+valid, then keeps only the selected token for the REST client. The caller then
 passes a separate account lookup to the lifecycle policy. Only an explicit
 trust setting without a configured login permits that lookup. Process startup
 and both output streams use the invocation's monotonic clock. The presentation
@@ -1262,11 +1330,17 @@ command's `rstest-bdd` dependencies.
 - Classification: Table 6 as a parameterized table, including unknown `type`
   values.
 - Token-file parsing: surrounding whitespace, a blank file, a file holding two
-  records, a non-ASCII or over-long record, a list of files, a missing file,
-  and a file with group-read permission.
+  records, a non-ASCII or over-long record, a missing file, and a file with
+  group-read permission.
+- Token pools: singular compatibility, one-entry automatic selection, explicit
+  basename selection, case sensitivity, conflict and empty-list diagnostics,
+  array bounds and types, `${CREDENTIALS_DIRECTORY}/` expansion and invalid
+  values, duplicate paths/names/trimmed values, and rejection of invalid
+  unselected members before any HTTP request.
 - Configuration: the `~/` and relative-path rules, a missing
-  `github_token_file`, an unknown key, and a `config.toml` with group-read
-  permission.
+  `github_token_file`, an unknown key, a `config.toml` with group-read
+  permission, and that selected project configuration and environment
+  preferences cannot choose a pool entry, lifecycle identity or origin.
 - Lifecycle login: the override, which must not start `gh`; the untrusted case,
   where the key is absent and the trust assertion is not set, which must stop
   without starting `gh`; the home and proxy variables, which the child must
@@ -1317,9 +1391,12 @@ Scenarios run the built binary with `assert_cmd` against a stub GitHub on a
 loopback address, with a temporary `HOME` holding `config.toml` and the token
 files, and a fake `gh` script first on `PATH`, all supplied through
 `Command::env`. The fake `gh` records the environment it receives, and no
-scenario runs a real `gh`. The stub records every request, with its
-`Authorization` header reduced to which test token it was, and can answer any
-request with a chosen status, a delay, or a dropped connection.
+scenario runs a real `gh`. The stub maps two synthetic bearer tokens to
+distinct logins, records every request with its `Authorization` header reduced
+to a credential label, and can answer any request with a chosen status, a
+delay, or a dropped connection. Pool scenarios select each account, check
+preview and posting attribution, and prove refusals, rate limits and uncertain
+writes never switch credentials or send a second POST.
 
 ```gherkin
 Feature: Replying with a dedicated identity
@@ -1521,7 +1598,10 @@ test checks that the second origin receives no request.
 - **Shell out to the existing helper.** It would inherit the helper's
   dependencies, put the reply outside `vk`'s tests, and still leave composition
   and read-back to the caller.
-- **Select among credentials.** The operator requires one posting identity.
+- **Rotate or fall back among credentials.** The operator requires one posting
+  identity per invocation. ADR 0006 permits a host pool only with explicit
+  selection by filename for several entries (a sole entry is selected
+  automatically) and no fallback after a refusal or uncertain write.
 - **Reply to issue comments with a Markdown quotation of the target.** It
   copies untrusted text into the message and lengthens every reply; the URL
   identifies the target exactly.
@@ -1559,7 +1639,9 @@ section named against it.
 - **Host-wide cooldown.** Not needed. It is a rejected alternative for now, and
   no later release is promised (§17).
 - **Configuration.** The host sets `[reply].github_token_file` in `config.toml`
-  (§10).
+  (§10). ADR 0006 later added the mutually exclusive
+  `[reply].github_token_files` pool with command-line selection for multiple
+  entries.
 - **Awaiting the response.** Out of scope, with no follow-up planned. The reader
   procedure stays in §6 (§2, §6).
 - **ADR number.** [ADR 004](adrs/adr-0004-reply-token-pool-identity.md) keeps

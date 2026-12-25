@@ -259,12 +259,13 @@ async fn prepare(
 ) -> Result<(RunInput, ReplyHttpApi, String), CommandFailure> {
     let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
     let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
+    let selector = command.cli.posting_credential.clone();
     let reference = resolve_reference(&command, effects.discover).await?;
     let stdin = effects.streams.input;
     let input = tokio::task::spawn_blocking(move || inputs(command, reference, stdin))
         .await
         .map_err(|_| Failure::new("failed", "input_unavailable"))??;
-    let pending = host_config::load(effects.env, deadline, effects.read)
+    let pending = host_config::load(effects.env, deadline, selector.as_deref(), effects.read)
         .await
         .map_err(|error| host_failure(&error))?;
     let credentials = pending
@@ -283,7 +284,13 @@ async fn prepare(
 /// Translate the checked host reader's failure without printing sensitive paths.
 fn host_failure(error: &host_config::HostError) -> CommandFailure {
     let failure = match error.code {
-        "invalid_configuration" | "config_too_permissive" => Failure::usage(error.code),
+        "invalid_configuration"
+        | "config_too_permissive"
+        | "conflicting_token_sources"
+        | "empty_token_pool"
+        | "duplicate_token_name"
+        | "credential_selection_required"
+        | "unknown_reply_credential" => Failure::usage(error.code),
         "timeout" => Failure::new("timeout", "timeout"),
         code => Failure::authentication(code),
     };

@@ -129,6 +129,11 @@ async fn dry_run_never_posts() {
         result.reply.is_none(),
         "preview cannot claim a stored reply"
     );
+    assert_eq!(
+        result.posting_login.as_deref(),
+        Some("writer"),
+        "preview must report the verified posting login"
+    );
     assert_eq!(api.posts.get(), 0, "preview must not dispatch a POST");
     assert_eq!(api.listings.get(), 0, "preview must not list duplicates");
 }
@@ -205,6 +210,10 @@ async fn existing_reply_skips_publication() {
         .await
         .expect("matching stored reply");
     assert!(result.deduplicated, "existing reply must be recognized");
+    assert!(
+        result.posting_login.is_none(),
+        "posted and deduplicated results do not add preview identity"
+    );
     assert_eq!(
         result.reply.expect("stored reply").comment.id,
         99,

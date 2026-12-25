@@ -11,10 +11,31 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 
+#[path = "github/model.rs"]
+mod model;
+
+use model::{comment, scripted_failure};
+
 /// Tracking ID of a previous attempt.
 pub(super) const PREVIOUS: &str = "6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a";
-/// Sent only to the loopback server.
-pub(super) const CREDENTIAL: &str = "fake-reply-token";
+/// Bearer token for the first synthetic posting account.
+pub(super) const CREDENTIAL_A: &str = "fake-reply-token";
+/// Bearer token for the second synthetic posting account.
+pub(super) const CREDENTIAL_B: &str = "fake-reply-token-b";
+/// Backwards-compatible alias for the first synthetic credential.
+pub(super) const CREDENTIAL: &str = CREDENTIAL_A;
+/// Login for the first synthetic credential.
+pub(super) const LOGIN_A: &str = "writer";
+/// Login for the second synthetic credential.
+pub(super) const LOGIN_B: &str = "writer-b";
+/// Pool filename for the first synthetic credential.
+pub(super) const NAME_A: &str = "reply-reviewer-a";
+/// Pool filename for the second synthetic credential.
+pub(super) const NAME_B: &str = "reply-reviewer-b";
+/// Fixture label for the first credential, never its bearer value.
+pub(super) const LABEL_A: &str = "a";
+/// Fixture label for the second credential, never its bearer value.
+pub(super) const LABEL_B: &str = "b";
 /// API route for top-level replies.
 pub(super) const ISSUE: &str = "/repos/acme/widgets/issues/123/comments";
 /// API route for replies inside the intended review thread.
@@ -25,6 +46,8 @@ pub(super) const INLINE: &str = "/repos/acme/widgets/pulls/123/comments/5001/rep
 pub(super) struct Record {
     /// Methods and paths in request order.
     pub(super) routes: Vec<String>,
+    /// Synthetic credential labels in request order, never bearer values.
+    pub(super) credentials: Vec<&'static str>,
     /// Number of credentials or version headers that failed validation.
     pub(super) bad_headers: usize,
     /// Content submitted in the last POST.
@@ -39,6 +62,19 @@ struct Github {
     destination: String,
     /// Requests observed by the server.
     record: Arc<Mutex<Record>>,
+}
+
+/// Request fields needed to synthesize a read response.
+#[derive(Clone, Copy)]
+struct ReadRequest<'a> {
+    /// Requested API path.
+    path: &'a str,
+    /// Last submitted comment body.
+    body: &'a str,
+    /// Fixture login for the credential.
+    login: &'static str,
+    /// Credential label, when recognized.
+    label: Option<&'static str>,
 }
 
 /// Serve until the test's private single-thread runtime is dropped.
@@ -104,15 +140,25 @@ fn response(status: u16, document: &Value) -> io::Result<Reply> {
         .map_err(io::Error::other)
 }
 
-/// Derive only the header validity flag before storing the request.
-fn correct_headers(headers: &http::HeaderMap) -> bool {
+/// Identify which synthetic credential a request used without retaining its value.
+fn credential_label(headers: &http::HeaderMap) -> Option<&'static str> {
     let auth = headers
         .get("authorization")
-        .and_then(|header| header.to_str().ok());
-    let version = headers
+        .and_then(|header| header.to_str().ok())?;
+    let token = auth.strip_prefix("Bearer ")?;
+    match token {
+        value if value == CREDENTIAL_A => Some(LABEL_A),
+        value if value == CREDENTIAL_B => Some(LABEL_B),
+        _ => None,
+    }
+}
+
+/// Check the pinned GitHub API version header.
+fn has_api_version(headers: &http::HeaderMap) -> bool {
+    headers
         .get("x-github-api-version")
-        .and_then(|header| header.to_str().ok());
-    auth == Some(format!("Bearer {CREDENTIAL}").as_str()) && version == Some("2022-11-28")
+        .and_then(|header| header.to_str().ok())
+        == Some("2022-11-28")
 }
 
 impl Github {
@@ -136,49 +182,77 @@ impl Github {
 
     /// Release the log lock before simulating a stalled response.
     fn record_and_respond(&self, parts: &http::request::Parts, bytes: &[u8]) -> io::Result<Reply> {
+        let path = parts.uri.path();
+        let label = credential_label(&parts.headers);
+        let login = self.login(label);
         let mut record = self
             .record
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let path = parts.uri.path();
         record.routes.push(format!("{} {path}", parts.method));
-        record.bad_headers += usize::from(!correct_headers(&parts.headers));
+        record.credentials.push(label.unwrap_or("invalid"));
+        record.bad_headers += usize::from(label.is_none() || !has_api_version(&parts.headers));
         if parts.method == http::Method::POST {
             let data: Value = serde_json::from_slice(bytes)?;
             data.get("body")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .clone_into(&mut record.body);
-            return self.post(path, &record.body);
+            return self.post(path, &record.body, login);
         }
         if path == ISSUE && self.case.starts_with("listing ") {
             return self.page(parts.uri.query().unwrap_or_default());
         }
-        self.read(path, &record.body)
+        self.read(ReadRequest {
+            path,
+            body: &record.body,
+            login,
+            label,
+        })
+    }
+
+    /// Map a synthetic credential label to its fixture login.
+    fn login(&self, label: Option<&str>) -> &'static str {
+        if self.case == "the lifecycle account" {
+            return "Octocat";
+        }
+        match label {
+            Some(value) if value == LABEL_B => LOGIN_B,
+            _ => LOGIN_A,
+        }
     }
 
     /// Serve the requested resource without inventing one for an unexpected URL.
-    fn read(&self, path: &str, body: &str) -> io::Result<Reply> {
+    fn read(&self, request: ReadRequest<'_>) -> io::Result<Reply> {
+        let ReadRequest {
+            path,
+            body,
+            login,
+            label,
+        } = request;
         let document = match path {
-            "/user" => return self.identity(),
+            "/user" => return self.identity(login, label),
             "/repos/acme/widgets/issues/comments/4001" => {
                 comment(4001, "coderabbitai[bot]", None, "Review")
             }
             "/repos/acme/widgets/issues/comments/4002" if self.case == "same author" => {
-                comment(4002, "writer", None, "Review")
+                comment(4002, login, None, "Review")
             }
             "/repos/acme/widgets/issues/comments/4002" => comment(4002, "mona", None, "Review"),
             "/repos/acme/widgets/pulls/comments/5002" => {
                 comment(5002, "mona", Some(5001), "Review")
             }
-            "/repos/acme/widgets/issues/comments/6001" => self.stored(body, None),
-            "/repos/acme/widgets/pulls/comments/6001" => self.stored(body, Some(5001)),
+            "/repos/acme/widgets/issues/comments/6001" => self.stored(body, None, login),
+            "/repos/acme/widgets/pulls/comments/6001" => self.stored(body, Some(5001), login),
             ISSUE if self.case == "a stored write and a disconnect" => {
                 // A different account copied the body before reconciliation.
                 json!([
-                    comment(6002, "other", None, body),
-                    comment(6001, "writer", None, body)
+                    comment(6002, other_login(login), None, body),
+                    comment(6001, login, None, body)
                 ])
+            }
+            ISSUE if self.case == "a copied write and a disconnect" => {
+                json!([comment(6002, other_login(login), None, body)])
             }
             ISSUE => json!([]),
             "/repos/acme/widgets/pulls/123/comments" if self.case == "an incomplete listing" => {
@@ -192,7 +266,7 @@ impl Github {
 
     /// Send full pages, using a second origin as a trap for Link followers.
     fn page(&self, query: &str) -> io::Result<Reply> {
-        let mut prior = comment(6001, "writer", None, "Earlier comment");
+        let mut prior = comment(6001, LOGIN_A, None, "Earlier comment");
         if self.case == "listing null body" {
             if let Some(fields) = prior.as_object_mut() {
                 fields.insert("body".into(), Value::Null);
@@ -208,7 +282,7 @@ impl Github {
         } else {
             String::new()
         };
-        items.push(comment(6002, "writer", None, &last));
+        items.push(comment(6002, LOGIN_A, None, &last));
         let mut result = response(200, &Value::Array(items))?;
         if !final_page || self.case == "listing overflow" {
             let next = format!("<{}>; rel=\"next\"", self.destination);
@@ -221,25 +295,28 @@ impl Github {
     }
 
     /// Alter only the independent read so the POST still appears successful.
-    fn stored(&self, body: &str, root: Option<u64>) -> Value {
+    fn stored(&self, body: &str, root: Option<u64>, login: &'static str) -> Value {
         match self.case.as_str() {
             "a missing server timestamp" => {
-                let mut stored = comment(6001, "writer", root, body);
+                let mut stored = comment(6001, login, root, body);
                 if let Some(fields) = stored.as_object_mut() {
                     fields.remove("created_at");
                 }
                 stored
             }
-            "an altered read-back" => comment(6001, "writer", root, "Changed."),
-            "a misplaced read-back" => comment(6001, "writer", Some(5000), body),
-            _ => comment(6001, "writer", root, body),
+            "an altered read-back" => comment(6001, login, root, "Changed."),
+            "a misplaced read-back" => comment(6001, login, Some(5000), body),
+            _ => comment(6001, login, root, body),
         }
     }
 
     /// Supply a mismatched identity or a redirect before the target read.
-    fn identity(&self) -> io::Result<Reply> {
+    fn identity(&self, login: &'static str, label: Option<&'static str>) -> io::Result<Reply> {
         if let Some(status) = self.case.strip_prefix("preflight status ") {
             return scripted_failure(status);
+        }
+        if self.case == "a selected preflight refusal" && label == Some(LABEL_A) {
+            return scripted_failure("403");
         }
         if self.case == "a redirect" {
             return Response::builder()
@@ -248,11 +325,6 @@ impl Github {
                 .body(complete(Bytes::new()))
                 .map_err(io::Error::other);
         }
-        let login = if self.case == "the lifecycle account" {
-            "Octocat"
-        } else {
-            "writer"
-        };
         response(200, &json!({"login": login, "id": 17, "type": "User"}))
     }
 
@@ -260,16 +332,16 @@ impl Github {
     fn thread(&self) -> Value {
         let message = format!("Applied.\n\n<!-- vk-reply:{PREVIOUS} -->");
         if self.case == "an identical reply under another root" {
-            return json!([comment(6001, "writer", Some(5000), &message)]);
+            return json!([comment(6001, LOGIN_A, Some(5000), &message)]);
         }
         json!([
             comment(6002, "mona", Some(5001), PREVIOUS),
-            comment(6001, "writer", Some(5001), &message)
+            comment(6001, LOGIN_A, Some(5001), &message)
         ])
     }
 
     /// A dropped connection has no HTTP status or body for the caller to trust.
-    fn post(&self, path: &str, body: &str) -> io::Result<Reply> {
+    fn post(&self, path: &str, body: &str, login: &'static str) -> io::Result<Reply> {
         if self.case == "post status 303" {
             return Response::builder()
                 .status(303)
@@ -291,7 +363,9 @@ impl Github {
                     .insert("retry-after", http::HeaderValue::from_static("60"));
                 return Ok(reply);
             }
-            "a stored write and a disconnect" | "a disconnect without storage" => {
+            "a stored write and a disconnect"
+            | "a copied write and a disconnect"
+            | "a disconnect without storage" => {
                 return Err(io::ErrorKind::ConnectionReset.into());
             }
             _ => {}
@@ -301,7 +375,7 @@ impl Github {
             INLINE => Some(5001),
             _ => return response(404, &json!({})),
         };
-        let mut stored = comment(6001, "writer", root, body);
+        let mut stored = comment(6001, login, root, body);
         if let Some(url) = self.case.strip_prefix("recovery ")
             && let Some(fields) = stored.as_object_mut()
         {
@@ -312,64 +386,7 @@ impl Github {
     }
 }
 
-/// A GitHub comment has an API owner URL and a separate public permalink.
-fn comment(id: u64, login: &str, root: Option<u64>, body: &str) -> Value {
-    let fragment = root.map_or_else(
-        || format!("issuecomment-{id}"),
-        |_| format!("discussion_r{id}"),
-    );
-    let kind = if login.ends_with("[bot]") {
-        "Bot"
-    } else {
-        "User"
-    };
-    let mut data = json!({
-        "id": id,
-        "user": {"login": login, "type": kind, "id": if login == "writer" { 17 } else { 19 }},
-        "body": body, "created_at": "2026-12-12T10:11:12Z", "updated_at": "2026-12-12T10:11:12Z",
-        "html_url": format!("https://github.com/acme/widgets/pull/123#{fragment}")
-    });
-    if let Some(fields) = data.as_object_mut() {
-        if let Some(parent) = root {
-            fields.insert(
-                "pull_request_url".into(),
-                json!("https://api.github.com/repos/acme/widgets/pulls/123"),
-            );
-            fields.insert("in_reply_to_id".into(), json!(parent));
-        } else {
-            fields.insert(
-                "issue_url".into(),
-                json!("https://api.github.com/repos/acme/widgets/issues/123"),
-            );
-        }
-    }
-    data
-}
-
-/// Exercise status classification independently of GitHub error prose.
-fn scripted_failure(script: &str) -> io::Result<Reply> {
-    let (status, signal) = script.split_once(' ').unwrap_or((script, ""));
-    let status = status.parse::<u16>().map_err(io::Error::other)?;
-    if signal == "stalled limit" {
-        let mut reply = partial(status, false)?;
-        reply
-            .headers_mut()
-            .insert("retry-after", http::HeaderValue::from_static("60"));
-        return Ok(reply);
-    }
-    if matches!(signal, "truncated" | "stalled") {
-        return partial(status, signal == "truncated");
-    }
-    let message = if signal == "message" {
-        "secondary RATE LIMIT, fixture-detail"
-    } else {
-        "fixture-detail"
-    };
-    let mut reply = response(status, &json!({"message": message}))?;
-    if signal == "remaining" {
-        reply
-            .headers_mut()
-            .insert("x-ratelimit-remaining", http::HeaderValue::from_static("0"));
-    }
-    Ok(reply)
+/// Name the other synthetic account for copied-body and reconciliation cases.
+fn other_login(login: &str) -> &'static str {
+    if login == LOGIN_B { LOGIN_A } else { LOGIN_B }
 }

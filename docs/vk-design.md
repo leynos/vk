@@ -15,8 +15,9 @@ even when multiple comments reference the same code.
 
 The experimental [reply command](vk-reply-design.md) answers one existing
 comment without resolving its thread.
-[ADR 004](adrs/adr-0004-reply-token-pool-identity.md) sets its dedicated
-posting identity.
+[ADR 004](adrs/adr-0004-reply-token-pool-identity.md), amended by
+[ADR 0006](adrs/adr-0006-reply-token-file-pools.md), sets its dedicated posting
+identity and explicit token-pool selection.
 
 - **Simple invocation**: `vk pr <url-or-number>` prints unresolved comments with
   colourful formatting.

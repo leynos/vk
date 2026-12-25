@@ -25,6 +25,7 @@ use std::path::Path;
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File};
+use zeroize::{Zeroize, Zeroizing};
 
 /// Split `path` into the directory that holds it and the file name.
 fn parent_and_name(path: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
@@ -141,14 +142,16 @@ pub(crate) fn open_file(path: &Path) -> io::Result<File> {
 ///
 /// The check is made on the open handle, so the file that is read is the file
 /// that was checked. On platforms without Unix permission bits the check is
-/// skipped.
+/// skipped. Bytes are read directly into a preallocated backing buffer that is
+/// zeroized on every exit path, including a failed UTF-8 read or a file that
+/// grows past the limit; the final string is zeroized as well.
 ///
 /// # Errors
 ///
 /// Returns [`PrivateFileError::TooPermissive`] when any group or other
 /// permission bit is set, and [`PrivateFileError::Io`] for I/O failures,
 /// invalid UTF-8, or a file larger than 64 KiB.
-pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError> {
+pub(crate) fn read_private_file(path: &Path) -> Result<Zeroizing<String>, PrivateFileError> {
     let file = open_file(path)?;
     let metadata = file.metadata()?;
     if let Some(mode) = shared_access_mode(&metadata) {
@@ -157,15 +160,54 @@ pub(crate) fn read_private_file(path: &Path) -> Result<String, PrivateFileError>
     if metadata.len() > MAX_PRIVATE_FILE_BYTES {
         return Err(too_large());
     }
-    // Read one byte past the limit so a file that grows after the metadata
-    // check is still caught: `take` alone would silently truncate it.
-    let mut contents = String::new();
-    let mut bounded = file.take(MAX_PRIVATE_FILE_BYTES + 1);
-    bounded.read_to_string(&mut contents)?;
-    if contents.len() as u64 > MAX_PRIVATE_FILE_BYTES {
+    read_bounded(file)
+}
+
+/// Read at most one byte past the private-file limit into zeroizing storage.
+///
+/// Reading through a preallocated slice avoids the stack scratch buffer and
+/// reallocations that `read_to_string` can leave behind. The limit is checked
+/// after the read so a file that grows after the metadata check is still
+/// rejected.
+pub(super) fn read_bounded(reader: impl Read) -> Result<Zeroizing<String>, PrivateFileError> {
+    let limit = usize::try_from(MAX_PRIVATE_FILE_BYTES)
+        .map_err(|_| too_large())?
+        .checked_add(1)
+        .ok_or_else(too_large)?;
+    let mut buffer = Zeroizing::new(vec![0_u8; limit]);
+    let mut bounded = reader.take(MAX_PRIVATE_FILE_BYTES + 1);
+    let mut filled = 0;
+    while filled < limit {
+        let remaining = buffer.get_mut(filled..).ok_or_else(too_large)?;
+        match bounded.read(remaining) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if filled as u64 > MAX_PRIVATE_FILE_BYTES {
         return Err(too_large());
     }
-    Ok(contents)
+    // Validate before moving ownership so no invalid bytes become a string,
+    // then reuse the same allocation without copying secret data.
+    let read = buffer.get(..filled).ok_or_else(too_large)?;
+    std::str::from_utf8(read).map_err(|_| invalid_utf8())?;
+    buffer.truncate(filled);
+    let bytes = std::mem::take(&mut *buffer);
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(Zeroizing::new(text)),
+        Err(error) => {
+            let mut bytes = Zeroizing::new(error.into_bytes());
+            bytes.zeroize();
+            Err(invalid_utf8())
+        }
+    }
+}
+
+/// The error for a private file that is not valid UTF-8.
+fn invalid_utf8() -> PrivateFileError {
+    io::Error::new(io::ErrorKind::InvalidData, "private file is not UTF-8").into()
 }
 
 /// The error for a private file that is larger than [`MAX_PRIVATE_FILE_BYTES`].
@@ -218,175 +260,4 @@ pub(crate) fn write_string(path: &Path, contents: &str) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for the capability-based file helpers.
-
-    use std::io::{ErrorKind, Write};
-    use std::path::Path;
-
-    use super::{
-        MAX_PRIVATE_FILE_BYTES, PrivateFileError, create_file, parent_and_name, read_private_file,
-        read_to_string, write_string,
-    };
-
-    #[test]
-    fn a_file_round_trips_through_its_parent_directory() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("note.txt");
-        let mut file = create_file(&path).expect("create");
-        file.write_all(b"hello").expect("write");
-        drop(file);
-
-        assert_eq!(read_to_string(&path).expect("read"), "hello");
-    }
-
-    #[test]
-    fn a_missing_file_is_not_found() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-
-        let error = read_to_string(&dir.path().join("absent")).expect_err("absent file");
-
-        assert_eq!(error.kind(), ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn a_missing_parent_directory_fails_both_helpers() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("no-such-dir").join("note.txt");
-
-        assert_eq!(
-            create_file(&path).expect_err("no parent").kind(),
-            ErrorKind::NotFound
-        );
-        assert_eq!(
-            read_to_string(&path).expect_err("no parent").kind(),
-            ErrorKind::NotFound
-        );
-    }
-
-    #[test]
-    fn a_directory_cannot_be_created_as_a_file() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let target = dir.path().join("sub");
-        cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority())
-            .and_then(|root| root.create_dir("sub"))
-            .expect("directory");
-
-        assert!(create_file(&target).is_err());
-    }
-
-    #[test]
-    fn invalid_utf8_contents_fail_the_read() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("bytes.bin");
-        create_file(&path)
-            .expect("create")
-            .write_all(&[0xff, 0xfe])
-            .expect("write");
-
-        let error = read_to_string(&path).expect_err("not UTF-8");
-
-        assert_eq!(error.kind(), ErrorKind::InvalidData);
-    }
-
-    #[test]
-    fn a_path_without_a_file_name_is_refused_by_both_helpers() {
-        let root = Path::new("/");
-
-        assert_eq!(
-            create_file(root).expect_err("no name").kind(),
-            ErrorKind::InvalidInput
-        );
-        assert_eq!(
-            read_to_string(root).expect_err("no name").kind(),
-            ErrorKind::InvalidInput
-        );
-    }
-
-    #[test]
-    fn a_bare_relative_name_falls_back_to_the_current_directory() {
-        let (parent, name) = parent_and_name(Path::new("note.txt")).expect("split");
-
-        assert_eq!(parent, Path::new("."));
-        assert_eq!(name, "note.txt");
-    }
-
-    #[test]
-    fn creating_an_existing_file_truncates_it() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("note.txt");
-        write_string(&path, "a long first body").expect("first write");
-
-        write_string(&path, "short").expect("second write");
-
-        assert_eq!(read_to_string(&path).expect("read"), "short");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_symlink_whose_target_escapes_the_directory_is_refused() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let target = dir.path().join("target.txt");
-        write_string(&target, "inside").expect("write target");
-        let link = dir.path().join("link.txt");
-        std::os::unix::fs::symlink(&target, &link).expect("symlink");
-
-        // `cap-std` treats an absolute symlink target as leaving the opened
-        // directory, which `std::fs` would follow. The restriction is intended.
-        assert!(read_to_string(&link).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn private_files_must_be_regular_files() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        super::set_mode(dir.path(), 0o700).expect("private directory");
-        assert!(
-            matches!(read_private_file(dir.path()), Err(PrivateFileError::Io(error))
-                if error.kind() == ErrorKind::InvalidInput),
-            "the handle must be rejected before trying to read directory data"
-        );
-    }
-
-    #[test]
-    fn a_private_file_at_the_limit_is_read() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("key.pem");
-        let body = "a".repeat(private_file_limit());
-        write_with_private_mode(&path, body.as_bytes());
-
-        assert_eq!(
-            read_private_file(&path).expect("read at the limit"),
-            body,
-            "a file exactly at the limit is not rejected"
-        );
-    }
-
-    #[test]
-    fn a_private_file_past_the_limit_is_rejected() {
-        let dir = tempfile::tempdir().expect("temporary directory");
-        let path = dir.path().join("key.pem");
-        // One byte over the limit: the metadata check catches it.
-        write_with_private_mode(&path, &vec![b'a'; private_file_limit() + 1]);
-
-        assert!(
-            matches!(read_private_file(&path), Err(PrivateFileError::Io(_))),
-            "a file over 64 KiB is refused"
-        );
-    }
-
-    /// The private-file size limit as a `usize`, for building test bodies.
-    fn private_file_limit() -> usize {
-        usize::try_from(MAX_PRIVATE_FILE_BYTES).expect("64 KiB fits in a usize")
-    }
-
-    /// Write `bytes` to `path` and set owner-only permissions where the
-    /// platform has them, so the permission check does not fail the read.
-    fn write_with_private_mode(path: &Path, bytes: &[u8]) {
-        let mut file = create_file(path).expect("create");
-        file.write_all(bytes).expect("write");
-        drop(file);
-        #[cfg(unix)]
-        super::set_mode(path, 0o600).expect("chmod 600");
-    }
-}
+mod tests;

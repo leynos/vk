@@ -1,4 +1,6 @@
-# Architectural decision record (ADR) 0006: Project one review timeline
+# Architectural decision record (ADR) 0007: Project one review timeline
+
+Renumbered from 0006 on 2026-12-24 (duplicate number).
 
 ## Status
 

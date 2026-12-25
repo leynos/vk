@@ -217,10 +217,13 @@ client's transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, the
 `open_owned_dir`. On Unix, `read_private_file` checks the permission bits on
 the open handle and refuses a file that group or other users can reach, so the
 file read is the file checked; platforms without Unix permission bits skip that
-check. `create_file`, `read_to_string`, and `read_private_file` open the path's
-parent as a `cap_std::fs::Dir` and act on the file name beneath it, while
-`open_owned_dir` creates the supplied directory (if needed) and opens that
-directory itself rather than a parent. `fs_access` is the main production
+check. `read_private_file` reads into a preallocated zeroizing byte buffer
+bounded to 64 KiB plus one growth byte, validates UTF-8, and hands the same
+allocation to a zeroizing string, so intermediate secret copies are cleared on
+every exit path. `create_file`, `read_to_string`, and `read_private_file` open
+the path's parent as a `cap_std::fs::Dir` and act on the file name beneath it,
+while `open_owned_dir` creates the supplied directory (if needed) and opens
+that directory itself rather than a parent. `fs_access` is the main production
 caller of `ambient_authority`, because the transcript path comes from the
 command line and Git reports where `FETCH_HEAD` lives; it does not confine a
 path to a preselected root. One watch read bypasses it: `LedgerStore::peek` in
@@ -846,11 +849,14 @@ added, renamed, or removed.
 ## Maintaining comment replies
 
 The binary routes `Commands::Reply` through `src/reply/entry.rs` before
-personal authentication. Keep body sources, the reference, the tracking ID and
-preview selection on the command line. Only ordinary preferences enter the
-subcommand merge. The checked host file independently supplies identity and
-origin. The shared early-mode scanner skips option values and decides whether a
-parse failure needs JSON.
+personal authentication. Keep body sources, the reference, the tracking ID,
+preview selection and `--posting-credential` on the command line. Only ordinary
+preferences enter the subcommand merge. The checked host file independently
+supplies credentials or the token pool and the origin. Keep pool path,
+placeholder and name validation in `host_config/pool.rs` before any token file
+is opened, and pass only the selected token to the REST adapter. The shared
+early-mode scanner skips option values and decides whether a parse failure
+needs JSON.
 
 Use the injected repository lookup only after the parser has reported a valid
 short reference with no explicit repository. The reply-specific adapter

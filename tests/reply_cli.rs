@@ -6,6 +6,11 @@ use std::process::{Command, Output, Stdio};
 use rstest::rstest;
 use serde_json::Value;
 
+#[path = "reply_cli/pool.rs"]
+mod pool;
+#[path = "support/stub.rs"]
+mod stub;
+
 /// Build a child with no access to ambient GitHub settings or credentials.
 fn reply() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));

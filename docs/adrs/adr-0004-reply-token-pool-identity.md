@@ -2,7 +2,8 @@
 
 ## Status
 
-Amended by ADR-0005 (2026-12-19).
+Amended by ADR-0005 (2026-12-19) and
+[ADR 0006](adr-0006-reply-token-file-pools.md) (2026-12-24).
 
 Accepted for the experimental command on 19 December 2026. The original 14
 December proposal was amended before implementation to exclude account
@@ -68,3 +69,8 @@ defend against another process able to rewrite both trusted files.
 [ADR 0005](adr-0005-isolate-reply-transport.md) replaces the shared certificate
 root selection above with a reply-specific Hyper client. The identity decision
 is unchanged.
+
+[ADR 0006](adr-0006-reply-token-file-pools.md) replaces the exclusion of a
+token file list with an ordered pool that requires explicit selection by
+filename for multiple entries. The singular setting, dedicated identity and
+lifecycle exclusion remain unchanged.

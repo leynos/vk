@@ -1,7 +1,8 @@
 //! Run the executable with a private host file, simulated gh, and loopback HTTP.
 
 use std::io;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpListener};
+use std::path::Path;
 use std::process::Output;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +12,7 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 
 use super::github::{self, Record};
+use super::hostile::{selected_config, selected_lifecycle};
 
 /// Observable process and HTTP outcomes.
 #[derive(Default)]
@@ -25,30 +27,110 @@ pub(super) struct Outcome {
     pub(super) redirected: bool,
 }
 
-/// Run a fresh command against two independent loopback origins.
+/// Host credential layout used by a scenario.
+#[derive(Clone, Copy, Default)]
+pub(super) enum TokenPool {
+    /// Existing singular `github_token_file` setting.
+    #[default]
+    Singular,
+    /// One-entry `github_token_files` list using a tilde path.
+    One,
+    /// Two-entry `github_token_files` list using `CREDENTIALS_DIRECTORY`.
+    Two,
+}
+
+/// Per-scenario overrides for host layout and CLI selection.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Options<'a> {
+    /// Optional credential selector passed on the command line.
+    pub(super) selector: Option<&'a str>,
+    /// Host token layout.
+    pub(super) pool: TokenPool,
+    /// Request a preview without posting.
+    pub(super) dry_run: bool,
+}
+
+/// Shared filesystem and loopback context for one scenario invocation.
+#[derive(Clone, Copy)]
+pub(super) struct Sandbox<'a> {
+    /// Private home directory capability.
+    pub(super) dir: &'a Dir,
+    /// Host path for `HOME` and credential expansion.
+    pub(super) home: &'a Path,
+    /// Independent trap listener address for redirects.
+    pub(super) sink: SocketAddr,
+}
+
+/// Run a fresh singular-credential command against two loopback origins.
 pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcome> {
+    run_with(case, fragment, repeat, Options::default())
+}
+
+/// Run a fresh command with overrides against two independent loopback origins.
+pub(super) fn run_with(
+    case: &str,
+    fragment: &str,
+    repeat: bool,
+    options: Options<'_>,
+) -> io::Result<Outcome> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let sink = TcpListener::bind("127.0.0.1:0")?;
     sink.set_nonblocking(true)?;
-    let destination = format!("http://{}/user", sink.local_addr()?);
+    let sink_address = sink.local_addr()?;
+    let destination = format!("http://{sink_address}/user");
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     let origin = format!("http://{}", listener.local_addr()?);
-    let mut command = prepare(&dir, case, &origin)?;
-    let timeout = timeouts(&mut command, case);
-    let number = if case == "the wrong reference number" {
+    let sandbox = Sandbox {
+        dir: &dir,
+        home: home.path(),
+        sink: sink_address,
+    };
+    let scenario = Scenario {
+        case,
+        fragment,
+        repeat,
+        options,
+    };
+    let mut command = prepare(sandbox, scenario.case, &origin, scenario.options.pool)?;
+    configure_command(sandbox, &mut command, scenario)?;
+    let (output, record) = execute(listener, destination, scenario.case, command)?;
+    decode(output, record, received_redirect(&sink)?)
+}
+
+/// One invocation's scenario inputs.
+#[derive(Clone, Copy)]
+struct Scenario<'a> {
+    /// Precondition understood by the loopback server.
+    case: &'a str,
+    /// Comment fragment supplied as the reference.
+    fragment: &'a str,
+    /// Reuse the fixed tracking identifier.
+    repeat: bool,
+    /// Host-layout and CLI-selection overrides.
+    options: Options<'a>,
+}
+
+/// Add invocation arguments and any hostile preference override.
+fn configure_command(
+    sandbox: Sandbox<'_>,
+    command: &mut Command,
+    scenario: Scenario<'_>,
+) -> io::Result<()> {
+    let timeout = timeouts(command, scenario.case);
+    let number = if scenario.case == "the wrong reference number" {
         "124"
     } else {
         ""
     };
     command
-        .env("HOME", home.path())
-        .env("XDG_CONFIG_HOME", home.path())
-        .env("PATH", home.path())
+        .env("HOME", sandbox.home)
+        .env("XDG_CONFIG_HOME", sandbox.home)
+        .env("PATH", sandbox.home)
         .args([
             "reply",
-            &format!("{number}#{fragment}"),
+            &format!("{number}#{}", scenario.fragment),
             "--repo",
             "acme/widgets",
             "--message",
@@ -56,19 +138,41 @@ pub(super) fn run(case: &str, fragment: &str, repeat: bool) -> io::Result<Outcom
             "--timeout",
             timeout,
         ]);
-    if case == "a hostile selected configuration" {
-        selected_config(&dir, &mut command, home.path(), sink.local_addr()?)?;
-    } else if case != "default command preferences" {
-        command.arg("--json");
+    if matches!(scenario.options.pool, TokenPool::Two) {
+        command.env("VK_CMDS_REPLY_POSTING_CREDENTIAL", github::NAME_B);
     }
-    if case == "a preview" {
+    if let Some(selector) = scenario.options.selector {
+        command.args(["--posting-credential", selector]);
+    }
+    apply_preferences(sandbox, command, scenario)?;
+    if scenario.options.dry_run || scenario.case == "a preview" {
         command.arg("--dry-run");
     }
-    if repeat {
+    if scenario.repeat {
         command.args(["--tracking-id", github::PREVIOUS]);
     }
-    let (output, record) = execute(listener, destination, case, command)?;
-    decode(output, record, received_redirect(&sink)?)
+    Ok(())
+}
+
+/// Select JSON preferences or a hostile selected configuration for the child.
+fn apply_preferences(
+    sandbox: Sandbox<'_>,
+    command: &mut Command,
+    scenario: Scenario<'_>,
+) -> io::Result<()> {
+    let hostile = match scenario.case {
+        "a hostile selected configuration" => Some(false),
+        "a hostile environment-selected configuration" => Some(true),
+        _ => None,
+    };
+    if let Some(via_environment) = hostile {
+        let lifecycle = selected_lifecycle(scenario.options.pool, scenario.options.selector);
+        return selected_config(command, sandbox, via_environment, lifecycle);
+    }
+    if scenario.case != "default command preferences" {
+        command.arg("--json");
+    }
+    Ok(())
 }
 
 /// A queued connection proves the redirect escaped the original origin.
@@ -78,31 +182,6 @@ fn received_redirect(sink: &TcpListener) -> io::Result<bool> {
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(false),
         Err(error) => Err(error),
     }
-}
-
-/// Deliberately point all three trusted settings at forbidden values. The
-/// selected file alone supplies JSON, inline mentions and visible tracking.
-fn selected_config(
-    dir: &Dir,
-    command: &mut Command,
-    home: &std::path::Path,
-    sink: std::net::SocketAddr,
-) -> io::Result<()> {
-    let contents = format!(
-        concat!(
-            "[cmds.reply]\njson = true\nmention = true\ntrack = true\n",
-            "[reply]\ngithub_token_file = '~/missing'\nlifecycle_login = 'writer'\n",
-            "api_origin = 'http://{}'\n"
-        ),
-        sink
-    );
-    write(dir, "selected.toml", &contents, 0o600)?;
-    command
-        .arg("--config-path")
-        .arg(home.join("selected.toml"))
-        .env("GITHUB_API_URL", format!("http://{sink}"))
-        .env("GITHUB_TOKEN", "ignored-personal-token");
-    Ok(())
 }
 
 /// Shut down the server and reclaim its log after the bounded child exits.
@@ -157,23 +236,42 @@ fn decode(output: Output, record: Record, redirected: bool) -> io::Result<Outcom
 }
 
 /// Never give the executable access to the real host's gh binary or config.
-fn prepare(dir: &Dir, case: &str, origin: &str) -> io::Result<Command> {
+fn prepare(sandbox: Sandbox<'_>, case: &str, origin: &str, pool: TokenPool) -> io::Result<Command> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
     command.env_clear().timeout(Duration::from_secs(10));
-    dir.create_dir("vk")?;
-    write(dir, "token", github::CREDENTIAL, 0o600)?;
+    sandbox.dir.create_dir("vk")?;
     let lifecycle = if case.ends_with("gh lookup") {
-        fake_gh(dir, &mut command, case)?;
+        fake_gh(sandbox.dir, &mut command, case)?;
         "trust_gh_lifecycle_account = true"
     } else {
         "lifecycle_login = 'octocat'"
     };
-    let mut config =
-        format!("[reply]\ngithub_token_file = '~/token'\napi_origin = '{origin}'\n{lifecycle}\n");
+    let credentials = match pool {
+        TokenPool::Singular => {
+            write(sandbox.dir, "token", github::CREDENTIAL, 0o600)?;
+            "github_token_file = '~/token'\n".to_owned()
+        }
+        TokenPool::One => {
+            write(sandbox.dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
+            format!("github_token_files = ['~/{}']\n", github::NAME_A)
+        }
+        TokenPool::Two => {
+            write(sandbox.dir, github::NAME_A, github::CREDENTIAL_A, 0o600)?;
+            write(sandbox.dir, github::NAME_B, github::CREDENTIAL_B, 0o600)?;
+            command.env("CREDENTIALS_DIRECTORY", sandbox.home);
+            format!(
+                "github_token_files = ['${{CREDENTIALS_DIRECTORY}}/{}', \
+                 '${{CREDENTIALS_DIRECTORY}}/{}']\n",
+                github::NAME_A,
+                github::NAME_B
+            )
+        }
+    };
+    let mut config = format!("[reply]\n{credentials}api_origin = '{origin}'\n{lifecycle}\n");
     if case == "default command preferences" {
         config.push_str("[cmds.reply]\njson = true\nmention = true\n");
     }
-    write(dir, "vk/config.toml", &config, 0o600)?;
+    write(sandbox.dir, "vk/config.toml", &config, 0o600)?;
     Ok(command)
 }
 

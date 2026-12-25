@@ -2,7 +2,7 @@
 
 **Proposed on 22 December 2026 against VK `1b765b8`.** This describes future
 behaviour. The [user's guide](users-guide.md) describes the shipped command.
-[ADR 0006](adrs/adr-0006-project-one-review-timeline.md) records the trade-off.
+[ADR 0007](adrs/adr-0007-project-one-review-timeline.md) records the trade-off.
 
 ## Reading a pull request
 
