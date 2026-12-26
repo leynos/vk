@@ -33,6 +33,11 @@ struct Fetched {
 
 /// Fetch one snapshot against `http` with a long-lived token.
 async fn fetch(http: &FakeHttp) -> Fetched {
+    fetch_with_number(http, 7).await
+}
+
+/// Fetch a target number to exercise local validation before any request.
+async fn fetch_with_number(http: &FakeHttp, number: u64) -> Fetched {
     let provider = FakeProvider::issuing("ghs_renewed");
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
@@ -41,7 +46,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     let target = PullRequestTarget {
         owner: "octo".to_owned(),
         repo: "widgets".to_owned(),
-        number: 7,
+        number,
     };
     let held = credential("ghs_first", 3600);
     let tokens = Tokens::new(&clock, &provider, target.token_scope(), held);
@@ -350,9 +355,36 @@ async fn classifies_http_and_transport_failures(
         Ok((status, headers)) => http.reply_with(status, headers, &json!({ "message": "no" })),
         Err(failure) => http.fail(failure),
     };
+    let fetched = fetch(&http).await;
     assert_eq!(
-        fetch(&http).await.result,
+        fetched.result,
         Err(expected),
         "unexpected classification of {answer:?}"
+    );
+    assert_eq!(
+        (fetched.graphql_requests, http.sent().len()),
+        (1, 1),
+        "a failed read still uses one admission and one HTTP attempt"
+    );
+}
+
+#[tokio::test]
+async fn number_outside_shared_graphql_range_is_rejected_before_admission() {
+    let number = u64::try_from(i32::MAX).expect("i32 max is positive") + 1;
+    assert!(
+        i64::try_from(number).is_ok(),
+        "old i64 check would accept this number"
+    );
+    let http = FakeHttp::default();
+    let fetched = fetch_with_number(&http, number).await;
+    assert_eq!(
+        fetched.result,
+        Err(FetchFailure::InvalidRequest),
+        "number outside shared i32 range is a local failure"
+    );
+    assert_eq!(
+        (fetched.graphql_requests, http.sent().len()),
+        (0, 0),
+        "invalid number must not consume quota or send a request"
     );
 }

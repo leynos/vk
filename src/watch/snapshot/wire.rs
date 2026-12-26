@@ -54,7 +54,7 @@ pub(super) async fn read_page<H: HttpPort>(
     let variables = watch_pr_checks::Variables {
         owner: target.owner.clone(),
         name: target.repo.clone(),
-        number: i64::try_from(target.number).map_err(|_| FetchFailure::Protocol)?,
+        number: i64::from(i32::try_from(target.number).map_err(|_| FetchFailure::InvalidRequest)?),
         cursor,
     };
     let body = serde_json::to_value(WatchPrChecks::build_query(variables))
