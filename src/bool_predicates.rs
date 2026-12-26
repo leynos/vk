@@ -14,7 +14,7 @@
 /// ```
 #[expect(
     clippy::trivially_copy_pass_by_ref,
-    reason = "matches other module variant and keeps lint output clean"
+    reason = "Serde requires the predicate to borrow its argument"
 )]
 #[must_use]
 pub(crate) fn not(value: &bool) -> bool {

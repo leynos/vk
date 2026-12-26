@@ -3,23 +3,21 @@
 mod agent_context;
 pub mod api;
 mod auth;
-#[path = "bool_predicates_lib.rs"]
-mod bool_predicates;
 mod bounded_http;
 mod boxed;
 mod branch_pr;
-mod cli_args;
+use vk::cli_args;
 mod cli_common;
 mod commands;
 mod config_loader;
 mod diff;
 mod error;
-pub use error::VkError;
+use error::VkError;
 mod fs_access;
 mod github_rate_limit;
 mod github_request;
 mod graphql_error_adapter;
-mod html;
+use vk::html;
 mod http_status;
 mod issues;
 #[cfg(test)]
@@ -36,12 +34,13 @@ mod summary;
 mod test_utils;
 mod watch;
 
-pub use crate::api::{GraphQLClient, PageInfo};
-pub use issues::{Issue, fetch_issue};
-pub use missing_resource::MissingResource;
-pub use review_threads::{
-    CommentConnection, FetchOptions, ReviewComment, ReviewThread, User, exclude_outdated_threads,
-    fetch_review_threads_with_options, filter_outdated_threads, filter_threads_by_files,
+use crate::api::{GraphQLClient, PageInfo};
+use issues::{Issue, fetch_issue};
+use missing_resource::MissingResource;
+#[cfg(test)]
+use review_threads::CommentConnection;
+use review_threads::{
+    FetchOptions, ReviewComment, ReviewThread, User, fetch_review_threads_with_options,
 };
 
 use crate::cli_args::{

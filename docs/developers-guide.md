@@ -125,17 +125,24 @@ that exercises the behaviour:
   `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
   what a user of the binary observes, such as an exit code or a document.
 
+The executable imports `vk::cli_args` and `vk::html` from the library. Declare
+new argument types once under `src/cli_args` so that the executable and
+external configuration tests use identical types. Test-only helpers live in the
+unpublished `vk-test-support` development dependency. Import assertions from
+`vk_test_support` in place of the former `vk::test_utils` path.
+
 The general-purpose scripted HTTP server lives in
-[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
-listener, bounded request capture, and response script are shared by the binary
-unit tests through `vk::test_utils::scripted_http` and by integration tests.
-Use it for ordinary request/response scenarios. Keep a scenario's specialized
-socket or stream helper where a stalled connection, truncated body, or other
-protocol failure is the behaviour under test. The shared Git repository builder
-lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
-`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
-helpers own only fixture setup and observation. Domain assertions remain in the
-test that states the behaviour.
+[`crates/vk-test-support/src/scripted_http.rs`](../crates/vk-test-support/src/scripted_http.rs).
+Its listener, bounded request capture, and response script are shared by the
+binary unit tests through `vk_test_support::scripted_http` and by integration
+tests. Use it for ordinary request/response scenarios. Keep a scenario's
+specialized socket or stream helper where a stalled connection, truncated body,
+or other protocol failure is the behaviour under test. The shared Git
+repository builder lives in
+[`crates/vk-test-support/src/git_fixture.rs`](../crates/vk-test-support/src/git_fixture.rs);
+`src/test_utils/mod.rs` and `tests/e2e/common.rs` import the same development
+dependency. These helpers own only fixture setup and observation. Domain
+assertions remain in the test that states the behaviour.
 
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes

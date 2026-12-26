@@ -1,0 +1,16 @@
+[package]
+name = "vk-test-support"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "ISC"
+description = "Shared test fixtures for VK command and protocol tests"
+
+[dependencies]
+cap-std = "4.0"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server", "tokio"] }
+serde_json = "1.0"
+tempfile = "3.22.0"
+tokio = { version = "1.36.0", features = ["macros", "net", "rt", "sync"] }

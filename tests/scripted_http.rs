@@ -1,6 +1,6 @@
 //! Verify shared scripted HTTP fixtures through a real loopback request.
 
-use vk::test_utils::scripted_http;
+use vk_test_support::scripted_http;
 
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Bytes};

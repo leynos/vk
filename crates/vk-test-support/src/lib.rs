@@ -3,7 +3,7 @@
 //! This module provides helpers for asserting on and normalising terminal
 //! output.
 
-#[path = "../tests/support/scripted_http.rs"]
+pub mod git_fixture;
 pub mod scripted_http;
 
 /// Assert that the provided text does not contain three consecutive newlines.
@@ -14,7 +14,7 @@ pub mod scripted_http;
 /// # Examples
 ///
 /// ```
-/// use vk::test_utils::assert_no_triple_newlines;
+/// use vk_test_support::assert_no_triple_newlines;
 ///
 /// assert_no_triple_newlines("a\n\nb");
 /// ```
@@ -40,7 +40,7 @@ pub fn assert_no_triple_newlines(text: &str) {
 /// # Examples
 ///
 /// ```
-/// use vk::test_utils::assert_diff_lines_not_blank_separated;
+/// use vk_test_support::assert_diff_lines_not_blank_separated;
 ///
 /// let diff = "-              printf old\n+              printf new\n+              printf newer\n";
 /// assert_diff_lines_not_blank_separated(diff, "printf");
@@ -86,7 +86,7 @@ pub fn assert_diff_lines_not_blank_separated(text: &str, pattern: &str) {
 /// # Examples
 ///
 /// ```
-/// use vk::test_utils::strip_ansi_codes;
+/// use vk_test_support::strip_ansi_codes;
 /// let coloured = "\x1b[31mred\x1b[0m";
 /// assert_eq!(strip_ansi_codes(coloured), "red");
 /// ```

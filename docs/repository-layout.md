@@ -51,7 +51,11 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `graphql/`: Vendored GitHub GraphQL schema and the operation documents that
   `graphql_client` codegen validates against it at compile time. See
   [graphql/README.md](../graphql/README.md).
+- `crates/vk-test-support/`: Development-only Git, output, and scripted
+  HTTP fixtures shared by unit and integration tests.
 - `src/`: Rust source code for the `vk` library and command-line application.
+  The library owns the argument types and presentation helpers. The binary
+  imports these definitions and owns dispatch and command execution.
 - `src/agent_context.rs`: The `vk context` document, assembled from the
   `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.

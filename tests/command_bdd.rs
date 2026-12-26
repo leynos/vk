@@ -6,7 +6,7 @@ use rstest_bdd_macros::{given, scenario, then, when};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::process::{Command, Output, Stdio};
-use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use vk_test_support::scripted_http::{ScriptedReply, ScriptedServer};
 
 #[derive(Default)]
 struct Contract {

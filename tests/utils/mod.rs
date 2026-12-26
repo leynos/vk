@@ -12,7 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::task::JoinHandle;
-use vk::test_utils::scripted_http::serve_loopback;
+use vk_test_support::scripted_http::serve_loopback;
 
 /// Mutable handler invoked for each incoming request.
 pub type Handler = Arc<Mutex<Box<dyn FnMut(&Request<Incoming>) -> Response<Full<Bytes>> + Send>>>;

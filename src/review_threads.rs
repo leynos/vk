@@ -38,20 +38,13 @@ pub struct FetchOptions {
     pub include_outdated: bool,
 }
 
+#[cfg(test)]
 impl FetchOptions {
     /// Show only current unresolved threads.
     #[must_use]
     pub const fn unresolved_current() -> Self {
         Self {
             include_resolved: false,
-            include_outdated: true,
-        }
-    }
-    /// Show all threads regardless of status.
-    #[must_use]
-    pub const fn all() -> Self {
-        Self {
-            include_resolved: true,
             include_outdated: true,
         }
     }
@@ -227,10 +220,6 @@ fn filter_unresolved_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
 pub fn exclude_outdated_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
     threads.into_iter().filter(|t| !t.is_outdated).collect()
 }
-
-/// Retain only non-outdated review threads.
-/// Alias retained for documentation and CLI consistency.
-pub use exclude_outdated_threads as filter_outdated_threads;
 
 /// Filter review threads to those whose first comment matches one of `files`.
 ///

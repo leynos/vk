@@ -6,8 +6,9 @@
 //! checks reads the stub has received, so that a test needs no sleeps.
 
 use std::collections::VecDeque;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -15,7 +16,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{Recorded, State, lock, presents_installation_token};
+use super::{Recorded, State, StubGitHub, lock, presents_installation_token};
+use crate::watch_support::{WatchRun, WatchSandbox};
 
 /// Path prefix of every subscription request.
 pub const SUBSCRIPTIONS: &str = "/event-subscriptions";
@@ -47,6 +49,8 @@ pub struct EventScript {
     is_stream_json: bool,
     /// What the next stream attached does before it idles.
     steps: VecDeque<StreamStep>,
+    /// A disconnect scenario needs a visible baseline before its first hint.
+    waiting_for_start: bool,
     /// Streams being served.
     workers: Vec<JoinHandle<()>>,
 }
@@ -56,6 +60,9 @@ impl EventScript {
     pub fn enable(&mut self, steps: &[StreamStep]) {
         self.is_enabled = true;
         self.steps = steps.iter().copied().collect();
+        self.waiting_for_start = steps
+            .iter()
+            .any(|step| matches!(step, StreamStep::CloseAfterReads(_)));
     }
 
     /// Enrol the account, but answer a request for the stream with a JSON
@@ -135,7 +142,11 @@ pub fn serve_stream(
 
 /// Number of checks reads the stub has received.
 fn checks_reads(state: &Mutex<State>) -> usize {
-    lock(state)
+    let state = lock(state);
+    if state.events.waiting_for_start {
+        return 0;
+    }
+    state
         .requests
         .iter()
         .filter(|request| request.path == "/graphql")
@@ -182,4 +193,52 @@ fn run_stream(
         std::thread::sleep(TICK);
     }
     Ok(())
+}
+
+impl StubGitHub {
+    /// Run a scripted watch. A loss scenario can only lose a stream that the
+    /// first progress record has already identified as attached.
+    pub fn run_watch(&self, sandbox: &WatchSandbox, arguments: &[&str]) -> WatchRun {
+        if !lock(&self.state).events.waiting_for_start {
+            return sandbox.run(arguments);
+        }
+        // A request arriving at the server proves neither that its response
+        // was consumed nor that the command pinned its first head. Sending a
+        // hint too early invalidates that read and can suppress the SSE record.
+        let mut child = sandbox
+            .command(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the watch that will lose its stream");
+        let stdout = child.stdout.take().expect("piped watch stdout");
+        let output = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| self.capture_progress(BufReader::new(stdout)));
+            let mut output = child.wait_with_output().expect("wait for watch");
+            output.stdout = reader
+                .join()
+                .expect("read watch progress")
+                .expect("capture stdout");
+            output
+        });
+        WatchRun::from_output(output)
+    }
+
+    /// Release the first event once the child has flushed its initial JSON record.
+    fn capture_progress(&self, mut reader: impl BufRead) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        loop {
+            let offset = bytes.len();
+            if reader.read_until(b'\n', &mut bytes)? == 0 {
+                return Ok(bytes);
+            }
+            let line = bytes.get(offset..).unwrap_or_default();
+            if serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|record| {
+                record.get("event").and_then(serde_json::Value::as_str) == Some("started")
+            }) {
+                lock(&self.state).events.waiting_for_start = false;
+            }
+        }
+    }
 }

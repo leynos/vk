@@ -4809,7 +4809,21 @@ dependencies = [
  "trybuild",
  "url",
  "uuid",
+ "vk-test-support",
  "zeroize",
+]
+
+[[package]]
+name = "vk-test-support"
+version = "0.1.0"
+dependencies = [
+ "cap-std",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

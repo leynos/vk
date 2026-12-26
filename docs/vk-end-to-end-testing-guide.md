@@ -84,7 +84,8 @@ integration (CI) pipeline.
 > `start_mitm_capture`, and `vk_cmd`) start plain hyper loopback stub servers
 > and point the `vk` binary straight at them through the `GITHUB_GRAPHQL_URL`
 > and `GITHUB_API_URL` environment variables. The reusable listener lives in
-> `tests/support/scripted_http.rs`, with wrappers for command-specific
+> `crates/vk-test-support/src/scripted_http.rs`, with wrappers for
+> command-specific
 > handlers. Treat MITM-proxy passages that follow as background context
 > rather than a description of the current implementation.
 
@@ -321,7 +322,7 @@ test that needs a specific response for every request should assert its hit
 count as well.
 
 ```rust
-use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use vk_test_support::scripted_http::{ScriptedReply, ScriptedServer};
 
 #[tokio::test]
 async fn records_graphql_requests() {

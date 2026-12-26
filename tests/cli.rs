@@ -16,7 +16,7 @@ use std::{
 };
 use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
 use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK};
-use vk::test_utils::{
+use vk_test_support::{
     assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
 };
 

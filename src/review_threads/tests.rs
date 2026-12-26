@@ -359,7 +359,7 @@ fn exclude_outdated_threads_filters(
 
 #[rstest]
 #[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
+    |threads| super::exclude_outdated_threads(threads),
     |thread: &mut ReviewThread, value| thread.is_outdated = value,
     |thread: &ReviewThread| thread.is_outdated,
     "outdated",

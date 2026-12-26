@@ -22,8 +22,7 @@ pub use command::vk_cmd;
 pub use sequential::set_sequential_responder;
 pub use utils::start_mitm;
 
-#[path = "../support/git_fixture.rs"]
-mod git_fixture;
+use vk_test_support::git_fixture;
 
 /// A temporary Git repository with configurable `HEAD` and `FETCH_HEAD`.
 pub struct GitRepoWithFetchHead {

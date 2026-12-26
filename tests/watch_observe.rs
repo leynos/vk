@@ -52,7 +52,7 @@ impl Harness {
             .into_iter()
             .chain(options.iter().copied())
             .collect();
-        self.sandbox.run(&arguments)
+        self.github.run_watch(&self.sandbox, &arguments)
     }
 }
 
