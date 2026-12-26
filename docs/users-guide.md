@@ -142,8 +142,12 @@ vk pr 191#discussion_r123456789
 ```
 
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
-both resolved and unresolved threads are searched so the specific discussion
-can be found.
+both resolved and unresolved threads are searched. An outdated match prints a
+hint and exits successfully. Add `--show-outdated` (`-o`) to display it.
+
+**Migration for scripts.** A missing discussion now exits with status 3,
+including when the pull request has no threads. Previously it exited with
+status 0. Scripts can use status 3 to detect a stale or incorrect link.
 
 ## Resolve a review thread
 

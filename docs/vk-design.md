@@ -303,6 +303,12 @@ sequenceDiagram
 
 ## PR Reference Resolution
 
+For an explicit discussion, the PR command uses `select_discussion` to first
+locate the comment with `thread_for_comment` across all thread states. Only
+this focused view can distinguish a missing comment (exit 3) from an outdated
+match hidden until `--show-outdated` is passed. Ordinary listings retain their
+early filtering before comment pagination.
+
 When `vk pr` is invoked, it determines the target pull request through a
 flexible resolution process. The following diagram illustrates the three
 supported input modes and their resolution paths.
