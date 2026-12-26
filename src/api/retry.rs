@@ -58,12 +58,11 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
 }
 
 /// Determines whether a `VkError` is transient and should be retried.
-/// Returns `true` for network errors (`VkError::RequestContext`, except a
-/// typed GitHub rate-limit refusal), empty responses (`VkError::EmptyResponse`),
-/// and for
+/// Returns `true` for typed connection, timeout, and body-read failures,
+/// HTTP 5xx, empty responses (`VkError::EmptyResponse`), and for
 /// `VkError::BadResponseSerde` errors only when
 /// `is_transient_serde_error(status, snippet)` returns true (indicating
-/// server-side or rate-limit failures). All other `VkError` variants return
+/// transient HTML-looking responses). All other `VkError` variants return
 /// `false`.
 ///
 /// # Examples
@@ -75,13 +74,21 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
 ///     context: "ctx".into(),
 ///     source: Box::new(std::io::Error::other("boom")),
 /// };
-/// assert!(should_retry(&err));
+/// assert!(!should_retry(&err));
 /// ```
 pub fn should_retry(err: &VkError) -> bool {
     match err {
-        VkError::RequestContext { source, .. } => source
-            .downcast_ref::<crate::github_rate_limit::RateLimitError>()
-            .is_none(),
+        VkError::RequestContext { source, .. } => matches!(
+            source.downcast_ref::<crate::api::client::TransportFailure>(),
+            Some(
+                crate::api::client::TransportFailure::Send(_)
+                    | crate::api::client::TransportFailure::Timeout(_)
+                    | crate::api::client::TransportFailure::Body(
+                        crate::bounded_http::BodyError::Read(_)
+                    )
+            )
+        ),
+        VkError::HttpStatus(status, _) => *status >= 500,
         VkError::EmptyResponse { .. } => true,
         VkError::BadResponseSerde {
             status, snippet, ..
@@ -103,6 +110,8 @@ mod tests {
 
     use super::{is_transient_serde_error, should_retry};
     use crate::VkError;
+    use crate::api::client::TransportFailure;
+    use crate::bounded_http::BodyError;
     use crate::github_rate_limit::{LimitKind, RateLimit, RateLimitError};
     use rstest::rstest;
     use std::time::SystemTime;
@@ -113,7 +122,7 @@ mod tests {
             context: "ctx".into(),
             source: Box::new(std::io::Error::other("boom")),
         },
-        true
+        false
     )]
     #[case(
         VkError::EmptyResponse {
@@ -140,6 +149,40 @@ mod tests {
         false
     )]
     #[case(VkError::ApiErrors("boom".into()), false)]
+    #[case(VkError::HttpStatus(401, "authentication failed".into()), false)]
+    #[case(VkError::HttpStatus(500, "server failed".into()), true)]
+    #[case(
+        VkError::RequestContext {
+            context: "ctx".into(),
+            source: Box::new(TransportFailure::Timeout(std::time::Duration::from_secs(1))),
+        },
+        true
+    )]
+    #[case(
+        VkError::RequestContext {
+            context: "ctx".into(),
+            source: Box::new(TransportFailure::Send(Box::new(
+                std::io::Error::other("disconnected")
+            ))),
+        },
+        true
+    )]
+    #[case(
+        VkError::RequestContext {
+            context: "ctx".into(),
+            source: Box::new(TransportFailure::Body(BodyError::TooLarge)),
+        },
+        false
+    )]
+    #[case(
+        VkError::RequestContext {
+            context: "ctx".into(),
+            source: Box::new(TransportFailure::Body(BodyError::Read(Box::new(
+                std::io::Error::other("broken body")
+            )))),
+        },
+        true
+    )]
     fn should_retry_cases(#[case] err: VkError, #[case] expected: bool) {
         assert_eq!(should_retry(&err), expected);
     }

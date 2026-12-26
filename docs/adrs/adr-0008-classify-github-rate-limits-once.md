@@ -5,6 +5,8 @@
 Accepted (2026-12-26). Interpret GitHub rate-limit evidence in one pure
 classifier while retaining each command's own response policy.
 
+Amended by ADR-0009 (2026-12-26).
+
 ## Date
 
 2026-12-26.
@@ -60,3 +62,9 @@ apply its own bounded policy or report that the delay is unspecified.
 Interpretation belongs to a pure policy module. Transport adapters retain the
 effects and command-specific retry decisions, which prevents shared parsing
 from silently coupling read and write behaviour.
+
+## Amendments
+
+ADR-0009 permits a named GraphQL query to retry after an explicit rate limit
+when GitHub's delay fits the bounded wait budget. Mutations remain single-shot.
+The shared classifier and adapter ownership remain unchanged.

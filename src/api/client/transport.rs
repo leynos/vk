@@ -28,6 +28,7 @@ use hyper::{
     body::{Bytes, Incoming},
 };
 use serde_json::Value;
+use thiserror::Error;
 use tracing::instrument;
 
 use super::helpers::{operation_name, payload_snippet, snippet};
@@ -36,6 +37,23 @@ use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
 use crate::VkError;
 use crate::boxed::BoxedStr;
+
+/// Failure category retained behind the command's request context.
+#[derive(Debug, Error)]
+pub(crate) enum TransportFailure {
+    /// The endpoint or request body could not be constructed.
+    #[error("request construction failed: {0}")]
+    Build(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The connection failed before a complete response was available.
+    #[error("request transport failed: {0}")]
+    Send(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The request or body deadline elapsed.
+    #[error("request timed out after {0:?}")]
+    Timeout(Duration),
+    /// A completed response body was too large or could not be read.
+    #[error(transparent)]
+    Body(#[from] bounded_http::BodyError),
+}
 
 /// Owns the pooled hyper client used for GraphQL requests.
 pub(super) struct Transport {
@@ -109,7 +127,7 @@ impl Transport {
                   webpki-roots setup happens to be infallible today"
     )]
     pub(super) fn new() -> Result<Self, VkError> {
-        let client = bounded_http::client(None, RetryCancelled::Enabled);
+        let client = bounded_http::client(None, RetryCancelled::Disabled);
         Ok(Self { client })
     }
 
@@ -154,7 +172,7 @@ impl Transport {
             record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
             VkError::RequestContext {
                 context: context.with_status(None),
-                source,
+                source: Box::new(TransportFailure::Build(source)),
             }
         })?;
 
@@ -171,7 +189,7 @@ impl Transport {
                 record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
                 VkError::RequestContext {
                     context: context.with_status(None),
-                    source: Box::new(source),
+                    source: Box::new(TransportFailure::Send(Box::new(source))),
                 }
             })?;
         collect_response_body(response, &context, timeout, started_at).await
@@ -208,7 +226,7 @@ async fn collect_response_body(
             record_transport_attempt(started_at, outcome);
             VkError::RequestContext {
                 context: context.with_status(Some(status)),
-                source: Box::new(source),
+                source: Box::new(TransportFailure::Body(source)),
             }
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
@@ -226,10 +244,7 @@ async fn collect_response_body(
 fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
     VkError::RequestContext {
         context,
-        source: Box::new(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            format!("request timed out after {timeout:?}"),
-        )),
+        source: Box::new(TransportFailure::Timeout(timeout)),
     }
 }
 

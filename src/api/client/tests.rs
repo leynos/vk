@@ -23,7 +23,7 @@ pub(super) struct TestClient {
     pub(super) client: GraphQLClient,
     pub(super) join: JoinHandle<()>,
 }
-fn create_test_server<F, Fut>(
+pub(super) fn create_test_server<F, Fut>(
     response_handler: F,
 ) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>)
 where
@@ -191,7 +191,7 @@ pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<String>>, expected: 
 /// Build the `{"query", "variables", "operationName"}` envelope the retired
 /// string-based `run_query` produced, for driving [`GraphQLClient::run_payload`]
 /// directly in the characterization tests below.
-fn payload_for(op_name: &str) -> Value {
+pub(super) fn payload_for(op_name: &str) -> Value {
     serde_json::json!({
         "query": format!("query {op_name} {{ __typename }}"),
         "variables": {},

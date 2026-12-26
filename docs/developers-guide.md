@@ -443,8 +443,16 @@ global recorder itself.
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the `backon` retry loop; the transport
-only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+transcripts, non-2xx classification, and the retry loop using `backon` delays;
+the transport only executes one HTTP attempt and maps typed transport failures
+into `VkError::RequestContext`. The parser in
+`src/api/client/operation_kind.rs` permits retries only for a matched named
+query; unknown operations use a single attempt. Completed HTTP status failures
+have their own numeric `VkError::HttpStatus` variant.
+
+The GraphQL pool disables Hyper's implicit cancelled-request replay. The
+client's operation-aware loop is the only owner of GraphQL retries, so a
+mutation cannot be resent below its single-attempt policy.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read

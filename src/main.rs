@@ -1,7 +1,4 @@
-//! Entry point for the `vk` command line tool.
-//!
-//! This module defines CLI structure, error types, and the main entry point.
-//! Subcommand execution lives in dedicated modules for clarity.
+//! CLI grammar, error types, and the command execution entry point.
 
 mod agent_context;
 pub mod api;
@@ -139,6 +136,9 @@ pub enum VkError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// A completed GraphQL request failed with an HTTP status.
+    #[error("HTTP status {0}: {1}")]
+    HttpStatus(u16, Box<str>),
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,
