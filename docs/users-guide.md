@@ -153,9 +153,14 @@ Resolve a pull request review thread with:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 ```
 
-The resolver uses GitHub GraphQL. When `vk` is built with the
-`unstable-rest-resolve` feature, `-m` or `--message` posts a reply before
-resolving:
+The resolver first locates the thread through GitHub GraphQL. Default builds
+reject `-m` and `--message` with exit code 2 before sending a request. Use
+`vk reply` first and then `vk resolve`. Only builds with the optional feature
+apply `--http-timeout` and `--connect-timeout` to the REST reply. Both options
+parse in default builds but have no effect on GraphQL.
+
+When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
+`--message` posts a reply before resolving:
 
 ```bash
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
@@ -173,7 +178,21 @@ including connection, request, and response handling; its default is 10 seconds.
 seconds. A 404 response from the reply endpoint emits a warning and continues
 with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
-the diagnostic.
+the diagnostic. If the reply succeeded but resolution could not be confirmed,
+check the thread and retry resolution without `--message` to avoid a duplicate.
+
+The global `--transcript PATH` option, also configurable through
+`VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
+as JSON Lines. Each entry contains the request payload and up to 500 characters
+of the response body, with a trailing `...` appended when truncated; a
+transport failure, including a response-body read failure after headers arrive,
+produces no entry for that attempt. REST reply traffic is not included. The
+transcript file is created or truncated before the GraphQL lookup starts, and
+its entries contain request and response data that may include sensitive
+repository content; protect the file accordingly. If the transcript cannot be
+opened, `vk` emits a `WARN` event and continues without recording, matching the
+other GraphQL commands. The default log filter shows errors only; set
+`RUST_LOG=warn` (or a more specific filter) to see the warning.
 
 ### GraphQL networking limitations
 
