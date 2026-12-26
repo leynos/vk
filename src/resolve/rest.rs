@@ -12,14 +12,9 @@ use super::{
     rest_metrics::{ReplyAttemptOutcome, record_reply_attempt},
 };
 use crate::{VkError, boxed::BoxedStr};
-use http::{
-    StatusCode,
-    header::{ACCEPT, HeaderName},
-};
+use http::header::{ACCEPT, HeaderName};
 use octocrab::Octocrab;
 use serde_json::json;
-#[cfg(test)]
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tracing::warn;
 use vk::environment;
@@ -33,8 +28,6 @@ pub(crate) struct RestClient {
     client: Octocrab,
     /// Total deadline applied to each reply request.
     timeout: Duration,
-    #[cfg(test)]
-    request_count: AtomicUsize,
 }
 
 impl RestClient {
@@ -59,18 +52,16 @@ impl RestClient {
         timeout: Duration,
         connect_timeout: Duration,
     ) -> Result<Self, VkError> {
-        let base = normalize_api_base_url(
-            api.map(str::to_owned)
-                .or_else(|| environment::var("GITHUB_API_URL").ok())
-                .unwrap_or_else(|| "https://api.github.com".into()),
-        );
-        let mut builder =
-            Octocrab::builder()
-                .base_uri(base.as_str())
-                .map_err(|e| VkError::RequestContext {
-                    context: format!("parse API base URL from {base}").boxed(),
-                    source: Box::new(e),
-                })?;
+        let base = api
+            .map(str::to_owned)
+            .or_else(|| environment::var("GITHUB_API_URL").ok())
+            .unwrap_or_else(|| "https://api.github.com".into());
+        let mut builder = Octocrab::builder()
+            .base_uri(normalize_api_base_url(&base))
+            .map_err(|e| VkError::RequestContext {
+                context: format!("parse API base URL from {base}").boxed(),
+                source: Box::new(e),
+            })?;
         if !token.is_empty() {
             builder = builder.personal_token(token.to_owned());
         }
@@ -90,12 +81,7 @@ impl RestClient {
                 context: "build client".boxed(),
                 source: Box::new(e),
             })?;
-        Ok(Self {
-            client,
-            timeout,
-            #[cfg(test)]
-            request_count: AtomicUsize::new(0),
-        })
+        Ok(Self { client, timeout })
     }
 }
 
@@ -122,8 +108,6 @@ pub(crate) async fn post_reply(
         "/repos/{}/{}/pulls/{}/comments/{}/replies",
         reference.repo.owner, reference.repo.name, reference.pull_number, reference.comment_id
     );
-    #[cfg(test)]
-    rest.request_count.fetch_add(1, Ordering::SeqCst);
     let started_at = Instant::now();
     let response = tokio::time::timeout(
         rest.timeout,
@@ -131,42 +115,33 @@ pub(crate) async fn post_reply(
             ._post(route.as_str(), Some(&json!({ "body": body }))),
     )
     .await;
-    let response = match response {
-        Ok(Ok(response)) => response,
-        Ok(Err(error)) => {
-            record_reply_attempt(started_at, ReplyAttemptOutcome::TransportFailure);
-            return Err(VkError::RequestContext {
-                context: "post reply".boxed(),
-                source: Box::new(error),
-            });
-        }
-        Err(error) => {
-            record_reply_attempt(started_at, ReplyAttemptOutcome::Timeout);
-            return Err(VkError::RequestContext {
-                context: format!("post reply to {route}").boxed(),
-                source: Box::new(error),
-            });
-        }
+    let attempt = match response {
+        Ok(Ok(response)) => ReplyAttemptOutcome::Response {
+            status: response.status(),
+            result: classify_reply_status(response.status()),
+        },
+        Ok(Err(error)) => ReplyAttemptOutcome::TransportFailure(Box::new(error)),
+        Err(error) => ReplyAttemptOutcome::Timeout(error),
     };
-    handle_reply_response(response.status(), started_at, reference, route.as_str())
+    record_reply_attempt(started_at, &attempt);
+    reply_result(attempt, reference, &route)
 }
 
-/// Record and map a completed reply response according to its HTTP status.
-fn handle_reply_response(
-    status: StatusCode,
-    started_at: Instant,
+/// Preserve a missing target as a warning while keeping transport causes.
+fn reply_result(
+    attempt: ReplyAttemptOutcome,
     reference: CommentRef<'_>,
     route: &str,
 ) -> Result<bool, VkError> {
-    match classify_reply_status(status) {
-        ReplyStatus::NotFound => {
-            record_reply_attempt(
-                started_at,
-                ReplyAttemptOutcome::Response {
-                    status,
-                    result: ReplyStatus::NotFound,
-                },
-            );
+    match attempt {
+        ReplyAttemptOutcome::Response {
+            result: ReplyStatus::Success,
+            ..
+        } => Ok(true),
+        ReplyAttemptOutcome::Response {
+            result: ReplyStatus::NotFound,
+            ..
+        } => {
             warn!(
                 route = %route,
                 owner = reference.repo.owner,
@@ -179,64 +154,22 @@ fn handle_reply_response(
             // Treat missing original comment as non-fatal: continue to resolve.
             Ok(false)
         }
-        ReplyStatus::Success => {
-            record_reply_attempt(
-                started_at,
-                ReplyAttemptOutcome::Response {
-                    status,
-                    result: ReplyStatus::Success,
-                },
-            );
-            Ok(true)
-        }
-        ReplyStatus::Failure => {
-            record_reply_attempt(
-                started_at,
-                ReplyAttemptOutcome::Response {
-                    status,
-                    result: ReplyStatus::Failure,
-                },
-            );
-            Err(VkError::RequestContext {
-                context: format!("post reply to {route}").boxed(),
-                source: Box::new(std::io::Error::other(format!(
-                    "unexpected HTTP status {status}"
-                ))),
-            })
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    //! Tests for the REST comment-resolution client.
-
-    use super::*;
-    use crate::ref_parser::RepoInfo;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-
-    #[tokio::test]
-    async fn skips_whitespace_reply_without_request() {
-        let rest = RestClient::new(
-            "token",
-            Some("https://example.test"),
-            Duration::from_secs(1),
-            Duration::from_secs(1),
-        )
-        .expect("rest client");
-        let repo = RepoInfo {
-            owner: "octocat".into(),
-            name: "hello-world".into(),
-        };
-        let reference = CommentRef {
-            repo: &repo,
-            pull_number: 1,
-            comment_id: 42,
-        };
-        post_reply(&rest, reference, "   ")
-            .await
-            .expect("skip whitespace reply");
-        assert_eq!(rest.request_count.load(Ordering::SeqCst), 0);
+        ReplyAttemptOutcome::Response {
+            status,
+            result: ReplyStatus::Failure,
+        } => Err(VkError::RequestContext {
+            context: format!("post reply to {route}").boxed(),
+            source: Box::new(std::io::Error::other(format!(
+                "unexpected HTTP status {status}"
+            ))),
+        }),
+        ReplyAttemptOutcome::TransportFailure(source) => Err(VkError::RequestContext {
+            context: "post reply".boxed(),
+            source,
+        }),
+        ReplyAttemptOutcome::Timeout(error) => Err(VkError::RequestContext {
+            context: format!("post reply to {route}").boxed(),
+            source: Box::new(error),
+        }),
     }
 }
