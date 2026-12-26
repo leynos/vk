@@ -303,6 +303,12 @@ sequenceDiagram
 
 ## PR Reference Resolution
 
+For an explicit discussion, the PR command uses `select_discussion` to first
+locate the comment with `thread_for_comment` across all thread states. Only
+this focused view can distinguish a missing comment (exit 3) from an outdated
+match hidden until `--show-outdated` is passed. Ordinary listings retain their
+early filtering before comment pagination.
+
 When `vk pr` is invoked, it determines the target pull request through a
 flexible resolution process. The following diagram illustrates the three
 supported input modes and their resolution paths.
@@ -462,3 +468,17 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### Review selection and rendering
+
+The command handler resolves the repository and number once and binds them to
+two read operations. The review use case accepts the file and discussion
+selection, requests the required thread visibility and loads reviews only for a
+non-empty result. It returns one of three empty reasons or a report containing
+the file counts, latest reviews and selected threads. Rendering takes that
+report and a writer. Other front ends can consume the same result without
+parsing the terminal output.
+
+This result represents the existing grouped review. ADR 0007's proposed
+timeline can project its own chronological events from the underlying reads. It
+must not reconstruct discarded review history from the latest reviews.

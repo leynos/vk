@@ -10,15 +10,12 @@ use crate::ref_parser::{
     RepoInfo, is_fragment_only, parse_fragment_only, parse_issue_reference,
     parse_pr_thread_reference,
 };
-use crate::review_threads::thread_for_comment;
+
 use crate::reviews::fetch_reviews;
-use crate::{
-    FetchOptions, GraphQLClient, VkError, fetch_issue, fetch_review_threads_with_options,
-    filter_threads_by_files, resolve,
-};
+use crate::{GraphQLClient, VkError, fetch_issue, fetch_review_threads_with_options, resolve};
 use branch::resolve_branch_and_repo;
 use ortho_config::{EnvSource, ProcessEnv};
-use output::{finish_output, write_empty, write_issue, write_pr};
+use output::{finish_output, write_issue, write_pr};
 use tracing::warn;
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -85,24 +82,15 @@ async fn resolve_pr_reference(
     default_repo: Option<&str>,
     client: &GraphQLClient,
 ) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
-    match reference {
-        None => {
-            let ctx = resolve_branch_and_repo(default_repo, None)?;
-            let number =
-                fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref())
-                    .await?;
-            Ok((ctx.repo, number, None))
-        }
-        Some(input) if is_fragment_only(input) => {
-            let comment_id = parse_fragment_only(input)?;
-            let ctx = resolve_branch_and_repo(default_repo, None)?;
-            let number =
-                fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref())
-                    .await?;
-            Ok((ctx.repo, number, Some(comment_id)))
-        }
-        Some(input) => parse_pr_thread_reference(input, default_repo),
-    }
+    let comment = match reference {
+        Some(input) if is_fragment_only(input) => Some(parse_fragment_only(input)?),
+        Some(input) => return parse_pr_thread_reference(input, default_repo),
+        None => None,
+    };
+    let ctx = resolve_branch_and_repo(default_repo, None)?;
+    let number =
+        fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref()).await?;
+    Ok((ctx.repo, number, comment))
 }
 
 /// Resolve the reference before emitting any output.
@@ -147,40 +135,18 @@ pub async fn run_pr(
         client,
     } = setup_pr_output(&args, global, cli_token).await?;
 
-    // When a discussion fragment is given, fetch ALL threads (resolved + unresolved)
-    // and filter to the specific thread. Otherwise, fetch only unresolved threads
-    // and apply file filters.
-    let include_resolved = comment.is_some();
-    let threads = fetch_review_threads_with_options(
-        &client,
-        &repo,
-        number,
-        FetchOptions {
-            include_resolved,
-            include_outdated: args.show_outdated,
-        },
+    let selection = review::Selection {
+        comment,
+        files: &args.files,
+        show_outdated: args.show_outdated,
+    };
+    let report = review::load(
+        selection,
+        |options| fetch_review_threads_with_options(&client, &repo, number, options),
+        || fetch_reviews(&client, &repo, number),
     )
-    .await
-    .map(|threads| {
-        if let Some(comment_id) = comment {
-            thread_for_comment(threads, comment_id)
-                .into_iter()
-                .collect()
-        } else {
-            filter_threads_by_files(threads, &args.files)
-        }
-    })?;
-
-    if threads.is_empty() {
-        return finish_output(write_empty(
-            &mut std::io::stdout().lock(),
-            &args.files,
-            comment,
-        ));
-    }
-
-    let reviews = fetch_reviews(&client, &repo, number).await?;
-    finish_output(write_pr(&mut std::io::stdout().lock(), &threads, reviews))
+    .await?;
+    finish_output(write_pr(&mut std::io::stdout().lock(), &report))
 }
 
 /// Run the `issue` command and print issue details.
@@ -290,5 +256,6 @@ fn locale_is_utf8(env: &dyn EnvSource) -> bool {
 
 mod branch;
 mod output;
+mod review;
 #[cfg(test)]
 mod tests;
