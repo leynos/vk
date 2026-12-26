@@ -4,8 +4,8 @@ use http::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 use tracing::warn;
 
-use super::types::{GraphQLError, Token};
-use crate::VkError;
+use super::types::Token;
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
 /// Maximum number of response body characters retained before truncation.
@@ -110,18 +110,8 @@ fn name_after_keyword(rest: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Convert GraphQL errors into a single `VkError` message.
-pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
-    let msg = errors
-        .into_iter()
-        .map(|e| e.message)
-        .collect::<Vec<_>>()
-        .join(", ");
-    VkError::ApiErrors(msg.boxed())
-}
-
 /// Build standard GraphQL headers with an optional authorization token.
-pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
+pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
     let mut headers = HeaderMap::new();
     headers.insert(
         USER_AGENT,
@@ -136,11 +126,12 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
         HeaderValue::from_static(crate::github_request::API_VERSION),
     );
     if !token.is_empty() {
-        let value =
-            crate::github_request::bearer(token.as_str()).map_err(|e| VkError::RequestContext {
+        let value = crate::github_request::bearer(token.as_str()).map_err(|e| {
+            GraphQlError::RequestBuild {
                 context: "parse Authorization header".to_string().boxed(),
                 source: Box::new(e),
-            })?;
+            }
+        })?;
 
         headers.insert(AUTHORIZATION, value);
     }
@@ -151,10 +142,7 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
 mod tests {
     //! Tests for the GraphQL client helpers.
 
-    use super::{
-        GraphQLError, Token, build_headers, handle_graphql_errors, operation_name, payload_snippet,
-        snippet,
-    };
+    use super::{Token, build_headers, operation_name, payload_snippet, snippet};
     use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
     use rstest::rstest;
     use serde_json::json;
@@ -201,19 +189,6 @@ mod tests {
         assert!(!snip.contains("creds-000"));
         assert!(!snip.contains("private-456"));
         assert!(snip.contains("<redacted>"));
-    }
-
-    #[test]
-    fn handle_graphql_errors_joins_messages() {
-        let err = handle_graphql_errors(vec![
-            GraphQLError {
-                message: "one".to_string(),
-            },
-            GraphQLError {
-                message: "two".to_string(),
-            },
-        ]);
-        assert_eq!(err.to_string(), "API errors: one, two");
     }
 
     #[test]

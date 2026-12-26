@@ -1,5 +1,6 @@
 //! Types used by the GraphQL client.
 
+use super::super::error::GraphQlProblem;
 use serde::Deserialize;
 
 /// A GitHub API authentication token.
@@ -53,8 +54,8 @@ impl Endpoint {
     /// # Errors
     ///
     /// Reject ambiguous URLs without reflecting their contents in diagnostics.
-    pub fn new(raw: &str) -> Result<Self, crate::VkError> {
-        use crate::VkError::InvalidEndpoint;
+    pub fn new(raw: &str) -> Result<Self, crate::api::GraphQlError> {
+        use crate::api::GraphQlError::InvalidEndpoint;
         let url = url::Url::parse(raw).map_err(|_| InvalidEndpoint)?;
         let loopback = match url.host() {
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -99,14 +100,7 @@ pub(super) struct GraphQLResponse<T> {
     /// Data returned by the operation, when present.
     pub(super) data: Option<T>,
     /// Errors reported by the GraphQL service, when present.
-    pub(super) errors: Option<Vec<GraphQLError>>,
-}
-
-/// An error reported in a GraphQL response.
-#[derive(Debug, Deserialize)]
-pub(super) struct GraphQLError {
-    /// Human-readable error message.
-    pub(super) message: String,
+    pub(super) errors: Option<Vec<GraphQlProblem>>,
 }
 
 #[cfg(test)]

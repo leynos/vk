@@ -93,6 +93,24 @@ Automatic discovery keeps the upstream overlay behaviour, where the child
 replaces the parent list. Environment and command-line lists replace either
 form.
 
+## Exit codes for `pr`, `issue`, and `resolve`
+
+| Exit | Meaning                                                                | Next action                                     |
+| ---- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| 0    | Success, including an empty selection.                                 | Consume the result.                             |
+| 1    | Transport, provider, or local output failure.                          | Inspect the diagnostic before retrying a write. |
+| 2    | Invalid input, invalid configuration, or missing required credentials. | Correct the invocation or settings.             |
+| 3    | The requested target was not found.                                    | Check the reference and access.                 |
+
+_Table 1: Command exits for reading and resolving discussions._
+
+When upgrading, adjust scripts that treated invalid references or configuration
+as exit 1. They now return 2. A missing explicit target returns 3 when a
+successful lookup establishes absence. HTTP failures, including 401 and 404,
+and incomplete comment searches return 1. The `watch` and `reply` sections
+describe their own exit codes. `context` returns 0 on success, 2 on a usage
+error and 1 on a generation or output error.
+
 ## Inspect pull request comments
 
 Show unresolved review comments for a pull request:
@@ -148,10 +166,12 @@ You can also provide a full GitHub issue URL:
 vk issue https://github.com/leynos/vk/issues/42
 ```
 
-If the repository or issue does not exist, `vk issue` reports
-`issue #N not found`, where `N` is the requested number. Issue numbers must fit
-GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
-the request is sent.
+If the repository does not exist or is not visible, `vk issue` reports
+`repository not found`. If the issue is absent, it reports
+`issue #N not found`, where `N` is the requested number. Pull request commands
+similarly report `pull request #N not found` for an absent pull request. Issue
+numbers must fit GraphQL's signed 32-bit `Int` range; an out-of-range number is
+rejected before the request is sent.
 
 ## Focus on one discussion
 

@@ -68,7 +68,7 @@ where
     let selected = match selection.comment {
         Some(comment_id) => {
             let thread = thread_for_comment(all, comment_id)
-                .ok_or(VkError::CommentNotFound { comment_id })?;
+                .ok_or(crate::MissingResource::Comment(comment_id))?;
             if thread.is_outdated && !selection.show_outdated {
                 return Ok(Report::Empty(Empty::Outdated));
             }

@@ -40,7 +40,7 @@ async fn status_failures_have_bounded_attempt_counts(
         "wrong number of HTTP requests for {status}"
     );
     assert!(
-        matches!(error, VkError::HttpStatus(..)),
+        matches!(error, GraphQlError::HttpStatus { .. }),
         "completed HTTP failures need a typed status: {error:?}"
     );
     if status == StatusCode::UNAUTHORIZED {
@@ -194,7 +194,7 @@ async fn an_invalid_endpoint_is_not_retried() {
         crate::api::RetryConfig::default(),
     );
     assert!(
-        matches!(result, Err(VkError::InvalidEndpoint)),
+        matches!(result, Err(GraphQlError::InvalidEndpoint)),
         "malformed destinations must fail before a retry loop exists"
     );
 }

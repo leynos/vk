@@ -83,7 +83,7 @@ fn help_and_version_exit_zero_without_requests(
 }
 
 #[test]
-fn configuration_failure_uses_exit_one_and_leaks_no_credential() {
+fn configuration_failure_uses_exit_two_and_leaks_no_credential() {
     let (listener, url) = unreachable_endpoint();
     let dir = tempfile::tempdir().expect("create temp dir");
     let broken = dir.path().join("broken.toml");
@@ -100,7 +100,7 @@ fn configuration_failure_uses_exit_one_and_leaks_no_credential() {
         .args(["--repo", "foo/bar", "pr", "1"]);
 
     cmd.assert()
-        .code(1)
+        .code(2)
         .stdout(predicate::str::is_empty())
         .stderr(
             predicate::str::contains("configuration error")

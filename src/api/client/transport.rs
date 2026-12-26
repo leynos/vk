@@ -35,7 +35,7 @@ use super::helpers::{operation_name, payload_snippet, snippet};
 use super::http::HttpResponse;
 use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
-use crate::VkError;
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
 /// Failure category retained behind the command's request context.
@@ -118,7 +118,7 @@ impl Transport {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] to preserve a fallible construction contract for a
+    /// Returns a [`GraphQlError`] to preserve a fallible construction contract for a
     /// future extraction into a shared crate, where TLS provider selection may
     /// become fallible; the current webpki/ring setup cannot fail.
     #[expect(
@@ -126,7 +126,7 @@ impl Transport {
         reason = "fallible signature is part of the documented transport contract; \
                   webpki-roots setup happens to be infallible today"
     )]
-    pub(super) fn new() -> Result<Self, VkError> {
+    pub(super) fn new() -> Result<Self, GraphQlError> {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
         Ok(Self { client })
     }
@@ -135,14 +135,14 @@ impl Transport {
     ///
     /// The `timeout` bounds the entire exchange (connection, send, and body
     /// collection), mirroring reqwest's `.timeout()` scope. A timeout maps to a
-    /// [`VkError::RequestContext`], which the retry classifier treats as
+    /// [`GraphQlError::Timeout`], which the retry classifier treats as
     /// transient, exactly as a reqwest timeout was treated. Transport and
     /// body-collection failures reproduce the same context strings the reqwest
     /// client built.
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError::RequestContext`] if the endpoint URL is invalid, the
+    /// Returns a [`GraphQlError`] if the endpoint URL is invalid, the
     /// request cannot be built or sent, the request times out, or the response
     /// body cannot be collected within its size limit.
     #[instrument(
@@ -158,7 +158,7 @@ impl Transport {
     pub(super) async fn post_json(
         &self,
         request: PostJsonRequest<'_>,
-    ) -> Result<HttpResponse, VkError> {
+    ) -> Result<HttpResponse, GraphQlError> {
         let PostJsonRequest {
             endpoint,
             headers,
@@ -170,9 +170,9 @@ impl Transport {
         let started_at = Instant::now();
         let request = build_request(endpoint, headers, payload).map_err(|source| {
             record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-            VkError::RequestContext {
+            GraphQlError::RequestBuild {
                 context: context.with_status(None),
-                source: Box::new(TransportFailure::Build(source)),
+                source,
             }
         })?;
 
@@ -187,9 +187,9 @@ impl Transport {
             })?
             .map_err(|source| {
                 record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-                VkError::RequestContext {
+                GraphQlError::Transport {
                     context: context.with_status(None),
-                    source: Box::new(TransportFailure::Send(Box::new(source))),
+                    source: Box::new(source),
                 }
             })?;
         collect_response_body(response, &context, timeout, started_at).await
@@ -202,7 +202,7 @@ async fn collect_response_body(
     context: &RequestErrorContext,
     timeout: Duration,
     started_at: Instant,
-) -> Result<HttpResponse, VkError> {
+) -> Result<HttpResponse, GraphQlError> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let remaining = timeout.saturating_sub(started_at.elapsed());
@@ -224,9 +224,14 @@ async fn collect_response_body(
                 GraphQLAttemptOutcome::BodyReadFailure { status }
             };
             record_transport_attempt(started_at, outcome);
-            VkError::RequestContext {
-                context: context.with_status(Some(status)),
-                source: Box::new(TransportFailure::Body(source)),
+            match source {
+                bounded_http::BodyError::TooLarge => GraphQlError::BodyLimit {
+                    context: context.with_status(Some(status)),
+                },
+                bounded_http::BodyError::Read(source) => GraphQlError::BodyRead {
+                    context: context.with_status(Some(status)),
+                    source,
+                },
             }
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
@@ -241,10 +246,10 @@ async fn collect_response_body(
 }
 
 /// Convert an elapsed request deadline into the established error shape.
-fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
-    VkError::RequestContext {
+fn request_timeout_error(context: Box<str>, timeout: Duration) -> GraphQlError {
+    GraphQlError::Timeout {
         context,
-        source: Box::new(TransportFailure::Timeout(timeout)),
+        duration: timeout,
     }
 }
 

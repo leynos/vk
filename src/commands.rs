@@ -40,7 +40,9 @@ struct PrContext {
 /// Read only the endpoint used by the requested operation.
 fn endpoint(env: &dyn EnvSource, key: &str) -> Result<Option<Endpoint>, VkError> {
     env.get(key)
-        .map(|raw| Endpoint::new(raw.to_str().ok_or(VkError::InvalidEndpoint)?))
+        .map(|raw| {
+            Endpoint::new(raw.to_str().ok_or(VkError::InvalidEndpoint)?).map_err(VkError::from)
+        })
         .transpose()
 }
 
@@ -70,7 +72,7 @@ async fn resolve_pr_reference(
 ) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
     let comment = match reference {
         Some(input) if is_fragment_only(input) => Some(parse_fragment_only(input)?),
-        Some(input) => return parse_pr_thread_reference(input, default_repo),
+        Some(input) => return Ok(parse_pr_thread_reference(input, default_repo)?),
         None => None,
     };
     let ctx = resolve_branch_and_repo(default_repo, None)?;
@@ -157,7 +159,10 @@ pub async fn run_issue(
     cli_token: Option<&str>,
     env: &dyn EnvSource,
 ) -> Result<(), VkError> {
-    let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
+    let reference = args
+        .reference
+        .as_deref()
+        .ok_or(crate::ref_parser::ReferenceError::InvalidRef)?;
     let (repo, number) = parse_issue_reference(reference, global.repo.as_deref())?;
     let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
     warn_on_missing_token_and_locale(&token, env);
@@ -225,7 +230,7 @@ pub async fn run_resolve(
     }
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
-    let comment_id = comment.ok_or(VkError::InvalidRef)?;
+    let comment_id = comment.ok_or(crate::ref_parser::ReferenceError::InvalidRef)?;
     let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
     if token.is_empty() {
         return Err(VkError::MissingAuth);

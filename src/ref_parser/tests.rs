@@ -143,7 +143,7 @@ fn parse_pr_thread_reference_with_comment() {
 #[case("https://github.com/o/r/pull/1#discussion_rabc")]
 fn parse_pr_thread_reference_rejects_bad_fragment(#[case] input: &str) {
     let err = parse_pr_thread_reference(input, None).expect_err("invalid ref");
-    assert!(matches!(err, VkError::InvalidRef));
+    assert!(matches!(err, ReferenceError::InvalidRef));
 }
 
 #[rstest]
@@ -206,7 +206,7 @@ fn parse_bare_in(
     fixture: &GitRepoFixture,
     input: &str,
     resource_type: ResourceType,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(RepoInfo, u64), ReferenceError> {
     parse_reference(
         input,
         DefaultRepo::from(None),

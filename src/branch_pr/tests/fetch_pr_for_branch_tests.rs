@@ -82,8 +82,9 @@ async fn assert_repeated_cursor_rejected(
     assert!(
         matches!(
             result,
-            Err(VkError::BadResponse(message))
-                if message.as_ref() == "non-progressing pagination (repeated endCursor)"
+            Err(VkError::Pagination(
+                crate::api::PaginationError::RepeatedCursor
+            ))
         ),
         "repeated cursor should reject pagination"
     );
@@ -218,14 +219,14 @@ async fn returns_no_pr_for_branch_when_empty(basic_repo: RepoInfo) {
     let result = fetch_pr_for_branch(server.client(), &basic_repo, "orphan", None).await;
 
     match result {
-        Err(VkError::NoPrForBranch { branch }) => {
+        Err(VkError::ResourceNotFound(crate::MissingResource::Branch(branch))) => {
             assert_eq!(
                 branch.as_ref(),
                 "orphan",
                 "orphan branch should be preserved"
             );
         }
-        other => panic!("expected NoPrForBranch, got {other:?}"),
+        other => panic!("expected missing branch, got {other:?}"),
     }
 }
 
@@ -307,14 +308,14 @@ async fn returns_no_pr_when_head_owner_not_found(upstream_repo: RepoInfo) {
     .await;
 
     match result {
-        Err(VkError::NoPrForBranch { branch }) => {
+        Err(VkError::ResourceNotFound(crate::MissingResource::Branch(branch))) => {
             assert_eq!(
                 branch.as_ref(),
                 "feature",
                 "matching branch should be preserved"
             );
         }
-        other => panic!("expected NoPrForBranch, got {other:?}"),
+        other => panic!("expected missing branch, got {other:?}"),
     }
 }
 

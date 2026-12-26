@@ -79,7 +79,9 @@ async fn stops_at_the_first_page_without_a_next_cursor() {
         .await
         .expect_err("no candidate to match");
 
-    assert!(matches!(error, VkError::NoPrForBranch { branch } if branch.as_ref() == "feature"));
+    assert!(
+        matches!(error, VkError::ResourceNotFound(crate::MissingResource::Branch(branch)) if branch.as_ref() == "feature")
+    );
 }
 
 #[tokio::test]

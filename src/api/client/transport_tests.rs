@@ -1,11 +1,8 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
+use crate::api::{GraphQLClient, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use crate::test_utils::scripted_http::serve_loopback;
-use crate::{
-    VkError,
-    api::{GraphQLClient, RetryConfig},
-};
 use futures::{StreamExt, future::join_all};
 use http_body_util::{BodyExt, Full, StreamBody};
 use hyper::{
@@ -60,9 +57,13 @@ pub(super) fn loopback_retry(timeout: Duration) -> RetryConfig {
     }
 }
 /// Assert that a low-level transport result keeps the supplied diagnostics.
-fn assert_request_context(error: &VkError, expected_fragments: &[&str]) {
+fn assert_request_context(error: &crate::api::GraphQlError, expected_fragments: &[&str]) {
     match error {
-        VkError::RequestContext { .. } => {}
+        crate::api::GraphQlError::RequestBuild { .. }
+        | crate::api::GraphQlError::Transport { .. }
+        | crate::api::GraphQlError::Timeout { .. }
+        | crate::api::GraphQlError::BodyLimit { .. }
+        | crate::api::GraphQlError::BodyRead { .. } => {}
         other => panic!("unexpected error: {other:?}"),
     }
     let diagnostic = error.to_string();
@@ -164,7 +165,10 @@ async fn transport_preserves_non_success_status_and_body_snippet() {
     stop_loopback_server(server_task).await;
 
     assert!(
-        matches!(error, VkError::HttpStatus(502, _)),
+        matches!(
+            error,
+            crate::api::GraphQlError::HttpStatus { status: 502, .. }
+        ),
         "completed HTTP response must retain its status: {error:?}"
     );
     assert!(

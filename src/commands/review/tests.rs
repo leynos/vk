@@ -56,7 +56,11 @@ async fn empty_reports_skip_reviews(
                 vec![]
             }))
         },
-        || ready(Err(VkError::InvalidRef)),
+        || {
+            ready(Err(VkError::Reference(
+                crate::ref_parser::ReferenceError::InvalidRef,
+            )))
+        },
     )
     .await
     .expect("empty reports must not load reviews");
@@ -78,11 +82,20 @@ async fn missing_is_not_hidden(#[case] show_outdated: bool) {
             show_outdated,
         },
         |_| ready(Ok(vec![])),
-        || ready(Err(VkError::InvalidRef)),
+        || {
+            ready(Err(VkError::Reference(
+                crate::ref_parser::ReferenceError::InvalidRef,
+            )))
+        },
     )
     .await;
     assert!(
-        matches!(result, Err(VkError::CommentNotFound { comment_id: 42 })),
+        matches!(
+            result,
+            Err(VkError::ResourceNotFound(crate::MissingResource::Comment(
+                42
+            )))
+        ),
         "missing ID must be preserved: {result:?}"
     );
 }

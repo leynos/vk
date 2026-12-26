@@ -58,7 +58,7 @@ pub struct ResolveOptions<'a> {
 /// `RUST_LOG` enables warnings) and resolution continues without recording.
 ///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
-/// Returns [`VkError::CommentNotFound`] if the comment cannot be located.
+/// Returns [`crate::MissingResource::Comment`] if the comment cannot be located.
 ///
 /// # Examples
 ///

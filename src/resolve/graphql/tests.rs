@@ -77,6 +77,25 @@ fn next_thread_cursor_finishes_without_a_next_page() {
     ));
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LookupFailure {
+    MissingCursor,
+    RepeatedCursor,
+    Missing(MissingResource),
+    Truncated(u64),
+}
+
+fn lookup_failure(error: VkError) -> LookupFailure {
+    use crate::api::PaginationError;
+    match error {
+        VkError::Pagination(PaginationError::MissingCursor { .. }) => LookupFailure::MissingCursor,
+        VkError::Pagination(PaginationError::RepeatedCursor) => LookupFailure::RepeatedCursor,
+        VkError::ResourceNotFound(resource) => LookupFailure::Missing(resource),
+        VkError::TruncatedDiscussion { comment_id } => LookupFailure::Truncated(comment_id),
+        other => panic!("unexpected lookup error {other:?}"),
+    }
+}
+
 #[rstest]
 #[case::missing_end_cursor(
     ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
@@ -84,7 +103,7 @@ fn next_thread_cursor_finishes_without_a_next_page() {
         has_next_page: true,
     },
     Some("previous".to_string()),
-    "missing endCursor with hasNextPage"
+    LookupFailure::MissingCursor
 )]
 #[case::repeated_cursor(
     ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
@@ -92,45 +111,41 @@ fn next_thread_cursor_finishes_without_a_next_page() {
         has_next_page: true,
     },
     Some("previous".to_string()),
-    "non-progressing pagination (repeated endCursor)"
+    LookupFailure::RepeatedCursor
 )]
 fn next_thread_cursor_rejects_invalid_progress(
     #[case] page_info: ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo,
     #[case] previous: Option<String>,
-    #[case] expected: &str,
+    #[case] expected: LookupFailure,
 ) {
-    assert!(
-        matches!(next_thread_cursor(&page_info, &mut CursorHistory::new(previous.as_deref())), Err(VkError::BadResponse(message)) if message.as_ref() == expected)
-    );
+    let error = next_thread_cursor(&page_info, &mut CursorHistory::new(previous.as_deref()))
+        .expect_err("invalid pagination must fail");
+    assert_eq!(lookup_failure(error), expected, "wrong cursor failure");
 }
 
 #[rstest]
-#[case::truncated(
-    true,
-    VkError::BadResponse(
-        "comment 42 was not found in the fetched first 100 comments of a review thread".into()
-    )
-)]
-#[case::not_found(false, VkError::CommentNotFound { comment_id: 42 })]
+#[case::truncated(true, LookupFailure::Truncated(42))]
+#[case::not_found(false, LookupFailure::Missing(MissingResource::Comment(42)))]
 fn thread_lookup_error_reports_the_terminal_lookup_result(
     #[case] comments_truncated: bool,
-    #[case] expected: VkError,
+    #[case] expected: LookupFailure,
 ) {
     assert_eq!(
-        format!("{:?}", thread_lookup_error(42, comments_truncated)),
-        format!("{expected:?}")
+        lookup_failure(thread_lookup_error(42, comments_truncated)),
+        expected,
+        "wrong terminal outcome"
     );
 }
 
 #[rstest]
-#[case::missing_threads(vec![ResponseData { repository: None }], VkError::BadResponse("missing review threads".into()))]
-#[case::missing_cursor(vec![page(vec![], None, true)], VkError::BadResponse("missing endCursor with hasNextPage".into()))]
+#[case::missing_threads(vec![ResponseData { repository: None }], LookupFailure::Missing(MissingResource::Repository))]
+#[case::missing_cursor(vec![page(vec![], None, true)], LookupFailure::MissingCursor)]
 #[case::repeated_cursor(
     vec![
         page(vec![], Some("a"), true),
         page(vec![], Some("a"), true),
     ],
-    VkError::BadResponse("non-progressing pagination (repeated endCursor)".into()),
+    LookupFailure::RepeatedCursor,
 )]
 #[case::cursor_cycle(
     vec![
@@ -138,17 +153,17 @@ fn thread_lookup_error_reports_the_terminal_lookup_result(
         page(vec![], Some("b"), true),
         page(vec![], Some("a"), true),
     ],
-    VkError::BadResponse("non-progressing pagination (repeated endCursor)".into()),
+    LookupFailure::RepeatedCursor,
 )]
 #[case::not_found(
     vec![
         page(vec![1], Some("a"), true),
         page(vec![2], None, false),
     ],
-    VkError::CommentNotFound { comment_id: 42 },
+    LookupFailure::Missing(MissingResource::Comment(42)),
 )]
 #[tokio::test]
-async fn pagination_errors(#[case] pages: Vec<ThreadPage>, #[case] expected: VkError) {
+async fn pagination_errors(#[case] pages: Vec<ThreadPage>, #[case] expected: LookupFailure) {
     let mut mock = MockReviewCommentsFetcher::new();
     let mut seq = Sequence::new();
     for page in pages {
@@ -170,7 +185,7 @@ async fn pagination_errors(#[case] pages: Vec<ThreadPage>, #[case] expected: VkE
     let err = get_thread_id(&mock, reference)
         .await
         .expect_err("expected error");
-    assert_eq!(format!("{err:?}"), format!("{expected:?}"));
+    assert_eq!(lookup_failure(err), expected, "wrong pagination failure");
 }
 
 #[tokio::test]
@@ -248,6 +263,7 @@ async fn reports_truncated_thread_comments_before_comment_not_found() {
     .expect_err("truncated comments must be reported");
 
     assert!(
-        matches!(error, VkError::BadResponse(message) if message.contains("first 100 comments"))
+        matches!(error, VkError::TruncatedDiscussion { comment_id: 42 }),
+        "partial lookup must identify the requested comment"
     );
 }

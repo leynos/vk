@@ -10,9 +10,8 @@ use tracing::warn;
 use super::GraphQLClient;
 use super::metrics::record_retry;
 use super::operation_kind::is_read_query;
-use crate::VkError;
+use crate::api::GraphQlError;
 use crate::api::retry::{build_retry_builder, should_retry};
-use crate::github_rate_limit::RateLimitError;
 
 /// Whether GitHub supplied a usable delay for an explicit rate limit.
 enum RateWait {
@@ -25,19 +24,17 @@ enum RateWait {
 }
 
 /// Distinguish a bounded server delay from an unqualified rate limit.
-fn rate_limit_delay(error: &VkError) -> RateWait {
-    let VkError::RequestContext { source, .. } = error else {
+fn rate_limit_delay(error: &GraphQlError) -> RateWait {
+    let GraphQlError::RateLimit {
+        retry_after_seconds,
+        ..
+    } = error
+    else {
         return RateWait::NotLimited;
     };
-    source
-        .downcast_ref::<RateLimitError>()
-        .map_or(RateWait::NotLimited, |limit| {
-            limit
-                .retry_after_seconds
-                .map_or(RateWait::Unspecified, |seconds| {
-                    RateWait::Known(Duration::from_secs(seconds))
-                })
-        })
+    retry_after_seconds.map_or(RateWait::Unspecified, |seconds| {
+        RateWait::Known(Duration::from_secs(seconds))
+    })
 }
 
 impl GraphQLClient {
@@ -49,12 +46,12 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the request, response or retry budget fails.
+    /// Returns a [`GraphQlError`] if the request, response or retry budget fails.
     pub(super) async fn run_payload<T>(
         &self,
         payload: &Value,
         operation: &str,
-    ) -> Result<T, VkError>
+    ) -> Result<T, GraphQlError>
     where
         T: DeserializeOwned,
     {

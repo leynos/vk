@@ -41,6 +41,10 @@ fn script(command: &str, kind: &str) -> Vec<ScriptedReply> {
     let threads = json!({"nodes":nodes, "pageInfo":page});
     let repo = json!({"pullRequest":{"reviewThreads":threads},"issue":{"title":"Proof title","body":"Proof body"}});
     match kind {
+        "absent" => vec![ScriptedReply::json(
+            200,
+            r#"{"data":{"repository":{"issue":null}}}"#,
+        )],
         "forbidden" => vec![ScriptedReply::json(403, r#"{"message":"Forbidden"}"#)],
         "unknown" => vec![ScriptedReply::json(404, r#"{"message":"Missing"}"#)],
         "mutation" => vec![
@@ -141,7 +145,9 @@ fn check_result(contract: &RefCell<Contract>) -> TestResult {
         output.status.code(),
         Some(if success {
             0
-        } else if world.case == "missing" {
+        } else if world.case == "invalid" {
+            2
+        } else if matches!(world.case.as_str(), "missing" | "absent") {
             3
         } else {
             1
@@ -191,6 +197,7 @@ fn check_result(contract: &RefCell<Contract>) -> TestResult {
             "unknown" => "404",
             "mutation" => "503",
             "missing" => "comment 1 not found",
+            "absent" => "issue #1 not found",
             "http" => "401",
             "output" => "io error",
             _ => "invalid",
@@ -369,5 +376,13 @@ fn pr_missing(contract: RefCell<Contract>) {
     name = "resolve does not mutate an absent discussion"
 )]
 fn resolve_missing(contract: RefCell<Contract>) {
+    drop(contract);
+}
+
+#[scenario(
+    path = "tests/features/issue.feature",
+    name = "issue distinguishes a missing target from an HTTP failure"
+)]
+fn issue_absent(contract: RefCell<Contract>) {
     drop(contract);
 }

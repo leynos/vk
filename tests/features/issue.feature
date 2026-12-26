@@ -35,3 +35,9 @@ Feature: issue command boundary
     When the client runs against the scripted endpoint
     Then the command result matches the case
     And the endpoint received 1 operations
+
+  Scenario: issue distinguishes a missing target from an HTTP failure
+    Given the "issue" command with a "absent" case
+    When the client runs against the scripted endpoint
+    Then the command result matches the case
+    And the endpoint received 1 operations

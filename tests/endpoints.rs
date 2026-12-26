@@ -26,7 +26,7 @@ fn refuses_remote_http_before_creating_a_transcript(
         .arg(&transcript)
         .args(args)
         .assert()
-        .failure()
+        .code(2)
         .stdout("")
         .stderr(
             predicate::str::contains("invalid API endpoint")

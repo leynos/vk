@@ -48,7 +48,7 @@ mod resolve_branch_and_repo_tests {
 
     use super::super::branch::BranchContext;
     use super::super::resolve_branch_and_repo;
-    use crate::VkError;
+    use crate::ref_parser::ReferenceError;
     use crate::test_utils::GitRepoFixture;
     use rstest::{fixture, rstest};
 
@@ -64,7 +64,7 @@ mod resolve_branch_and_repo_tests {
             Self { repo }
         }
 
-        fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, VkError> {
+        fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, ReferenceError> {
             resolve_branch_and_repo(default_repo, Some(self.repo.path()))
         }
     }

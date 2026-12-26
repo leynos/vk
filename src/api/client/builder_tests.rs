@@ -1,7 +1,7 @@
 //! Unit tests for the shared GraphQL client builder.
 
 use super::build_graphql_client;
-use crate::VkError;
+use crate::api::GraphQlError;
 use tempfile::tempdir;
 
 #[test]
@@ -24,7 +24,7 @@ fn propagates_construction_error_when_retry_without_transcript_also_fails() {
         .expect("client construction must fail for an invalid header token");
 
     match error {
-        VkError::RequestContext { context, .. } => assert!(
+        GraphQlError::RequestBuild { context, .. } => assert!(
             context.contains("parse Authorization header"),
             "unexpected error context: {context}"
         ),

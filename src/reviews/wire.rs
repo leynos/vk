@@ -69,7 +69,7 @@ pub struct PullRequestReview {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ReviewData {
     /// Repository that owns the requested pull request.
-    pub(super) repository: RepositoryReviews,
+    pub(super) repository: Option<RepositoryReviews>,
 }
 
 /// Repository envelope in a reviews response.
@@ -78,7 +78,7 @@ pub(super) struct ReviewData {
 pub(super) struct RepositoryReviews {
     /// Pull request whose reviews were requested.
     #[serde(rename = "pullRequest")]
-    pub(super) pull_request: PullRequestReviews,
+    pub(super) pull_request: Option<PullRequestReviews>,
 }
 
 /// Pull-request envelope in a reviews response.

@@ -25,69 +25,57 @@ pub(crate) async fn dispatch<E: ortho_config::EnvSource + ortho_config::ScanEnvS
     global_cli: GlobalArgs,
     config_path: Option<&std::path::Path>,
 ) -> Result<(), VkError> {
-    if matches!(&command, Commands::Context(_) | Commands::Watch(_)) {
-        reject_timeouts(&global_cli)?;
-    }
-    if let Commands::Context(arguments) = &command {
-        // Describing the commands needs no configuration, and must work
-        // when the configuration is broken.
-        return write_context(arguments, &mut std::io::stdout().lock());
-    }
-
-    if let Commands::Reply(cli) = command {
-        let code = reply::entry::run_reply(cli, global_cli, config_path, env).await;
-        exit_unless_success(code);
-        return Ok(());
-    }
-    let cli_token = global_cli.github_token.clone();
-    let selected_config = config_loader::selected_config_path(config_path, env.as_ref())?;
-    if let Commands::Watch(cli) = command {
-        // Answered before the global settings are loaded: they hold the
-        // personal token, which a watch must never read.
-        let invocation = watch::Invocation {
-            cli,
-            selected_config: selected_config.as_deref(),
-            has_cli_personal_token: cli_token.is_some(),
-        };
-        return run_watch(&invocation).await;
-    }
-    let mut global = config_loader::load_global_args_without_cli_overrides_from_process_args(
-        process_arguments,
-        &env,
-    )?;
-    global.merge(global_cli);
-    if matches!(&command, Commands::Pr(_) | Commands::Issue(_)) {
-        reject_timeouts(&global)?;
-    }
-
+    // Loading global settings may read a personal token. Defer this work
+    // until a command requiring a personal token has been selected.
+    let personal = |options: GlobalArgs| -> Result<_, VkError> {
+        let cli_token = options.github_token.clone();
+        let selected = config_loader::selected_config_path(config_path, env.as_ref())?;
+        let mut global = config_loader::load_global_args_without_cli_overrides_from_process_args(
+            process_arguments,
+            &env,
+        )?;
+        global.merge(options);
+        Ok((cli_token, selected, global))
+    };
     match command {
-        Commands::Pr(pr_cli) => {
-            let args = config_loader::load_subcommand_args(
-                &pr_cli,
-                selected_config.as_deref(),
-                Arc::clone(&env),
-            )?;
-            run_pr(args, &global, cli_token.as_deref(), env.as_ref()).await
+        Commands::Context(arguments) => {
+            reject_timeouts(&global_cli)?;
+            write_context(&arguments, &mut std::io::stdout().lock())
         }
-        Commands::Issue(issue_cli) => {
-            let args = config_loader::load_subcommand_args(
-                &issue_cli,
-                selected_config.as_deref(),
-                Arc::clone(&env),
-            )?;
-            run_issue(args, &global, cli_token.as_deref(), env.as_ref()).await
+        Commands::Reply(cli) => {
+            let code = reply::entry::run_reply(cli, global_cli, config_path, env).await;
+            exit_unless_success(code);
+            Ok(())
         }
-        Commands::Resolve(resolve_cli) => {
-            let args = config_loader::load_subcommand_args(
-                &resolve_cli,
-                selected_config.as_deref(),
-                Arc::clone(&env),
-            )?;
-            run_resolve(args, &global, cli_token.as_deref(), env.as_ref()).await
+        Commands::Watch(cli) => {
+            reject_timeouts(&global_cli)?;
+            let selected = config_loader::selected_config_path(config_path, env.as_ref())?;
+            run_watch(&watch::Invocation {
+                cli,
+                selected_config: selected.as_deref(),
+                has_cli_personal_token: global_cli.github_token.is_some(),
+            })
+            .await
         }
-        // Answered above, before the global settings are loaded.
-        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
-        // Answered above, before any configuration is read.
-        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
+        Commands::Pr(cli) => {
+            let (token, selected, global) = personal(global_cli)?;
+            reject_timeouts(&global)?;
+            let args =
+                config_loader::load_subcommand_args(&cli, selected.as_deref(), Arc::clone(&env))?;
+            run_pr(args, &global, token.as_deref(), env.as_ref()).await
+        }
+        Commands::Issue(cli) => {
+            let (token, selected, global) = personal(global_cli)?;
+            reject_timeouts(&global)?;
+            let args =
+                config_loader::load_subcommand_args(&cli, selected.as_deref(), Arc::clone(&env))?;
+            run_issue(args, &global, token.as_deref(), env.as_ref()).await
+        }
+        Commands::Resolve(cli) => {
+            let (token, selected, global) = personal(global_cli)?;
+            let args =
+                config_loader::load_subcommand_args(&cli, selected.as_deref(), Arc::clone(&env))?;
+            run_resolve(args, &global, token.as_deref(), env.as_ref()).await
+        }
     }
 }
