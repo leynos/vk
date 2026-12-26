@@ -16,7 +16,6 @@ use crate::api::CursorVariables;
 // alias supplies it.
 use crate::VkError;
 use crate::api::scalars::URI;
-use crate::boxed::BoxedStr;
 
 /// Typed `ThreadsQuery` operation: the paginated review-thread listing.
 ///
@@ -199,7 +198,7 @@ impl PageInfo {
                 format!(
                     "PageInfo invariant violated: hasNextPage=true but endCursor missing | pageInfo: {self:?}"
                 )
-                .boxed(),
+                .into(),
             )),
             (false, _) => Ok(None),
         }

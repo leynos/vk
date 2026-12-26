@@ -1,7 +1,6 @@
 //! Pagination helpers for cursor-based GraphQL connections.
 
 use crate::VkError;
-use crate::boxed::BoxedStr;
 use std::collections::HashSet;
 
 /// Maximum number of pages fetched by one pagination traversal.
@@ -31,7 +30,7 @@ impl CursorHistory {
             Ok(())
         } else {
             Err(VkError::BadResponse(
-                "non-progressing pagination (repeated endCursor)".boxed(),
+                "non-progressing pagination (repeated endCursor)".into(),
             ))
         }
     }
@@ -44,7 +43,7 @@ pub(crate) const fn page_limit_exceeded(pages_seen: usize) -> bool {
 
 /// Build the shared error returned when a pagination traversal exceeds its cap.
 pub(crate) fn page_limit_error() -> VkError {
-    VkError::BadResponse(format!("pagination exceeded max pages {MAX_PAGES}").boxed())
+    VkError::BadResponse(format!("pagination exceeded max pages {MAX_PAGES}").into())
 }
 
 /// Set the pagination cursor on a generated `Variables` struct.

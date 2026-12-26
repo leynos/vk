@@ -32,7 +32,6 @@ regex = "1.10.3"
 # (see `src/fs_access.rs`); the crate is already in the lock file.
 cap-std = "4.0"
 fd-lock = "4.0.4"
-diffy = "0.5.1"
 chrono = { version = "0.4.42", features = ["serde", "clock"] }
 graphql_client = "0.16"
 anyhow = "1.0"
@@ -79,7 +78,6 @@ octocrab = { version = "~0.54", default-features = false, features = [
     "timeout",
 ] }
 ortho_config = "0.12.0"
-base64 = "0.23.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

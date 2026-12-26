@@ -37,8 +37,8 @@ pub struct GlobalArgs {
 }
 
 impl GlobalArgs {
-    /// Merge another instance into `self`, overwriting only fields that are
-    /// currently `None`.
+    /// Merge another instance into `self`. Each value supplied by `other`
+    /// replaces the corresponding value, leaving omitted fields unchanged.
     ///
     /// CLI flags have higher priority than configuration sources.
     pub fn merge(&mut self, other: Self) {
@@ -86,7 +86,7 @@ pub struct PrArgs {
 /// Parameters accepted by the `issue` sub-command.
 ///
 /// Stores the URL or number of the issue to inspect.
-#[derive(Parser, Deserialize, Serialize, Debug, OrthoConfig, Clone)]
+#[derive(Parser, Deserialize, Serialize, Debug, OrthoConfig, Clone, Default)]
 #[command(name = "issue")]
 #[ortho_config(prefix = "VK")]
 pub struct IssueArgs {
@@ -97,18 +97,8 @@ pub struct IssueArgs {
     pub reference: Option<String>,
 }
 
-#[expect(
-    clippy::derivable_impls,
-    reason = "manual impl clarifies absent reference state"
-)]
-impl Default for IssueArgs {
-    fn default() -> Self {
-        Self { reference: None }
-    }
-}
-
 /// Parameters accepted by the `resolve` sub-command.
-#[derive(Parser, Deserialize, Serialize, Debug, OrthoConfig, Clone)]
+#[derive(Parser, Deserialize, Serialize, Debug, OrthoConfig, Clone, Default)]
 #[command(name = "resolve")]
 #[ortho_config(prefix = "VK")]
 pub struct ResolveArgs {
@@ -123,19 +113,6 @@ pub struct ResolveArgs {
         help = "Reply text to post before resolving the comment"
     )]
     pub message: Option<String>,
-}
-
-#[expect(
-    clippy::derivable_impls,
-    reason = "manual impl clarifies default empty reference"
-)]
-impl Default for ResolveArgs {
-    fn default() -> Self {
-        Self {
-            reference: String::new(),
-            message: None,
-        }
-    }
 }
 
 /// Parameters accepted by the `context` sub-command.

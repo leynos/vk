@@ -13,14 +13,10 @@ actionable report, detailing the methodology, tools, and best practices
 required to ensure the tool's long-term reliability, correctness, and
 maintainability.
 
-### Introduction to vk: Viewing Komments from the Terminal
+### Introduction to ViewKomment
 
-The `vk` (View Komments) tool is a command-line utility written in Rust,
-designed to streamline the developer code review workflow. Its primary function
-is to fetch and display unresolved code review comments from GitHub pull
-requests and issues directly within the terminal. The project's author is a
-Staff Engineer at GitHub, lending significant domain credibility to the tool's
-design and its focus on optimizing interactions within the GitHub ecosystem.[^1]
+ViewKomment (`vk`) displays GitHub pull request discussions and issue details
+in the terminal.[^1]
 
 A core feature of `vk` is its commitment to a rich user experience, achieved
 through the use of the `termimad` crate.[^2] This library enables the rendering

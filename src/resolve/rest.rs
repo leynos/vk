@@ -11,7 +11,7 @@ use super::{
     rest_invariants::{ReplyStatus, classify_reply_status, normalize_api_base_url},
     rest_metrics::{ReplyAttemptOutcome, record_reply_attempt},
 };
-use crate::{VkError, boxed::BoxedStr};
+use crate::VkError;
 use http::{
     StatusCode,
     header::{ACCEPT, HeaderName},
@@ -68,7 +68,7 @@ impl RestClient {
             Octocrab::builder()
                 .base_uri(base.as_str())
                 .map_err(|e| VkError::RequestContext {
-                    context: format!("parse API base URL from {base}").boxed(),
+                    context: format!("parse API base URL from {base}").into(),
                     source: Box::new(e),
                 })?;
         if !token.is_empty() {
@@ -87,7 +87,7 @@ impl RestClient {
             .set_connect_timeout(Some(connect_timeout))
             .build()
             .map_err(|e| VkError::RequestContext {
-                context: "build client".boxed(),
+                context: "build client".into(),
                 source: Box::new(e),
             })?;
         Ok(Self {
@@ -134,14 +134,14 @@ pub(crate) async fn post_reply(
         Ok(Err(error)) => {
             record_reply_attempt(started_at, ReplyAttemptOutcome::TransportFailure);
             return Err(VkError::RequestContext {
-                context: "post reply".boxed(),
+                context: "post reply".into(),
                 source: Box::new(error),
             });
         }
         Err(error) => {
             record_reply_attempt(started_at, ReplyAttemptOutcome::Timeout);
             return Err(VkError::RequestContext {
-                context: format!("post reply to {route}").boxed(),
+                context: format!("post reply to {route}").into(),
                 source: Box::new(error),
             });
         }
@@ -196,7 +196,7 @@ fn handle_reply_response(
                 },
             );
             Err(VkError::RequestContext {
-                context: format!("post reply to {route}").boxed(),
+                context: format!("post reply to {route}").into(),
                 source: Box::new(std::io::Error::other(format!(
                     "unexpected HTTP status {status}"
                 ))),

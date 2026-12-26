@@ -6,6 +6,12 @@ use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
 use rstest::{fixture, rstest};
 
+/// The pagination cases include unresolved threads even on older revisions.
+pub(super) const UNRESOLVED_INCLUDING_OUTDATED: FetchOptions = FetchOptions {
+    include_resolved: false,
+    include_outdated: true,
+};
+
 #[fixture]
 pub(super) fn repo() -> RepoInfo {
     RepoInfo {
@@ -113,8 +119,7 @@ async fn missing_nodes_are_treated_as_empty(
 ) {
     let TestClient { client, join, .. } = missing_nodes_client.await;
     let result =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await;
+        fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED).await;
     assert!(result.expect("missing nodes are empty").is_empty());
     join.abort();
     let _ = join.await;
@@ -226,10 +231,9 @@ async fn comment_path_validation_error(
     path_variant_client: TestClient,
 ) {
     let TestClient { client, join, .. } = path_variant_client.await;
-    let err =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await
-            .expect_err("expected error");
+    let err = fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
+        .await
+        .expect_err("expected error");
     match err {
         VkError::EmptyCommentPath { thread_id, index } => {
             assert_eq!(thread_id.as_ref(), "t");
@@ -250,10 +254,9 @@ async fn null_comment_path_is_error(
     path_variant_client: TestClient,
 ) {
     let TestClient { client, join, .. } = path_variant_client.await;
-    let err =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await
-            .expect_err("expected error");
+    let err = fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
+        .await
+        .expect_err("expected error");
     let VkError::BadResponseSerde {
         status,
         message,
@@ -337,7 +340,7 @@ fn exclude_outdated_threads_filters(
 
 #[rstest]
 #[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
+    super::exclude_outdated_threads,
     |thread: &mut ReviewThread, value| thread.is_outdated = value,
     |thread: &ReviewThread| thread.is_outdated,
     "outdated",

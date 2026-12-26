@@ -6,7 +6,6 @@ use tracing::warn;
 
 use super::types::{GraphQLError, Token};
 use crate::VkError;
-use crate::boxed::BoxedStr;
 
 /// Maximum number of characters to keep when logging response body snippets.
 ///
@@ -116,7 +115,7 @@ pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
         .map(|e| e.message)
         .collect::<Vec<_>>()
         .join(", ");
-    VkError::ApiErrors(msg.boxed())
+    VkError::ApiErrors(msg.into())
 }
 
 /// Build standard GraphQL headers with an optional authorization token.
@@ -132,7 +131,7 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
             format!("Bearer {}", token.as_str())
                 .parse()
                 .map_err(|e| VkError::RequestContext {
-                    context: "parse Authorization header".to_string().boxed(),
+                    context: "parse Authorization header".into(),
                     source: Box::new(e),
                 })?;
         headers.insert(AUTHORIZATION, value);

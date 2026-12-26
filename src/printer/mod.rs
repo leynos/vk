@@ -73,18 +73,6 @@ impl Formattable for PullRequestReview {
     }
 }
 
-/// Write a [`Formattable`] item with a banner and rendered markdown body.
-///
-/// # Examples
-///
-/// ```ignore
-/// use vk::printer::write_formattable;
-/// use vk::ReviewComment;
-/// use termimad::MadSkin;
-/// let comment = ReviewComment { body: "hi".into(), ..Default::default() };
-/// let mut buf = Vec::new();
-/// write_formattable(&mut buf, &MadSkin::default(), &comment).unwrap();
-/// ```
 /// Collapse sequences of more than two newlines into at most two newlines.
 fn collapse_excessive_newlines(input: String) -> String {
     if !input.contains("\n\n\n") {
@@ -108,6 +96,9 @@ fn collapse_excessive_newlines(input: String) -> String {
 }
 
 /// Render a [`Formattable`] item, including its author banner and body.
+///
+/// For example, a comment by `mona` starts with the author banner for `mona`
+/// followed by the rendered Markdown body.
 fn write_formattable<W: std::io::Write, T: Formattable>(
     mut out: W,
     skin: &MadSkin,
