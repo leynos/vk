@@ -28,7 +28,10 @@ impl World {
 
     /// Run `vk` with whitespace-separated `arguments`.
     pub fn invoke(&mut self, arguments: &[&str]) {
-        self.run = Some(self.sandbox.run(arguments));
+        self.run = Some(match &self.github {
+            Some(github) => github.run_watch(&self.sandbox, arguments),
+            None => self.sandbox.run(arguments),
+        });
     }
 
     /// The GitHub stand-in, started and configured on first use.
