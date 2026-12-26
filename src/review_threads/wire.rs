@@ -10,13 +10,11 @@
 use graphql_client::GraphQLQuery;
 use serde::Deserialize;
 
-use crate::api::CursorVariables;
+use crate::api::{CursorVariables, PageInfo};
 // `graphql_client` resolves the `URI` scalar (the comment `url` field) to a
 // type of the same name in scope of the threads/comment derives; the shared
 // alias supplies it.
-use crate::VkError;
 use crate::api::scalars::URI;
-use crate::boxed::BoxedStr;
 
 /// Typed `ThreadsQuery` operation: the paginated review-thread listing.
 ///
@@ -68,7 +66,7 @@ impl CursorVariables for comment_query::Variables {
 #[derive(Debug, Deserialize, Default)]
 pub(super) struct ThreadData {
     /// Repository that owns the requested pull request.
-    pub(super) repository: Repository,
+    pub(super) repository: Option<Repository>,
 }
 
 /// Repository envelope in a review-thread response.
@@ -76,7 +74,7 @@ pub(super) struct ThreadData {
 pub(super) struct Repository {
     /// Pull request containing the review threads.
     #[serde(rename = "pullRequest")]
-    pub(super) pull_request: PullRequest,
+    pub(super) pull_request: Option<PullRequest>,
 }
 
 /// Pull-request envelope in a review-thread response.
@@ -152,58 +150,6 @@ pub struct ReviewComment {
     pub url: String,
     /// Author of the comment, when available.
     pub author: Option<User>,
-}
-
-/// Pagination information returned by GitHub's GraphQL API.
-#[derive(Debug, Deserialize, Default, Clone)]
-pub struct PageInfo {
-    #[serde(rename = "hasNextPage")]
-    /// Whether another page is available.
-    pub has_next_page: bool,
-    #[serde(rename = "endCursor")]
-    /// Cursor to use when requesting the next page.
-    pub end_cursor: Option<String>,
-}
-
-impl PageInfo {
-    /// Return the cursor for the next page when available.
-    /// Returns `Ok(None)` when there are no more pages.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`VkError::BadResponse`] when `has_next_page` is `true` but
-    /// `end_cursor` is absent.
-    ///
-    /// # Examples
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: true, end_cursor: Some("c1".into()) };
-    /// assert_eq!(info.next_cursor().expect("cursor"), Some("c1"));
-    /// ```
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: true, end_cursor: None };
-    /// assert!(info.next_cursor().is_err());
-    /// ```
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: false, end_cursor: None };
-    /// assert_eq!(info.next_cursor().expect("cursor"), None);
-    /// ```
-    #[inline]
-    #[must_use = "inspect the returned cursor to advance pagination"]
-    pub fn next_cursor(&self) -> Result<Option<&str>, VkError> {
-        match (self.has_next_page, self.end_cursor.as_deref()) {
-            (true, Some(cursor)) => Ok(Some(cursor)),
-            (true, None) => Err(VkError::BadResponse(
-                format!(
-                    "PageInfo invariant violated: hasNextPage=true but endCursor missing | pageInfo: {self:?}"
-                )
-                .boxed(),
-            )),
-            (false, _) => Ok(None),
-        }
-    }
 }
 
 /// Minimal user representation for authorship information.

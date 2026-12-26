@@ -20,14 +20,12 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::warn;
 
-use crate::VkError;
+use crate::api::{EnvelopeKind, GraphQlError};
 use crate::boxed::BoxedStr;
 use crate::github_rate_limit;
 use vk::environment;
 
-use self::helpers::{
-    BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, handle_graphql_errors, snippet,
-};
+use self::helpers::{BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, snippet};
 use self::http::HttpResponse;
 use self::transport::{PostJsonRequest, Transport};
 use self::types::GraphQLResponse;
@@ -67,12 +65,12 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the transcript file cannot be opened or the
+    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
     /// authorization header cannot be constructed.
     pub fn new(
         token: impl Into<Token>,
         transcript: Option<std::path::PathBuf>,
-    ) -> Result<Self, VkError> {
+    ) -> Result<Self, GraphQlError> {
         let token = token.into();
         let endpoint = environment::var("GITHUB_GRAPHQL_URL")
             .map_or_else(|_| Endpoint::default(), Endpoint::new);
@@ -86,13 +84,13 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the transcript file cannot be opened or the
+    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
     /// authorization header cannot be constructed.
     pub fn with_endpoint(
         token: impl Into<Token>,
         endpoint: impl Into<Endpoint>,
         transcript: Option<std::path::PathBuf>,
-    ) -> Result<Self, VkError> {
+    ) -> Result<Self, GraphQlError> {
         Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
     }
 
@@ -100,14 +98,14 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the transcript file cannot be opened or the
+    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
     /// authorization header cannot be constructed.
     pub fn with_endpoint_retry(
         token: impl Into<Token>,
         endpoint: impl Into<Endpoint>,
         transcript: Option<std::path::PathBuf>,
         retry: RetryConfig,
-    ) -> Result<Self, VkError> {
+    ) -> Result<Self, GraphQlError> {
         let token = token.into();
         let endpoint = endpoint.into();
         let transcript = transcript
@@ -116,7 +114,7 @@ impl GraphQLClient {
                     .map(|file| Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
             })
             .transpose()
-            .map_err(|e| VkError::Io(Box::new(e)))?;
+            .map_err(|e| GraphQlError::TranscriptIo(Box::new(e)))?;
         let headers = build_headers(&token)?;
         Ok(Self {
             transport: Transport::new()?,
@@ -131,13 +129,13 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError::RequestContext`] if the request fails or the
+    /// Returns a [`GraphQlError`] if the request fails or the
     /// response body cannot be read.
     async fn execute_single_request(
         &self,
         payload: &serde_json::Value,
         operation: &str,
-    ) -> Result<HttpResponse, VkError> {
+    ) -> Result<HttpResponse, GraphQlError> {
         let resp = self
             .transport
             .post_json(PostJsonRequest {
@@ -151,24 +149,28 @@ impl GraphQLClient {
         self.log_transcript(payload, operation, &resp).await;
         let observed = SystemTime::now();
         if let Some(limit) = github_rate_limit::classify(
-            ::http::StatusCode::from_u16(resp.status)
-                .map_err(|_| VkError::BadResponse("invalid HTTP status".into()))?,
+            ::http::StatusCode::from_u16(resp.status).map_err(|_| {
+                GraphQlError::MalformedEnvelope {
+                    status: resp.status,
+                    message: "invalid HTTP status".into(),
+                    snippet: "".into(),
+                    kind: EnvelopeKind::Other,
+                }
+            })?,
             &resp.headers,
             resp.body.as_bytes(),
             observed,
         ) {
-            return Err(VkError::RequestContext {
+            return Err(GraphQlError::RateLimit {
                 context: format!(
                     "HTTP status {} | body snippet: {}",
                     resp.status,
                     snippet(&resp.body, BODY_SNIPPET_LEN)
                 )
                 .boxed(),
-                source: Box::new(github_rate_limit::RateLimitError::new(
-                    resp.status,
-                    limit,
-                    observed,
-                )),
+                status: resp.status,
+                kind: limit.kind.as_str(),
+                retry_after_seconds: limit.retry_after_seconds(observed),
             });
         }
         if !(200..300).contains(&resp.status) {
@@ -177,14 +179,14 @@ impl GraphQLClient {
             } else {
                 "GitHub rejected the request"
             };
-            return Err(VkError::HttpStatus(
-                resp.status,
-                format!(
+            return Err(GraphQlError::HttpStatus {
+                status: resp.status,
+                message: format!(
                     "{cause} | body snippet: {}",
                     snippet(&resp.body, BODY_SNIPPET_LEN)
                 )
                 .boxed(),
-            ));
+            });
         }
         Ok(resp)
     }
@@ -193,9 +195,9 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the body cannot be deserialized or contains
+    /// Returns a [`GraphQlError`] if the body cannot be deserialized or contains
     /// GraphQL errors.
-    fn process_graphql_response<T>(resp: &HttpResponse, operation: &str) -> Result<T, VkError>
+    fn process_graphql_response<T>(resp: &HttpResponse, operation: &str) -> Result<T, GraphQlError>
     where
         T: DeserializeOwned,
     {
@@ -203,18 +205,26 @@ impl GraphQLClient {
         let status = resp.status;
         let resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body).map_err(|e| {
             let snippet = snippet(body, BODY_SNIPPET_LEN);
-            VkError::BadResponseSerde {
+            GraphQlError::MalformedEnvelope {
                 status,
                 message: e.to_string().boxed(),
                 snippet: snippet.boxed(),
+                kind: if body.trim_start().starts_with('<') {
+                    EnvelopeKind::Html
+                } else {
+                    EnvelopeKind::Other
+                },
             }
         })?;
-        if let Some(errs) = resp.errors {
-            return Err(handle_graphql_errors(errs));
+        if let Some(errors) = resp.errors.filter(|errors| !errors.is_empty()) {
+            return Err(GraphQlError::ApiErrors {
+                errors,
+                has_data: resp.data.is_some(),
+            });
         }
         let Some(value) = resp.data else {
             let body_snippet = snippet(body, BODY_SNIPPET_LEN);
-            return Err(VkError::EmptyResponse {
+            return Err(GraphQlError::MissingData {
                 status,
                 operation: operation.to_string().boxed(),
                 snippet: body_snippet.boxed(),
@@ -232,7 +242,7 @@ impl GraphQLClient {
                 };
                 let path = e.path().to_string();
                 let inner = e.into_inner();
-                Err(VkError::BadResponseSerde {
+                Err(GraphQlError::UndecodableData {
                     status,
                     message: format!("{inner} at {path}").boxed(),
                     snippet: snippet.boxed(),
@@ -252,7 +262,7 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the variables cannot be serialized, the request
+    /// Returns a [`GraphQlError`] if the variables cannot be serialized, the request
     /// fails, or the response cannot be deserialized.
     ///
     /// # Examples
@@ -263,7 +273,7 @@ impl GraphQLClient {
     /// # async fn run<Q: GraphQLQuery>(
     /// #     client: GraphQLClient,
     /// #     variables: Q::Variables,
-    /// # ) -> Result<Q::ResponseData, vk::VkError> {
+    /// # ) -> Result<Q::ResponseData, vk::api::GraphQlError> {
     /// let data = client.run_operation::<Q>(variables).await?;
     /// # Ok(data)
     /// # }
@@ -271,7 +281,7 @@ impl GraphQLClient {
     pub async fn run_operation<Q>(
         &self,
         variables: Q::Variables,
-    ) -> Result<Q::ResponseData, VkError>
+    ) -> Result<Q::ResponseData, GraphQlError>
     where
         Q: graphql_client::GraphQLQuery,
     {
@@ -295,17 +305,21 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the variables cannot be serialized, the request
+    /// Returns a [`GraphQlError`] if the variables cannot be serialized, the request
     /// fails, or the response cannot be deserialized into `T`.
-    pub(crate) async fn run_operation_as<Q, T>(&self, variables: Q::Variables) -> Result<T, VkError>
+    pub(crate) async fn run_operation_as<Q, T>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<T, GraphQlError>
     where
         Q: graphql_client::GraphQLQuery,
         T: DeserializeOwned,
     {
         let body = Q::build_query(variables);
         let operation = body.operation_name.to_string();
-        let payload = serde_json::to_value(&body).map_err(|e| {
-            VkError::BadResponse(format!("serializing {operation} variables: {e}").boxed())
+        let payload = serde_json::to_value(&body).map_err(|e| GraphQlError::RequestBuild {
+            context: format!("serializing {operation} variables").boxed(),
+            source: Box::new(e),
         })?;
         self.run_payload::<T>(&payload, &operation).await
     }

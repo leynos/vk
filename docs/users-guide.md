@@ -134,10 +134,12 @@ You can also provide a full GitHub issue URL:
 vk issue https://github.com/leynos/vk/issues/42
 ```
 
-If the repository or issue does not exist, `vk issue` reports
-`issue #N not found`, where `N` is the requested number. Issue numbers must fit
-GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
-the request is sent.
+If the repository does not exist or is not visible, `vk issue` reports
+`repository not found`. If the issue is absent, it reports
+`issue #N not found`, where `N` is the requested number. Pull request commands
+similarly report `pull request #N not found` for an absent pull request. Issue
+numbers must fit GraphQL's signed 32-bit `Int` range; an out-of-range number is
+rejected before the request is sent.
 
 ## Focus on one discussion
 

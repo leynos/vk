@@ -5,6 +5,7 @@
 //! public API promises. Wire-adapter details are covered by [`super::wire`].
 
 use super::*;
+use crate::MissingResource;
 use crate::test_utils::{TestClient, start_server};
 use serde_json::json;
 
@@ -57,9 +58,10 @@ async fn missing_issue_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
-    );
+    assert!(matches!(
+        result,
+        Err(VkError::ResourceNotFound(MissingResource::Repository))
+    ));
     join.abort();
     let _ = join.await;
 }
@@ -75,9 +77,10 @@ async fn missing_issue_node_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
-    );
+    assert!(matches!(
+        result,
+        Err(VkError::ResourceNotFound(MissingResource::Issue(42)))
+    ));
     join.abort();
     let _ = join.await;
 }

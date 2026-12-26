@@ -1,7 +1,6 @@
 //! Tests for GraphQL client behaviour.
 
 use super::*;
-use crate::VkError;
 use crate::api::RetryConfig;
 use bytes::Bytes;
 use serde_json::Value;
@@ -229,14 +228,15 @@ async fn rate_limit_response_stops_after_one_attempt(
         .run_payload::<Value>(&payload_for("RateLimited"), "RateLimited")
         .await
         .expect_err("rate limit must stop the read");
-    let VkError::RequestContext { source, .. } = &error else {
+    let GraphQlError::RateLimit {
+        retry_after_seconds,
+        ..
+    } = &error
+    else {
         panic!("rate limit must have request context: {error:?}");
     };
-    let limit = source
-        .downcast_ref::<crate::github_rate_limit::RateLimitError>()
-        .expect("rate-limit source must be typed");
     assert_eq!(
-        limit.retry_after_seconds, expected_delay,
+        retry_after_seconds, &expected_delay,
         "rate-limit diagnostic must retain the server delay"
     );
     assert_eq!(
@@ -360,7 +360,7 @@ async fn run_payload_retains_status_when_response_body_times_out() {
         .await
         .expect_err("body collection times out");
 
-    assert!(matches!(error, VkError::RequestContext { .. }));
+    assert!(matches!(error, GraphQlError::Timeout { .. }));
     let diagnostic = error.to_string();
     for expected in ["SlowBody", "status 503", "request timed out after"] {
         assert!(diagnostic.contains(expected), "{diagnostic}");

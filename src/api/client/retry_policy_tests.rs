@@ -38,7 +38,7 @@ async fn status_failures_have_bounded_attempt_counts(
         "wrong number of HTTP requests for {status}"
     );
     assert!(
-        matches!(error, VkError::HttpStatus(..)),
+        matches!(error, GraphQlError::HttpStatus { .. }),
         "completed HTTP failures need a typed status: {error:?}"
     );
     if status == StatusCode::UNAUTHORIZED {
@@ -200,14 +200,8 @@ async fn an_invalid_endpoint_is_not_retried() {
         .run_payload::<Value>(&payload_for("InvalidEndpoint"), "InvalidEndpoint")
         .await
         .expect_err("request construction must fail");
-    let VkError::RequestContext { source, .. } = error else {
-        panic!("build failure must have context");
-    };
     assert!(
-        matches!(
-            source.downcast_ref::<TransportFailure>(),
-            Some(TransportFailure::Build(_))
-        ),
+        matches!(error, GraphQlError::RequestBuild { .. }),
         "invalid endpoint must be a permanent build failure"
     );
 }

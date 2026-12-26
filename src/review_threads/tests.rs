@@ -1,7 +1,29 @@
 //! Tests for review thread fetching helpers.
 
 use super::*;
-use crate::VkError;
+use crate::{MissingResource, VkError};
+
+#[rstest]
+#[case(serde_json::json!({"repository": null}), MissingResource::Repository)]
+#[case(serde_json::json!({"repository": {"pullRequest": null}}), MissingResource::PullRequest(42))]
+#[tokio::test]
+async fn missing_repository_or_pull_request_is_typed(
+    #[case] data: serde_json::Value,
+    #[case] expected: MissingResource,
+) {
+    let TestClient { client, join, .. } =
+        start_server(vec![serde_json::json!({"data": data}).to_string()]);
+    let error =
+        fetch_review_threads_with_options(&client, &repo(), 42, FetchOptions::unresolved_current())
+            .await
+            .expect_err("missing resource must fail");
+    assert!(
+        matches!(error, VkError::ResourceNotFound(resource) if resource == expected),
+        "nullable resources must have a semantic error"
+    );
+    join.abort();
+    let _ = join.await;
+}
 use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
 use rstest::{fixture, rstest};

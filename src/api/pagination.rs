@@ -1,11 +1,62 @@
 //! Pagination helpers for cursor-based GraphQL connections.
 
-use crate::VkError;
+use super::error::{GraphQlError, PaginationError};
 use crate::boxed::BoxedStr;
+use serde::Deserialize;
 use std::collections::HashSet;
 
 /// Maximum number of pages fetched by one pagination traversal.
 pub(crate) const MAX_PAGES: usize = 1000;
+
+/// Pagination information returned by GitHub's GraphQL API.
+#[derive(Debug, Deserialize, Default, Clone)]
+pub struct PageInfo {
+    #[serde(rename = "hasNextPage")]
+    /// Whether another page is available.
+    pub has_next_page: bool,
+    #[serde(rename = "endCursor")]
+    /// Cursor to use when requesting the next page.
+    pub end_cursor: Option<String>,
+}
+
+impl PageInfo {
+    /// Return the cursor for the next page when available.
+    /// Returns `Ok(None)` when there are no more pages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphQlError::Pagination`] when `has_next_page` is `true` but
+    /// `end_cursor` is absent.
+    ///
+    /// # Examples
+    /// ```
+    /// use vk::PageInfo;
+    /// let info = PageInfo { has_next_page: true, end_cursor: Some("c1".into()) };
+    /// assert_eq!(info.next_cursor().expect("cursor"), Some("c1"));
+    /// ```
+    /// ```
+    /// use vk::PageInfo;
+    /// let info = PageInfo { has_next_page: true, end_cursor: None };
+    /// assert!(info.next_cursor().is_err());
+    /// ```
+    /// ```
+    /// use vk::PageInfo;
+    /// let info = PageInfo { has_next_page: false, end_cursor: None };
+    /// assert_eq!(info.next_cursor().expect("cursor"), None);
+    /// ```
+    #[inline]
+    #[must_use = "inspect the returned cursor to advance pagination"]
+    pub fn next_cursor(&self) -> Result<Option<&str>, GraphQlError> {
+        match (self.has_next_page, self.end_cursor.as_deref()) {
+            (true, Some(cursor)) => Ok(Some(cursor)),
+            (true, None) => Err(PaginationError::MissingCursor {
+                page_info: format!("{self:?}").boxed(),
+            }
+            .into()),
+            (false, _) => Ok(None),
+        }
+    }
+}
 
 /// Cursor history shared by the crate's GraphQL pagination traversals.
 ///
@@ -26,13 +77,11 @@ impl CursorHistory {
     }
 
     /// Record a returned cursor, rejecting a cursor that would form a cycle.
-    pub(crate) fn record_next(&mut self, cursor: &str) -> Result<(), VkError> {
+    pub(crate) fn record_next(&mut self, cursor: &str) -> Result<(), GraphQlError> {
         if self.seen.insert(cursor.to_string()) {
             Ok(())
         } else {
-            Err(VkError::BadResponse(
-                "non-progressing pagination (repeated endCursor)".boxed(),
-            ))
+            Err(PaginationError::RepeatedCursor.into())
         }
     }
 }
@@ -43,8 +92,11 @@ pub(crate) const fn page_limit_exceeded(pages_seen: usize) -> bool {
 }
 
 /// Build the shared error returned when a pagination traversal exceeds its cap.
-pub(crate) fn page_limit_error() -> VkError {
-    VkError::BadResponse(format!("pagination exceeded max pages {MAX_PAGES}").boxed())
+pub(crate) fn page_limit_error() -> GraphQlError {
+    PaginationError::PageLimit {
+        max_pages: MAX_PAGES,
+    }
+    .into()
 }
 
 /// Set the pagination cursor on a generated `Variables` struct.

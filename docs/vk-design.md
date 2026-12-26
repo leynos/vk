@@ -173,16 +173,35 @@ all threads, including resolved ones, and selects the one containing the
 specified comment, trimming the thread so printing begins with that entry.
 
 Networking logic resides in [src/api/mod.rs](../src/api/mod.rs). It exports
-`GraphQLClient`, `Endpoint`, `Token`, and `RetryConfig`. `GraphQLClient::new`,
-`with_endpoint`, and `with_endpoint_retry` construct clients with the standard
-or an explicit endpoint and retry settings. Its public `run_operation` method
-accepts a `graphql_client::GraphQLQuery` operation and its generated variables;
-named operation documents under `graphql/` are checked against the vendored
-schema at compile time. Internal consumers use the `run_operation_as` and
-`paginate_operation_as` boundaries when a hand-written response target or
-cursor pagination is needed. Paginated operations implement `CursorVariables`,
-and traversal stops at 1,000 pages or on the first error, discarding
-accumulated items when an error occurs.
+`GraphQLClient`, `Endpoint`, `Token`, `RetryConfig`, `GraphQlError`, and
+`PageInfo`. `GraphQLClient::new`, `with_endpoint`, and `with_endpoint_retry`
+construct clients with the standard or an explicit endpoint and retry settings.
+Its public `run_operation` method accepts a `graphql_client::GraphQLQuery`
+operation and its generated variables; named operation documents under
+`graphql/` are checked against the vendored schema at compile time. Internal
+consumers use the `run_operation_as` and `paginate_operation_as` boundaries
+when a hand-written response target or cursor pagination is needed. Paginated
+operations implement `CursorVariables`, and traversal stops at 1,000 pages or
+on the first error, discarding accumulated items when an error occurs.
+
+The GraphQL client owns its request, response, and pagination error types.
+`GraphQlError` distinguishes construction, transport, timeout, body limit, HTTP
+status, envelope decoding, GraphQL errors, missing data, data decoding, and
+cursor failures. Malformed envelopes receive an `EnvelopeKind` at the decoder
+boundary, so retry classification does not inspect response text. A GraphQL
+problem retains GitHub's optional type, path, and extensions alongside its
+message. When GitHub sends both data and errors, the client returns the
+structured errors and records that partial data was discarded. The retry policy
+matches typed cases. The command layer alone converts `GraphQlError` to
+`VkError` in `src/graphql_error_adapter.rs`; `src/error.rs` owns the command
+error type.
+
+`PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
+former validates a page's next cursor; the latter rejects repeated cursors.
+`PaginationError` distinguishes a missing cursor, a repeated cursor, and the
+1,000-page bound. Feature wire adapters treat nullable repository, pull
+request, and issue nodes as `MissingResource` values before mapping their
+response into domain data.
 
 Requests are sent by a private hyper-based transport
 ([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses

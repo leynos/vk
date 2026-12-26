@@ -507,6 +507,15 @@ the single owner of cursor cycle detection: typed GraphQL paginators seed it
 with the request's initial cursor and record each returned cursor before a
 follow-up request. Only typed GraphQL paginators may use this history.
 
+The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
+and pagination errors stay typed through retry classification;
+`src/graphql_error_adapter.rs` is the sole conversion to command diagnostics.
+The core owns `PageInfo`, `CursorHistory`, and `PaginationError` together.
+Feature adapters map nullable repository, pull request, and issue nodes to
+`MissingResource` before domain mapping, so a null node is not presented as a
+Serde failure. New GraphQL callers should preserve each `GraphQlProblem`'s
+type, message, path, and extensions rather than flattening them in the core.
+
 A traversal that a test needs to drive page by page is generic over a narrow
 fetcher trait defined in the same `wire` submodule. The trait's method takes
 domain-shaped request parameters and returns a domain-shaped page; the

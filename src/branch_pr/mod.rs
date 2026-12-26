@@ -118,7 +118,7 @@ pub(crate) async fn find_pr_number(
     loop {
         pages_seen += 1;
         if page_limit_exceeded(pages_seen) {
-            return Err(page_limit_error());
+            return Err(page_limit_error().into());
         }
         let request_cursor = after.take();
         let page = fetcher

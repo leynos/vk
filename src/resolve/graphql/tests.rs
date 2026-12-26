@@ -123,7 +123,11 @@ fn thread_lookup_error_reports_the_terminal_lookup_result(
 }
 
 #[rstest]
-#[case::missing_threads(vec![ResponseData { repository: None }], VkError::BadResponse("missing review threads".into()))]
+#[case::missing_repository(vec![ResponseData { repository: None }], VkError::ResourceNotFound(MissingResource::Repository))]
+#[case::missing_pull_request(
+    vec![ResponseData { repository: Some(ThreadForCommentQueryRepository { pull_request: None }) }],
+    VkError::ResourceNotFound(MissingResource::PullRequest(1)),
+)]
 #[case::missing_cursor(vec![page(vec![], None, true)], VkError::BadResponse("missing endCursor with hasNextPage".into()))]
 #[case::repeated_cursor(
     vec![

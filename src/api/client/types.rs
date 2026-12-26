@@ -1,5 +1,6 @@
 //! Types used by the GraphQL client.
 
+use super::super::error::GraphQlProblem;
 use serde::Deserialize;
 
 /// A GitHub API authentication token.
@@ -81,12 +82,5 @@ pub(super) struct GraphQLResponse<T> {
     /// Data returned by the operation, when present.
     pub(super) data: Option<T>,
     /// Errors reported by the GraphQL service, when present.
-    pub(super) errors: Option<Vec<GraphQLError>>,
-}
-
-/// An error reported in a GraphQL response.
-#[derive(Debug, Deserialize)]
-pub(super) struct GraphQLError {
-    /// Human-readable error message.
-    pub(super) message: String,
+    pub(super) errors: Option<Vec<GraphQlProblem>>,
 }
