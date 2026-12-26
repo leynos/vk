@@ -12,9 +12,8 @@
 //! the missing type, and the fix is to add the alias here rather than in the
 //! consumer.
 
-// `DateTime` is consumed by the reviews operation (`submittedAt`), `URI` by the
-// review-thread operations (the comment `url` field), and `BigInt` by resolve
-// (`fullDatabaseId`).
+// `DateTime` is consumed by reviews (`submittedAt`), `URI` by review threads
+// and watch, `BigInt` by resolve (`fullDatabaseId`), and `GitObjectID` by watch.
 
 /// GitHub's `DateTime` scalar: an ISO-8601 instant in UTC.
 pub(crate) type DateTime = chrono::DateTime<chrono::Utc>;
@@ -25,6 +24,9 @@ pub(crate) type DateTime = chrono::DateTime<chrono::Utc>;
     reason = "the alias must match the schema scalar name exactly for codegen"
 )]
 pub(crate) type URI = String;
+
+/// GitHub's `GitObjectID` scalar: a Git object identifier transported as text.
+pub(crate) type GitObjectID = String;
 
 /// GitHub's `BigInt` scalar: a non-fractional signed whole number that may
 /// exceed 32 bits, encoded as a string on the wire.

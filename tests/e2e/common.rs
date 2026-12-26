@@ -1,139 +1,60 @@
-//! Shared end-to-end test utilities: fixtures, helpers, and mock infrastructure.
-//!
-//! This module provides common building blocks for e2e tests, including git
-//! repository fixtures and helper functions for setting up test scenarios.
-//!
-//! Each test spawns a [`third-wheel`](https://crates.io/crates/third-wheel)
-//! Man-in-the-Middle proxy that intercepts outbound GitHub requests. This
-//! proxy serves canned responses from `tests/fixtures` so the suite runs in a
-//! fully hermetic and deterministic manner.
+//! Shared Git fixtures and loopback HTTP support for end-to-end tests.
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use rstest::fixture;
 use serde_json::Value;
 use std::path::Path;
-use tempfile::{TempDir, tempdir};
 
-#[path = "../support/capfs.rs"]
-mod capfs;
 #[path = "../utils/mod.rs"]
 pub mod utils;
 
-pub use utils::{
-    set_sequential_responder, set_sequential_responder_with_assert, start_mitm, start_mitm_capture,
-    vk_cmd,
-};
+#[path = "../utils/capture.rs"]
+pub(super) mod capture;
+#[path = "../utils/command.rs"]
+mod command;
+#[path = "../utils/sequential.rs"]
+mod sequential;
 
-/// Initialize a git repository in the given directory and set HEAD appropriately.
-///
-/// Uses `git -c init.defaultBranch=main init` for compatibility with Git
-/// versions older than 2.28 which don't support `--initial-branch`.
-///
-/// The `head_content` parameter can be:
-/// - `"ref: refs/heads/<branch>\n"` to set HEAD to a branch
-/// - A commit SHA (anything else) to create a detached HEAD state
-pub fn init_git_repo(dir: &std::path::Path, head_content: &str) {
-    use std::process::Command as StdCommand;
+pub use super::assert_requests::set_sequential_responder_with_assert;
+pub use capture::start_mitm_capture;
+pub use command::vk_cmd;
+pub use sequential::set_sequential_responder;
+pub use utils::start_mitm;
 
-    // Initialize a real git repository so git rev-parse works
-    // Use -c init.defaultBranch=main for compatibility with Git < 2.28
-    let status = StdCommand::new("git")
-        .args(["-c", "init.defaultBranch=main", "init"])
-        .current_dir(dir)
-        .output()
-        .expect("git init");
-    assert!(status.status.success(), "git init failed");
-
-    // Check if head_content is a symbolic ref or a detached state
-    let trimmed = head_content.trim();
-    if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
-        // Use git symbolic-ref to set HEAD to the desired branch
-        let status = StdCommand::new("git")
-            .args(["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])
-            .current_dir(dir)
-            .output()
-            .expect("git symbolic-ref");
-        assert!(status.status.success(), "git symbolic-ref failed");
-    } else {
-        // For detached HEAD, we need a commit to detach to
-        // Configure user for commit
-        let status = StdCommand::new("git")
-            .args(["config", "user.email", "test@test.com"])
-            .current_dir(dir)
-            .output()
-            .expect("git config email");
-        assert!(status.status.success(), "git config email failed");
-        let status = StdCommand::new("git")
-            .args(["config", "user.name", "Test"])
-            .current_dir(dir)
-            .output()
-            .expect("git config name");
-        assert!(status.status.success(), "git config name failed");
-
-        // Create an empty commit (disable gpgsign for hermetic test)
-        let status = StdCommand::new("git")
-            .args([
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "initial",
-            ])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
-        assert!(status.status.success(), "git commit failed");
-
-        // Detach HEAD
-        let status = StdCommand::new("git")
-            .args(["checkout", "--detach"])
-            .current_dir(dir)
-            .output()
-            .expect("git checkout --detach");
-        assert!(status.status.success(), "git checkout --detach failed");
-    }
-}
+#[path = "../support/git_fixture.rs"]
+mod git_fixture;
 
 /// A temporary Git repository with configurable `HEAD` and `FETCH_HEAD`.
-///
-/// This struct encapsulates the common setup pattern of creating a temp
-/// directory, initializing git, and writing `HEAD`/`FETCH_HEAD` files.
 pub struct GitRepoWithFetchHead {
-    dir: TempDir,
+    repo: git_fixture::GitRepoFixture,
 }
 
-/// Default `FETCH_HEAD` content pointing to a GitHub repo.
+/// Default `FETCH_HEAD` content pointing to a GitHub repository.
 pub const DEFAULT_FETCH_HEAD: &str =
     "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/owner/repo.git";
 
 impl GitRepoWithFetchHead {
-    /// Create a new git repository fixture with the given `HEAD` and `FETCH_HEAD` content.
+    /// Create a repository with the requested `HEAD` and `FETCH_HEAD` contents.
     pub fn new(head_content: &str, fetch_head_content: &str) -> Self {
-        let dir = tempdir().expect("tempdir");
-        init_git_repo(dir.path(), head_content);
-        let git_dir = dir.path().join(".git");
-        capfs::write_file(&git_dir.join("FETCH_HEAD"), fetch_head_content)
-            .expect("write FETCH_HEAD");
-        Self { dir }
+        let repo = git_fixture::GitRepoFixture::from_head_text(head_content)
+            .and_then(|repo| repo.with_fetch_head(fetch_head_content))
+            .expect("initialize Git repository fixture");
+        Self { repo }
     }
 
-    /// Create a new git repository fixture with custom `HEAD` and default `FETCH_HEAD`.
+    /// Create a repository with the default `FETCH_HEAD` contents.
     pub fn with_head(head_content: &str) -> Self {
         Self::new(head_content, DEFAULT_FETCH_HEAD)
     }
 
-    /// Get the path to the temporary directory.
+    /// Access the temporary repository path.
     pub fn path(&self) -> &Path {
-        self.dir.path()
+        self.repo.path()
     }
 }
 
-/// rstest fixture for creating a git repository with configurable HEAD and `FETCH_HEAD`.
-///
-/// Default HEAD is `ref: refs/heads/main\n` (on branch main).
-/// Default `FETCH_HEAD` points to `https://github.com/owner/repo.git`.
+/// Create a repository fixture for a test.
 #[fixture]
 pub fn git_repo_with_fetch_head(
     #[default("ref: refs/heads/main\n")] head: &str,
@@ -256,4 +177,31 @@ pub fn assert_pr_number_on_threads_query(
     };
 
     (request_count, asserter)
+}
+
+#[cfg(test)]
+mod shared_fixture_tests {
+    //! Check that the shared Git fixture can still model origin discovery.
+    use super::git_fixture::GitRepoFixture;
+
+    #[test]
+    fn git_fixture_configures_origin() {
+        let fixture = GitRepoFixture::on_branch("main")
+            .and_then(|repo| repo.with_origin("git@github.com:owner/repo.git"))
+            .expect("configure origin in shared fixture");
+        let output = std::process::Command::new("git")
+            .args(["remote", "get-url", "origin"])
+            .current_dir(fixture.path())
+            .output()
+            .expect("read origin URL");
+        assert!(
+            output.status.success(),
+            "git should read the fixture origin"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "git@github.com:owner/repo.git",
+            "origin should retain the configured URL"
+        );
+    }
 }

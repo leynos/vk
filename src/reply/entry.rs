@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ortho_config::ProcessEnv;
+use ortho_config::{EnvSource, ScanEnvSource};
 use tokio::time::Instant;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -38,11 +38,11 @@ pub(crate) fn usage(json: bool) -> u8 {
 }
 
 /// Run one reply. For example, a successful preview writes the message and exits zero.
-pub(crate) async fn run_reply(
+pub(crate) async fn run_reply<E: EnvSource + ScanEnvSource + 'static>(
     cli: ReplyArgs,
     global: GlobalArgs,
     config_path: Option<&Path>,
-    env: &ProcessEnv,
+    env: std::sync::Arc<E>,
 ) -> u8 {
     let effects = Effects {
         read: fs_access::read_private_file,
@@ -55,11 +55,12 @@ pub(crate) async fn run_reply(
         generate: Uuid::new_v4,
         streams: Streams::terminal(),
         lookup: |env, deadline, now| Box::pin(host_config::lookup(env, deadline, now)),
-        env,
+        env: env.as_ref(),
     };
     let start = (effects.clock.now)();
     let selected = config_path.map(Path::to_path_buf);
-    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
+    let prefs_env = std::sync::Arc::clone(&env);
+    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref(), prefs_env);
     let early_json = cli.json;
     let (cli, prefs) = match load_preferences(cli, start, &effects.cancel, load).await {
         Ok(loaded) => loaded,
@@ -69,7 +70,7 @@ pub(crate) async fn run_reply(
         Ok(limit) => limit,
         Err(error) => return report(prefs.json, &error, &effects.streams.error),
     };
-    let trace = telemetry::start(prefs.json, env, telemetry::install);
+    let trace = telemetry::start(prefs.json, env.as_ref(), telemetry::install);
     execute(
         Invocation {
             cli,
@@ -113,8 +114,8 @@ impl Streams {
 }
 
 /// Resolve the account only when the policy permits running gh.
-type Lookup = fn(
-    &ProcessEnv,
+type Lookup<E> = fn(
+    &E,
     Instant,
     fn() -> Instant,
 ) -> futures::future::BoxFuture<'_, Result<String, &'static str>>;
@@ -123,7 +124,7 @@ type Lookup = fn(
 type Discover = fn() -> futures::future::BoxFuture<'static, Result<Option<String>, Failure>>;
 
 /// Runtime adapters and sources selected by the binary entry point.
-struct Effects<'a> {
+struct Effects<'a, E> {
     /// Permission-checked host files only.
     read: host_config::Reader,
     /// Fallible, bounded checkout discovery.
@@ -135,17 +136,17 @@ struct Effects<'a> {
     /// Source for independent run and correlation IDs.
     generate: fn() -> Uuid,
     /// Explicitly trusted lifecycle identity source.
-    lookup: Lookup,
+    lookup: Lookup<E>,
     /// Input and record sinks.
     streams: Streams,
     /// Environment supplied by the binary.
-    env: &'a ProcessEnv,
+    env: &'a E,
 }
 
 /// Use injected effects through validation, dispatch and delivery.
 async fn execute(
     invocation: Invocation,
-    effects: Effects<'_>,
+    effects: Effects<'_, impl EnvSource>,
     limit: Instant,
     trace: Option<telemetry::Trace>,
 ) -> u8 {
@@ -207,7 +208,7 @@ struct Attempt {
 async fn invoke(
     invocation: Invocation,
     deadline: Instant,
-    effects: &Effects<'_>,
+    effects: &Effects<'_, impl EnvSource>,
 ) -> Result<Attempt, CommandFailure> {
     let cancel = &effects.cancel;
     let global = &invocation.global;
@@ -255,10 +256,20 @@ async fn resolve_reference(
 async fn prepare(
     command: Invocation,
     deadline: Instant,
-    effects: &Effects<'_>,
+    effects: &Effects<'_, impl EnvSource>,
 ) -> Result<(RunInput, ReplyHttpApi, String), CommandFailure> {
-    let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
-    let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
+    let timeout = Duration::from_secs(
+        command
+            .global
+            .http_timeout
+            .unwrap_or(crate::github_request::DEFAULT_HTTP_TIMEOUT_SECS),
+    );
+    let connect_timeout = Duration::from_secs(
+        command
+            .global
+            .connect_timeout
+            .unwrap_or(crate::github_request::DEFAULT_CONNECT_TIMEOUT_SECS),
+    );
     let selector = command.cli.posting_credential.clone();
     let reference = resolve_reference(&command, effects.discover).await?;
     let stdin = effects.streams.input;

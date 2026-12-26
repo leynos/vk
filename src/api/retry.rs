@@ -1,6 +1,6 @@
 //! Retry configuration and policy helpers for GraphQL requests.
 
-use crate::VkError;
+use super::{EnvelopeKind, GraphQlError};
 use backon::ExponentialBuilder;
 use tokio::time::Duration;
 
@@ -57,122 +57,54 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
     }
 }
 
-/// Determines whether a `VkError` is transient and should be retried.
-/// Returns `true` for network errors (`VkError::RequestContext`, except a
-/// typed GitHub rate-limit refusal), empty responses (`VkError::EmptyResponse`),
-/// and for
-/// `VkError::BadResponseSerde` errors only when
-/// `is_transient_serde_error(status, snippet)` returns true (indicating
-/// server-side or rate-limit failures). All other `VkError` variants return
-/// `false`.
+/// Determine whether a typed GraphQL failure is safe to retry for a read.
 ///
 /// # Examples
 /// ```ignore
-/// use vk::VkError;
+/// use vk::api::GraphQlError;
 /// use vk::api::retry::should_retry;
-///
-/// let err = VkError::RequestContext {
-///     context: "ctx".into(),
-///     source: Box::new(std::io::Error::other("boom")),
-/// };
-/// assert!(should_retry(&err));
+/// let error = GraphQlError::BodyLimit { context: "query".into() };
+/// assert!(!should_retry(&error));
 /// ```
-pub fn should_retry(err: &VkError) -> bool {
+pub fn should_retry(err: &GraphQlError) -> bool {
     match err {
-        VkError::RequestContext { source, .. } => source
-            .downcast_ref::<crate::github_rate_limit::RateLimitError>()
-            .is_none(),
-        VkError::EmptyResponse { .. } => true,
-        VkError::BadResponseSerde {
-            status, snippet, ..
-        } => is_transient_serde_error(*status, snippet),
+        GraphQlError::Transport { .. }
+        | GraphQlError::Timeout { .. }
+        | GraphQlError::BodyRead { .. }
+        | GraphQlError::MissingData { .. } => true,
+        GraphQlError::HttpStatus { status, .. } => *status >= 500,
+        GraphQlError::MalformedEnvelope { status, kind, .. } => {
+            *status >= 500 || *status == 429 || *kind == EnvelopeKind::Html
+        }
         _ => false,
     }
 }
 
-/// Determine whether a deserialization error looks transient.
-///
-/// HTML bodies or 5xx/429 responses are treated as retryable.
-fn is_transient_serde_error(status: u16, snippet: &str) -> bool {
-    status >= 500 || status == 429 || snippet.trim_start().starts_with('<')
-}
-
 #[cfg(test)]
 mod tests {
-    //! Tests for the retry policy.
+    //! Typed retry-policy cases at the GraphQL core boundary.
 
-    use super::{is_transient_serde_error, should_retry};
-    use crate::VkError;
-    use crate::github_rate_limit::{LimitKind, RateLimit, RateLimitError};
+    use super::should_retry;
+    use crate::api::{EnvelopeKind, GraphQlError, PaginationError};
     use rstest::rstest;
-    use std::time::SystemTime;
 
     #[rstest]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(std::io::Error::other("boom")),
-        },
-        true
-    )]
-    #[case(
-        VkError::EmptyResponse {
-            status: 500,
-            operation: "op".into(),
-            snippet: "body".into(),
-        },
-        true
-    )]
-    #[case(
-        VkError::BadResponseSerde {
-            status: 429,
-            message: "bad".into(),
-            snippet: "<html>oops</html>".into(),
-        },
-        true
-    )]
-    #[case(
-        VkError::BadResponseSerde {
-            status: 400,
-            message: "bad".into(),
-            snippet: "{\"error\":\"nope\"}".into(),
-        },
-        false
-    )]
-    #[case(VkError::ApiErrors("boom".into()), false)]
-    fn should_retry_cases(#[case] err: VkError, #[case] expected: bool) {
-        assert_eq!(should_retry(&err), expected);
-    }
-
-    #[test]
-    fn a_typed_rate_limit_stops_the_generic_retry_loop() {
-        let error = VkError::RequestContext {
-            context: "GraphQL rate limit".into(),
-            source: Box::new(RateLimitError::new(
-                429,
-                RateLimit {
-                    kind: LimitKind::Secondary,
-                    wait: None,
-                },
-                SystemTime::UNIX_EPOCH,
-            )),
-        };
-        assert!(
-            !should_retry(&error),
-            "rate limits need the server's wait policy"
+    #[case(GraphQlError::Transport { context: "op".into(), source: Box::new(std::io::Error::other("disconnected")) }, true)]
+    #[case(GraphQlError::Timeout { context: "op".into(), duration: std::time::Duration::from_secs(1) }, true)]
+    #[case(GraphQlError::BodyRead { context: "op".into(), source: Box::new(std::io::Error::other("broken body")) }, true)]
+    #[case(GraphQlError::BodyLimit { context: "op".into() }, false)]
+    #[case(GraphQlError::RequestBuild { context: "op".into(), source: Box::new(std::io::Error::other("bad URI")) }, false)]
+    #[case(GraphQlError::HttpStatus { status: 401, message: "authentication failed".into() }, false)]
+    #[case(GraphQlError::HttpStatus { status: 500, message: "server failed".into() }, true)]
+    #[case(GraphQlError::MissingData { status: 200, operation: "op".into(), snippet: "{}".into() }, true)]
+    #[case(GraphQlError::MalformedEnvelope { status: 400, message: "bad".into(), snippet: "{}".into(), kind: EnvelopeKind::Other }, false)]
+    #[case(GraphQlError::MalformedEnvelope { status: 400, message: "bad".into(), snippet: "<html>".into(), kind: EnvelopeKind::Html }, true)]
+    #[case(GraphQlError::Pagination(PaginationError::RepeatedCursor), false)]
+    fn should_retry_cases(#[case] error: GraphQlError, #[case] expected: bool) {
+        assert_eq!(
+            should_retry(&error),
+            expected,
+            "retry classification must use the typed case"
         );
-    }
-
-    #[rstest]
-    #[case(500, "{}", true)]
-    #[case(429, "{}", true)]
-    #[case(400, "<html>", true)]
-    #[case(400, "{\"error\":\"nope\"}", false)]
-    fn is_transient_serde_error_cases(
-        #[case] status: u16,
-        #[case] snippet: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_transient_serde_error(status, snippet), expected);
     }
 }

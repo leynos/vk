@@ -4,7 +4,7 @@
 //! repository owner from the command line, `FETCH_HEAD` and the `origin`
 //! remote, in that order.
 
-use crate::VkError;
+use crate::ref_parser::ReferenceError;
 use crate::ref_parser::{
     RepoInfo, current_branch_impl, parse_repo_str, repo_from_fetch_head_impl, repo_from_origin_impl,
 };
@@ -46,13 +46,13 @@ pub(super) struct BranchContext {
 ///
 /// # Errors
 ///
-/// Returns `VkError::DetachedHead` when the repository is in detached HEAD
-/// state, or `VkError::RepoNotFound` when the repository cannot be determined.
+/// Returns `ReferenceError::DetachedHead` when the repository is in detached HEAD
+/// state, or `ReferenceError::RepoNotFound` when the repository cannot be determined.
 pub(super) fn resolve_branch_and_repo(
     default_repo: Option<&str>,
     dir: Option<&Path>,
-) -> Result<BranchContext, VkError> {
-    let branch = current_branch_impl(dir).ok_or(VkError::DetachedHead)?;
+) -> Result<BranchContext, ReferenceError> {
+    let branch = current_branch_impl(dir).ok_or(ReferenceError::DetachedHead)?;
     // Each `.inspect(...)` fires only when its `Option` is `Some`, so exactly
     // one `debug!` runs and it identifies the winning source. The chain stops
     // short-circuiting at the first match, so subsequent sources are not
@@ -68,7 +68,7 @@ pub(super) fn resolve_branch_and_repo(
             repo_from_origin_impl(dir)
                 .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from origin remote"))
         })
-        .ok_or(VkError::RepoNotFound)?;
+        .ok_or(ReferenceError::RepoNotFound)?;
     let head_owner = repo_from_origin_impl(dir).map(|r| r.owner);
     Ok(BranchContext {
         repo,

@@ -35,6 +35,8 @@ fd-lock = "4.0.4"
 diffy = "0.5.1"
 chrono = { version = "0.4.42", features = ["serde", "clock"] }
 graphql_client = "0.16"
+# Parse operation documents before deciding whether an ambiguous POST may retry.
+graphql-parser = "0.4.1"
 anyhow = "1.0"
 backon = "1.5.2"
 html5ever = "0.35.0"
@@ -118,7 +120,6 @@ rstest = "0.29.1"
 rstest-bdd = "0.6.0"
 rstest-bdd-macros = "0.6.0"
 assert_cmd = "2.0"
-third-wheel = "0.6"
 # `test-util` adds the paused clock several async tests need; `full` does
 # not include it.
 tokio = { version = "1.36.0", features = ["full", "test-util"] }

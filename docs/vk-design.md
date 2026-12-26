@@ -80,7 +80,15 @@ identity and explicit token-pool selection.
   calls. Resolution steps emit debug spans via `tracing` to aid diagnostics;
   the binary initializes `tracing_subscriber::fmt()` with an environment
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
-  surfaces the spans on stderr.
+  surfaces the spans on stderr. The resolver constructs its GraphQL client
+  through the shared builder before any REST reply, so `--transcript` records
+  its thread lookup and resolve mutation; the REST reply itself is not
+  recorded. Each transcript entry contains the request payload and up to 500
+  characters of the response body, with a trailing `...` appended when
+  truncated; a transport failure, including a response-body read failure after
+  headers arrive, produces no entry for that attempt. A transcript that cannot
+  be opened emits a `WARN` event, visible when `RUST_LOG` enables warnings, and
+  resolution continues without recording.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.
@@ -173,21 +181,38 @@ all threads, including resolved ones, and selects the one containing the
 specified comment, trimming the thread so printing begins with that entry.
 
 Networking logic resides in [src/api/mod.rs](../src/api/mod.rs). It exports
-`GraphQLClient`, `Endpoint`, `Token`, and `RetryConfig`. `GraphQLClient::new`,
-`with_endpoint`, and `with_endpoint_retry` construct clients with the standard
-or an explicit endpoint and retry settings. Its public `run_operation` method
-accepts a `graphql_client::GraphQLQuery` operation and its generated variables;
-named operation documents under `graphql/` are checked against the vendored
-schema at compile time. Internal consumers use the `run_operation_as` and
-`paginate_operation_as` boundaries when a hand-written response target or
-cursor pagination is needed. Paginated operations implement `CursorVariables`,
-and traversal stops at 1,000 pages or on the first error, discarding
-accumulated items when an error occurs.
+`GraphQLClient`, `Endpoint`, `Token`, `RetryConfig`, `GraphQlError`, and
+`PageInfo`. `GraphQLClient::new`, `with_endpoint`, and `with_endpoint_retry`
+construct clients with the standard or an explicit endpoint and retry settings.
+Its public `run_operation` method accepts a `graphql_client::GraphQLQuery`
+operation and its generated variables; named operation documents under
+`graphql/` are checked against the vendored schema at compile time. Internal
+consumers use the `run_operation_as` and `paginate_operation_as` boundaries
+when a hand-written response target or cursor pagination is needed. Paginated
+operations implement `CursorVariables`, and traversal stops at 1,000 pages or
+on the first error, discarding accumulated items when an error occurs.
 
-Requests are sent by a private hyper-based transport
-([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses
-rustls with Mozilla's webpki roots; this replaces the former `reqwest` client.
-The total-request timeout spans both sending the request and collecting the
+The GraphQL client owns its request, response, and pagination error types.
+`GraphQlError` distinguishes construction, transport, timeout, body limit, HTTP
+status, envelope decoding, GraphQL errors, missing data, data decoding, and
+cursor failures. A GraphQL problem retains GitHub's optional type, path, and
+extensions alongside its message. When GitHub sends both data and errors, the
+client returns the structured errors and records that partial data was
+discarded. The retry policy matches typed cases. The command layer alone
+converts `GraphQlError` to `VkError` in `src/graphql_error_adapter.rs`.
+
+`PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
+former validates a page's next cursor; the latter rejects repeated cursors.
+`PaginationError` distinguishes a missing cursor, a repeated cursor, and the
+1,000-page bound. Feature wire adapters treat nullable repository, pull
+request, and issue nodes as `MissingResource` values before mapping their
+response into domain data.
+
+Requests are sent through a one-attempt transport port
+([src/api/client/port.rs](../src/api/client/port.rs)); the direct Hyper adapter
+([src/api/client/transport.rs](../src/api/client/transport.rs)) uses rustls
+with Mozilla's webpki roots; this replaces the former `reqwest` client. The
+total-request timeout spans both sending the request and collecting the
 response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
@@ -196,13 +221,14 @@ GraphQL path uses. These transport choices are governed by ADR 001.
 GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
 body, and observation time. It has no transport or credential dependency.
 Adapters may call it after a response arrives, then apply their own policy.
-GraphQL reports a retry delay, watch updates its allowance and stream pause,
-and reply stops after a refused write. A 403 without a rate-limit signal
-remains a permission refusal. `Retry-After` accepts seconds and HTTP dates,
-with a reset time as a fallback. Watch pauses until that reset only when the
-remaining allowance is zero; reply and GraphQL report the delay on a refusal.
-ADR 0008 records the shared interpretation and amends ADR 001's historical
-retry-preservation constraint for explicit rate limits.
+GraphQL uses a bounded server-directed retry or reports the delay, watch
+updates its allowance and stream pause, and reply stops after a refused write.
+A 403 without a rate-limit signal remains a permission refusal. `Retry-After`
+accepts seconds and HTTP dates, with a reset time as a fallback. Watch pauses
+until that reset only when the remaining allowance is zero; reply and GraphQL
+report the delay on a refusal. ADR 0008 records the shared interpretation and
+amends ADR 001's historical retry-preservation constraint for explicit rate
+limits.
 
 ## Utility
 
@@ -280,21 +306,31 @@ classDiagram
 
 ## GraphQL Error Handling
 
-GraphQL requests are retried when a network error occurs or the response lacks
-data. Retry behaviour is configurable through `RetryConfig`, covering the
-number of attempts, the base delay for the exponential backoff, and whether to
-apply jitter. By default, the client tries an operation up to five times,
-waiting `200ms * 2^attempt` with full jitter supplied by `backon` so concurrent
-callers spread out as delays grow. Empty responses include the HTTP status, the
-operation name, and a short response-body snippet to aid triage. Error contexts
-also carry a redacted snippet of the request payload, replacing sensitive
-fields such as `token` with `<redacted>`. Paginated operations discard partial
-results when a later request or mapping fails, preserving all-or-nothing
-semantics.
+Only a parsed, named GraphQL query may retry. `graphql-parser`, already used
+transitively by query code generation, is a direct runtime dependency for this
+decision. A mutation, subscription, malformed document or unmatched operation
+is sent once so an ambiguous write cannot be replayed. ADR 0009 records the
+policy and amends ADR 001 and ADR 0008.
 
-A response that names a GitHub rate limit stops the GraphQL request and reports
-the primary or secondary limit and any supplied delay. The reader can retry
-after that delay. Other HTTP status failures follow the retry policy.
+Typed transport causes distinguish request construction, connection, timeout,
+body limit and body-read failures. A query retries connection, timeout and
+body-read failures, HTTP 5xx, and a response lacking data. A request that
+cannot be built, an oversized body, or an ordinary HTTP 4xx fails at once.
+Completed HTTP failures retain their numeric status; HTTP 401 also names
+authentication. HTML-looking malformed successful responses retain the
+historical transient treatment. A server-named primary or secondary limit uses
+`Retry-After` or the reset time only when that delay fits the remaining
+`request_timeout` wait budget. Without a usable bounded delay, the client
+reports the refusal and any known delay.
+
+`RetryConfig` controls the number of retries, the base exponential delay,
+jitter and the timeout of each HTTP attempt. By default, a query can retry five
+times with a 200 ms base delay and full jitter from `backon`; accumulated
+server-directed rate waits may total at most 30 seconds. Empty responses
+include the HTTP status, operation name and a bounded body snippet. Error
+contexts carry a redacted request snippet, replacing sensitive fields such as
+`token` with `<redacted>`. Paginated operations discard partial results when a
+later request or mapping fails, preserving all-or-nothing semantics.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.
@@ -318,6 +354,12 @@ sequenceDiagram
 ```
 
 ## PR Reference Resolution
+
+For an explicit discussion, the PR command uses `select_discussion` to first
+locate the comment with `thread_for_comment` across all thread states. Only
+this focused view can distinguish a missing comment (exit 3) from an outdated
+match hidden until `--show-outdated` is passed. Ordinary listings retain their
+early filtering before comment pagination.
 
 When `vk pr` is invoked, it determines the target pull request through a
 flexible resolution process. The following diagram illustrates the three
@@ -478,3 +520,52 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### Review selection and rendering
+
+The command handler resolves the repository and number once and binds them to
+two read operations. The review use case accepts the file and discussion
+selection, requests the required thread visibility and loads reviews only for a
+non-empty result. It returns one of three empty reasons or a report containing
+the file counts, latest reviews and selected threads. Rendering takes that
+report and a writer. Other front ends can consume the same result without
+parsing the terminal output.
+
+This result represents the existing grouped review. ADR 0007's proposed
+timeline can project its own chronological events from the underlying reads. It
+must not reconstruct discarded review history from the latest reviews.
+
+### Outbound GitHub requests
+
+Each REST writer owns its own Hyper pool. The shared `bounded_http` builder
+configures the connection deadline and disables automatic cancelled-request
+replay. Credentials and destinations remain local to the individual adapters.
+For optional resolve replies, use Octocrab's service builder and its base URI,
+authentication and header layers. Its default builder appends the requested
+user agent after its own and leaves the wrong identity first on the wire. The
+explicit layers send one release identifier and the pinned API version without
+changing the raw response or the operation deadline.
+
+### Resolve sequencing
+
+The resolve handler supplies a lookup future, a lazy optional reply and a
+resolution operation to `resolve::workflow`. The workflow polls them in that
+order. It forwards the identified thread to the mutation and preserves
+partial-write guidance when a reply was acknowledged but resolution failed.
+HTTP configuration, client creation and spans remain in the adapters.
+
+### Command failure classification
+
+The grouped review, issue reader and resolver share the exit mapping in
+`main::exit_code`. Follow table 3 in the
+[PR agent design](vk-pr-agent-design.md#failures-and-compatibility) for usage,
+configuration, delivery, and missing targets. Exit 4 remains reserved for a
+future stale-cursor contract. An incomplete search cannot prove absence and
+remains an operational failure. A rejected token is a provider failure unless
+the command detected missing credentials before the request.
+
+The reference parser owns local reference and Git errors. Preserve typed
+configuration sources and GraphQL failures through the command boundary.
+Context construction and serialization retain separate causes. Dispatch matches
+every command once. Load personal credentials only in the branches that need
+them. Watch and reply retain their separately documented outcomes.

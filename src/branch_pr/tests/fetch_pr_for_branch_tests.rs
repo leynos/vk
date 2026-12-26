@@ -8,26 +8,18 @@
 
 use super::*;
 use crate::api::RetryConfig;
+use crate::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
-use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
-use third_wheel::hyper::{Body, Request, Response, Server, StatusCode, service::service_fn};
 use tokio::task::JoinHandle;
 use tokio::time::Duration;
-
-/// Captured GraphQL request for verification.
-#[derive(Debug, Default)]
-struct CapturedRequest {
-    requests: Vec<Value>,
-}
 
 /// RAII guard for mock server cleanup with request inspection.
 struct MockServer {
     client: GraphQLClient,
     join: JoinHandle<()>,
-    captured: Arc<Mutex<CapturedRequest>>,
+    captured: Arc<Mutex<Vec<Value>>>,
 }
 
 impl MockServer {
@@ -37,7 +29,7 @@ impl MockServer {
 
     /// Get every captured GraphQL request in arrival order.
     fn requests(&self) -> Vec<Value> {
-        self.captured.lock().expect("lock").requests.clone()
+        self.captured.lock().expect("lock").clone()
     }
 }
 
@@ -54,55 +46,22 @@ fn start_mock_server(body: String) -> MockServer {
 
 /// Start a mock HTTP server that returns scripted JSON responses and captures requests.
 fn start_mock_server_pages(bodies: Vec<String>) -> MockServer {
-    let bodies = Arc::new(Mutex::new(VecDeque::from(bodies)));
-    let captured = Arc::new(Mutex::new(CapturedRequest::default()));
-    let captured_clone = Arc::clone(&captured);
-
-    let svc = third_wheel::hyper::service::make_service_fn(move |_conn| {
-        let bodies = Arc::clone(&bodies);
-        let captured = Arc::clone(&captured_clone);
-        async move {
-            Ok::<_, Infallible>(service_fn(move |req: Request<Body>| {
-                let bodies = Arc::clone(&bodies);
-                let captured = Arc::clone(&captured);
-                async move {
-                    // Capture the request body to extract variables
-                    let (_parts, req_body) = req.into_parts();
-                    let bytes = third_wheel::hyper::body::to_bytes(req_body).await.ok();
-                    if let Some(bytes) = bytes
-                        && let Ok(request) = serde_json::from_slice(&bytes)
-                    {
-                        captured.lock().expect("lock").requests.push(request);
-                    }
-                    let body = bodies
-                        .lock()
-                        .expect("lock scripted responses")
-                        .pop_front()
-                        .expect("response for request");
-
-                    Ok::<_, Infallible>(
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header("Content-Type", "application/json")
-                            .body(Body::from(body))
-                            .expect("response"),
-                    )
-                }
-            }))
-        }
-    });
-    let server = Server::bind(&"127.0.0.1:0".parse().expect("addr")).serve(svc);
-    let addr = server.local_addr();
-    let join = tokio::spawn(async move {
-        let _ = server.await;
-    });
+    let server = ScriptedServer::start(
+        bodies
+            .into_iter()
+            .map(|body| ScriptedReply::json(200, body))
+            .collect(),
+    )
+    .expect("bind scripted GraphQL server");
     let retry = RetryConfig {
         base_delay: Duration::from_millis(1),
         jitter: false,
         ..RetryConfig::default()
     };
-    let client = GraphQLClient::with_endpoint_retry("token", format!("http://{addr}"), None, retry)
-        .expect("client");
+    let client = GraphQLClient::with_endpoint_retry("token", server.url(), None, retry)
+        .expect("build GraphQL client");
+    let captured = server.requests;
+    let join = server.join;
     MockServer {
         client,
         join,
@@ -120,12 +79,20 @@ async fn assert_repeated_cursor_rejected(
 
     let result = fetch_pr_for_branch(server.client(), basic_repo, "feature", None).await;
 
-    assert!(matches!(
-        result,
-        Err(VkError::BadResponse(message))
-            if message.as_ref() == "non-progressing pagination (repeated endCursor)"
-    ));
-    assert_eq!(server.requests().len(), expected_requests);
+    assert!(
+        matches!(
+            result,
+            Err(VkError::Pagination(
+                crate::api::PaginationError::RepeatedCursor
+            ))
+        ),
+        "repeated cursor should reject pagination"
+    );
+    assert_eq!(
+        server.requests().len(),
+        expected_requests,
+        "pagination should stop at the repeated cursor"
+    );
 }
 
 #[fixture]
@@ -196,20 +163,41 @@ async fn returns_pr_number_on_success(basic_repo: RepoInfo) {
 
     let result = fetch_pr_for_branch(server.client(), &basic_repo, "feature", None).await;
 
-    assert_eq!(result.expect("success"), 42);
+    assert_eq!(
+        result.expect("success"),
+        42,
+        "branch lookup should return PR 42"
+    );
 
     // Verify request variables
     let requests = server.requests();
     let request = requests.first().expect("one request");
     assert_eq!(
         request.get("operationName"),
-        Some(&json!("PrForBranchQuery"))
+        Some(&json!("PrForBranchQuery")),
+        "request should use the branch lookup operation"
     );
     let vars = request.get("variables").expect("captured variables");
-    assert_eq!(vars.get("owner"), Some(&json!("owner")));
-    assert_eq!(vars.get("name"), Some(&json!("repo")));
-    assert_eq!(vars.get("headRef"), Some(&json!("feature")));
-    assert_eq!(vars.get("after"), Some(&Value::Null));
+    assert_eq!(
+        vars.get("owner"),
+        Some(&json!("owner")),
+        "owner variable should match the repo"
+    );
+    assert_eq!(
+        vars.get("name"),
+        Some(&json!("repo")),
+        "name variable should match the repo"
+    );
+    assert_eq!(
+        vars.get("headRef"),
+        Some(&json!("feature")),
+        "headRef should match the branch"
+    );
+    assert_eq!(
+        vars.get("after"),
+        Some(&Value::Null),
+        "first request should omit a cursor"
+    );
 }
 
 #[rstest]
@@ -231,10 +219,14 @@ async fn returns_no_pr_for_branch_when_empty(basic_repo: RepoInfo) {
     let result = fetch_pr_for_branch(server.client(), &basic_repo, "orphan", None).await;
 
     match result {
-        Err(VkError::NoPrForBranch { branch }) => {
-            assert_eq!(branch.as_ref(), "orphan");
+        Err(VkError::ResourceNotFound(crate::MissingResource::Branch(branch))) => {
+            assert_eq!(
+                branch.as_ref(),
+                "orphan",
+                "orphan branch should be preserved"
+            );
         }
-        other => panic!("expected NoPrForBranch, got {other:?}"),
+        other => panic!("expected missing branch, got {other:?}"),
     }
 }
 
@@ -279,7 +271,11 @@ async fn head_owner_filtering(
 
     let result = fetch_pr_for_branch(server.client(), &upstream_repo, "feature", head_owner).await;
 
-    assert_eq!(result.expect("success"), expected);
+    assert_eq!(
+        result.expect("success"),
+        expected,
+        "selected branch should resolve to the expected PR"
+    );
 }
 
 #[rstest]
@@ -312,10 +308,14 @@ async fn returns_no_pr_when_head_owner_not_found(upstream_repo: RepoInfo) {
     .await;
 
     match result {
-        Err(VkError::NoPrForBranch { branch }) => {
-            assert_eq!(branch.as_ref(), "feature");
+        Err(VkError::ResourceNotFound(crate::MissingResource::Branch(branch))) => {
+            assert_eq!(
+                branch.as_ref(),
+                "feature",
+                "matching branch should be preserved"
+            );
         }
-        other => panic!("expected NoPrForBranch, got {other:?}"),
+        other => panic!("expected missing branch, got {other:?}"),
     }
 }
 
@@ -349,23 +349,26 @@ async fn finds_a_matching_pr_on_a_later_page(basic_repo: RepoInfo) {
     .await
     .expect("find pull request on second page");
 
-    assert_eq!(number, 42);
+    assert_eq!(number, 42, "second page should contain PR 42");
     let requests = server.requests();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 2, "branch lookup should request both pages");
     let first_request = requests.first().expect("first request");
     let second_request = requests.get(1).expect("second request");
     assert_eq!(
         first_request.pointer("/variables/after"),
-        Some(&Value::Null)
+        Some(&Value::Null),
+        "first page should have no cursor"
     );
     assert_eq!(
         second_request.pointer("/variables/after"),
-        Some(&json!("page-2"))
+        Some(&json!("page-2")),
+        "second page should use the first page cursor"
     );
     assert!(
         requests
             .iter()
-            .all(|request| request.get("operationName") == Some(&json!("PrForBranchQuery")))
+            .all(|request| request.get("operationName") == Some(&json!("PrForBranchQuery"))),
+        "every request should be a branch lookup"
     );
 }
 

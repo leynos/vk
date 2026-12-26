@@ -27,7 +27,7 @@ use super::CommentRef;
 // of the same name in scope of the derive; the shared alias supplies it.
 use crate::api::scalars::BigInt;
 use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
-use crate::{VkError, api::GraphQLClient};
+use crate::{MissingResource, VkError, api::GraphQLClient};
 use graphql_client::GraphQLQuery;
 
 /// Typed `ThreadForCommentQuery` operation: pages review threads (with their
@@ -115,7 +115,9 @@ impl ReviewCommentsFetcher for GraphQLClient {
             number,
             after: query.after,
         };
-        self.run_operation::<ThreadForCommentQuery>(variables).await
+        self.run_operation::<ThreadForCommentQuery>(variables)
+            .await
+            .map_err(Into::into)
     }
 }
 
@@ -147,11 +149,12 @@ fn find_thread_in_page(
 }
 
 /// Extract review threads from a GraphQL response page.
-fn review_threads_from_page(data: ThreadPage) -> Result<ReviewThreads, VkError> {
-    data.repository
-        .and_then(|repository| repository.pull_request)
-        .map(|pull_request| pull_request.review_threads)
-        .ok_or_else(|| VkError::BadResponse("missing review threads".into()))
+fn review_threads_from_page(data: ThreadPage, number: u64) -> Result<ReviewThreads, VkError> {
+    let repository = data.repository.ok_or(MissingResource::Repository)?;
+    let pull_request = repository
+        .pull_request
+        .ok_or(MissingResource::PullRequest(number))?;
+    Ok(pull_request.review_threads)
 }
 
 /// Return the cursor for the next review-thread page, if one exists.
@@ -159,28 +162,25 @@ fn next_thread_cursor(
     page_info: &ReviewThreadsPageInfo,
     cursor_history: &mut CursorHistory,
 ) -> Result<Option<String>, VkError> {
-    if !page_info.has_next_page {
-        return Ok(None);
+    let info = crate::api::PageInfo {
+        has_next_page: page_info.has_next_page,
+        end_cursor: page_info.end_cursor.clone(),
+    };
+    if let Some(next) = info.next_cursor()? {
+        cursor_history.record_next(next)?;
+        Ok(info.end_cursor)
+    } else {
+        Ok(None)
     }
-    let next = page_info
-        .end_cursor
-        .clone()
-        .ok_or_else(|| VkError::BadResponse("missing endCursor with hasNextPage".into()))?;
-    cursor_history.record_next(&next)?;
-    Ok(Some(next))
 }
 
 /// Return the terminal error after the review-thread traversal finishes.
 fn thread_lookup_error(comment_id: u64, comments_truncated: bool) -> VkError {
     if comments_truncated {
-        return VkError::BadResponse(
-            format!(
-                "comment {comment_id} was not found in the fetched first 100 comments of a review thread"
-            )
-            .into(),
-        );
+        VkError::TruncatedDiscussion { comment_id }
+    } else {
+        MissingResource::Comment(comment_id).into()
     }
-    VkError::CommentNotFound { comment_id }
 }
 
 /// Find the review thread that owns the referenced discussion comment.
@@ -199,7 +199,7 @@ pub(crate) async fn get_thread_id(
     loop {
         pages_seen += 1;
         if page_limit_exceeded(pages_seen) {
-            return Err(page_limit_error());
+            return Err(page_limit_error().into());
         }
         let data = gql
             .fetch_review_comments(ReviewCommentsQuery {
@@ -209,7 +209,7 @@ pub(crate) async fn get_thread_id(
                 after: cursor.clone(),
             })
             .await?;
-        let threads = review_threads_from_page(data)?;
+        let threads = review_threads_from_page(data, reference.pull_number)?;
         if let Some(nodes) = threads.nodes {
             let (id, page_truncated) = find_thread_in_page(nodes, &target);
             if let Some(id) = id {

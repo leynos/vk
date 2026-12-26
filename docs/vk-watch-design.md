@@ -284,6 +284,15 @@ partial errors, permission failures, or a collection limit set evidence to
 incomplete. A displayed list may be truncated after full evaluation; an
 internally incomplete collection cannot produce a passing result.
 
+As implemented, the snapshot query uses the shared GraphQL envelope decoder,
+typed error and `PageInfo`/cursor history. The watch's admitted HTTP client
+remains the only sender: each page uses one installation-token request, one
+quota reservation and settlement, and no hidden retry. Watch retains its own
+ten-page and 1,000-record limits, and treats a repeated cursor or page limit as
+incomplete evidence. A missing cursor is a protocol failure. The response
+shapes remain hand-written so new check states become unknown evidence rather
+than causing an entire page to fail decoding.
+
 An ordinary unchanged tick makes at most one lightweight status request. A
 changed projection, event, scheduled full reconciliation, or terminal candidate
 may require additional admitted requests. Do not describe a multi-page

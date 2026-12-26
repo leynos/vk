@@ -22,16 +22,21 @@ use crate::watch::reducer::FetchFailure;
 pub(crate) fn answered(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<Response<Bytes>, FetchFailure> {
-    let response = response.map_err(|error| match error {
-        ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
-        ApiError::InvalidRequest => FetchFailure::InvalidRequest,
-        ApiError::Http(HttpError::BodyTooLarge) => FetchFailure::Protocol,
-        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral),
-    })?;
+    let response = response.map_err(transport_failure)?;
     if is_rate_limited(&response) || response.status().is_server_error() {
         return Err(FetchFailure::Transient);
     }
     Ok(response)
+}
+
+/// Classify an admitted transport failure or an admission refusal.
+pub(super) fn transport_failure(error: ApiError) -> FetchFailure {
+    match error {
+        ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
+        ApiError::InvalidRequest => FetchFailure::InvalidRequest,
+        ApiError::Http(HttpError::BodyTooLarge) => FetchFailure::Protocol,
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral),
+    }
 }
 
 /// Return the response when GitHub answered successfully.

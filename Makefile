@@ -113,3 +113,13 @@ nixie: ## Validate Mermaid diagrams
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":"; printf "Available targets:\n"} {printf "  %-20s %s\n", $$1, $$2}'
+
+# Opt-in cross-repository exercise. Keep the ordinary test suite offline.
+RENTANEKO_REV := 6df176f6f98ea29aa2029506889d845735a4600f
+.PHONY: test-rentaneko
+test-rentaneko: ## Exercise issue and reply against a pinned Rentaneko checkout
+	@test -n "$(RENTANEKO_DIR)" || { echo 'Set RENTANEKO_DIR to a Rentaneko checkout' >&2; exit 1; }
+	@test "$$(git -C "$(RENTANEKO_DIR)" rev-parse HEAD)" = "$(RENTANEKO_REV)" || { echo 'Unexpected Rentaneko revision' >&2; exit 1; }
+	@test -z "$$(git -C "$(RENTANEKO_DIR)" status --porcelain)" || { echo 'Use a clean Rentaneko checkout' >&2; exit 1; }
+	$(GATE_RUSTFLAGS) $(CARGO) build --locked --offline --bin vk
+	cd "$(RENTANEKO_DIR)" && $(CARGO) run --locked --offline --example reply_simulation -- "$(CURDIR)/target/debug/vk"

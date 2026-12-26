@@ -20,8 +20,11 @@ use vk::test_utils::{
     assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
 };
 
+#[path = "utils/command.rs"]
+mod command;
 mod utils;
-use utils::{ShutdownHandle as MitmShutdown, start_mitm, vk_cmd};
+use command::vk_cmd;
+use utils::{ShutdownHandle as MitmShutdown, start_mitm};
 
 type RequestHandler = Box<dyn FnMut(&Request<Incoming>) -> Response<Full<Bytes>> + Send>;
 
@@ -364,4 +367,14 @@ fn extract_coderabbit_comment_section(stdout: &str) -> String {
     lines
         .get(start..end)
         .map_or_else(String::new, |slice| slice.join("\n"))
+}
+
+#[rstest]
+fn invalid_reference_has_no_opening_banner() {
+    let mut command = vk_cmd(SocketAddr::from(([127, 0, 0, 1], 1)));
+    command
+        .args(["pr", "not-a-ref"])
+        .assert()
+        .failure()
+        .stdout("");
 }

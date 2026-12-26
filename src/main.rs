@@ -1,7 +1,4 @@
-//! Entry point for the `vk` command line tool.
-//!
-//! This module defines CLI structure, error types, and the main entry point.
-//! Subcommand execution lives in dedicated modules for clarity.
+//! CLI grammar, error types, and the command execution entry point.
 
 mod agent_context;
 pub mod api;
@@ -16,12 +13,18 @@ mod cli_common;
 mod commands;
 mod config_loader;
 mod diff;
+mod error;
+pub use error::VkError;
 mod fs_access;
 mod github_rate_limit;
+mod github_request;
+mod graphql_error_adapter;
 mod html;
+mod http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
+mod missing_resource;
 mod printer;
 mod ref_parser;
 mod reply;
@@ -33,12 +36,12 @@ mod summary;
 mod test_utils;
 mod watch;
 
-pub use crate::api::GraphQLClient;
+pub use crate::api::{GraphQLClient, PageInfo};
 pub use issues::{Issue, fetch_issue};
+pub use missing_resource::MissingResource;
 pub use review_threads::{
-    CommentConnection, FetchOptions, PageInfo, ReviewComment, ReviewThread, User,
-    exclude_outdated_threads, fetch_review_threads_with_options, filter_outdated_threads,
-    filter_threads_by_files,
+    CommentConnection, FetchOptions, ReviewComment, ReviewThread, User, exclude_outdated_threads,
+    fetch_review_threads_with_options, filter_outdated_threads, filter_threads_by_files,
 };
 
 use crate::cli_args::{
@@ -49,11 +52,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::sync::{Arc, LazyLock};
-use thiserror::Error;
 
-use agent_context::write_context;
-pub use auth::resolve_github_token;
-use commands::{run_issue, run_pr, run_resolve};
+mod dispatch;
+
+use dispatch::dispatch;
 
 /// Supported top-level command-line subcommands.
 #[derive(Subcommand, Deserialize, Serialize, Clone, Debug)]
@@ -115,126 +117,6 @@ struct Cli {
     global: GlobalArgs,
 }
 
-/// Shared ownership wrapper for configuration errors.
-type SharedConfigError = Arc<ortho_config::OrthoError>;
-
-/// Error type for the `vk` binary.
-///
-/// String payloads and external errors are boxed to keep the enum small. A
-/// `Cow<'static, str>` would avoid allocations for static strings but would
-/// enlarge the type and still allocate for dynamic values, so boxing is
-/// preferred.
-#[derive(Error, Debug)]
-#[non_exhaustive]
-pub enum VkError {
-    /// The repository could not be determined from the available references.
-    #[error("unable to determine repository")]
-    RepoNotFound,
-    /// A GitHub request failed while running the named operation.
-    #[error("request failed when running {context}: {source}")]
-    RequestContext {
-        /// Operation being performed when the request failed.
-        context: Box<str>,
-        /// Underlying request error.
-        #[source]
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
-    /// A supplied repository or pull-request reference is invalid.
-    #[error("invalid reference")]
-    InvalidRef,
-    /// The repository is in detached HEAD state and has no branch to inspect.
-    #[error("cannot auto-detect PR: repository is in detached HEAD state")]
-    DetachedHead,
-    /// No GitHub token was supplied for an operation that requires one.
-    #[error("GitHub token not set")]
-    MissingAuth,
-    /// A pull-request number could not be parsed or is outside the valid range.
-    #[error("pull request number out of range")]
-    InvalidNumber,
-    /// A URL contained an unexpected resource segment.
-    #[error("expected URL path segment in {expected:?}, found '{found}'")]
-    WrongResourceType {
-        /// Resource segments accepted at this location.
-        expected: &'static [&'static str],
-        /// Resource segment found in the supplied URL.
-        found: Box<str>,
-    },
-    /// A review thread did not contain the expected comment path.
-    #[error("missing comment path at index {index} in thread {thread_id}")]
-    EmptyCommentPath {
-        /// Review-thread identifier containing the missing path.
-        thread_id: Box<str>,
-        /// Position at which the path segment was expected.
-        index: usize,
-    },
-    /// A requested review comment was not found.
-    #[error("comment {comment_id} not found")]
-    CommentNotFound {
-        /// Identifier of the missing comment.
-        comment_id: u64,
-    },
-    /// No pull request was found for the supplied branch.
-    #[error("no pull request found for branch '{branch}'")]
-    NoPrForBranch {
-        /// Branch for which no pull request exists.
-        branch: Box<str>,
-    },
-    /// An API request or local processing step failed with a textual diagnostic.
-    ///
-    /// This includes unsuccessful API responses and local failures such as
-    /// request serialization errors or pagination exceeding its page limit.
-    #[error("bad response: {0}")]
-    BadResponse(Box<str>),
-    /// The API returned no data for a successful GraphQL operation.
-    #[error("empty GraphQL response (status {status}) for {operation}: {snippet}")]
-    EmptyResponse {
-        /// HTTP status returned by the API.
-        status: u16,
-        /// GraphQL operation that produced the response.
-        operation: Box<str>,
-        /// Bounded response excerpt retained for diagnostics.
-        snippet: Box<str>,
-    },
-    /// The API response could not be deserialized.
-    #[error("malformed response (status {status}): {message} | snippet:{snippet}")]
-    BadResponseSerde {
-        /// HTTP status returned by the API.
-        status: u16,
-        /// Deserialization error message.
-        message: Box<str>,
-        /// Bounded response excerpt retained for diagnostics.
-        snippet: Box<str>,
-    },
-    /// The API returned one or more GraphQL errors.
-    #[error("API errors: {0}")]
-    ApiErrors(Box<str>),
-    /// An I/O operation failed.
-    #[error("io error: {0}")]
-    Io(#[from] Box<std::io::Error>),
-    /// Configuration loading or validation failed.
-    #[error("configuration error: {0}")]
-    Config(#[from] SharedConfigError),
-}
-
-/// Implement `From<$source>` for `VkError` by boxing the source into `$variant`.
-macro_rules! boxed_error_from {
-    ($source:ty, $variant:ident) => {
-        impl From<$source> for VkError {
-            fn from(source: $source) -> Self {
-                Self::$variant(Box::new(source))
-            }
-        }
-    };
-}
-
-boxed_error_from!(std::io::Error, Io);
-
-impl From<ortho_config::OrthoError> for VkError {
-    fn from(source: ortho_config::OrthoError) -> Self {
-        Self::Config(Arc::new(source))
-    }
-}
-
 /// Pattern that recognizes UTF-8 locale identifiers.
 ///
 /// The pattern is a literal checked by `utf8_re_compiles`; a build failure would
@@ -277,63 +159,18 @@ async fn run() -> Result<(), VkError> {
         Err(error) => exit_on_parse_failure(early_mode, &error),
     };
 
-    if let Err(error) = dispatch(command, global_cli, config_path.as_deref()).await {
+    if let Err(error) = dispatch(
+        Arc::new(ortho_config::ProcessEnv),
+        std::env::args_os(),
+        command,
+        global_cli,
+        config_path.as_deref(),
+    )
+    .await
+    {
         exit_on_failure(early_mode, &error);
     }
     Ok(())
-}
-
-/// Load configuration and run the selected sub-command.
-async fn dispatch(
-    command: Commands,
-    global_cli: GlobalArgs,
-    config_path: Option<&std::path::Path>,
-) -> Result<(), VkError> {
-    if let Commands::Context(arguments) = &command {
-        // Describing the commands needs no configuration, and must work
-        // when the configuration is broken.
-        return write_context(arguments, &mut std::io::stdout().lock());
-    }
-    if let Commands::Reply(cli) = command {
-        let code =
-            reply::entry::run_reply(cli, global_cli, config_path, &ortho_config::ProcessEnv).await;
-        exit_unless_success(code);
-        return Ok(());
-    }
-    let cli_token = global_cli.github_token.clone();
-    let selected_config = config_loader::selected_config_path(config_path)?;
-    if let Commands::Watch(cli) = command {
-        // Answered before the global settings are loaded: they hold the
-        // personal token, which a watch must never read.
-        let invocation = watch::Invocation {
-            cli,
-            selected_config: selected_config.as_deref(),
-            has_cli_personal_token: cli_token.is_some(),
-        };
-        return run_watch(&invocation).await;
-    }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
-    global.merge(global_cli);
-
-    match command {
-        Commands::Pr(pr_cli) => {
-            let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-            run_pr(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Issue(issue_cli) => {
-            let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-            run_issue(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Resolve(resolve_cli) => {
-            let args =
-                config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-            run_resolve(args, &global, cli_token.as_deref()).await
-        }
-        // Answered above, before the global settings are loaded.
-        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
-        // Answered above, before any configuration is read.
-        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
-    }
 }
 
 /// Watch a pull request on the process's own streams, exiting with the
@@ -353,6 +190,32 @@ async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
     Ok(())
 }
 
+/// Apply the documented command contract independently of presentation.
+fn exit_code(error: &VkError) -> u8 {
+    match error {
+        VkError::Reference(_)
+        | VkError::InvalidNumber
+        | VkError::Config(_)
+        | VkError::InvalidEndpoint
+        | VkError::UnsupportedTimeout
+        | VkError::ReplyUnavailable
+        | VkError::MissingAuth => 2,
+        VkError::ResourceNotFound(_) => 3,
+        VkError::Context(_)
+        | VkError::ContextEncoding(_)
+        | VkError::RequestContext { .. }
+        | VkError::HttpStatus(..)
+        | VkError::EmptyCommentPath { .. }
+        | VkError::Pagination(_)
+        | VkError::TruncatedDiscussion { .. }
+        | VkError::MissingThreadNode { .. }
+        | VkError::EmptyResponse { .. }
+        | VkError::BadResponseSerde { .. }
+        | VkError::ApiErrors(_)
+        | VkError::Io(_) => 1,
+    }
+}
+
 /// Report a failed sub-command and exit with the code that classifies it.
 fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkError) -> ! {
     if early_mode.is_watch {
@@ -360,11 +223,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
         std::process::exit(code.into());
     }
     eprintln!("Error: {error}");
-    let code = match error {
-        VkError::MissingAuth => 2,
-        VkError::CommentNotFound { .. } => 3,
-        _ => 1,
-    };
+    let code = i32::from(exit_code(error));
     std::process::exit(code);
 }
 

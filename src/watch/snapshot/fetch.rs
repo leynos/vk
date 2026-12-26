@@ -16,6 +16,7 @@ use super::model::{
 };
 use super::tokens::Tokens;
 use super::wire::{PullRequest, RollupNode, Suite, read_page};
+use crate::api::CursorHistory;
 use crate::watch::api::{ApiClient, RequestCounts, Secret};
 use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
@@ -232,7 +233,7 @@ enum Step {
     /// The read ends, as complete or as incomplete for a reason.
     End(Completeness),
     /// Another page follows, from this cursor.
-    Next(Option<String>),
+    Next(String),
 }
 
 /// Take the contexts of `page` into `read`, and say whether the read goes on.
@@ -268,38 +269,30 @@ fn take(
         return Ok(Step::End(without_rollup(is_first_page)));
     };
     read.extend(rollup.contexts.nodes.into_iter().map(record));
-    let next = rollup.contexts.page_info;
-    Ok(if next.has_next_page {
-        Step::Next(next.end_cursor)
-    } else {
-        Step::End(Completeness::Complete)
-    })
+    let next = rollup
+        .contexts
+        .page_info
+        .next_cursor()
+        .map_err(|_| FetchFailure::Protocol)?;
+    Ok(next.map_or(Step::End(Completeness::Complete), |cursor| {
+        Step::Next(cursor.to_owned())
+    }))
 }
 
 /// Decide whether the page at `cursor` may be read, after `records` records
-/// and the pages whose cursors are in `cursors`.
+/// and `pages_seen` pages.
 ///
 /// Pages are bounded as well as records: an empty page adds no record, and a
 /// server could keep offering one. A cursor offered twice leads back to a page
 /// already read.
-fn admit(
-    cursor: Option<String>,
-    records: usize,
-    cursors: &mut HashSet<String>,
-) -> Result<Step, FetchFailure> {
-    if records >= MAX_RECORDS || cursors.len() + 1 >= MAX_PAGES {
-        return Ok(Step::End(Completeness::Incomplete(
-            IncompleteReason::CollectionLimit,
-        )));
+fn admit(cursor: String, records: usize, pages_seen: usize, cursors: &mut CursorHistory) -> Step {
+    if records >= MAX_RECORDS || pages_seen >= MAX_PAGES {
+        return Step::End(Completeness::Incomplete(IncompleteReason::CollectionLimit));
     }
-    // A further page without a cursor cannot be requested.
-    let cursor = cursor.ok_or(FetchFailure::Protocol)?;
-    if !cursors.insert(cursor.clone()) {
-        return Ok(Step::End(Completeness::Incomplete(
-            IncompleteReason::InconsistentRead,
-        )));
+    if cursors.record_next(&cursor).is_err() {
+        return Step::End(Completeness::Incomplete(IncompleteReason::InconsistentRead));
     }
-    Ok(Step::Next(Some(cursor)))
+    Step::Next(cursor)
 }
 
 /// Whether anything has reported on the test merge commit itself.
@@ -360,7 +353,8 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let mut read = Vec::new();
         let mut page = first;
         let mut is_first_page = true;
-        let mut cursors = HashSet::new();
+        let mut cursors = CursorHistory::new(None);
+        let mut pages_seen = 1;
         let completeness = loop {
             let subject = Subject {
                 head_sha: &head_sha,
@@ -371,12 +365,15 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
                 .zip(superseded_suites(&page))
                 .map(|(seen, more)| &seen | &more);
             let step = match take(page, subject, is_first_page, &mut read)? {
-                Step::Next(cursor) => admit(cursor, read.len(), &mut cursors)?,
+                Step::Next(cursor) => admit(cursor, read.len(), pages_seen, &mut cursors),
                 end @ Step::End(_) => end,
             };
             match step {
                 Step::End(found) => break found,
-                Step::Next(cursor) => page = self.page(&token, cursor).await?,
+                Step::Next(cursor) => {
+                    pages_seen += 1;
+                    page = self.page(&token, Some(cursor)).await?;
+                }
             }
             is_first_page = false;
         };

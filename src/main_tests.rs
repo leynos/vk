@@ -255,3 +255,23 @@ fn a_failed_runtime_build_is_reported_as_an_io_error() {
 
     assert!(matches!(result, Err(VkError::Io(_))), "got {result:?}");
 }
+
+#[rstest]
+#[case(VkError::Reference(ref_parser::ReferenceError::InvalidRef), 2)]
+#[case(VkError::Reference(ref_parser::ReferenceError::DetachedHead), 2)]
+#[case(VkError::ResourceNotFound(MissingResource::Issue(2)), 3)]
+#[case(VkError::TruncatedDiscussion { comment_id: 42 }, 1)]
+#[case(VkError::Pagination(crate::api::PaginationError::RepeatedCursor), 1)]
+#[case(VkError::MissingAuth, 2)]
+#[case(VkError::InvalidEndpoint, 2)]
+#[case(VkError::UnsupportedTimeout, 2)]
+#[case(VkError::ReplyUnavailable, 2)]
+#[case(VkError::HttpStatus(401, "Unauthorized".into()), 1)]
+#[case(VkError::InvalidNumber, 2)]
+#[case(VkError::ResourceNotFound(MissingResource::Comment(42)), 3)]
+#[case(VkError::ResourceNotFound(MissingResource::Branch("topic".into())), 3)]
+#[case(VkError::from(std::io::Error::other("output")), 1)]
+#[case(VkError::Context(agent_context::ContextError::Unknown("unknown")), 1)]
+fn command_failures_have_stable_exits(#[case] error: VkError, #[case] expected: u8) {
+    assert_eq!(exit_code(&error), expected, "wrong exit for {error:?}");
+}

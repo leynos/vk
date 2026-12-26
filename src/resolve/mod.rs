@@ -4,7 +4,8 @@
 //! and mark the comment's thread as resolved.
 
 use crate::ref_parser::RepoInfo;
-use crate::{VkError, api::GraphQLClient};
+use crate::{VkError, api::build_graphql_client};
+use std::path::Path;
 use tracing::{Instrument, debug_span};
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -17,6 +18,7 @@ mod rest;
 mod rest_invariants;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_metrics;
+mod workflow;
 
 /// Comment location within a pull request review thread.
 #[derive(Copy, Clone, Debug)]
@@ -29,37 +31,88 @@ pub struct CommentRef<'a> {
     pub comment_id: u64,
 }
 
+/// Options controlling comment resolution.
+#[derive(Debug)]
+pub struct ResolveOptions<'a> {
+    /// Optional path for recording GraphQL requests and responses as JSON
+    /// Lines.
+    pub transcript: Option<&'a Path>,
+    /// Reply text to post before resolving.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub message: Option<String>,
+    /// Total deadline applied to the REST reply.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub timeout: Duration,
+    /// Connection deadline applied to the REST reply.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub connect_timeout: Duration,
+}
+
 /// Resolve a pull request review comment and optionally post a reply.
 ///
+/// When `options.transcript` is provided, each GraphQL request and up to 500
+/// characters of the response body (with `...` appended when truncated) is
+/// recorded to that file. A transport failure, including a response-body read
+/// failure after headers arrive, produces no entry for that attempt. If the
+/// transcript file cannot be opened, a warning is logged (visible when
+/// `RUST_LOG` enables warnings) and resolution continues without recording.
+///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
-/// Returns [`VkError::CommentNotFound`] if the comment cannot be located.
+/// Returns [`crate::MissingResource::Comment`] if the comment cannot be located.
 ///
 /// # Examples
 ///
-/// Basic usage:
+/// Basic usage (default features):
 ///
 /// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ResolveOptions}, VkError};
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment("token", CommentRef { repo: &repo, pull_number: 1, comment_id: 2 }).await?;
+/// # #[cfg(not(feature = "unstable-rest-resolve"))]
+/// let options = ResolveOptions { transcript: None };
+/// # #[cfg(feature = "unstable-rest-resolve")]
+/// let options = {
+///     use std::time::Duration;
+///     ResolveOptions {
+///         transcript: None,
+///         message: None,
+///         timeout: Duration::from_secs(10),
+///         connect_timeout: Duration::from_secs(5),
+///     }
+/// };
+/// resolve_comment(
+///     "token",
+///     &crate::api::Endpoint::default(),
+///     #[cfg(feature = "unstable-rest-resolve")]
+///     None,
+///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
+///     options,
+/// ).await?;
 /// # Ok(())
 /// # }
 /// ```
 ///
-/// Resolving and posting a reply (requires `unstable-rest-resolve`):
+/// Resolving and posting a reply with transcript recording (requires
+/// `unstable-rest-resolve`):
 ///
 /// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ResolveOptions}, VkError};
+/// use std::path::Path;
 /// use std::time::Duration;
 /// # async fn run() -> Result<(), VkError> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
 /// resolve_comment(
 ///     "token",
+///     &crate::api::Endpoint::default(),
+///     #[cfg(feature = "unstable-rest-resolve")]
+///     None,
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     Some(String::from("Thanks")),
-///     Duration::from_secs(10),
-///     Duration::from_secs(5),
+///     ResolveOptions {
+///         transcript: Some(Path::new("graphql.jsonl")),
+///         message: Some(String::from("Thanks")),
+///         timeout: Duration::from_secs(10),
+///         connect_timeout: Duration::from_secs(5),
+///     },
 /// ).await?;
 /// # Ok(())
 /// # }
@@ -67,10 +120,10 @@ pub struct CommentRef<'a> {
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-rest-resolve")))]
 pub async fn resolve_comment(
     token: &str,
+    graphql_endpoint: &crate::api::Endpoint,
+    #[cfg(feature = "unstable-rest-resolve")] rest_endpoint: Option<&crate::api::Endpoint>,
     reference: CommentRef<'_>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-    #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
-    #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
+    options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
     let span = debug_span!(
         "resolve_comment",
@@ -79,21 +132,41 @@ pub async fn resolve_comment(
         pull_number = reference.pull_number,
         comment_id = reference.comment_id
     );
-    let _enter = span.enter();
-    #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
-        rest::post_reply(&rest_client, reference, body)
-            .instrument(debug_span!("post_reply"))
-            .await?;
+    async move {
+        #[cfg(feature = "unstable-rest-resolve")]
+        let ResolveOptions {
+            transcript,
+            message,
+            timeout,
+            connect_timeout,
+        } = options;
+        #[cfg(not(feature = "unstable-rest-resolve"))]
+        let ResolveOptions { transcript } = options;
+        let gql = build_graphql_client(token, transcript, graphql_endpoint)?;
+        let lookup =
+            graphql::get_thread_id(&gql, reference).instrument(debug_span!("thread_lookup"));
+        let reply = async {
+            #[cfg(feature = "unstable-rest-resolve")]
+            if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
+                let rest_client = rest::RestClient::new(
+                    token,
+                    rest_endpoint.map(crate::api::Endpoint::as_str),
+                    timeout,
+                    connect_timeout,
+                )?;
+                return rest::post_reply(&rest_client, reference, body)
+                    .instrument(debug_span!("post_reply"))
+                    .await;
+            }
+            Ok(false)
+        };
+        workflow::execute(lookup, reply, async |thread| {
+            graphql::resolve_thread(&gql, thread)
+                .instrument(debug_span!("resolve_thread"))
+                .await
+        })
+        .await
     }
-
-    let gql = GraphQLClient::new(token, None)?;
-    let thread_id = graphql::get_thread_id(&gql, reference)
-        .instrument(debug_span!("thread_lookup"))
-        .await?;
-    graphql::resolve_thread(&gql, &thread_id)
-        .instrument(debug_span!("resolve_thread"))
-        .await?;
-    Ok(())
+    .instrument(span)
+    .await
 }

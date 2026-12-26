@@ -125,6 +125,18 @@ that exercises the behaviour:
   `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
   what a user of the binary observes, such as an exit code or a document.
 
+The general-purpose scripted HTTP server lives in
+[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
+listener, bounded request capture, and response script are shared by the binary
+unit tests through `vk::test_utils::scripted_http` and by integration tests.
+Use it for ordinary request/response scenarios. Keep a scenario's specialized
+socket or stream helper where a stalled connection, truncated body, or other
+protocol failure is the behaviour under test. The shared Git repository builder
+lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
+`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
+helpers own only fixture setup and observation. Domain assertions remain in the
+test that states the behaviour.
+
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in
@@ -190,9 +202,10 @@ orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
 `commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
 repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
-review threads, reviews and banners and detecting a closed output pipe. The
-`diff`, `main` and `commands` modules hold their literal patterns as
-`Option<Regex>`, with a test that each compiles, and take the pattern as a
+review threads, reviews and banners. Its writers propagate I/O failures to
+`finish_output`, which treats a closed pipe as success only at the output
+boundary. The `diff`, `main` and `commands` modules hold their literal patterns
+as `Option<Regex>`, with a test that each compiles, and take the pattern as a
 parameter where a test must exercise the unavailable case. Keep changes within
 the module that owns the behaviour unless a shared abstraction has a clear
 reuse policy.
@@ -200,6 +213,13 @@ reuse policy.
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
+
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
 
 ### Filesystem access
 
@@ -285,14 +305,15 @@ Rules that hold across these modules:
   `graphql_client` derive there validates the query against the vendored schema
   and supplies its variables.
 - Every snapshot reader takes its token from `snapshot::Tokens`, which the
-  session builds, and passes each reply through `snapshot::response::usable`
-  before decoding it. A new reader uses both instead of repeating renewal or
-  status classification. `auth::TokenScope` names the repository and the read
-  permissions a target needs, and a target asks for nothing more. `Tokens`
-  renews five minutes before expiry plus up to a minute of jitter drawn once
-  for each invocation. Anything that keeps a connection open asks
-  `renewal_due_in` when it opens the connection and keeps that deadline,
-  because another reader may renew the shared token first.
+  session builds. REST replies pass through `snapshot::response::usable`; the
+  GraphQL reader uses the shared one-attempt decoder and maps its typed
+  failures to watch outcomes. A new reader uses these boundaries instead of
+  repeating renewal or status classification. `auth::TokenScope` names the
+  repository and the read permissions a target needs. `Tokens` renews five
+  minutes before expiry plus up to a minute of jitter drawn once for each
+  invocation. Anything that keeps a connection open asks `renewal_due_in` when
+  it opens the connection and keeps that deadline, because another reader may
+  renew the shared token first.
 - `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
   names some limits only in the body, in a 403 message or a GraphQL error of an
   answer with status 200, so it reads both, and `ApiClient::send` settles the
@@ -438,13 +459,45 @@ repository, comment, route, or raw-error values to metric cardinality. The
 module records metrics through the configured recorder and does not install a
 global recorder itself.
 
+### Integration test helpers
+
+Each integration binary includes only the helpers it calls. The shared
+`tests/utils/mod.rs` owns the loopback listener and shutdown handle. Include
+`capture.rs` beside it to inspect request bodies, `sequential.rs` to script
+plain responses, and `command.rs` to configure the executable. Request payload
+assertions specific to the end-to-end suite live in `tests/e2e/`. Each binary
+sets `cfg(test)`, so that flag cannot select individual consumers.
+
 ### GraphQL transport
 
-`src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
-bespoke GraphQL client. It supports HTTPS for production endpoints and plain
-HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the `backon` retry loop; the transport
-only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+`src/api/client/port.rs` defines one bounded GraphQL HTTP attempt: the caller
+supplies the serialized payload, operation name, and deadline; the adapter
+returns status, original headers, and at most one MiB of bytes. Adapters own
+their credentials and request admission. `GraphQlHttpResponse::from_parts`
+checks the same byte limit when an adapter supplies pre-collected bytes and
+returns a narrow size error that each adapter maps to its own typed failure.
+The pooled Hyper/rustls implementation in `transport.rs` supports HTTPS for
+production endpoints and plain HTTP for loopback tests. Its constructor is
+infallible and accepts validated endpoint and prepared headers; the VK
+composition owns the `vk/{version}` user agent.
+
+`http.rs` classifies completed responses without sending requests, and
+`decoder.rs` parses GraphQL envelopes without retry or transcript effects.
+`request_loop.rs` composes these steps under an explicit `None` or read-query
+retry policy. The direct `GraphQLClient` owns its transcript observer. The
+watch snapshot adapter calls `run_payload_once` with a no-op observer and sends
+through `watch::api::ApiClient::graphql`, which attaches the installation
+token, admits the attempt, settles its cost, and counts it. The one-attempt
+result distinguishes its typed adapter error from HTTP or GraphQL protocol
+errors, so an admission deferral stays an admission deferral. Its GraphQL
+transport has the same 30-second request deadline as watch's `HttpPort`. Only a
+parsed, matched named query can use read retries; unknown operations and
+mutations use one attempt. Typed errors cross the GraphQL boundary and convert
+to `VkError` at command boundaries.
+
+The GraphQL pool disables Hyper's implicit cancelled-request replay. The
+client's operation-aware loop is the only owner of GraphQL retries, so a
+mutation cannot be resent below its single-attempt policy.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read
@@ -452,9 +505,9 @@ future. Response collection is capped at one MiB before bytes are accumulated,
 so chunked and content-length responses cannot make the client retain an
 unbounded body.
 
-The transport's private context and collection helpers are only composed by one
-transport attempt. Do not call them from `GraphQLClient`: it retains ownership
-of retry, transcript, and HTTP-status policy.
+The transport's private context and collection helpers are composed by one
+attempt. Do not call them from response classification or decoding. Keep
+transcript writing and metrics outside the pure decoder.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
@@ -497,7 +550,18 @@ without a next cursor, and discards accumulated items if a request or mapping
 fails. It caps a traversal at 1,000 pages. The crate-visible `CursorHistory` is
 the single owner of cursor cycle detection: typed GraphQL paginators seed it
 with the request's initial cursor and record each returned cursor before a
-follow-up request. Only typed GraphQL paginators may use this history.
+follow-up request. Watch also uses this history for its ten-page, 1,000-record
+snapshot bound, while mapping a repeated cursor to incomplete evidence. A
+missing cursor remains a protocol failure.
+
+The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
+and pagination errors stay typed through retry classification;
+`src/graphql_error_adapter.rs` is the sole conversion to command diagnostics.
+The core owns `PageInfo`, `CursorHistory`, and `PaginationError` together.
+Feature adapters map nullable repository, pull request, and issue nodes to
+`MissingResource` before domain mapping, so a null node is not presented as a
+Serde failure. New GraphQL callers should preserve each `GraphQlProblem`'s
+type, message, path, and extensions rather than flattening them in the core.
 
 A traversal that a test needs to drive page by page is generic over a narrow
 fetcher trait defined in the same `wire` submodule. The trait's method takes
@@ -928,3 +992,24 @@ The shared collector checks the advertised length before reading and bounds the
 received bytes to one MiB even without a length. Adapters must keep body read
 errors distinct from size violations. A watch event stream remains an
 incremental reader with its own frame limits.
+
+### Authenticated API destinations
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` into GraphQL and optional resolve REST construction.
+The default client has no environment lookup. Keep installation credentials and
+reply account secrets in their existing adapters because those credentials have
+narrower origin and account constraints than personal tokens.
+
+### HTTP request and metric conventions
+
+GitHub adapters share the release user agent, API version, and REST write
+timeout defaults in `github_request`. Hand-built requests use its sensitive
+bearer header. Octocrab owns authentication for the optional REST reply.
+Adapters retain responsibility for destination policy and deadlines.
+`http_status::status_class` supplies the bounded response labels.
+
+Use dotted names under `vk.<command>` for new command metrics. Preserve
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` for existing
+dashboards until a separate migration is agreed.

@@ -4,13 +4,14 @@ use http::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 use tracing::warn;
 
-use super::types::{GraphQLError, Token};
-use crate::VkError;
+use super::types::Token;
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
-/// Maximum number of characters to keep when logging response body snippets.
+/// Maximum number of response body characters retained before truncation.
 ///
-/// The limit keeps large payloads readable in error messages and transcripts.
+/// Truncated snippets append an ellipsis, so the stored excerpt can reach this
+/// limit plus three characters.
 pub(super) const BODY_SNIPPET_LEN: usize = 500;
 /// Maximum number of characters to keep when logging request payload snippets.
 ///
@@ -85,56 +86,29 @@ pub(super) fn payload_snippet(payload: &Value) -> String {
     snippet(&json, REQUEST_SNIPPET_LEN)
 }
 
-/// Extract the operation name from a GraphQL query string.
-///
-/// Returns `None` when the input does not begin with a recognised operation
-/// prefix or when no name is present.
-pub(super) fn operation_name(query: &str) -> Option<&str> {
-    let trimmed = query.trim_start();
-    ["query", "mutation", "subscription"]
-        .into_iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix).and_then(name_after_keyword))
-}
-
-/// Read the operation name that follows an operation keyword.
-///
-/// `rest` is the text after the keyword. A valid delimiter must follow the
-/// keyword to avoid false positives like `queryX`.
-fn name_after_keyword(rest: &str) -> Option<&str> {
-    let first = rest.chars().next()?;
-    matches!(first, '{' | '(' | ' ' | '\n' | '\t' | '\r').then_some(())?;
-    rest.trim_start()
-        .split(|c: char| c.is_whitespace() || c == '(' || c == '{')
-        .next()
-        .filter(|s| !s.is_empty())
-}
-
-/// Convert GraphQL errors into a single `VkError` message.
-pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
-    let msg = errors
-        .into_iter()
-        .map(|e| e.message)
-        .collect::<Vec<_>>()
-        .join(", ");
-    VkError::ApiErrors(msg.boxed())
-}
-
 /// Build standard GraphQL headers with an optional authorization token.
-pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
+pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static("vk"));
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_static(crate::github_request::USER_AGENT_VALUE),
+    );
     headers.insert(
         ACCEPT,
         HeaderValue::from_static("application/vnd.github+json"),
     );
+    headers.insert(
+        "x-github-api-version",
+        HeaderValue::from_static(crate::github_request::API_VERSION),
+    );
     if !token.is_empty() {
-        let value =
-            format!("Bearer {}", token.as_str())
-                .parse()
-                .map_err(|e| VkError::RequestContext {
-                    context: "parse Authorization header".to_string().boxed(),
-                    source: Box::new(e),
-                })?;
+        let value = crate::github_request::bearer(token.as_str()).map_err(|e| {
+            GraphQlError::RequestBuild {
+                context: "parse Authorization header".to_string().boxed(),
+                source: Box::new(e),
+            }
+        })?;
+
         headers.insert(AUTHORIZATION, value);
     }
     Ok(headers)
@@ -144,10 +118,7 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
 mod tests {
     //! Tests for the GraphQL client helpers.
 
-    use super::{
-        GraphQLError, Token, build_headers, handle_graphql_errors, operation_name, payload_snippet,
-        snippet,
-    };
+    use super::{Token, build_headers, payload_snippet, snippet};
     use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
     use rstest::rstest;
     use serde_json::json;
@@ -160,15 +131,6 @@ mod tests {
     #[case("👍👍👍", 2, "👍👍...")]
     fn snippet_cases(#[case] text: &str, #[case] max: usize, #[case] expected: &str) {
         assert_eq!(snippet(text, max), expected);
-    }
-
-    #[rstest]
-    #[case("query RetryOp { __typename }", Some("RetryOp"))]
-    #[case("mutation UpdateThing { __typename }", Some("UpdateThing"))]
-    #[case("subscription OnEvent { __typename }", Some("OnEvent"))]
-    #[case("queryFoo { __typename }", None)]
-    fn operation_name_cases(#[case] query: &str, #[case] expected: Option<&str>) {
-        assert_eq!(operation_name(query), expected);
     }
 
     #[test]
@@ -197,19 +159,6 @@ mod tests {
     }
 
     #[test]
-    fn handle_graphql_errors_joins_messages() {
-        let err = handle_graphql_errors(vec![
-            GraphQLError {
-                message: "one".to_string(),
-            },
-            GraphQLError {
-                message: "two".to_string(),
-            },
-        ]);
-        assert_eq!(err.to_string(), "API errors: one, two");
-    }
-
-    #[test]
     fn build_headers_includes_base_headers_without_token() {
         let headers =
             build_headers(&Token::new("")).expect("failed to build headers without a token");
@@ -222,6 +171,12 @@ mod tests {
     fn build_headers_adds_authorization_with_token() {
         let headers =
             build_headers(&Token::new("token")).expect("failed to build headers with a token");
+        assert!(
+            headers
+                .get(AUTHORIZATION)
+                .is_some_and(::http::HeaderValue::is_sensitive),
+            "authorization must be sensitive"
+        );
         let auth = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())

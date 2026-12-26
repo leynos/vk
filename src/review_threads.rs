@@ -10,15 +10,12 @@
 
 use std::collections::HashSet;
 
-use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
-use crate::{GraphQLClient, VkError};
+use crate::{GraphQLClient, MissingResource, PageInfo, VkError};
 
 mod wire;
 
-pub use wire::{
-    CommentConnection, CommentQuery, PageInfo, ReviewComment, ReviewThread, ThreadsQuery, User,
-};
+pub use wire::{CommentConnection, CommentQuery, ReviewComment, ReviewThread, ThreadsQuery, User};
 use wire::{CommentNode, NodeWrapper, ThreadData, comment_query, threads_query};
 
 /// Options controlling which review threads to include.
@@ -99,21 +96,25 @@ pub async fn fetch_review_threads_with_options(
 ) -> Result<Vec<ReviewThread>, VkError> {
     // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
     // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
 
     let variables = threads_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number,
+        number: gql_number,
         cursor: None,
     };
 
     let threads = client
-        .paginate_operation_as::<ThreadsQuery, ThreadData, ReviewThread, _>(
+        .paginate_operation_as::<ThreadsQuery, ThreadData, ReviewThread, _, VkError>(
             variables,
             None,
             |data: ThreadData| {
-                let conn = data.repository.pull_request.review_threads;
+                let repository = data.repository.ok_or(MissingResource::Repository)?;
+                let pull_request = repository
+                    .pull_request
+                    .ok_or(MissingResource::PullRequest(number))?;
+                let conn = pull_request.review_threads;
                 Ok((conn.nodes, conn.page_info))
             },
         )
@@ -164,17 +165,14 @@ async fn fetch_all_comments(
             cursor: None,
         };
         let more = client
-            .paginate_operation_as::<CommentQuery, NodeWrapper<CommentNode>, ReviewComment, _>(
+            .paginate_operation_as::<CommentQuery, NodeWrapper<CommentNode>, ReviewComment, _, VkError>(
                 variables,
                 Some(cursor.to_string()),
                 |wrapper: NodeWrapper<CommentNode>| {
                     let conn = wrapper
                         .node
                         .ok_or_else(|| {
-                            VkError::BadResponse(
-                                format!("Missing comment node in response for thread {thread_id}")
-                                    .boxed(),
-                            )
+                            VkError::MissingThreadNode { thread_id: thread_id.into() }
                         })?
                         .comments;
                     Ok((conn.nodes, conn.page_info))

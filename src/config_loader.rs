@@ -14,7 +14,7 @@
 
 use crate::cli_args::GlobalArgs;
 use ortho_config::{
-    EnvSource, OrthoJsonMergeExt, ProcessEnv, ScanEnvSource,
+    EnvSource, OrthoJsonMergeExt, ScanEnvSource,
     declarative::{LayerComposition, MergeLayer, MergeProvenance},
 };
 use std::borrow::Cow;
@@ -23,20 +23,14 @@ use std::sync::Arc;
 
 mod subcommand;
 
-pub(crate) use subcommand::{load_subcommand_args, selected_config_path};
-
-/// Load global configuration layers without letting an empty CLI flatten group
-/// overwrite file or environment values.
-pub(crate) fn load_global_args_without_cli_overrides() -> ortho_config::OrthoResult<GlobalArgs> {
-    load_global_args_without_cli_overrides_from_process_args(
-        std::env::args_os(),
-        &Arc::new(ProcessEnv),
-    )
-}
+pub(crate) use subcommand::{
+    load_subcommand_args_with_env as load_subcommand_args,
+    selected_config_path_with_env as selected_config_path,
+};
 
 /// Preserve generated discovery overrides from the process argv while
 /// excluding subcommand tokens that `GlobalArgs` cannot parse on its own.
-fn load_global_args_without_cli_overrides_from_process_args<I, T, E>(
+pub(crate) fn load_global_args_without_cli_overrides_from_process_args<I, T, E>(
     args: I,
     env: &Arc<E>,
 ) -> ortho_config::OrthoResult<GlobalArgs>

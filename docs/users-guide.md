@@ -33,10 +33,25 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
-When GitHub refuses a GraphQL read for a rate limit, `vk` reports whether the
-limit is primary or secondary and gives the server's retry delay when known.
-Wait for that delay before repeating the command. `vk reply` stops after a
-rate-limited write and also reports its retry delay.
+When GitHub limits a GraphQL read, `vk` retries only if the server supplies a
+delay within its retry budget. Otherwise it reports the primary or secondary
+limit and the server's delay when known. Wait for that delay before repeating
+the command. A bad token produces an immediate authentication error. `vk reply`
+stops after a rate-limited write and also reports its retry delay.
+
+### Choose a trusted API destination
+
+By default, `pr`, `issue`, and `resolve` use GitHub's GraphQL endpoint.
+`GITHUB_GRAPHQL_URL` replaces the full URL. For the optional
+`resolve --message` REST request, `GITHUB_API_URL` replaces the API base. These
+overrides receive the personal token. Set them only in a trusted environment.
+They do not change the destinations for `reply` or `watch`.
+
+HTTPS endpoints may include GitHub Enterprise API paths. Reference parsing
+still uses GitHub.com syntax. For local simulations, HTTP is accepted only with
+a numeric loopback address such as `127.0.0.1` or `[::1]`. Replace remote HTTP
+overrides with HTTPS and remove embedded credentials, queries, and fragments
+before upgrading.
 
 ## Configure default values
 
@@ -77,6 +92,24 @@ a later list of the same key in the child are concatenated, parent first.
 Automatic discovery keeps the upstream overlay behaviour, where the child
 replaces the parent list. Environment and command-line lists replace either
 form.
+
+## Exit codes for `pr`, `issue`, and `resolve`
+
+| Exit | Meaning                                                                | Next action                                     |
+| ---- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| 0    | Success, including an empty selection.                                 | Consume the result.                             |
+| 1    | Transport, provider, or local output failure.                          | Inspect the diagnostic before retrying a write. |
+| 2    | Invalid input, invalid configuration, or missing required credentials. | Correct the invocation or settings.             |
+| 3    | The requested target was not found.                                    | Check the reference and access.                 |
+
+_Table 1: Command exits for reading and resolving discussions._
+
+When upgrading, adjust scripts that treated invalid references or configuration
+as exit 1. They now return 2. A missing explicit target returns 3 when a
+successful lookup establishes absence. HTTP failures, including 401 and 404,
+and incomplete comment searches return 1. The `watch` and `reply` sections
+describe their own exit codes. `context` returns 0 on success, 2 on a usage
+error and 1 on a generation or output error.
 
 ## Inspect pull request comments
 
@@ -133,10 +166,12 @@ You can also provide a full GitHub issue URL:
 vk issue https://github.com/leynos/vk/issues/42
 ```
 
-If the repository or issue does not exist, `vk issue` reports
-`issue #N not found`, where `N` is the requested number. Issue numbers must fit
-GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
-the request is sent.
+If the repository does not exist or is not visible, `vk issue` reports
+`repository not found`. If the issue is absent, it reports
+`issue #N not found`, where `N` is the requested number. Pull request commands
+similarly report `pull request #N not found` for an absent pull request. Issue
+numbers must fit GraphQL's signed 32-bit `Int` range; an out-of-range number is
+rejected before the request is sent.
 
 ## Focus on one discussion
 
@@ -147,8 +182,12 @@ vk pr 191#discussion_r123456789
 ```
 
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
-both resolved and unresolved threads are searched so the specific discussion
-can be found.
+both resolved and unresolved threads are searched. An outdated match prints a
+hint and exits successfully. Add `--show-outdated` (`-o`) to display it.
+
+**Migration for scripts.** A missing discussion now exits with status 3,
+including when the pull request has no threads. Previously it exited with
+status 0. Scripts can use status 3 to detect a stale or incorrect link.
 
 ## Resolve a review thread
 
@@ -158,9 +197,17 @@ Resolve a pull request review thread with:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 ```
 
-The resolver uses GitHub GraphQL. When `vk` is built with the
-`unstable-rest-resolve` feature, `-m` or `--message` posts a reply before
-resolving:
+The resolver first locates the thread through GitHub GraphQL. Default builds
+reject `-m` and `--message` with exit code 2 before sending a request. Use
+`vk reply` first and then `vk resolve`. Only builds with the optional feature
+apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
+also apply to `vk reply`. Other commands reject explicit timeout options with
+exit code 2. Remove them from shared command aliases and global configuration
+and supply them only for REST writes. Watch and context do not load global
+configuration.
+
+When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
+`--message` posts a reply before resolving:
 
 ```bash
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
@@ -178,7 +225,21 @@ including connection, request, and response handling; its default is 10 seconds.
 seconds. A 404 response from the reply endpoint emits a warning and continues
 with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
-the diagnostic.
+the diagnostic. If the reply succeeded but resolution could not be confirmed,
+check the thread and retry resolution without `--message` to avoid a duplicate.
+
+The global `--transcript PATH` option, also configurable through
+`VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
+as JSON Lines. Each entry contains the request payload and up to 500 characters
+of the response body, with a trailing `...` appended when truncated; a
+transport failure, including a response-body read failure after headers arrive,
+produces no entry for that attempt. REST reply traffic is not included. The
+transcript file is created or truncated before the GraphQL lookup starts, and
+its entries contain request and response data that may include sensitive
+repository content; protect the file accordingly. If the transcript cannot be
+opened, `vk` emits a `WARN` event and continues without recording, matching the
+other GraphQL commands. The default log filter shows errors only; set
+`RUST_LOG=warn` (or a more specific filter) to see the warning.
 
 A reply read that loses its connection while collecting a response reports
 `response_read_failed`. A body exceeding one MiB reports `response_too_large`.
@@ -762,6 +823,10 @@ Ignore fields that are not described here, and use `schema_version`, not
 `kind`, to detect a change of format.
 
 ## Troubleshoot terminal output
+
+For `pr` and `issue`, a reader closing a pipe early ends output quietly and
+successfully. Other output failures, including a full disk, cause a non-zero
+exit. A pull request reference must resolve before the opening banner appears.
 
 `vk` renders comments with terminal Markdown and uses emoji to make output
 easier to scan. If these render as unexpected characters, use a UTF-8 locale:
