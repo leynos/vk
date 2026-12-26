@@ -58,6 +58,7 @@ fn budget_for<'a>(
 /// fake clock's epoch.
 fn reporting(remaining: u32) -> RateReport {
     RateReport {
+        points: None,
         limit: Some(5000),
         remaining: Some(remaining),
         reset_at: DateTime::<Utc>::from_timestamp(3600, 0),
@@ -369,3 +370,6 @@ async fn a_cooldown_is_counted_by_whether_the_ledger_kept_it(
         "a cooldown is counted once, by whether the ledger kept it"
     );
 }
+
+#[path = "cost_tests.rs"]
+mod costs;

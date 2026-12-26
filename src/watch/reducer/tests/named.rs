@@ -178,7 +178,10 @@ fn fetch_failures_are_classified(#[case] failure: FetchFailure, #[case] stop: Op
 
 #[test]
 fn a_deferred_read_is_waited_out_and_named_if_the_deadline_comes() {
-    let reason = DeferralReason::Reserve;
+    let reason = crate::watch::budget::Deferral {
+        reason: DeferralReason::Reserve,
+        until: None,
+    };
     let mut state = WatchState::new(HeadPolicy::Pin(None));
     let (ticket, _) = fetched(&state.step(Input::Start));
 

@@ -109,8 +109,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         }
     }
 
-    /// A reservation for one unit, distinct from every other this process
-    /// or another has made.
+    /// Start with one unit until the ledger supplies an operation estimate.
     fn lease(&self, now: DateTime<Utc>) -> Lease {
         let sequence = self.next_lease.get();
         self.next_lease.set(sequence.wrapping_add(1));
@@ -125,16 +124,16 @@ impl<'a, C: Clock> FileBudget<'a, C> {
     fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let now = self.clock.now();
         let key = self.key(bucket);
-        let lease = self.lease(now);
+        let mut lease = self.lease(now);
         let lease_id = lease.id.clone();
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {
             ledger.prune(now);
-            ledger
-                .allowances
-                .entry(key.clone())
-                .or_default()
-                .admit(lease, now, policy)
+            let allowance = ledger.allowances.entry(key.clone()).or_default();
+            if bucket.family == Family::Graphql {
+                lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
+            }
+            allowance.admit(lease, now, policy)
         });
         match admitted {
             Ok(Ok(())) => Ok(Reservation { key, lease_id }),
@@ -178,6 +177,7 @@ fn observed(report: &RateReport, now: DateTime<Utc>) -> Observed {
         Pause::Unspecified => Some(now + UNSPECIFIED_PAUSE),
     });
     Observed {
+        points: report.points,
         limit: report.limit,
         remaining: report.remaining,
         reset_at: report.reset_at,

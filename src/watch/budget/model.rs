@@ -39,6 +39,8 @@ use super::{Deferral, DeferralReason};
 /// What a response said about the allowance it was charged to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Observed {
+    /// Reported point cost when this is a GraphQL operation.
+    pub(crate) points: Option<u32>,
     /// Size of the allowance.
     pub(crate) limit: Option<u32>,
     /// Units GitHub says remain.
@@ -52,6 +54,9 @@ pub(crate) struct Observed {
 /// What this host believes about one rate-limit bucket.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct Allowance {
+    /// Most recent cost of the sole watch rollup operation in this bucket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) estimated_points: Option<u32>,
     /// Size of the allowance, once observed.
     #[serde(default)]
     pub(crate) limit: Option<u32>,
@@ -212,11 +217,15 @@ impl Allowance {
         self.refresh(now);
         // A reservation that already expired was charged when it expired.
         let position = self.leases.iter().position(|lease| lease.id == lease_id);
-        let cost = position.map_or(0, |index| self.leases.remove(index).cost);
+        let cost = position.map_or(0, |index| {
+            let reserved = self.leases.remove(index).cost;
+            observed.and_then(|seen| seen.points).unwrap_or(reserved)
+        });
         let Some(observed) = observed else {
             self.charge(cost);
             return;
         };
+        self.estimated_points = observed.points.or(self.estimated_points);
         self.record(cost, observed);
     }
 

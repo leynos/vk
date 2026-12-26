@@ -29,6 +29,7 @@ fn lease(id: &str, expires: i64) -> Lease {
 /// A response reporting `remaining` of 5,000 in the window ending at 3,600.
 fn reported(remaining: u32) -> Observed {
     Observed {
+        points: None,
         limit: Some(5000),
         remaining: Some(remaining),
         reset_at: Some(at(3600)),

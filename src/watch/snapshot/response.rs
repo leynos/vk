@@ -26,7 +26,7 @@ pub(crate) fn answered(
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
         ApiError::InvalidRequest => FetchFailure::InvalidRequest,
         ApiError::Http(HttpError::BodyTooLarge) => FetchFailure::Protocol,
-        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral),
     })?;
     if is_rate_limited(&response) || response.status().is_server_error() {
         return Err(FetchFailure::Transient);
