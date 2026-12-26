@@ -79,21 +79,24 @@ pub async fn resolve_comment(
         pull_number = reference.pull_number,
         comment_id = reference.comment_id
     );
-    let _enter = span.enter();
-    #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
-        rest::post_reply(&rest_client, reference, body)
-            .instrument(debug_span!("post_reply"))
-            .await?;
-    }
+    async move {
+        #[cfg(feature = "unstable-rest-resolve")]
+        if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
+            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+            rest::post_reply(&rest_client, reference, body)
+                .instrument(debug_span!("post_reply"))
+                .await?;
+        }
 
-    let gql = GraphQLClient::new(token, None)?;
-    let thread_id = graphql::get_thread_id(&gql, reference)
-        .instrument(debug_span!("thread_lookup"))
-        .await?;
-    graphql::resolve_thread(&gql, &thread_id)
-        .instrument(debug_span!("resolve_thread"))
-        .await?;
-    Ok(())
+        let gql = GraphQLClient::new(token, None)?;
+        let thread_id = graphql::get_thread_id(&gql, reference)
+            .instrument(debug_span!("thread_lookup"))
+            .await?;
+        graphql::resolve_thread(&gql, &thread_id)
+            .instrument(debug_span!("resolve_thread"))
+            .await?;
+        Ok(())
+    }
+    .instrument(span)
+    .await
 }
