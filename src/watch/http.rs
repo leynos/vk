@@ -10,17 +10,12 @@
 
 use std::time::Duration;
 
+use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::{Request, Response};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper_rustls::HttpsConnector;
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use thiserror::Error;
 
-/// Largest response body collected for one short request (one MiB).
-pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 /// Deadline for one short request, covering connection and body.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -84,7 +79,7 @@ pub(crate) trait StreamPort {
 /// Production transport: a pooled Hyper client over rustls.
 pub(crate) struct HyperHttp {
     /// Pooled client shared by every watch request.
-    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    client: Pool,
 }
 
 impl HyperHttp {
@@ -94,13 +89,8 @@ impl HyperHttp {
     /// servers use it; the API origin is validated before any request is
     /// built, so production traffic is always `https://`.
     pub(crate) fn new() -> Self {
-        let connector = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
         Self {
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            client: bounded_http::client(None, RetryCancelled::Enabled),
         }
     }
 
@@ -120,18 +110,12 @@ impl HyperHttp {
 
 /// Collect a response body, up to the bound for a short request.
 async fn collect(response: Response<Incoming>) -> Result<Response<Bytes>, HttpError> {
-    let (parts, body) = response.into_parts();
-    let collected = Limited::new(body, MAX_RESPONSE_BODY_BYTES)
-        .collect()
+    bounded_http::collect_bounded(response)
         .await
-        .map_err(|error| {
-            if error.is::<http_body_util::LengthLimitError>() {
-                HttpError::BodyTooLarge
-            } else {
-                HttpError::Transport
-            }
-        })?;
-    Ok(Response::from_parts(parts, collected.to_bytes()))
+        .map_err(|error| match error {
+            bounded_http::BodyError::TooLarge => HttpError::BodyTooLarge,
+            bounded_http::BodyError::Read(_) => HttpError::Transport,
+        })
 }
 
 /// Whether `response` is the start of an event stream.

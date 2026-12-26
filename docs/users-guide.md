@@ -180,6 +180,10 @@ with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic.
 
+A reply read that loses its connection while collecting a response reports
+`response_read_failed`. A body exceeding one MiB reports `response_too_large`.
+A known refusal such as HTTP 403 still takes precedence over a failed read.
+
 ### GraphQL networking limitations
 
 The GraphQL client sends requests directly through Hyper and rustls. It does

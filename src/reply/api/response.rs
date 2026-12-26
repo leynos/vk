@@ -1,8 +1,8 @@
 //! Decode bounded REST responses and classify HTTP failures.
 
 use super::super::Failure;
+use crate::bounded_http::{BodyError, collect_bounded};
 use http::{HeaderMap, StatusCode};
-use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes};
 use serde_json::Value;
 use std::time::SystemTime;
@@ -73,16 +73,18 @@ where
     {
         return Err(failure);
     }
-    let body = match Limited::new(response.into_body(), 1_048_576)
-        .collect()
+    let body = collect_bounded(response)
         .await
-    {
-        Ok(body) => body.to_bytes(),
-        Err(_) => {
-            return Err(refusal(status, &headers, &[], observed)
-                .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large")));
-        }
-    };
+        .map_err(|error| {
+            refusal(status, &headers, &[], observed).unwrap_or_else(|| {
+                let code = match error {
+                    BodyError::TooLarge => "response_too_large",
+                    BodyError::Read(_) => "response_read_failed",
+                };
+                Failure::new("upstream_unavailable", code)
+            })
+        })?
+        .into_body();
     if let Some(failure) = refusal(status, &headers, &body, observed) {
         return Err(failure);
     }
@@ -111,6 +113,52 @@ mod tests {
         pin::Pin,
         task::{Context, Poll},
     };
+
+    /// Fail after receipt of a successful response head.
+    struct Dropped;
+
+    impl Body for Dropped {
+        type Data = Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            Poll::Ready(Some(Err(std::io::ErrorKind::UnexpectedEof.into())))
+        }
+    }
+
+    #[rstest]
+    #[case(200, "response_read_failed")]
+    #[case(403, "permission_denied")]
+    #[tokio::test]
+    async fn dropped_body_preserves_known_refusals(#[case] status: u16, #[case] expected: &str) {
+        let response = http::Response::builder()
+            .status(status)
+            .body(Dropped)
+            .expect("valid status");
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("dropped response");
+        assert_eq!(
+            failure.code, expected,
+            "wrong dropped-body diagnostic for {status}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_body_has_a_distinct_diagnostic() {
+        let size = crate::bounded_http::MAX_RESPONSE_BODY_BYTES + 1;
+        let response = http::Response::new(Full::new(Bytes::from(vec![0; size])));
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("oversized response");
+        assert_eq!(
+            failure.code, "response_too_large",
+            "size exceeded before parsing"
+        );
+    }
 
     /// Body that never yields a frame after the headers are available.
     struct Stalled;

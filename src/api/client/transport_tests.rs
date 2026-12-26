@@ -1,6 +1,6 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
-use super::MAX_RESPONSE_BODY_BYTES;
+use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use crate::{
     VkError,
     api::{GraphQLClient, RetryConfig},
