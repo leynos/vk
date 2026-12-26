@@ -31,21 +31,22 @@ pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
         head_sha: head.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
-        attempt: None,
-        jobs: Vec::new(),
-        checks: states
-            .iter()
-            .enumerate()
-            .map(|(index, state)| CheckRecord {
-                name: format!("check-{index}"),
-                kind: CheckKind::CheckRun,
-                state: *state,
-                url: None,
-                app: None,
-                app_id: None,
-                is_required: None,
-            })
-            .collect(),
+
+        evidence: crate::watch::snapshot::Evidence::PullRequest(
+            states
+                .iter()
+                .enumerate()
+                .map(|(index, state)| CheckRecord {
+                    name: format!("check-{index}"),
+                    kind: CheckKind::CheckRun,
+                    state: *state,
+                    url: None,
+                    app: None,
+                    app_id: None,
+                    is_required: None,
+                })
+                .collect(),
+        ),
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
     }

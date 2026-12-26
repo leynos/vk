@@ -48,7 +48,10 @@ fn pending_status() -> Snapshot {
 /// A pending snapshot whose checks are all of `kind`.
 fn pending_of(kind: CheckKind) -> Snapshot {
     let mut snapshot = pending();
-    for check in &mut snapshot.checks {
+    let crate::watch::snapshot::Evidence::PullRequest(records) = &mut snapshot.evidence else {
+        panic!("fixture requires pull request checks")
+    };
+    for check in records {
         check.kind = kind;
     }
     snapshot

@@ -380,14 +380,13 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
             }
             is_first_page = false;
         };
+        let checks = current_runs(read, &superseded.clone().unwrap_or_default());
         Ok(Snapshot {
             requirements: None,
             head_sha,
-            attempt: None,
             base,
             pr_state,
-            checks: current_runs(read, &superseded.clone().unwrap_or_default()),
-            jobs: Vec::new(),
+            evidence: crate::watch::snapshot::Evidence::PullRequest(checks),
             completeness: bounded_by_suites(completeness, superseded.as_ref()),
             observed_at: self.clock.now(),
         })

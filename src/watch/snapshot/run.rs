@@ -253,9 +253,12 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
             head_sha: run.head_sha,
             base: Base::default(),
             pr_state: PrState::Open,
-            attempt: Some(run.run_attempt),
-            checks: vec![evidence],
-            jobs,
+
+            evidence: crate::watch::snapshot::Evidence::Run {
+                attempt: run.run_attempt,
+                run: Box::new(evidence),
+                jobs,
+            },
             completeness,
             observed_at: self.clock.now(),
         })

@@ -140,7 +140,7 @@ fn check_verdict(
         Verdict::Failed => Evaluation::Failed,
     };
     prop_assert_eq!(
-        evaluate(&snapshot.checks),
+        evaluate(snapshot.checks()),
         expected,
         "INV-complete: evidence disagrees"
     );

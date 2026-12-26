@@ -130,16 +130,19 @@ where
             Some(requirements) => requirements,
             None => self.refreshed(&snapshot.base).await?,
         };
-        let mut checks = select(&requirements, &snapshot.checks);
+        let mut checks = select(&requirements, snapshot.checks());
         let may_end_the_watch =
             evaluate(&checks) != Evaluation::Pending || snapshot.pr_state != PrState::Open;
         if was_remembered && may_end_the_watch {
             // A verdict or a stop may follow this snapshot, and either must
             // rest on the policy as it is now, not as it was minutes ago.
             requirements = self.refreshed(&snapshot.base).await?;
-            checks = select(&requirements, &snapshot.checks);
+            checks = select(&requirements, snapshot.checks());
         }
-        snapshot.checks = checks;
+        let crate::watch::snapshot::Evidence::PullRequest(records) = &mut snapshot.evidence else {
+            return Err(FetchFailure::Protocol);
+        };
+        *records = checks;
         requirements.sort();
         snapshot.requirements = Some(requirements);
         Ok(snapshot)

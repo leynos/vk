@@ -174,7 +174,10 @@ fn a_read_that_finds_nothing_new_reports_no_tally() {
 /// `name`, selected by a requirement for it that is bound to `app_id`.
 fn passing_required(name: &str, app_id: Option<u64>) -> Snapshot {
     let mut snapshot = passing_on_base("main", "b1");
-    for check in &mut snapshot.checks {
+    let crate::watch::snapshot::Evidence::PullRequest(records) = &mut snapshot.evidence else {
+        panic!("fixture requires pull request checks")
+    };
+    for check in records {
         name.clone_into(&mut check.name);
     }
     snapshot.requirements = Some(vec![Requirement {

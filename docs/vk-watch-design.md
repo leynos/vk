@@ -231,6 +231,20 @@ timer, credential refresh, admission decision, and cancellation. Network and
 rendering adapters supply or consume these values; neither decides whether the
 checks passed.
 
+### Composition and observation
+
+The entry adapter translates command options into watch transport and colour
+policies. Its source factory selects one snapshot reader after authentication
+and shares the request budget and counters with the event listener. The session
+drives that reader through `SnapshotSource`. The reducer owns the last reported
+transport and attachment count. Telemetry observes its fallback transitions and
+uses the same bounded HTTP status labels as the other command adapters.
+
+Pull request evidence holds the checks used for both evaluation and display.
+Run evidence bundles the attempt, one authoritative run record, and its jobs.
+Only the run record determines the verdict, even when a job fails or the jobs
+list is empty.
+
 ### Target and evidence identities
 
 For a PR, retain the repository ID, PR number, head SHA, base identity,

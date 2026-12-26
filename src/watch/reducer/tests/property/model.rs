@@ -54,7 +54,7 @@ impl Subject {
     /// The subject of `snapshot`.
     pub(super) fn of(snapshot: &Snapshot) -> Self {
         let mut evidence: Vec<String> = snapshot
-            .checks
+            .checks()
             .iter()
             .map(|check| check.name.clone())
             .collect();
@@ -62,7 +62,7 @@ impl Subject {
         Self {
             head: snapshot.head_sha.clone(),
             base: snapshot.base.clone(),
-            evaluation: evaluate(&snapshot.checks),
+            evaluation: evaluate(snapshot.checks()),
             evidence,
             requirements: snapshot.requirements.clone(),
         }

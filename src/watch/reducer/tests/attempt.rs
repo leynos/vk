@@ -26,9 +26,15 @@ fn job(name: &str, state: CheckState) -> CheckRecord {
 /// A snapshot of a run on `attempt` whose own state is `run_state`.
 fn run_on(attempt: u64, run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
     Snapshot {
-        attempt: Some(attempt),
-        jobs,
-        ..snapshot(HEAD, &[run_state])
+        evidence: crate::watch::snapshot::Evidence::Run {
+            attempt,
+            jobs,
+            run: Box::new(CheckRecord {
+                kind: CheckKind::WorkflowRun,
+                ..job("CI", run_state)
+            }),
+        },
+        ..snapshot(HEAD, &[])
     }
 }
 
@@ -274,7 +280,7 @@ proptest! {
             if let Some(outcome) = finished(&effects) {
                 let is_for_pinned_attempt = matches!(
                     outcome,
-                    Outcome::Completed { snapshot, .. } if snapshot.attempt == Some(pinned)
+                    Outcome::Completed { snapshot, .. } if snapshot.attempt() == Some(pinned)
                 );
                 prop_assert!(is_for_pinned_attempt, "unexpected ending: {:?}", outcome);
                 break;

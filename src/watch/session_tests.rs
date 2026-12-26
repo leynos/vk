@@ -118,11 +118,14 @@ async fn run_with<F: Future<Output = ()>>(
     let session = Session {
         plan,
         host: &host,
-        http,
+        sources: crate::watch::entry::sources::Sources {
+            http,
+            host: &host,
+            counts: &counts,
+            budget: wiring.budget,
+        },
         clock: &clock,
         provider: wiring.provider,
-        counts: &counts,
-        budget: wiring.budget,
         capability: &capability,
         mode: wiring.mode,
         style: Style::decorated(false),

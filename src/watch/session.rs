@@ -11,11 +11,11 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 
-use super::api::{ApiClient, RequestCounts};
 use super::auth::{InstallationCredential, TokenProvider};
-use super::budget::{Budget, StreamCapability};
+use super::budget::StreamCapability;
 use super::clock::Clock;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
+use super::entry::sources::Sources;
 use super::host_config::HostConfig;
 use super::http::{HttpPort, StreamPort};
 use super::observe::{Feeds, Hints, Limits, NoHints, Observation, ProgressSink, observe};
@@ -26,12 +26,12 @@ use super::output::human::{
 use super::output::result::{Provenance, ResultDocument};
 use super::output::stream::{StreamContext, StreamProgress};
 use super::plan::{OutputMode, WatchPlan};
-use super::policy::RequiredSnapshots;
+
+use super::plan::TransportPolicy;
 use super::reducer::{Outcome, StreamPolicy, Transport, Verdict};
-use super::snapshot::{GraphqlSnapshots, RunSnapshots, Snapshot, SnapshotSource, Tokens};
+use super::snapshot::{Snapshot, SnapshotSource, Tokens};
 use super::stream::{self, Listener};
 use super::target::Target;
-use crate::cli_args::TransportPolicy;
 
 /// Everything one observation needs.
 pub(crate) struct Session<'a, H, C, P> {
@@ -40,15 +40,11 @@ pub(crate) struct Session<'a, H, C, P> {
     /// Trusted host settings.
     pub(crate) host: &'a HostConfig,
     /// Transport for watch requests.
-    pub(crate) http: &'a H,
+    pub(crate) sources: Sources<'a, H>,
     /// Time source; its epoch is the start of the invocation.
     pub(crate) clock: &'a C,
     /// Source of installation tokens.
     pub(crate) provider: &'a P,
-    /// Request counters for this invocation.
-    pub(crate) counts: &'a RequestCounts,
-    /// Request allowance shared with other processes on this host.
-    pub(crate) budget: &'a dyn Budget,
     /// What this host knows about event streams.
     pub(crate) capability: &'a dyn StreamCapability,
     /// Output framing.
@@ -122,37 +118,13 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             self.plan.token_scope(),
             credential,
         );
-        match &self.plan.target {
-            Target::PullRequest(target) => {
-                let observed = GraphqlSnapshots {
-                    target,
-                    api: self.api(),
-                    counts: self.counts,
-                    clock: self.clock,
-                    tokens: &tokens,
-                };
-                if !self.plan.is_required_selection {
-                    return self.watch_pull_request(&observed, &tokens, reporting).await;
-                }
-                let required = RequiredSnapshots::new(observed, target, self.api(), &tokens);
-                self.watch_pull_request(&required, &tokens, reporting).await
-            }
-            Target::Run(target) => {
-                let source = RunSnapshots::new(target, self.api(), self.clock, &tokens);
-                self.observe_reporting(&source, &mut NoHints, reporting)
-                    .await
-            }
-        }
+        let source = self.sources.reader(self.plan, self.clock, &tokens);
+        self.watch_source(&source, &tokens, reporting).await
     }
 
-    /// A request builder for this invocation's host, counters and budget.
-    fn api(&self) -> ApiClient<'_, H> {
-        ApiClient::new(self.http, &self.host.api_origin, self.counts, self.budget)
-    }
-
-    /// Observe a pull request through `source`, listening for events beside
+    /// Observe a target through `source`, listening for events beside
     /// it unless the plan polls.
-    async fn watch_pull_request<S, F>(
+    async fn watch_source<S, F>(
         &self,
         source: &S,
         tokens: &Tokens<'_, C, P>,
@@ -168,7 +140,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                 .await;
         }
         let listener = Listener {
-            api: self.api(),
+            api: self.sources.api(),
             tokens,
             clock: self.clock,
             capability: self.capability,
@@ -268,7 +240,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     target: &self.plan.target,
                     app_id: &self.host.app_id,
                     installation_id,
-                    requests: self.counts,
+                    requests: self.sources.counts,
                     limit,
                     transport,
                     reconnects,

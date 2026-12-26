@@ -1,7 +1,8 @@
 //! Tests for invocation validation.
 
+use super::TransportPolicy;
 use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
-use crate::cli_args::{TransportPolicy, WatchArgs};
+use crate::cli_args::WatchArgs;
 use crate::cli_common::duration::DEFAULT_TIMEOUT;
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, REQUIRED_CHECKS_PERMISSIONS};
 use crate::watch::diagnostic::Diagnostic;

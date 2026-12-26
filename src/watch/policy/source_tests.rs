@@ -57,17 +57,17 @@ impl SnapshotSource for &Observed {
         ready(Ok(Snapshot {
             requirements: None,
             head_sha: "a".repeat(40),
-            attempt: None,
+
             base: Base {
                 ref_name: "main".to_owned(),
                 sha: self.base_sha.borrow().clone(),
             },
             pr_state: self.pr_state.get(),
-            checks: vec![
+            evidence: crate::watch::snapshot::Evidence::PullRequest(vec![
                 record("build", self.build.get()),
                 record("optional", CheckState::Failure),
-            ],
-            jobs: Vec::new(),
+            ]),
+
             completeness: self.completeness.get(),
             observed_at: chrono::DateTime::UNIX_EPOCH,
         }))
@@ -171,7 +171,7 @@ fn last(results: &[Result<Snapshot, FetchFailure>]) -> &Result<Snapshot, FetchFa
 fn summary(result: &Result<Snapshot, FetchFailure>) -> Vec<(String, CheckKind, CheckState)> {
     let snapshot = result.as_ref().expect("a snapshot is read");
     snapshot
-        .checks
+        .checks()
         .iter()
         .map(|check| (check.name.clone(), check.kind, check.state))
         .collect()
@@ -387,7 +387,7 @@ async fn a_pull_request_that_is_not_open_is_still_held_to_the_policy(#[case] sta
 
     let snapshot = first(&results).as_ref().expect("the snapshot is read");
     let names: Vec<&str> = snapshot
-        .checks
+        .checks()
         .iter()
         .map(|check| check.name.as_str())
         .collect();

@@ -30,9 +30,8 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
         head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
-        attempt: None,
-        jobs: Vec::new(),
-        checks,
+
+        evidence: crate::watch::snapshot::Evidence::PullRequest(checks),
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
     }
@@ -222,9 +221,12 @@ fn run_snapshot(run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
         ..check("CI", run_state)
     };
     Snapshot {
-        attempt: Some(3),
-        jobs,
-        ..snapshot(vec![run])
+        evidence: crate::watch::snapshot::Evidence::Run {
+            attempt: 3,
+            jobs,
+            run: Box::new(run),
+        },
+        ..snapshot(vec![])
     }
 }
 

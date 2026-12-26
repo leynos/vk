@@ -185,11 +185,14 @@ async fn refused<P: TokenProvider>(
     let session = Session {
         plan,
         host: &host,
-        http: &FakeHttp::default(),
+        sources: crate::watch::entry::sources::Sources {
+            http: &FakeHttp::default(),
+            host: &host,
+            counts: &counts,
+            budget: &budget,
+        },
         clock,
         provider,
-        counts: &counts,
-        budget: &budget,
         capability: &capability,
         mode: OutputMode::Json,
         style: Style::PLAIN,

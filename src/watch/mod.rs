@@ -41,7 +41,20 @@ pub(crate) mod telemetry {
     use metrics::{counter, histogram};
 
     use super::reducer::{StreamLoss, StreamSignal};
-    use crate::api::status_class;
+    use crate::http_status::status_class;
+
+    /// Observe the signal and the transition the reducer accepted separately.
+    pub(crate) fn record_transition(
+        signal: Option<StreamSignal>,
+        fallback: Option<(StreamLoss, u32)>,
+    ) {
+        if let Some(signal) = signal {
+            record_stream_signal(signal);
+        }
+        if let Some((loss, attachments)) = fallback {
+            record_stream_fallback(loss, attachments);
+        }
+    }
 
     /// Requests sent, by family, outcome, and status class.
     const REQUEST_COUNT: &str = "vk.watch.requests.total";

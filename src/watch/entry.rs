@@ -26,8 +26,10 @@ use super::sanitize::for_display;
 use super::session::Session;
 use super::target::Target;
 use crate::VkError;
-use crate::cli_args::watch::ColorPolicy;
-use crate::cli_args::{TransportPolicy, WatchArgs};
+mod arguments;
+pub(crate) mod sources;
+use super::plan::{ColorPolicy, TransportPolicy};
+use crate::cli_args::WatchArgs;
 use crate::cli_common::{cancellation, early_mode::EarlyMode};
 use crate::config_loader;
 
@@ -102,11 +104,14 @@ async fn observe_target(
     let session = Session {
         plan: &plan,
         host: &host,
-        http: &http,
+        sources: crate::watch::entry::sources::Sources {
+            http: &http,
+            host: &host,
+            counts: &counts,
+            budget: &budget,
+        },
         clock: &clock,
         provider: &provider,
-        counts: &counts,
-        budget: &budget,
         capability: &budget,
         mode,
         style: style_of(&plan, env, streams.is_stdout_terminal),

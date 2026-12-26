@@ -181,32 +181,38 @@ pub(crate) struct Requirement {
     pub(crate) app_id: Option<u64>,
 }
 
+/// Evidence determines both the verdict input and the displayed records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Evidence {
+    /// A pull request is judged by the checks that are shown.
+    PullRequest(Vec<CheckRecord>),
+    /// GitHub decides the verdict. A job can fail without failing the run.
+    Run {
+        /// Attempt that supplied the jobs.
+        attempt: u64,
+        /// Authoritative run verdict.
+        run: Box<CheckRecord>,
+        /// Job details to display.
+        jobs: Vec<CheckRecord>,
+    },
+}
+
 /// One complete or explicitly partial read of a watch target.
-///
-/// For a pull request, `checks` are its head commit's checks and statuses.
-/// For a workflow run, `checks` holds the run itself, `attempt` says which
-/// attempt was read, and `jobs` lists that attempt's jobs for display.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     /// Full SHA of the commit the evidence belongs to: the pull request head
     /// when the read began, or the commit a run was started for.
     pub(crate) head_sha: String,
-    /// Attempt of a workflow run that was read; `None` for a pull request.
-    pub(crate) attempt: Option<u64>,
     /// What the pull request would merge into when the read began.
     pub(crate) base: Base,
     /// Lifecycle state of the pull request.
     pub(crate) pr_state: PrState,
     /// The evidence a verdict is decided on.
-    pub(crate) checks: Vec<CheckRecord>,
+    pub(crate) evidence: Evidence,
     /// The requirements `checks` was selected by, sorted; `None` when every
     /// check observed is judged. Two reads under different requirements are
     /// not reads of the same subject, even if they select the same checks.
     pub(crate) requirements: Option<Vec<Requirement>>,
-    /// Jobs of a workflow run attempt. They are reported, not evaluated:
-    /// GitHub decides whether a run passed, and a job that is allowed to
-    /// fail does not fail its run.
-    pub(crate) jobs: Vec<CheckRecord>,
     /// Whether `checks` is the whole evidence.
     pub(crate) completeness: Completeness,
     /// When the read finished.
@@ -214,13 +220,32 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    /// The records to count and list for a reader: a run's jobs, or a pull
-    /// request's checks.
+    /// Evaluate the run itself even when it has no jobs.
+    pub(crate) fn checks(&self) -> &[CheckRecord] {
+        match &self.evidence {
+            Evidence::PullRequest(checks) => checks,
+            Evidence::Run { run, .. } => std::slice::from_ref(run.as_ref()),
+        }
+    }
+    /// Show jobs for a run and checks for a pull request.
     pub(crate) fn reported(&self) -> &[CheckRecord] {
-        if self.attempt.is_some() {
-            &self.jobs
-        } else {
-            &self.checks
+        match &self.evidence {
+            Evidence::PullRequest(checks) => checks,
+            Evidence::Run { jobs, .. } => jobs,
+        }
+    }
+    /// A pull request has no attempt number.
+    pub(crate) fn attempt(&self) -> Option<u64> {
+        match &self.evidence {
+            Evidence::Run { attempt, .. } => Some(*attempt),
+            Evidence::PullRequest(_) => None,
+        }
+    }
+    /// A run always has one verdict record.
+    pub(crate) fn run_state(&self) -> Option<CheckState> {
+        match &self.evidence {
+            Evidence::Run { run, .. } => Some(run.state),
+            Evidence::PullRequest(_) => None,
         }
     }
 }

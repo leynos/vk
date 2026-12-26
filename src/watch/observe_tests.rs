@@ -39,20 +39,21 @@ fn snapshot(states: &[CheckState]) -> Snapshot {
         head_sha: HEAD.to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
-        attempt: None,
-        jobs: Vec::new(),
-        checks: states
-            .iter()
-            .map(|state| CheckRecord {
-                name: "check".to_owned(),
-                kind: CheckKind::CheckRun,
-                state: *state,
-                url: None,
-                app: None,
-                app_id: None,
-                is_required: None,
-            })
-            .collect(),
+
+        evidence: crate::watch::snapshot::Evidence::PullRequest(
+            states
+                .iter()
+                .map(|state| CheckRecord {
+                    name: "check".to_owned(),
+                    kind: CheckKind::CheckRun,
+                    state: *state,
+                    url: None,
+                    app: None,
+                    app_id: None,
+                    is_required: None,
+                })
+                .collect(),
+        ),
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
     }

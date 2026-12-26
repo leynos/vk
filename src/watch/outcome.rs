@@ -162,9 +162,8 @@ mod tests {
             head_sha: "1".repeat(40),
             pr_state: PrState::Open,
             base: Base::default(),
-            attempt: None,
-            jobs: Vec::new(),
-            checks: vec![CheckRecord {
+
+            evidence: crate::watch::snapshot::Evidence::PullRequest(vec![CheckRecord {
                 name: "build".to_owned(),
                 kind: CheckKind::CheckRun,
                 state: CheckState::Pending,
@@ -172,7 +171,7 @@ mod tests {
                 app: None,
                 app_id: None,
                 is_required: None,
-            }],
+            }]),
             completeness: Completeness::Complete,
             observed_at: DateTime::<Utc>::UNIX_EPOCH,
         }
@@ -235,11 +234,17 @@ mod tests {
             is_required: None,
         };
         let last = Snapshot {
-            attempt: Some(1),
-            jobs: vec![
-                job("build", CheckState::Success),
-                job("test", CheckState::Pending),
-            ],
+            evidence: crate::watch::snapshot::Evidence::Run {
+                attempt: 1,
+                run: Box::new(CheckRecord {
+                    kind: CheckKind::WorkflowRun,
+                    ..job("CI", CheckState::Pending)
+                }),
+                jobs: vec![
+                    job("build", CheckState::Success),
+                    job("test", CheckState::Pending),
+                ],
+            },
             ..pending_snapshot()
         };
         let diagnostic = stop_diagnostic(Stop::Timeout {

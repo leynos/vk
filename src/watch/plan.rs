@@ -6,16 +6,35 @@
 
 use std::time::Duration;
 
+use crate::cli_common::duration::DurationError;
 use thiserror::Error;
 
 use super::auth::{AuthError, REQUIRED_CHECKS_PERMISSIONS, TokenScope};
 use super::diagnostic::Diagnostic;
 use super::outcome::requirements_unavailable;
 use super::reducer::{HeadPolicy, PolicyLoss};
-use super::target::{SUPPORTED_RESOURCES, Target, TargetError, parse_target};
-use crate::cli_args::watch::ColorPolicy;
-use crate::cli_args::{TransportPolicy, WatchArgs};
-use crate::cli_common::duration::{DEFAULT_TIMEOUT, DurationError, parse_timeout};
+use super::target::{SUPPORTED_RESOURCES, Target, TargetError};
+
+/// Validated transport preference for a watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TransportPolicy {
+    /// Prefer a stream where supported.
+    Auto,
+    /// Require an event stream.
+    Sse,
+    /// Read periodically without a stream.
+    Poll,
+}
+/// Validated colour preference for a watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ColorPolicy {
+    /// Follow terminal and environment settings.
+    Auto,
+    /// Use colour even in pipes.
+    Always,
+    /// Emit plain output.
+    Never,
+}
 
 /// Check records displayed when `--limit` is absent.
 pub(crate) const DEFAULT_LIMIT: u32 = 50;
@@ -150,20 +169,6 @@ impl From<UsageError> for Diagnostic {
     }
 }
 
-/// The first option given that only makes sense for a pull request.
-///
-/// A workflow run is one execution of one commit: it has no required-check
-/// set to select and no head that can move.
-fn pull_request_only_flag(args: &WatchArgs) -> Option<&'static str> {
-    [
-        ("--required", args.required),
-        ("--expect-head", args.expect_head.is_some()),
-        ("--follow-head", args.follow_head),
-    ]
-    .into_iter()
-    .find_map(|(flag, is_given)| is_given.then_some(flag))
-}
-
 impl WatchPlan {
     /// What a token must be able to read for this watch.
     ///
@@ -210,56 +215,6 @@ impl WatchPlan {
             Target::Run(run) => run.attempt,
             Target::PullRequest(_) => None,
         }
-    }
-
-    /// Validate merged arguments.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`UsageError`] naming the first invalid input.
-    pub(crate) fn from_args(
-        args: &WatchArgs,
-        has_cli_personal_token: bool,
-    ) -> Result<Self, UsageError> {
-        if has_cli_personal_token {
-            return Err(UsageError::PersonalTokenConflict);
-        }
-        let target = parse_target(&args.target)?;
-        if let (Target::Run(_), Some(flag)) = (&target, pull_request_only_flag(args)) {
-            return Err(UsageError::PullRequestOnly { flag });
-        }
-        let expected_head = args
-            .expect_head
-            .as_deref()
-            .map(|sha| CommitSha::parse(sha).ok_or(UsageError::InvalidExpectHead))
-            .transpose()?;
-        let head_policy = match (args.follow_head, expected_head) {
-            (true, Some(_)) => return Err(UsageError::HeadPolicyConflict),
-            (true, None) => HeadPolicy::Follow,
-            (false, expected) => HeadPolicy::Pin(expected.map(CommitSha::into_inner)),
-        };
-        if args.stream && !args.json {
-            return Err(UsageError::StreamWithoutJson);
-        }
-        let timeout = args
-            .timeout
-            .as_deref()
-            .map_or(Ok(DEFAULT_TIMEOUT), parse_timeout)?;
-        let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=MAX_LIMIT).contains(&limit) {
-            return Err(UsageError::InvalidLimit);
-        }
-        Ok(Self {
-            target,
-            head_policy,
-            is_required_selection: args.required,
-            transport: args.transport.unwrap_or(TransportPolicy::Auto),
-            timeout,
-            limit,
-            is_stream: args.stream,
-            color: args.color.unwrap_or(ColorPolicy::Auto),
-            is_plain: args.plain,
-        })
     }
 }
 
