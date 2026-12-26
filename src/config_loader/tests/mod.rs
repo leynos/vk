@@ -5,10 +5,9 @@
 //! selector tests pin v0.12.0's fail-closed policy: a non-empty
 //! `VK_CONFIG_PATH` must load even when an automatic candidate exists.
 
-use super::{
-    global_discovery_args_from_iter, load_global_args_without_cli_overrides_from_process_args,
-};
+use super::load_global_args_without_cli_overrides;
 use crate::cli_args::GlobalArgs;
+use clap::Parser;
 use ortho_config::MapEnv;
 use ortho_config::{EnvSource, ScanEnvSource};
 use std::ffi::OsString;
@@ -42,7 +41,7 @@ fn load_bare_vk<E>(env: E) -> ortho_config::OrthoResult<GlobalArgs>
 where
     E: EnvSource + ScanEnvSource + 'static,
 {
-    load_global_args_without_cli_overrides_from_process_args([OsString::from("vk")], &Arc::new(env))
+    load_global_args_without_cli_overrides(None, &Arc::new(env))
 }
 
 /// A configuration file written for one test case.
@@ -85,15 +84,21 @@ where
 {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let env = Arc::new(sandbox_env(dir.path()));
-    let global =
-        load_global_args_without_cli_overrides_from_process_args(configure(dir.path()), &env)
-            .expect("load global args");
+    let global = load_global_args_without_cli_overrides(
+        crate::Cli::try_parse_from(configure(dir.path()))
+            .expect("valid CLI")
+            .config_path
+            .as_deref(),
+        &env,
+    )
+    .expect("load global args");
     (dir, global)
 }
 
 #[test]
 fn load_global_args_without_cli_overrides_defaults_cleanly() {
-    let (_sandbox, global) = setup_global_args_without_cli_overrides(|_| [OsString::from("vk")]);
+    let (_sandbox, global) =
+        setup_global_args_without_cli_overrides(|_| [OsString::from("vk"), OsString::from("pr")]);
     assert!(global.repo.is_none());
     assert!(global.github_token.is_none());
     assert!(global.transcript.is_none());
@@ -134,15 +139,8 @@ fn a_cli_selector_wins_over_an_environment_selector_when_both_load() {
     );
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &env_path);
 
-    let global = load_global_args_without_cli_overrides_from_process_args(
-        [
-            OsString::from("vk"),
-            OsString::from("--config-path"),
-            cli_path.into_os_string(),
-        ],
-        &Arc::new(env),
-    )
-    .expect("load global args");
+    let global = load_global_args_without_cli_overrides(Some(&cli_path), &Arc::new(env))
+        .expect("load global args");
 
     assert_eq!(
         global.repo.as_deref(),
@@ -275,11 +273,8 @@ fn an_empty_cli_selector_fails_closed() {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let env = Arc::new(sandbox_env(dir.path()));
 
-    let err = load_global_args_without_cli_overrides_from_process_args(
-        [OsString::from("vk"), OsString::from("--config-path=")],
-        &env,
-    )
-    .expect_err("an empty CLI selector must fail the load");
+    let err = load_global_args_without_cli_overrides(Some(Path::new("")), &env)
+        .expect_err("an empty CLI selector must fail the load");
     let rendered = format!("{err}");
     assert!(
         rendered.contains("config-path") || rendered.contains("configuration path is empty"),
@@ -289,71 +284,35 @@ fn an_empty_cli_selector_fails_closed() {
 
 #[test]
 fn literal_arguments_after_the_terminator_are_not_selectors() {
-    let filtered = global_discovery_args_from_iter([
-        OsString::from("vk"),
-        OsString::from("pr"),
-        OsString::from("1"),
-        OsString::from("--"),
-        OsString::from("--config-path=missing.toml"),
-    ]);
-
-    assert_eq!(
-        filtered,
-        vec![OsString::from("vk")],
-        "the terminator must stop selector extraction so literal file filters survive",
+    let cli = crate::Cli::try_parse_from(["vk", "pr", "1", "--", "--config-path=missing.toml"])
+        .expect("literal file filter");
+    assert!(
+        cli.config_path.is_none(),
+        "a file filter cannot select configuration"
     );
 }
 
-/// A joined selector whose path is not valid Unicode must survive extraction.
 #[cfg(unix)]
 #[test]
 fn joined_and_separate_selectors_preserve_non_unicode_paths() {
     use std::os::unix::ffi::OsStringExt;
-
-    let path = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff]);
+    let path = OsString::from_vec(b"config-\xff.toml".to_vec());
     let mut joined = OsString::from("--config-path=");
     joined.push(&path);
-
-    let joined_args = global_discovery_args_from_iter([OsString::from("vk"), joined.clone()]);
-    let separate_args = global_discovery_args_from_iter([
-        OsString::from("vk"),
-        OsString::from("--config-path"),
-        path.clone(),
-    ]);
-
-    assert_eq!(
-        joined_args,
-        vec![OsString::from("vk"), joined],
-        "the joined selector must preserve its non-Unicode path",
-    );
-    assert_eq!(
-        separate_args,
-        vec![OsString::from("vk"), OsString::from("--config-path"), path,],
-        "the separate selector must preserve its non-Unicode value",
-    );
-}
-
-#[test]
-fn config_path_forms_survive_global_argument_extraction() {
-    let filtered = global_discovery_args_from_iter([
-        OsString::from("vk"),
-        OsString::from("--config-path"),
-        OsString::from("first.toml"),
-        OsString::from("--config-path=second.toml"),
-        OsString::from("pr"),
-        OsString::from("1"),
-    ]);
-
-    assert_eq!(
-        filtered,
-        vec![
-            OsString::from("vk"),
-            OsString::from("--config-path"),
-            OsString::from("first.toml"),
-            OsString::from("--config-path=second.toml"),
-        ],
-        "both selector spellings must survive while subcommand tokens are dropped",
-    );
+    for selector in [
+        vec![joined.clone()],
+        vec![OsString::from("--config-path"), path.clone()],
+    ] {
+        let args = [OsString::from("vk"), OsString::from("pr")]
+            .into_iter()
+            .chain(selector);
+        let cli = crate::Cli::try_parse_from(args).expect("a non-Unicode path is valid");
+        assert_eq!(
+            super::discovery_args(cli.config_path.as_deref()),
+            [OsString::from("vk"), joined.clone()],
+            "preserve selector bytes"
+        );
+    }
 }
 
 /// An environment whose working directory cannot be read.

@@ -160,14 +160,19 @@ bound, and `tests/ui/missing_required_schema.rs` pins the compile-time failure.
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
 `VK_CONFIG_PATH` unset or empty to use automatic discovery; an empty
-`--config-path=` is rejected because the option requires a non-empty path.
-`src/config_loader.rs` preserves the generated `--config-path` argument and
-filters the empty CLI flatten group, while `ortho_config` v0.12.0 owns the
-required-candidate and path-anchoring rules. The outer `Cli` in `src/main.rs`
-exposes the hidden, global `--config-path` option so the selector is reachable
-before or after the subcommand. Do not reintroduce application-level selector
-pre-validation; it duplicates the upstream read and can drift from the upstream
-Windows path contract.
+`--config-path=` is rejected because the option requires a non-empty path. Only
+clap parses the original selector. The global loader in `src/config_loader.rs`
+rebuilds one joined argument from the parsed path and filters the empty CLI
+flatten group, while `ortho_config` v0.12.0 owns the required-candidate and
+path-anchoring rules. The outer `Cli` in `src/main.rs` exposes the hidden,
+global `--config-path` option so the selector is reachable before or after the
+subcommand. Do not reintroduce application-level selector pre-validation; it
+duplicates the upstream read and can drift from the upstream Windows path
+contract.
+
+Only the process entry point may use `cli_common::early_mode` before parsing to
+choose the framing of a parse error. It must work even when clap returns no
+argument values. Configuration discovery always uses the parsed path.
 
 `src/config_loader/subcommand.rs` applies the selector to subcommand
 configuration. Upstream subcommand discovery reads only automatic candidates,
