@@ -1,6 +1,6 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
-use super::MAX_RESPONSE_BODY_BYTES;
+use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use crate::test_utils::scripted_http::serve_loopback;
 use crate::{
     VkError,
@@ -25,12 +25,14 @@ use tokio::{
 };
 
 /// Full body for a normal scripted response.
-pub(super) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
+pub(in crate::api::client) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
     Full::new(data.into())
 }
 
 /// Start a loopback server for the transport edge case under test.
-pub(super) fn start_loopback_server<F, Fut, B>(handler: F) -> (SocketAddr, JoinHandle<()>)
+pub(in crate::api::client) fn start_loopback_server<F, Fut, B>(
+    handler: F,
+) -> (SocketAddr, JoinHandle<()>)
 where
     F: Fn(Request<Incoming>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
@@ -161,7 +163,14 @@ async fn transport_preserves_non_success_status_and_body_snippet() {
         .expect_err("non-success response fails");
     stop_loopback_server(server_task).await;
 
-    assert_request_context(&error, &["status 502", "upstream is unavailable"]);
+    assert!(
+        matches!(error, VkError::HttpStatus(502, _)),
+        "completed HTTP response must retain its status: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("upstream is unavailable"),
+        "bounded body snippet must remain visible: {error}"
+    );
 }
 #[tokio::test]
 async fn transport_times_out_before_receiving_response_headers() {

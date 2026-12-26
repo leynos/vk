@@ -33,6 +33,12 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+When GitHub limits a GraphQL read, `vk` retries only if the server supplies a
+delay within its retry budget. Otherwise it reports the primary or secondary
+limit and the server's delay when known. Wait for that delay before repeating
+the command. A bad token produces an immediate authentication error. `vk reply`
+stops after a rate-limited write and also reports its retry delay.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is
@@ -174,6 +180,10 @@ seconds. A 404 response from the reply endpoint emits a warning and continues
 with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic.
+
+A reply read that loses its connection while collecting a response reports
+`response_read_failed`. A body exceeding one MiB reports `response_too_large`.
+A known refusal such as HTTP 403 still takes precedence over a failed read.
 
 ### GraphQL networking limitations
 

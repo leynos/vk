@@ -121,19 +121,6 @@ impl ErrorReply {
     }
 }
 
-/// The pause a `retry-after` header asks for.
-fn retry_after(response: &Response<Bytes>) -> Option<Duration> {
-    response
-        .headers()
-        .get("retry-after")?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-        .map(Duration::from_secs)
-}
-
 /// Interpret a reply that is neither a subscription nor a stream.
 pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
     let status = response.status();
@@ -145,7 +132,10 @@ pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
     if is_passing {
         return Refusal::Retry {
             loss: StreamLoss::Disconnected,
-            after: retry_after(response),
+            after: crate::github_rate_limit::retry_after(
+                response.headers(),
+                std::time::SystemTime::now(),
+            ),
         };
     }
     let reply = ErrorReply::of(response);

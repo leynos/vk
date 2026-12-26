@@ -59,6 +59,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/commands/`: Command handlers and command-level orchestration.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
+- `src/github_rate_limit.rs` interprets GitHub rate-limit responses for the
+  GraphQL, reply, and watch adapters.
 - `src/printer/`: Terminal output formatting and presentation logic.
 - `src/ref_parser/`: GitHub reference parsing and Git integration helpers.
 - `src/reply/` owns comment validation, composition, the reply use case,

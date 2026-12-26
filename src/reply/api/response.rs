@@ -1,11 +1,13 @@
 //! Decode bounded REST responses and classify HTTP failures.
 
 use super::super::Failure;
+use crate::bounded_http::{BodyError, collect_bounded};
 use http::{HeaderMap, StatusCode};
-use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+
+use crate::github_rate_limit;
 
 /// Classify a definite write refusal from status and available headers.
 ///
@@ -20,10 +22,10 @@ pub(super) fn refusal(
     if !status.is_client_error() {
         return None;
     }
-    if is_rate_limited(status, headers, body) {
+    if let Some(limit) = github_rate_limit::classify(status, headers, body, observed) {
         let mut failure = Failure::new("rate_limited", "rate_limited");
         failure.mark_retryable();
-        failure.set_retry_after(retry_after(headers, observed));
+        failure.set_retry_after(limit.retry_after_seconds(observed));
         return Some(failure);
     }
     Some(match status {
@@ -32,61 +34,6 @@ pub(super) fn refusal(
         StatusCode::NOT_FOUND | StatusCode::GONE => Failure::target("target_gone"),
         _ => Failure::new("failed", "rejected"),
     })
-}
-
-/// Detect primary, secondary, or content rate-limit signals.
-fn is_rate_limited(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> bool {
-    status == StatusCode::TOO_MANY_REQUESTS
-        || (status == StatusCode::FORBIDDEN
-            && (headers.contains_key("retry-after")
-                || headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0")
-                || rate_limit_message(body)))
-}
-
-/// Only GitHub's decoded message can distinguish a secondary limit from
-/// ordinary permission denial. Other fields may describe unrelated limits.
-fn rate_limit_message(body: &[u8]) -> bool {
-    /// Only the top-level error message affects retry policy.
-    #[derive(serde::Deserialize)]
-    struct ErrorBody {
-        /// Decoded message, which may contain escaped whitespace.
-        message: String,
-    }
-
-    serde_json::from_slice::<ErrorBody>(body)
-        .is_ok_and(|error| error.message.to_ascii_lowercase().contains("rate limit"))
-}
-
-/// Derive the remaining wait from Retry-After or the primary reset time.
-/// For example, a reset sixty seconds before observation means zero wait.
-fn retry_after(headers: &HeaderMap, observed: SystemTime) -> Option<u64> {
-    let now = epoch_seconds(observed);
-    if let Some(value) = headers
-        .get("retry-after")
-        .and_then(|value| value.to_str().ok())
-    {
-        if let Ok(delay) = value.parse::<u64>() {
-            return Some(delay);
-        }
-        if let Ok(date) = httpdate::parse_http_date(value) {
-            return Some(epoch_seconds(date).saturating_sub(now));
-        }
-    }
-    let reset = headers
-        .get("x-ratelimit-reset")?
-        .to_str()
-        .ok()?
-        .parse::<u64>()
-        .ok()?;
-    Some(reset.saturating_sub(now))
-}
-
-/// Round down the observation so a partial second of waiting counts in full.
-fn epoch_seconds(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
 }
 
 /// Retain a preflight refusal if the body cannot refine it by the deadline.
@@ -126,16 +73,18 @@ where
     {
         return Err(failure);
     }
-    let body = match Limited::new(response.into_body(), 1_048_576)
-        .collect()
+    let body = collect_bounded(response)
         .await
-    {
-        Ok(body) => body.to_bytes(),
-        Err(_) => {
-            return Err(refusal(status, &headers, &[], observed)
-                .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large")));
-        }
-    };
+        .map_err(|error| {
+            refusal(status, &headers, &[], observed).unwrap_or_else(|| {
+                let code = match error {
+                    BodyError::TooLarge => "response_too_large",
+                    BodyError::Read(_) => "response_read_failed",
+                };
+                Failure::new("upstream_unavailable", code)
+            })
+        })?
+        .into_body();
     if let Some(failure) = refusal(status, &headers, &body, observed) {
         return Err(failure);
     }
@@ -158,12 +107,58 @@ mod tests {
     use http_body_util::Full;
     use hyper::body::Frame;
     use rstest::rstest;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
     use std::{
         convert::Infallible,
         pin::Pin,
         task::{Context, Poll},
     };
+
+    /// Fail after receipt of a successful response head.
+    struct Dropped;
+
+    impl Body for Dropped {
+        type Data = Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            Poll::Ready(Some(Err(std::io::ErrorKind::UnexpectedEof.into())))
+        }
+    }
+
+    #[rstest]
+    #[case(200, "response_read_failed")]
+    #[case(403, "permission_denied")]
+    #[tokio::test]
+    async fn dropped_body_preserves_known_refusals(#[case] status: u16, #[case] expected: &str) {
+        let response = http::Response::builder()
+            .status(status)
+            .body(Dropped)
+            .expect("valid status");
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("dropped response");
+        assert_eq!(
+            failure.code, expected,
+            "wrong dropped-body diagnostic for {status}"
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_body_has_a_distinct_diagnostic() {
+        let size = crate::bounded_http::MAX_RESPONSE_BODY_BYTES + 1;
+        let response = http::Response::new(Full::new(Bytes::from(vec![0; size])));
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("oversized response");
+        assert_eq!(
+            failure.code, "response_too_large",
+            "size exceeded before parsing"
+        );
+    }
 
     /// Body that never yields a frame after the headers are available.
     struct Stalled;

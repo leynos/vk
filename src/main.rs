@@ -1,22 +1,20 @@
-//! Entry point for the `vk` command line tool.
-//!
-//! This module defines CLI structure, error types, and the main entry point.
-//! Subcommand execution lives in dedicated modules for clarity.
+//! CLI grammar, error types, and the command execution entry point.
 
+mod agent_context;
 pub mod api;
+mod auth;
 #[path = "bool_predicates_lib.rs"]
 mod bool_predicates;
+mod bounded_http;
 mod boxed;
+mod branch_pr;
 mod cli_args;
 mod cli_common;
 mod commands;
-// configuration helpers have been folded into `ortho_config`
-mod agent_context;
-mod auth;
-mod branch_pr;
 mod config_loader;
 mod diff;
 mod fs_access;
+mod github_rate_limit;
 mod html;
 mod issues;
 #[cfg(test)]
@@ -47,8 +45,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use thiserror::Error;
 
 use agent_context::write_context;
@@ -139,6 +136,9 @@ pub enum VkError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// A completed GraphQL request failed with an HTTP status.
+    #[error("HTTP status {0}: {1}")]
+    HttpStatus(u16, Box<str>),
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,

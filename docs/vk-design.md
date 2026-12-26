@@ -192,6 +192,19 @@ response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
 
+`src/github_rate_limit.rs` owns GitHub's shared rate-limit interpretation for
+GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
+body, and observation time. It has no transport or credential dependency.
+Adapters may call it after a response arrives, then apply their own policy.
+GraphQL uses a bounded server-directed retry or reports the delay, watch
+updates its allowance and stream pause, and reply stops after a refused write.
+A 403 without a rate-limit signal remains a permission refusal. `Retry-After`
+accepts seconds and HTTP dates, with a reset time as a fallback. Watch pauses
+until that reset only when the remaining allowance is zero; reply and GraphQL
+report the delay on a refusal. ADR 0008 records the shared interpretation and
+amends ADR 001's historical retry-preservation constraint for explicit rate
+limits.
+
 ## Utility
 
 Splitting the printing logic into reusable `write_*` functions enables testing
@@ -268,17 +281,31 @@ classDiagram
 
 ## GraphQL Error Handling
 
-GraphQL requests are retried when a network error occurs or the response lacks
-data. Retry behaviour is configurable through `RetryConfig`, covering the
-number of attempts, the base delay for the exponential backoff, and whether to
-apply jitter. By default, the client tries an operation up to five times,
-waiting `200ms * 2^attempt` with full jitter supplied by `backon` so concurrent
-callers spread out as delays grow. Empty responses include the HTTP status, the
-operation name, and a short response-body snippet to aid triage. Error contexts
-also carry a redacted snippet of the request payload, replacing sensitive
-fields such as `token` with `<redacted>`. Paginated operations discard partial
-results when a later request or mapping fails, preserving all-or-nothing
-semantics.
+Only a parsed, named GraphQL query may retry. `graphql-parser`, already used
+transitively by query code generation, is a direct runtime dependency for this
+decision. A mutation, subscription, malformed document or unmatched operation
+is sent once so an ambiguous write cannot be replayed. ADR 0009 records the
+policy and amends ADR 001 and ADR 0008.
+
+Typed transport causes distinguish request construction, connection, timeout,
+body limit and body-read failures. A query retries connection, timeout and
+body-read failures, HTTP 5xx, and a response lacking data. A request that
+cannot be built, an oversized body, or an ordinary HTTP 4xx fails at once.
+Completed HTTP failures retain their numeric status; HTTP 401 also names
+authentication. HTML-looking malformed successful responses retain the
+historical transient treatment. A server-named primary or secondary limit uses
+`Retry-After` or the reset time only when that delay fits the remaining
+`request_timeout` wait budget. Without a usable bounded delay, the client
+reports the refusal and any known delay.
+
+`RetryConfig` controls the number of retries, the base exponential delay,
+jitter and the timeout of each HTTP attempt. By default, a query can retry five
+times with a 200 ms base delay and full jitter from `backon`; accumulated
+server-directed rate waits may total at most 30 seconds. Empty responses
+include the HTTP status, operation name and a bounded body snippet. Error
+contexts carry a redacted request snippet, replacing sensitive fields such as
+`token` with `<redacted>`. Paginated operations discard partial results when a
+later request or mapping fails, preserving all-or-nothing semantics.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.

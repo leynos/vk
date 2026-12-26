@@ -19,6 +19,32 @@ use std::sync::{
 };
 use tokio::{task::JoinHandle, time::Duration};
 
+/// Add an attempt index to the shared listener for retry policy tests.
+pub(super) fn create_test_server<F, Fut, B>(
+    respond: F,
+) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>)
+where
+    F: Fn(usize) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
+    B: hyper::body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let count = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&count);
+    let (address, join) = super::transport::tests::start_loopback_server(move |_| {
+        respond(hits.fetch_add(1, Ordering::SeqCst))
+    });
+    let retry = RetryConfig {
+        base_delay: Duration::from_millis(1),
+        jitter: false,
+        ..RetryConfig::default()
+    };
+    let client =
+        GraphQLClient::with_endpoint_retry("token", format!("http://{address}"), None, retry)
+            .expect("create client");
+    (client, join, count)
+}
+
 fn start_server(responses: Vec<String>) -> TestClient {
     test_utils::start_server(responses)
 }
@@ -96,12 +122,61 @@ pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<Vec<Value>>>, expect
 /// Build the `{"query", "variables", "operationName"}` envelope the retired
 /// string-based `run_query` produced, for driving [`GraphQLClient::run_payload`]
 /// directly in the characterization tests below.
-fn payload_for(op_name: &str) -> Value {
+pub(super) fn payload_for(op_name: &str) -> Value {
     serde_json::json!({
         "query": format!("query {op_name} {{ __typename }}"),
         "variables": {},
         "operationName": op_name,
     })
+}
+
+#[rstest::rstest]
+#[case::secondary_message(
+    StatusCode::FORBIDDEN,
+    None,
+    r#"{"message":"You have exceeded a secondary rate limit"}"#,
+    None
+)]
+#[case::retry_hint(StatusCode::TOO_MANY_REQUESTS, Some("60"), "{}", Some(60))]
+#[tokio::test]
+async fn rate_limit_response_stops_after_one_attempt(
+    #[case] status: StatusCode,
+    #[case] hint: Option<&'static str>,
+    #[case] body: &'static str,
+    #[case] expected_delay: Option<u64>,
+) {
+    let (client, join, requests) = create_test_server(move |_| async move {
+        let mut response = Response::builder().status(status);
+        if let Some(hint) = hint {
+            response = response.header("retry-after", hint);
+        }
+        Ok::<_, Infallible>(
+            response
+                .body(super::transport::tests::body(body))
+                .expect("build rate response"),
+        )
+    });
+    let error = client
+        .run_payload::<Value>(&payload_for("RateLimited"), "RateLimited")
+        .await
+        .expect_err("rate limit must stop the read");
+    let VkError::RequestContext { source, .. } = &error else {
+        panic!("rate limit must have request context: {error:?}");
+    };
+    let limit = source
+        .downcast_ref::<crate::github_rate_limit::RateLimitError>()
+        .expect("rate-limit source must be typed");
+    assert_eq!(
+        limit.retry_after_seconds, expected_delay,
+        "rate-limit diagnostic must retain the server delay"
+    );
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "a rate limit is not retried blindly"
+    );
+    join.abort();
+    let _ = join.await;
 }
 #[tokio::test]
 async fn run_payload_retries_missing_data() {

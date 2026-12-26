@@ -7,6 +7,10 @@ after reviewing the ExecPlan draft: octocrab for the REST resolve path, a
 direct hyper transport inside the bespoke GraphQL client (removing reqwest), and
 `graphql_client` codegen for compile-time-checked GraphQL queries.
 
+Amended by ADR-0008 (2026-12-26).
+
+Amended by ADR-0009 (2026-12-26).
+
 ## Date
 
 2026-07-09.
@@ -180,3 +184,14 @@ To keep extraction cheap, `vk`-specific coupling (`VkError` and
 `vk::environment`) is confined to the edges of the transport and typed modules
 rather than woven through them. Extraction itself is out of scope for this
 decision.
+
+## Amendments
+
+ADR-0008 narrows the historical retry-preservation requirement for GitHub rate
+limits. A response with explicit rate-limit evidence now reports the server's
+delay instead of entering the GraphQL client's generic retry loop. The original
+transport and code-generation decisions remain in effect.
+
+ADR-0009 replaces the historical retry classification with typed HTTP and
+transport failures and forbids replay of an ambiguous mutation. The earlier
+behaviour-preservation constraint remains a record of the transport migration.

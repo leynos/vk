@@ -464,8 +464,16 @@ sets `cfg(test)`, so that flag cannot select individual consumers.
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the `backon` retry loop; the transport
-only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+transcripts, non-2xx classification, and the retry loop using `backon` delays;
+the transport only executes one HTTP attempt and maps typed transport failures
+into `VkError::RequestContext`. The parser in
+`src/api/client/operation_kind.rs` permits retries only for a matched named
+query; unknown operations use a single attempt. Completed HTTP status failures
+have their own numeric `VkError::HttpStatus` variant.
+
+The GraphQL pool disables Hyper's implicit cancelled-request replay. The
+client's operation-aware loop is the only owner of GraphQL retries, so a
+mutation cannot be resent below its single-attempt policy.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read
@@ -934,3 +942,18 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+## Bounded HTTP responses
+
+The GraphQL, watch and reply adapters use `src/bounded_http.rs` to build
+separate Hyper pools. Each adapter owns its credentials, request deadlines and
+error mapping. Reply sets a connection timeout and disables automatic replay of
+cancelled requests, preserving ADR 005. Watch and GraphQL keep their overall
+deadlines and Hyper's default cancellation policy. The global connection
+timeout remains a REST option. GraphQL callers need a single operation budget
+across attempts before accepting a separate connection limit.
+
+The shared collector checks the advertised length before reading and bounds the
+received bytes to one MiB even without a length. Adapters must keep body read
+errors distinct from size violations. A watch event stream remains an
+incremental reader with its own frame limits.
