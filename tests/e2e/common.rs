@@ -1,12 +1,4 @@
-//! Shared end-to-end test utilities: fixtures, helpers, and mock infrastructure.
-//!
-//! This module provides common building blocks for e2e tests, including git
-//! repository fixtures and helper functions for setting up test scenarios.
-//!
-//! Each test spawns a [`third-wheel`](https://crates.io/crates/third-wheel)
-//! Man-in-the-Middle proxy that intercepts outbound GitHub requests. This
-//! proxy serves canned responses from `tests/fixtures` so the suite runs in a
-//! fully hermetic and deterministic manner.
+//! Shared Git fixtures and loopback HTTP support for end-to-end tests.
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -20,10 +12,18 @@ mod capfs;
 #[path = "../utils/mod.rs"]
 pub mod utils;
 
-pub use utils::{
-    set_sequential_responder, set_sequential_responder_with_assert, start_mitm, start_mitm_capture,
-    vk_cmd,
-};
+#[path = "../utils/capture.rs"]
+pub(super) mod capture;
+#[path = "../utils/command.rs"]
+mod command;
+#[path = "../utils/sequential.rs"]
+mod sequential;
+
+pub use super::assert_requests::set_sequential_responder_with_assert;
+pub use capture::start_mitm_capture;
+pub use command::vk_cmd;
+pub use sequential::set_sequential_responder;
+pub use utils::start_mitm;
 
 /// Initialize a git repository in the given directory and set HEAD appropriately.
 ///

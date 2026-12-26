@@ -438,6 +438,15 @@ repository, comment, route, or raw-error values to metric cardinality. The
 module records metrics through the configured recorder and does not install a
 global recorder itself.
 
+### Integration test helpers
+
+Each integration binary includes only the helpers it calls. The shared
+`tests/utils/mod.rs` owns the loopback listener and shutdown handle. Include
+`capture.rs` beside it to inspect request bodies, `sequential.rs` to script
+plain responses, and `command.rs` to configure the executable. Request payload
+assertions specific to the end-to-end suite live in `tests/e2e/`. Each binary
+sets `cfg(test)`, so that flag cannot select individual consumers.
+
 ### GraphQL transport
 
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the

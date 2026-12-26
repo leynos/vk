@@ -16,7 +16,7 @@ use std::borrow::ToOwned;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use crate::utils::{start_mitm_capture, vk_cmd};
+use crate::{capture::start_mitm_capture, command::vk_cmd};
 
 /// Scripted GraphQL comment page.
 struct Page {
