@@ -315,30 +315,6 @@ async fn the_ledger_holds_no_credential_or_repository(state_home: TempDir) {
 }
 
 #[rstest]
-#[tokio::test]
-async fn each_busy_wait_is_counted_until_the_request_is_admitted(state_home: TempDir) {
-    let clock = FakeClock::new();
-    let budget = budget(&state_home, &clock);
-    let probe = admitted(&budget, REST).await;
-
-    let (waited, ()) = tokio::join!(
-        recorded("vk.watch.budget.busy_waits.total", || async {
-            assert!(
-                budget.reserve(REST).await.is_ok(),
-                "admitted once the probe reports"
-            );
-        }),
-        async {
-            // The first wait yields; the probe reports while it lasts.
-            tokio::task::yield_now().await;
-            budget.settle(probe, Some(&reporting(4000))).await;
-        },
-    );
-
-    assert_eq!(waited, [(vec![], 1)], "one wait, then admission");
-}
-
-#[rstest]
 #[case::kept(false, "recorded")]
 #[case::lost(true, "ledger_unavailable")]
 #[tokio::test]

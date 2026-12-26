@@ -10,11 +10,13 @@ use chrono::{DateTime, Utc};
 use ortho_config::MapEnv;
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 
 use super::{FileBudget, Reserves};
 use crate::watch::{
     budget::{Account, Bucket, Budget, DeferralReason, Family, LedgerStore, RateReport},
-    clock::fake::FakeClock,
+    clock::{Clock, fake::FakeClock},
+    telemetry::recorded,
 };
 
 const REST: Bucket = Bucket {
@@ -32,7 +34,7 @@ fn store_in(home: &TempDir) -> LedgerStore {
     LedgerStore::locate(&MapEnv::new().with_var("XDG_STATE_HOME", path))
 }
 
-fn budget(store: LedgerStore, clock: &FakeClock) -> FileBudget<'_, FakeClock> {
+fn budget<C: Clock>(store: LedgerStore, clock: &C) -> FileBudget<'_, C> {
     FileBudget::new(
         store,
         clock,
@@ -42,6 +44,43 @@ fn budget(store: LedgerStore, clock: &FakeClock) -> FileBudget<'_, FakeClock> {
             graphql: 0,
         },
     )
+}
+
+/// Pause a busy retry until the competing settlement has finished.
+struct CoordinatedClock {
+    clock: FakeClock,
+    wait_started: Notify,
+    settled: Notify,
+}
+
+impl CoordinatedClock {
+    fn new() -> Self {
+        Self {
+            clock: FakeClock::new(),
+            wait_started: Notify::new(),
+            settled: Notify::new(),
+        }
+    }
+}
+
+impl Clock for CoordinatedClock {
+    fn now(&self) -> DateTime<Utc> {
+        self.clock.now()
+    }
+
+    fn elapsed(&self) -> Duration {
+        self.clock.elapsed()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        self.clock.advance(duration);
+        self.wait_started.notify_one();
+        self.settled.notified().await;
+    }
+
+    fn jitter(&self, low: Duration, high: Duration) -> Duration {
+        self.clock.jitter(low, high)
+    }
 }
 
 fn lock_file(home: &TempDir) -> File {
@@ -201,4 +240,30 @@ async fn settlement_yields_and_commits_before_following_admission(state_home: Te
         DeferralReason::Reserve,
         "next admission must observe settlement"
     );
+}
+
+/// Count the one busy wait while a competing settlement completes, without
+/// assuming which blocking worker the runtime will schedule first.
+#[rstest]
+#[tokio::test]
+async fn each_busy_wait_is_counted_until_the_request_is_admitted(state_home: TempDir) {
+    let clock = CoordinatedClock::new();
+    let budget = budget(store_in(&state_home), &clock);
+    let probe = budget.reserve(REST).await.expect("admit first probe");
+
+    let (waited, ()) = tokio::join!(
+        recorded("vk.watch.budget.busy_waits.total", || async {
+            assert!(
+                budget.reserve(REST).await.is_ok(),
+                "admitted once the probe reports"
+            );
+        }),
+        async {
+            clock.wait_started.notified().await;
+            budget.settle(probe, Some(&reporting(4000))).await;
+            clock.settled.notify_one();
+        },
+    );
+
+    assert_eq!(waited, [(vec![], 1)], "one wait, then admission");
 }
