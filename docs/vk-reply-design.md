@@ -883,7 +883,9 @@ A response is `rate_limited` when its status is 429, or its status is 403 and
 any of these holds: a `retry-after` header is present, `x-ratelimit-remaining`
 is `0`, or the error message contains "rate limit" in any letter case. The
 diagnostic gives `retry_after_seconds` from `retry-after`, else from
-`x-ratelimit-reset`, else omits it; the raw error text is never echoed.
+`x-ratelimit-reset`, else omits it; the raw error text is never echoed. The
+shared classifier in `src/github_rate_limit.rs` handles a decimal `retry-after`
+value or an HTTP date, including surrounding whitespace.
 
 After a rate limit the command stops. Wait for the indicated delay before
 retrying.

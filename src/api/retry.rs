@@ -58,9 +58,9 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
 }
 
 /// Determines whether a `VkError` is transient and should be retried.
-/// Returns `true` for network errors (`VkError::RequestContext`, which the
-/// hyper transport uses for connection failures, timeouts, and body-read
-/// errors), empty responses (`VkError::EmptyResponse`), and for
+/// Returns `true` for network errors (`VkError::RequestContext`, except a
+/// typed GitHub rate-limit refusal), empty responses (`VkError::EmptyResponse`),
+/// and for
 /// `VkError::BadResponseSerde` errors only when
 /// `is_transient_serde_error(status, snippet)` returns true (indicating
 /// server-side or rate-limit failures). All other `VkError` variants return
@@ -79,7 +79,10 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
 /// ```
 pub fn should_retry(err: &VkError) -> bool {
     match err {
-        VkError::RequestContext { .. } | VkError::EmptyResponse { .. } => true,
+        VkError::RequestContext { source, .. } => source
+            .downcast_ref::<crate::github_rate_limit::RateLimitError>()
+            .is_none(),
+        VkError::EmptyResponse { .. } => true,
         VkError::BadResponseSerde {
             status, snippet, ..
         } => is_transient_serde_error(*status, snippet),
@@ -100,7 +103,9 @@ mod tests {
 
     use super::{is_transient_serde_error, should_retry};
     use crate::VkError;
+    use crate::github_rate_limit::{LimitKind, RateLimit, RateLimitError};
     use rstest::rstest;
+    use std::time::SystemTime;
 
     #[rstest]
     #[case(
@@ -137,6 +142,25 @@ mod tests {
     #[case(VkError::ApiErrors("boom".into()), false)]
     fn should_retry_cases(#[case] err: VkError, #[case] expected: bool) {
         assert_eq!(should_retry(&err), expected);
+    }
+
+    #[test]
+    fn a_typed_rate_limit_stops_the_generic_retry_loop() {
+        let error = VkError::RequestContext {
+            context: "GraphQL rate limit".into(),
+            source: Box::new(RateLimitError::new(
+                429,
+                RateLimit {
+                    kind: LimitKind::Secondary,
+                    wait: None,
+                },
+                SystemTime::UNIX_EPOCH,
+            )),
+        };
+        assert!(
+            !should_retry(&error),
+            "rate limits need the server's wait policy"
+        );
     }
 
     #[rstest]
