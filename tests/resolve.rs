@@ -30,6 +30,11 @@ mod pagination;
 mod transcript;
 
 fn assert_reply_request(req: &Request<Bytes>) {
+    assert_eq!(
+        req.headers().get("user-agent").expect("user agent"),
+        concat!("vk/", env!("CARGO_PKG_VERSION")),
+        "send the VK release"
+    );
     assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
     assert_eq!(
         req.headers().get(AUTHORIZATION).expect("authorization"),

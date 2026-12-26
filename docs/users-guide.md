@@ -170,8 +170,11 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 The resolver first locates the thread through GitHub GraphQL. Default builds
 reject `-m` and `--message` with exit code 2 before sending a request. Use
 `vk reply` first and then `vk resolve`. Only builds with the optional feature
-apply `--http-timeout` and `--connect-timeout` to the REST reply. Both options
-parse in default builds but have no effect on GraphQL.
+apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
+also apply to `vk reply`. Other commands reject explicit timeout options with
+exit code 2. Remove them from shared command aliases and global configuration
+and supply them only for REST writes. Watch and context do not load global
+configuration.
 
 When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
 `--message` posts a reply before resolving:

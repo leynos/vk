@@ -258,8 +258,18 @@ async fn prepare(
     deadline: Instant,
     effects: &Effects<'_, impl EnvSource>,
 ) -> Result<(RunInput, ReplyHttpApi, String), CommandFailure> {
-    let timeout = Duration::from_secs(command.global.http_timeout.unwrap_or(10));
-    let connect_timeout = Duration::from_secs(command.global.connect_timeout.unwrap_or(5));
+    let timeout = Duration::from_secs(
+        command
+            .global
+            .http_timeout
+            .unwrap_or(crate::github_request::DEFAULT_HTTP_TIMEOUT_SECS),
+    );
+    let connect_timeout = Duration::from_secs(
+        command
+            .global
+            .connect_timeout
+            .unwrap_or(crate::github_request::DEFAULT_CONNECT_TIMEOUT_SECS),
+    );
     let selector = command.cli.posting_credential.clone();
     let reference = resolve_reference(&command, effects.discover).await?;
     let stdin = effects.streams.input;

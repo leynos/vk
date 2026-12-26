@@ -34,12 +34,8 @@ use tracing::{error, warn};
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
 
-/// Default total HTTP timeout for REST comment resolution, in seconds.
 #[cfg(feature = "unstable-rest-resolve")]
-const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 10;
-/// Default connection timeout for REST comment resolution, in seconds.
-#[cfg(feature = "unstable-rest-resolve")]
-const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
+use crate::github_request::{DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_HTTP_TIMEOUT_SECS};
 
 /// Context shared by the pull-request output and fetching stages.
 struct PrContext {
@@ -329,6 +325,13 @@ pub async fn run_resolve(
 ) -> Result<(), VkError> {
     if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
         return Err(VkError::ReplyUnavailable);
+    }
+    if args
+        .message
+        .as_deref()
+        .is_none_or(|body| body.trim().is_empty())
+    {
+        crate::dispatch::reject_timeouts(global)?;
     }
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;

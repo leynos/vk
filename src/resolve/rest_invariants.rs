@@ -33,18 +33,6 @@ pub(super) fn classify_reply_status(status: StatusCode) -> ReplyStatus {
     }
 }
 
-/// Returns the bounded HTTP status-class label for a response.
-pub(super) fn status_class(status: StatusCode) -> &'static str {
-    match status.as_u16() {
-        100..=199 => "1xx",
-        200..=299 => "2xx",
-        300..=399 => "3xx",
-        400..=499 => "4xx",
-        500..=599 => "5xx",
-        _ => "other",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Tests for REST reply invariants.
@@ -94,6 +82,10 @@ mod tests {
             result,
             "wrong outcome for {code}"
         );
-        assert_eq!(status_class(status), class, "wrong metric class for {code}");
+        assert_eq!(
+            crate::http_status::status_class(status.as_u16()),
+            class,
+            "wrong metric class for {code}"
+        );
     }
 }

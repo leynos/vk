@@ -7,7 +7,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper_rustls::HttpsConnector;
 use hyper_timeout::TimeoutConnector;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
+
 use std::time::Duration;
 
 /// A dedicated connection pool. Hyper never follows redirects and this
@@ -28,19 +28,10 @@ impl Transport {
         origin: &str,
         connect_timeout: Duration,
     ) -> Result<Self, Failure> {
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
+        let authorization = crate::github_request::bearer(token)
             .map_err(|_| Failure::authentication("token_file_invalid"))?;
-        authorization.set_sensitive(true);
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let mut connector = TimeoutConnector::new(https);
-        connector.set_connect_timeout(Some(connect_timeout));
-        let client = Client::builder(TokioExecutor::new())
-            .retry_canceled_requests(false)
-            .build(connector);
+
+        let client = crate::github_request::write_pool(connect_timeout);
         Ok(Self {
             origin: origin.to_owned(),
             authorization,
@@ -58,11 +49,8 @@ impl Transport {
             .uri(format!("{}{route}", self.origin))
             .header(header::AUTHORIZATION, &self.authorization)
             .header(header::ACCEPT, "application/vnd.github+json")
-            .header(
-                header::USER_AGENT,
-                concat!("vk/", env!("CARGO_PKG_VERSION")),
-            )
-            .header("x-github-api-version", "2022-11-28");
+            .header(header::USER_AGENT, crate::github_request::USER_AGENT_VALUE)
+            .header("x-github-api-version", crate::github_request::API_VERSION);
         if body.is_some() {
             builder = builder
                 .method(Method::POST)

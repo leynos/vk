@@ -470,3 +470,14 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### Outbound GitHub requests
+
+Each REST writer owns its own Hyper pool. The shared `github_request` builder
+configures the connection deadline and disables automatic cancelled-request
+replay. Credentials and destinations remain local to the individual adapters.
+For optional resolve replies, use Octocrab's service builder and its base URI,
+authentication and header layers. Its default builder appends the requested
+user agent after its own and leaves the wrong identity first on the wire. The
+explicit layers send one release identifier and the pinned API version without
+changing the raw response or the operation deadline.

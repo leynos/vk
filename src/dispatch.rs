@@ -8,6 +8,15 @@ use crate::{
 };
 use std::sync::Arc;
 
+/// Reject timeout options on commands without a REST write.
+pub(crate) fn reject_timeouts(global: &GlobalArgs) -> Result<(), VkError> {
+    if global.http_timeout.is_some() || global.connect_timeout.is_some() {
+        Err(VkError::UnsupportedTimeout)
+    } else {
+        Ok(())
+    }
+}
+
 /// Load configuration and run the selected sub-command.
 pub(crate) async fn dispatch<E: ortho_config::EnvSource + ortho_config::ScanEnvSource + 'static>(
     env: Arc<E>,
@@ -16,6 +25,9 @@ pub(crate) async fn dispatch<E: ortho_config::EnvSource + ortho_config::ScanEnvS
     global_cli: GlobalArgs,
     config_path: Option<&std::path::Path>,
 ) -> Result<(), VkError> {
+    if matches!(&command, Commands::Context(_) | Commands::Watch(_)) {
+        reject_timeouts(&global_cli)?;
+    }
     if let Commands::Context(arguments) = &command {
         // Describing the commands needs no configuration, and must work
         // when the configuration is broken.
@@ -44,6 +56,9 @@ pub(crate) async fn dispatch<E: ortho_config::EnvSource + ortho_config::ScanEnvS
         &env,
     )?;
     global.merge(global_cli);
+    if matches!(&command, Commands::Pr(_) | Commands::Issue(_)) {
+        reject_timeouts(&global)?;
+    }
 
     match command {
         Commands::Pr(pr_cli) => {
