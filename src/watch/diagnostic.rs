@@ -87,6 +87,8 @@ pub(crate) struct Diagnostic {
     pub(crate) accepted: Vec<String>,
     /// Extra detail shown only to a human reader.
     pub(crate) human_detail: Option<String>,
+    /// Earliest retry time in UTC, when a quota window is known.
+    pub(crate) retry_after: Option<Box<str>>,
     /// Last state seen before a timeout.
     pub(crate) last_observation: Option<Box<LastObservation>>,
 }
@@ -108,6 +110,7 @@ impl Diagnostic {
             code,
             message: message.into(),
             retryable: false,
+            retry_after: None,
             accepted: Vec::new(),
             human_detail: None,
             last_observation: None,
@@ -137,6 +140,7 @@ impl Diagnostic {
             code: self.code,
             exit_code: self.class.exit_code(),
             retryable: self.retryable,
+            retry_after: self.retry_after.as_deref(),
             message: &self.message,
             accepted: &self.accepted,
             last_observation: self.last_observation.as_deref(),
@@ -159,6 +163,9 @@ pub(crate) struct DiagnosticDocument<'a> {
     exit_code: u8,
     /// Whether repeating the invocation later may succeed.
     retryable: bool,
+    /// UTC timestamp of the next quota opportunity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after: Option<&'a str>,
     /// Machine-safe message.
     message: &'a str,
     /// Accepted values for a rejected closed-set input.

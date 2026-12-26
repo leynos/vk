@@ -308,8 +308,8 @@ where
         let opened = self.api.open_stream(&id.events_path(), &token).await;
         *subscription = Some(id);
         match opened.map_err(Refusal::from)? {
-            Opened::Stream(body) => Ok(Attached { body, renew_at }),
-            Opened::Refused(response) => Err(not_a_stream(&response)),
+            Opened::Stream(_, body) => Ok(Attached { body, renew_at }),
+            Opened::Collected(response) => Err(not_a_stream(&response)),
         }
     }
 

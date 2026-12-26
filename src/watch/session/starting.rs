@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use super::Session;
 use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider};
-use crate::watch::budget::DeferralReason;
+use crate::watch::budget::Deferral;
 use crate::watch::clock::Clock;
 use crate::watch::diagnostic::Diagnostic;
 use crate::watch::http::{HttpPort, StreamPort};
@@ -55,7 +55,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
         &self,
         cancel: Pin<&mut F>,
         blocking: Blocking,
-    ) -> Result<Result<InstallationCredential, DeferralReason>, Diagnostic>
+    ) -> Result<Result<InstallationCredential, Deferral>, Diagnostic>
     where
         F: Future<Output = ()>,
     {

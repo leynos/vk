@@ -97,7 +97,10 @@ async fn an_unusable_ledger_is_explained_once() {
 #[tokio::test]
 async fn a_deferred_token_request_is_asked_again_until_the_deadline() {
     let http = FakeHttp::default();
-    let provider = FakeProvider::failing(AuthError::Deferred(DeferralReason::Cooldown));
+    let provider = FakeProvider::failing(AuthError::Deferred(crate::watch::budget::Deferral {
+        reason: DeferralReason::Cooldown,
+        until: None,
+    }));
     let budget = OpenBudget::default();
     let plan = plan(|args| args.timeout = Some("90s".to_owned()));
     let mut stdout = Vec::new();
@@ -131,7 +134,10 @@ async fn a_deferred_token_request_is_asked_again_until_the_deadline() {
 #[tokio::test]
 async fn a_deferred_token_request_is_explained_once_while_it_lasts() {
     let http = FakeHttp::default();
-    let provider = FakeProvider::failing(AuthError::Deferred(DeferralReason::Cooldown));
+    let provider = FakeProvider::failing(AuthError::Deferred(crate::watch::budget::Deferral {
+        reason: DeferralReason::Cooldown,
+        until: None,
+    }));
     let budget = OpenBudget::default();
     let plan = plan(|args| args.timeout = Some("5m".to_owned()));
     let mut stdout = Vec::new();

@@ -426,11 +426,15 @@ The ledger coordinates cooperating VK processes. Because agents share its
 operating-system user, it is not a security boundary against a process that
 ignores or edits it.
 
-Before each request, a process reserves the validated cost of that operation.
-After the response, it records request counts and the server's rate headers;
-GraphQL reconciles reserved cost against actual query cost. Bound concurrent
-short requests, initially to four per installation per host. An uncertain
-reservation after a crash remains charged until it can be safely retired.
+Each REST request reserves one unit. For the single watch rollup operation, the
+ledger reserves the latest reported point cost in that account's GraphQL
+bucket, initially one point. A successful stream opening contributes its
+response headers before the body is consumed. A known deferral deadline is
+reported as an absolute UTC timestamp in `retry_after` on timeout. After the
+response, it records request counts and the server's rate headers; GraphQL
+reconciles reserved cost against actual query cost. Bound concurrent short
+requests, initially to four per installation per host. An uncertain reservation
+after a crash remains charged until it can be safely retired.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining

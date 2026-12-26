@@ -266,8 +266,8 @@ mod tests {
     #[case::local(AuthError::InvalidRequest, FetchFailure::InvalidRequest)]
     #[case::protocol(AuthError::Protocol, FetchFailure::Protocol)]
     #[case::deferred(
-        AuthError::Deferred(DeferralReason::Reserve),
-        FetchFailure::Deferred(DeferralReason::Reserve)
+        AuthError::Deferred(crate::watch::budget::Deferral{reason:DeferralReason::Reserve,until:None}),
+        FetchFailure::Deferred(crate::watch::budget::Deferral{reason:DeferralReason::Reserve,until:None})
     )]
     #[tokio::test]
     async fn a_failed_renewal_fails_the_read(
@@ -289,7 +289,7 @@ mod tests {
     #[case::signing(Some(AuthError::Signing), "signing")]
     #[case::key_invalid(Some(AuthError::KeyInvalid { path: "app.pem".to_owned() }), "signing")]
     #[case::protocol(Some(AuthError::Protocol), "protocol")]
-    #[case::deferred(Some(AuthError::Deferred(DeferralReason::Reserve)), "deferred")]
+    #[case::deferred(Some(AuthError::Deferred(crate::watch::budget::Deferral{reason:DeferralReason::Reserve,until:None})), "deferred")]
     #[tokio::test]
     async fn each_renewal_is_counted_by_outcome(
         #[case] error: Option<AuthError>,

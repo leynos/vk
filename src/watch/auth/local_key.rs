@@ -159,7 +159,7 @@ fn classify(
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
         ApiError::InvalidRequest => AuthError::InvalidRequest,
         ApiError::Http(HttpError::BodyTooLarge) => AuthError::Protocol,
-        ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
+        ApiError::Deferred(deferral) => AuthError::Deferred(deferral),
     })?;
     if is_rate_limited(&response) {
         // A limited 403 says nothing about what the App is permitted.

@@ -1,6 +1,6 @@
 //! Inputs, effects, and outcomes of the observation state machine.
 
-use super::super::budget::DeferralReason;
+use super::super::budget::Deferral;
 use super::super::snapshot::{CheckChange, Counts, IncompleteReason, PrState, Snapshot};
 
 /// Identifies one snapshot request, so a late response can be recognized.
@@ -43,7 +43,7 @@ pub(crate) enum FetchFailure {
     /// Local request construction failed.
     InvalidRequest,
     /// The shared request budget did not admit the read; nothing was sent.
-    Deferred(DeferralReason),
+    Deferred(Deferral),
     /// The checks the base branch requires cannot be established.
     Requirements(PolicyLoss),
     /// The base branch requires no checks.
@@ -255,7 +255,7 @@ pub(crate) enum Blocking {
     /// A terminal candidate is being confirmed.
     Verifying,
     /// The shared request budget is holding reads back.
-    Deferred(DeferralReason),
+    Deferred(Deferral),
 }
 
 impl Blocking {
@@ -268,7 +268,7 @@ impl Blocking {
             Self::EvidenceIncomplete(_) => "evidence_incomplete",
             Self::UpstreamUnavailable => "upstream_unavailable",
             Self::Verifying => "verifying",
-            Self::Deferred(reason) => reason.as_str(),
+            Self::Deferred(deferral) => deferral.reason.as_str(),
         }
     }
 }
