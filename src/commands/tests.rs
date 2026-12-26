@@ -278,3 +278,17 @@ mod resolve_options_tests {
         );
     }
 }
+
+#[rstest]
+#[case::empty(false)]
+#[case::empty_with_outdated(true)]
+fn a_missing_discussion_is_an_error(#[case] show_outdated: bool) {
+    let result = super::select_discussion(Vec::new(), 42, show_outdated);
+    assert!(
+        matches!(
+            result,
+            Err(crate::VkError::CommentNotFound { comment_id: 42 })
+        ),
+        "an empty pull request must report the missing comment ID: {result:?}"
+    );
+}

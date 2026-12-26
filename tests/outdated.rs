@@ -211,3 +211,67 @@ fn pr_outdated_output_cases(#[case] case: PrCase) {
 fn selected_file_output_cases(#[case] case: PrCase) {
     run_case(case);
 }
+
+#[rstest]
+#[case::current(false, false, 7, false, "obsolete")]
+#[case::current_with_flag(false, false, 7, true, "obsolete")]
+#[case::resolved(false, true, 7, false, "obsolete")]
+#[case::resolved_with_flag(false, true, 7, true, "obsolete")]
+#[case::outdated(true, false, 7, false, "--show-outdated")]
+#[case::outdated_with_flag(true, false, 7, true, "obsolete")]
+#[case::missing(true, false, 8, false, "comment 8 not found")]
+#[case::missing_with_flag(true, false, 8, true, "comment 8 not found")]
+#[tokio::test]
+async fn linked_discussion_reports_its_visibility(
+    #[case] outdated: bool,
+    #[case] resolved: bool,
+    #[case] requested: u64,
+    #[case] show: bool,
+    #[case] expected: &'static str,
+) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let mut response: serde_json::Value =
+        serde_json::from_str(THREADS_BODY).expect("parse fixture");
+    let thread = response
+        .pointer_mut("/data/repository/pullRequest/reviewThreads/nodes/0")
+        .expect("fixture contains a thread");
+    thread["isOutdated"] = outdated.into();
+    thread["isResolved"] = resolved.into();
+    *thread
+        .pointer_mut("/comments/nodes/0/url")
+        .expect("first comment URL") = format!("{PR_URL}#discussion_r7").into();
+    set_sequential_responder(
+        &handler,
+        vec![
+            response.to_string(),
+            include_str!("fixtures/reviews_empty.json").to_owned(),
+        ],
+    );
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create sandbox");
+        let mut cmd = isolated_vk_cmd(addr);
+        cmd.current_dir(dir.path())
+            .env("HOME", dir.path())
+            .args(["pr", &format!("{PR_URL}#discussion_r{requested}")]);
+        if show {
+            cmd.arg("-o");
+        }
+        cmd.output().expect("run vk pr")
+    })
+    .await;
+    shutdown.shutdown().await;
+    let assertion = output.expect("join command").assert();
+    if requested == 8 {
+        assertion
+            .code(3)
+            .stderr(contains(expected))
+            .stdout(contains("obsolete").not());
+    } else if outdated && !show {
+        assertion
+            .success()
+            .stdout(contains(expected))
+            .stdout(contains("obsolete").not());
+    } else {
+        assertion.success().stdout(contains(expected));
+    }
+}

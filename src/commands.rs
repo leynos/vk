@@ -120,6 +120,20 @@ async fn setup_pr_output(
     }))
 }
 
+/// Select a linked discussion before applying its visibility policy.
+///
+/// For example, a hidden outdated match yields `Ok(None)`, while an unknown
+/// identifier yields `CommentNotFound` even when outdated threads are shown.
+fn select_discussion(
+    threads: Vec<ReviewThread>,
+    comment_id: u64,
+    show_outdated: bool,
+) -> Result<Option<ReviewThread>, VkError> {
+    let thread =
+        thread_for_comment(threads, comment_id).ok_or(VkError::CommentNotFound { comment_id })?;
+    Ok((show_outdated || !thread.is_outdated).then_some(thread))
+}
+
 /// Print an appropriate message when no threads match and append the end banner.
 #[expect(
     clippy::unnecessary_wraps,
@@ -127,7 +141,7 @@ async fn setup_pr_output(
 )]
 fn handle_empty_threads(files: &[String], comment: Option<u64>) -> Result<(), VkError> {
     let msg = match (comment.is_some(), files.is_empty()) {
-        (true, _) => "No unresolved comments in the requested discussion.",
+        (true, _) => "This discussion is outdated. Use --show-outdated to display it.",
         (false, true) => "No unresolved comments.",
         (false, false) => "No unresolved comments for the specified files.",
     };
@@ -202,19 +216,17 @@ pub async fn run_pr(
         number,
         FetchOptions {
             include_resolved,
-            include_outdated: args.show_outdated,
+            include_outdated: comment.is_some() || args.show_outdated,
         },
     )
-    .await
-    .map(|threads| {
-        if let Some(comment_id) = comment {
-            thread_for_comment(threads, comment_id)
-                .into_iter()
-                .collect()
-        } else {
-            filter_threads_by_files(threads, &args.files)
-        }
-    })?;
+    .await?;
+    let threads = if let Some(id) = comment {
+        select_discussion(threads, id, args.show_outdated)?
+            .into_iter()
+            .collect()
+    } else {
+        filter_threads_by_files(threads, &args.files)
+    };
 
     if threads.is_empty() {
         handle_empty_threads(&args.files, comment)?;
