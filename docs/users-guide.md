@@ -759,6 +759,10 @@ Ignore fields that are not described here, and use `schema_version`, not
 
 ## Troubleshoot terminal output
 
+For `pr` and `issue`, a reader closing a pipe early ends output quietly and
+successfully. Other output failures, including a full disk, cause a non-zero
+exit. A pull request reference must resolve before the opening banner appears.
+
 `vk` renders comments with terminal Markdown and uses emoji to make output
 easier to scan. If these render as unexpected characters, use a UTF-8 locale:
 
