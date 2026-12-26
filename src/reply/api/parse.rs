@@ -152,3 +152,70 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ownership {
+    //! Vary one field of a consistent target and distinguish owner from link errors.
+    use super::parse_comment;
+    use crate::reply::parse_reference;
+    use rstest::rstest;
+    use serde_json::json;
+
+    const LINK: &str = "https://github.com/acme/widgets/pull/123#issuecomment-4002";
+    const OWNER: &str = "https://api.github.com/repos/acme/widgets/issues/123";
+
+    #[rstest]
+    #[case("html_url", LINK, "github.com", "example.net", "unexpected_target_url")]
+    #[case("html_url", LINK, "4002", "4003", "unexpected_target_url")]
+    #[case(
+        "html_url",
+        LINK,
+        "issuecomment-",
+        "discussion_r",
+        "unexpected_target_url"
+    )]
+    #[case("html_url", LINK, "widgets", "gadgets", "unexpected_target_url")]
+    #[case("html_url", LINK, "123", "124", "unexpected_target_url")]
+    #[case("issue_url", OWNER, "api.github.com", "example.net", "target_mismatch")]
+    #[case("issue_url", OWNER, "issues", "pulls", "target_mismatch")]
+    #[case("issue_url", OWNER, "widgets", "gadgets", "target_mismatch")]
+    #[case("issue_url", OWNER, "https:", "http:", "target_mismatch")]
+    #[case("issue_url", OWNER, "123", "123?query", "target_mismatch")]
+    #[case("issue_url", OWNER, "123", "123#anchor", "target_mismatch")]
+    #[case(
+        "issue_url",
+        OWNER,
+        "api.github.com",
+        "api.github.com:444",
+        "target_mismatch"
+    )]
+    #[case(
+        "issue_url",
+        OWNER,
+        "api.github.com",
+        "user@api.github.com",
+        "target_mismatch"
+    )]
+    fn rejects_inconsistent_ownership(
+        #[case] field: &str,
+        #[case] original: &str,
+        #[case] from: &str,
+        #[case] to: &str,
+        #[case] code: &str,
+    ) {
+        let reference = parse_reference(LINK, None.into()).expect("valid target");
+        let mut value = json!({"id":4002,"user":{"login":"mona","type":"User"},
+            "html_url": LINK, "issue_url": OWNER});
+        assert!(
+            parse_comment(&value, &reference).is_ok(),
+            "baseline must be valid"
+        );
+        *value
+            .get_mut(field)
+            .expect("fixture must contain the requested field") = json!(original.replace(from, to));
+        let Err(error) = parse_comment(&value, &reference) else {
+            panic!("accepted inconsistent {field} with {to}");
+        };
+        assert_eq!(error.code, code, "wrong diagnostic for {field} with {to}");
+    }
+}

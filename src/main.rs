@@ -3,17 +3,17 @@
 //! This module defines CLI structure, error types, and the main entry point.
 //! Subcommand execution lives in dedicated modules for clarity.
 
+mod agent_context;
 pub mod api;
+mod api_origin;
+mod auth;
 #[path = "bool_predicates_lib.rs"]
 mod bool_predicates;
 mod boxed;
+mod branch_pr;
 mod cli_args;
 mod cli_common;
 mod commands;
-// configuration helpers have been folded into `ortho_config`
-mod agent_context;
-mod auth;
-mod branch_pr;
 mod config_loader;
 mod diff;
 mod fs_access;

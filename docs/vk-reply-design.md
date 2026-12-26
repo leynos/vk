@@ -1086,13 +1086,13 @@ github_token_file = "~/.config/vk/reply-token"
 # api_origin = "https://api.github.com"
 ```
 
-| Key                          | Default                  | Rule                                                                                                                                    |
-| ---------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `github_token_file`          | None; one key required   | One token file. Absolute, or starts with `~/`. Mutually exclusive with `github_token_files`.                                            |
-| `github_token_files`         | None; one key required   | Ordered pool of 1–64 files. Paths are absolute, `~/`, or leading `${CREDENTIALS_DIRECTORY}/`. Mutually exclusive with the singular key. |
-| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                                |
-| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error.     |
-| `api_origin`                 | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.                                                                            |
+| Key                          | Default                  | Rule                                                                                                                                                     |
+| ---------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `github_token_file`          | None; one key required   | One token file. Absolute, or starts with `~/`. Mutually exclusive with `github_token_files`.                                                             |
+| `github_token_files`         | None; one key required   | Ordered pool of 1–64 files. Paths are absolute, `~/`, or leading `${CREDENTIALS_DIRECTORY}/`. Mutually exclusive with the singular key.                  |
+| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                                                 |
+| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error.                      |
+| `api_origin`                 | `https://api.github.com` | Only `https://api.github.com` or HTTP on a loopback IP address for tests. Both `reply` and `watch` use `src/api_origin.rs` before attaching credentials. |
 
 _Table 11: Keys of the `[reply]` table. Unknown keys in it are rejected._
 

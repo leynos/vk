@@ -72,3 +72,18 @@ pub(super) fn scripted_failure(script: &str) -> io::Result<Reply> {
     }
     Ok(reply)
 }
+
+/// Keep the permalink and API owner consistent with one another but off target.
+pub(super) fn other_pull(mut stored: Value) -> Value {
+    if let Some(fields) = stored.as_object_mut() {
+        fields.insert(
+            "html_url".into(),
+            json!("https://github.com/acme/widgets/pull/124#issuecomment-6001"),
+        );
+        fields.insert(
+            "issue_url".into(),
+            json!("https://api.github.com/repos/acme/widgets/issues/124"),
+        );
+    }
+    stored
+}

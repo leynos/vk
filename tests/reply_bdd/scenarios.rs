@@ -324,3 +324,11 @@ fn pool_unknown_write(world: RefCell<World>) {
 fn pool_cross_invocation_duplicate(world: RefCell<World>) {
     drop(world);
 }
+
+#[scenario(
+    path = "tests/features/reply.feature",
+    name = "Refuse a different comment returned by GitHub"
+)]
+fn different_comment(world: RefCell<World>) {
+    drop(world);
+}

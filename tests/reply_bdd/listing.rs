@@ -88,3 +88,38 @@ fn oversized_request_timeout_fails_before_network_access() -> std::io::Result<()
     );
     Ok(())
 }
+
+#[rstest]
+fn successful_post_on_another_pull_is_unverified() -> std::io::Result<()> {
+    let result = sandbox::run("another pull", "issuecomment-4002", false)?;
+    assert_eq!(result.code, 5, "a different pull cannot confirm the reply");
+    assert_eq!(
+        result.document.get("code"),
+        Some(&json!("post_response_invalid")),
+        "reject foreign ownership"
+    );
+    assert_eq!(
+        result.document.get("write_state"),
+        Some(&json!("posted")),
+        "preserve 201 acknowledgement"
+    );
+    assert!(
+        result
+            .document
+            .get("reply_url")
+            .and_then(Value::as_str)
+            .is_none(),
+        "do not display a foreign link"
+    );
+    assert_eq!(
+        result
+            .record
+            .routes
+            .iter()
+            .filter(|route| route.starts_with("POST "))
+            .count(),
+        1,
+        "never repeat the write"
+    );
+    Ok(())
+}
