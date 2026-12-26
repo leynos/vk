@@ -2,8 +2,8 @@ fragment ThreadCommentFields on PullRequestReviewCommentConnection {
   nodes {
     body
     diffHunk
-    originalPosition
-    position
+    originalLine
+    line
     path
     url
     author {

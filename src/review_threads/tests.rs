@@ -36,8 +36,8 @@ pub(super) fn comment(body: &str) -> serde_json::Value {
     serde_json::json!({
         "body": body,
         "diffHunk": "",
-        "originalPosition": null,
-        "position": null,
+        "originalLine": null,
+        "line": null,
         "path": "f",
         "url": "",
         "author": null
@@ -91,8 +91,8 @@ async fn path_variant_client(
                 "comments": {"nodes": [{
                     "body": "c",
                     "diffHunk": "",
-                    "originalPosition": null,
-                    "position": null,
+                    "originalLine": null,
+                    "line": null,
                     "path": path_value,
                     "url": "",
                     "author": null

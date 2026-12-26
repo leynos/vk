@@ -109,8 +109,8 @@ async fn pr_fragment_only_auto_detects_pr() {
                     "nodes": [{
                         "body": "fragment comment",
                         "diffHunk": "@@ -1 +1 @@\n-old\n+new\n",
-                        "originalPosition": null,
-                        "position": null,
+                        "originalLine": null,
+                        "line": null,
                         "path": "file.rs",
                         "url": "https://github.com/o/r/pull/7#discussion_r99",
                         "author": null

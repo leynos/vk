@@ -251,8 +251,8 @@ classDiagram
     class ReviewComment {
         +String! body
         +String! diffHunk
-        +Int originalPosition
-        +Int position
+        +Int originalLine
+        +Int line
         +String! path
         +String! url
         +User author

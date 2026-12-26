@@ -102,8 +102,8 @@ async fn pr_outputs_banner_when_threads_present() {
                     "nodes": [{
                         "body": "Looks good",
                         "diffHunk": "@@ -1 +1 @@\n-old\n+new\n",
-                        "originalPosition": null,
-                        "position": null,
+                        "originalLine": null,
+                        "line": null,
                         "path": "file.rs",
                         "url": "http://example.com",
                         "author": {"login": "alice"}

@@ -68,25 +68,9 @@ fn num_disp(num: i32) -> String {
 
 /// Format a diff hunk, annotating line numbers and truncating output.
 ///
-/// The returned string is limited to at most 20 lines centred on the
-/// comment's target line where possible.
-///
-/// # Examples
-/// ```ignore
-/// use vk::diff::format_comment_diff;
-/// # use vk::ReviewComment;
-/// let comment = ReviewComment {
-///     body: String::new(),
-///     diff_hunk: "@@ -1 +1 @@\n-line\n+line".into(),
-///     original_position: Some(1),
-///     position: Some(1),
-///     path: String::new(),
-///     url: String::new(),
-///     author: None,
-/// };
-/// let diff = format_comment_diff(&comment).unwrap();
-/// assert!(diff.contains("-line"));
-/// ```
+/// Show up to five lines on either side of the target. For example, a
+/// comment on line 539 of a hunk spanning 500–539 shows lines 534–539.
+/// If neither coordinate matches, show the last 20 lines of the hunk.
 pub fn format_comment_diff(comment: &ReviewComment) -> Result<String, std::fmt::Error> {
     format_diff_with(comment, HUNK_RE.as_ref())
 }
@@ -122,24 +106,22 @@ fn format_diff_with(
                     .name("new")
                     .and_then(|m| m.as_str().parse().ok())
                     .unwrap_or(0);
-                let _old_count: usize = caps
-                    .name("old_count")
-                    .and_then(|m| m.as_str().parse().ok())
-                    .unwrap_or(1);
-                let _new_count: usize = caps
-                    .name("new_count")
-                    .and_then(|m| m.as_str().parse().ok())
-                    .unwrap_or(1);
-
                 parse_diff_lines(lines_iter, Some(old_start), Some(new_start))
             },
         );
 
-    let target_idx = lines
-        .iter()
-        .position(|(o, n, _)| comment.original_position == *o || comment.position == *n);
+    // Prefer the current coordinate when the two sides have drifted.
+    // An absent line is common on additions and deletions and cannot match.
+    let target_idx = comment
+        .line
+        .and_then(|line| lines.iter().position(|(_, new, _)| *new == Some(line)))
+        .or_else(|| {
+            comment
+                .original_line
+                .and_then(|line| lines.iter().position(|(old, _, _)| *old == Some(line)))
+        });
     let (start, end) = target_idx.map_or_else(
-        || (0, std::cmp::min(lines.len(), 20)),
+        || (lines.len().saturating_sub(20), lines.len()),
         |idx| (idx.saturating_sub(5), std::cmp::min(lines.len(), idx + 6)),
     );
 
@@ -165,8 +147,15 @@ mod tests {
         let data = include_str!("../tests/fixtures/review_comment.json");
         let comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
         let diff = format_comment_diff(&comment).expect("diff");
-        assert!(diff.contains("-import dataclasses"));
-        assert!(diff.contains("import typing"));
+        assert!(
+            diff.contains("97|+        answer = completion"),
+            "missing final target: {diff}"
+        );
+        assert_eq!(
+            diff.lines().count(),
+            6,
+            "show the target and five preceding lines"
+        );
     }
 
     /// Match a header with the hunk pattern, which must have compiled.
@@ -179,8 +168,8 @@ mod tests {
         let comment = ReviewComment {
             body: String::new(),
             diff_hunk: "@@ -3,2 +5,2 @@\n-old\n+new".to_string(),
-            original_position: None,
-            position: None,
+            original_line: None,
+            line: None,
             path: String::new(),
             url: String::new(),
             author: None,
@@ -226,8 +215,8 @@ mod tests {
         let comment = ReviewComment {
             body: String::new(),
             diff_hunk: "not a hunk\n-line1\n+line1".to_string(),
-            original_position: None,
-            position: None,
+            original_line: None,
+            line: None,
             path: String::new(),
             url: String::new(),
             author: None,
@@ -237,22 +226,37 @@ mod tests {
         assert!(out.contains("+line1"));
     }
 
-    #[test]
-    fn format_comment_diff_caps_output() {
-        let mut diff = String::from("@@ -1,30 +1,30 @@\n");
-        for i in 0..30 {
-            writeln!(&mut diff, " line{i}").expect("write diff line");
+    #[rstest::rstest]
+    #[case::new_line(Some(529), None, "529| line529", 11)]
+    #[case::deleted_line(None, Some(502), "502|-removed", 8)]
+    #[case::outdated(None, None, "539| line539", 20)]
+    #[case::outside_hunk(Some(42), Some(43), "539| line539", 20)]
+    #[case::prefer_current(Some(532), Some(502), "532| line532", 11)]
+    fn excerpt_uses_file_coordinates(
+        #[case] line: Option<i32>,
+        #[case] original_line: Option<i32>,
+        #[case] expected: &str,
+        #[case] count: usize,
+    ) {
+        let mut diff_hunk = String::from("@@ -500,41 +500,40 @@\n");
+        for number in 500..540 {
+            if number == 502 {
+                diff_hunk.push_str("-removed\n");
+            }
+            writeln!(&mut diff_hunk, " line{number}").expect("write diff line");
         }
         let comment = ReviewComment {
-            body: String::new(),
-            diff_hunk: diff,
-            original_position: None,
-            position: None,
-            path: String::new(),
-            url: String::new(),
-            author: None,
+            diff_hunk,
+            original_line,
+            line,
+            ..ReviewComment::default()
         };
-        let out = format_comment_diff(&comment).expect("diff");
-        assert_eq!(out.lines().count(), 20);
+        let out = format_comment_diff(&comment).expect("format hunk");
+        assert!(out.contains(expected), "expected {expected:?} in {out}");
+        assert_eq!(
+            out.lines().count(),
+            count,
+            "unexpected excerpt length: {out}"
+        );
     }
 }

@@ -133,6 +133,10 @@ If the repository or issue does not exist, `vk issue` reports
 GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
 the request is sent.
 
+Diff excerpts show the last line of the commented range with up to five lines
+of context on each side. If neither the current nor the original file line
+matches, the excerpt shows the last 20 lines of the hunk.
+
 ## Focus on one discussion
 
 Pass a GitHub discussion fragment to show one review thread:

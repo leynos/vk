@@ -141,11 +141,11 @@ pub struct ReviewComment {
     #[serde(rename = "diffHunk")]
     /// Diff hunk surrounding the comment.
     pub diff_hunk: String,
-    #[serde(rename = "originalPosition")]
-    /// Original line position before later diffs moved the comment.
-    pub original_position: Option<i32>,
-    /// Current line position, when GitHub provides one.
-    pub position: Option<i32>,
+    #[serde(rename = "originalLine")]
+    /// Original file line at the end of the commented range.
+    pub original_line: Option<i32>,
+    /// Current file line at the end of the range, when available.
+    pub line: Option<i32>,
     /// Repository-relative path containing the comment.
     pub path: String,
     /// Web URL for the comment.
