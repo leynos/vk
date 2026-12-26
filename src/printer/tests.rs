@@ -272,3 +272,44 @@ impl std::io::Write for FailWriter {
         Ok(())
     }
 }
+
+#[rstest]
+#[case::escape('\u{1b}')]
+#[case::bell('\u{7}')]
+#[case::c1('\u{9b}')]
+#[case::carriage_return('\r')]
+#[case::direction('\u{202e}')]
+fn github_fields_are_filtered_before_styling(#[case] control: char) {
+    let text = format!("a{control}b");
+    let author = || {
+        Some(User {
+            login: text.clone(),
+        })
+    };
+    let review = PullRequestReview {
+        body: text.clone(),
+        state: text.clone(),
+        submitted_at: None,
+        author: author(),
+    };
+    let mut comment = diff_comment(&text, &text);
+    comment.path.clone_from(&text);
+    comment.diff_hunk = format!("@@ -1 +1 @@\n+{text}");
+    comment.author = author();
+    let mut out = Vec::new();
+    let skin = MadSkin::default();
+    write_review(&mut out, &skin, &review).expect("render review");
+    write_thread(&mut out, &skin, &thread_with(vec![comment])).expect("render thread");
+    crate::summary::write_summary(&mut out, &[(text.clone(), 1)]).expect("render summary");
+    let rendered = String::from_utf8(out).expect("UTF-8 rendering");
+    assert!(!rendered.contains(&text), "raw field leaked: {rendered:?}");
+    assert_eq!(
+        rendered.matches("a�b").count(),
+        9,
+        "expected every field: {rendered:?}"
+    );
+    assert!(
+        rendered.contains("\x1b[1m"),
+        "retain the local author styling"
+    );
+}

@@ -69,3 +69,26 @@ async fn issue_reports_a_missing_issue_node() {
     .expect("spawn blocking");
     shutdown.shutdown().await;
 }
+
+#[tokio::test]
+async fn issue_neutralizes_controls_in_title_and_body() {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let controls = "a\u{1b}\u{7}\u{9b}\r\u{202e}b";
+    let response = json!({"data":{"repository":{"issue":{"title":controls,"body":controls}}}});
+    set_sequential_responder(&handler, vec![response.to_string()]);
+    let output = tokio::task::spawn_blocking(move || {
+        vk_cmd(addr)
+            .args(["issue", "https://github.com/owner/repository/issues/42"])
+            .output()
+    })
+    .await;
+    shutdown.shutdown().await;
+    let output = output.expect("join vk").expect("run vk");
+    assert!(output.status.success(), "issue display failed: {output:?}");
+    let text = String::from_utf8(output.stdout).expect("UTF-8 output");
+    assert_eq!(
+        text.matches("a�����b").count(),
+        2,
+        "expected sanitized title and body: {text:?}"
+    );
+}

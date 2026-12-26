@@ -11,10 +11,10 @@ use chrono::{DateTime, Utc};
 
 use super::Silence;
 use super::result::{display_order, failed_required};
+use crate::sanitize::for_display;
 use crate::watch::budget::DeferralReason;
 use crate::watch::observe::ProgressSink;
 use crate::watch::reducer::{Blocking, Progress, StreamLoss, Transport, Verdict};
-use crate::watch::sanitize::for_display;
 use crate::watch::snapshot::{CheckRecord, CheckState, Counts, Snapshot};
 
 /// Characters of a commit SHA shown to a person.

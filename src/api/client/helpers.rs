@@ -28,13 +28,12 @@ pub(super) fn snippet(text: &str, max: usize) -> String {
     if max == 0 {
         return String::new();
     }
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let mut out = text.chars().take(max).collect::<String>();
+    let mut chars = text.chars();
+    let mut out = crate::sanitize::single_line(&chars.by_ref().take(max).collect::<String>());
+    if chars.next().is_some() {
         out.push_str("...");
-        out
     }
+    out
 }
 
 /// Recursively redact sensitive values from a JSON structure.
@@ -113,7 +112,7 @@ fn name_after_keyword(rest: &str) -> Option<&str> {
 pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
     let msg = errors
         .into_iter()
-        .map(|e| e.message)
+        .map(|e| crate::sanitize::single_line(&e.message))
         .collect::<Vec<_>>()
         .join(", ");
     VkError::ApiErrors(msg.boxed())

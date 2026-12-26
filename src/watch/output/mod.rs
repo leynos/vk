@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::diagnostic::{Diagnostic, LastObservation};
 use super::plan::OutputMode;
-use super::sanitize::for_display;
+use crate::sanitize::for_display;
 
 /// Write `diagnostic` to the error stream in the requested framing.
 ///

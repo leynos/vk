@@ -8,6 +8,7 @@ use termimad::MadSkin;
 use crate::diff::format_comment_diff;
 use crate::html::collapse_details;
 use crate::reviews::PullRequestReview;
+use crate::sanitize::{multiline, single_line};
 use crate::{ReviewComment, ReviewThread};
 use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK, ICON_REVIEW};
 
@@ -21,7 +22,7 @@ fn write_author_line<W: std::io::Write>(
     writeln!(
         out,
         "{icon}  \x1b[1m{}\x1b[0m{suffix}",
-        login.unwrap_or("(unknown)")
+        single_line(login.unwrap_or("(unknown)"))
     )
 }
 
@@ -69,7 +70,7 @@ impl Formattable for PullRequestReview {
     }
 
     fn suffix(&self) -> String {
-        format!(" {}:", self.state)
+        format!(" {}:", single_line(&self.state))
     }
 }
 
@@ -115,7 +116,8 @@ fn write_formattable<W: std::io::Write, T: Formattable>(
 ) -> anyhow::Result<()> {
     let suffix = item.suffix();
     write_author_line(&mut out, item.icon(), item.author_login(), &suffix)?;
-    let collapsed = collapse_details(item.body());
+    // HTML decoding can introduce controls through numeric entities.
+    let collapsed = multiline(&collapse_details(&multiline(item.body())));
     let collapsed = collapse_excessive_newlines(collapsed);
     let formatted = skin.text(&collapsed, None);
     std::io::Write::write_fmt(&mut out, format_args!("{formatted}"))
@@ -164,12 +166,12 @@ fn write_thread_comment<W: std::io::Write>(
     include_diff: bool,
 ) -> anyhow::Result<()> {
     writeln!(out)?;
-    writeln!(out, "{ICON_PERMALINK} {}", comment.url)?;
+    writeln!(out, "{ICON_PERMALINK} {}", single_line(&comment.url))?;
     writeln!(out)?;
     if include_diff {
-        writeln!(out, "{ICON_FILE} {}:", comment.path)?;
+        writeln!(out, "{ICON_FILE} {}:", single_line(&comment.path))?;
         let diff = format_comment_diff(comment)?;
-        write!(out, "{diff}")?;
+        write!(out, "{}", multiline(&diff))?;
         writeln!(out)?;
     }
     write_comment_body(&mut out, skin, comment)?;

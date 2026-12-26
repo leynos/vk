@@ -22,7 +22,6 @@ use super::http::HyperHttp;
 use super::output::human::Style;
 use super::output::write_diagnostic;
 use super::plan::{OutputMode, WatchPlan};
-use super::sanitize::for_display;
 use super::session::Session;
 use super::target::Target;
 use crate::VkError;
@@ -30,6 +29,7 @@ use crate::cli_args::watch::ColorPolicy;
 use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::cli_common::{cancellation, early_mode::EarlyMode};
 use crate::config_loader;
+use crate::sanitize::for_display;
 
 /// Machine-safe message for any configuration failure.
 ///

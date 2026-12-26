@@ -8,8 +8,8 @@ use chrono::SecondsFormat;
 
 use super::diagnostic::{Diagnostic, DiagnosticClass, LastObservation};
 use super::reducer::{Blocking, PolicyLoss, Stop};
-use super::sanitize::for_display;
 use super::snapshot::{Counts, Snapshot};
+use crate::sanitize::for_display;
 
 /// Build the diagnostic for an observation that ended without a verdict.
 pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {

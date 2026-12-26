@@ -194,6 +194,12 @@ GraphQL path uses. These transport choices are governed by ADR 001.
 
 ## Utility
 
+The binary's `sanitize` module owns terminal text filtering. Apply
+`single_line` to external labels and diagnostics and `multiline` to bodies and
+diffs before terminal decoration. Filter HTML-decoded text again because
+entities can introduce controls. Watch retains its bounded `for_display`
+adapter. Keep raw values for identity, matching and transcript storage.
+
 Splitting the printing logic into reusable `write_*` functions enables testing
 without capturing stdout. The behavioural test `write_thread_emits_diff_once`
 verifies that diffs appear only once per thread.
