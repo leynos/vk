@@ -167,7 +167,10 @@ fn an_unclassifiable_conclusion_stops() {
 fn fetch_failures_are_classified(#[case] failure: FetchFailure, #[case] stop: Option<Stop>) {
     let mut state = WatchState::new(HeadPolicy::Pin(None));
     let (ticket, _) = fetched(&state.step(Input::Start));
-    let effects = state.step(Input::FetchFailed { ticket, failure });
+    let effects = state.step(Input::FetchFailed {
+        ticket,
+        failure: failure.clone(),
+    });
     assert_eq!(
         finished(&effects),
         stop.map(Outcome::Stopped).as_ref(),

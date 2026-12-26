@@ -303,3 +303,47 @@ fn only_a_watch_of_required_checks_asks_to_read_branch_protection(
         "every permission is read-only: {permissions}"
     );
 }
+
+#[rstest]
+#[case::future("future_check", "future_check")]
+#[case::scanning("code_scanning", "code_scanning")]
+#[case::unsafe_name("private\u{1b}text", "unrecognized")]
+fn unsupported_rules_prevent_a_passing_verdict(
+    harness: Harness,
+    #[case] rule: &str,
+    #[case] safe_name: &str,
+) {
+    harness.github.with_policy(|policy| {
+        policy.require_by_ruleset("build");
+        policy.extra_rule = Some(rule.to_owned());
+    });
+    harness
+        .github
+        .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    assert_eq!(
+        run.code, 5,
+        "an unsupported rule must prevent success: {run:?}"
+    );
+    assert!(
+        run.stdout.is_empty(),
+        "a partial policy cannot yield a verdict"
+    );
+    let document = run.stderr_document();
+    assert_eq!(
+        field(&document, "code"),
+        "requirements_unavailable",
+        "unexpected failure"
+    );
+    let message = field(&document, "message")
+        .as_str()
+        .expect("diagnostic message");
+    assert!(
+        message.contains("unsupported_rule") && message.contains(safe_name),
+        "expected the safe rule name and reason in {message:?}"
+    );
+    assert!(
+        !message.contains("private"),
+        "unsafe rule text was disclosed"
+    );
+}

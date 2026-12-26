@@ -27,7 +27,7 @@ pub(crate) enum Purpose {
 }
 
 /// Why a snapshot request produced no snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FetchFailure {
     /// A timeout, server error, or rate limit; a later read may succeed.
     Transient,
@@ -89,38 +89,38 @@ pub(crate) enum StreamPolicy {
 }
 
 /// Why the checks a branch requires cannot be established.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PolicyLoss {
     /// The rules that apply to the branch cannot be read.
     RulesInaccessible,
     /// Branch protection cannot be read, so it cannot be ruled out.
     ProtectionInaccessible,
     /// A rule requires checks in a way that cannot be mapped to check names.
-    UnsupportedRule,
+    UnsupportedRule(Box<str>),
     /// More rules apply than are read.
     TooManyRules,
 }
 
 impl PolicyLoss {
     /// Stable name used in documents.
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(&self) -> &'static str {
         match self {
             Self::RulesInaccessible => "rules_inaccessible",
             Self::ProtectionInaccessible => "branch_protection_inaccessible",
-            Self::UnsupportedRule => "unsupported_rule",
+            Self::UnsupportedRule(_) => "unsupported_rule",
             Self::TooManyRules => "too_many_rules",
         }
     }
 
     /// One clause saying why, for a person.
-    pub(crate) const fn describe(self) -> &'static str {
+    pub(crate) const fn describe(&self) -> &'static str {
         match self {
             Self::RulesInaccessible => "the rules for the base branch cannot be read",
             Self::ProtectionInaccessible => concat!(
                 "branch protection for the base branch cannot be read; ",
                 "the App needs the Administration: read permission",
             ),
-            Self::UnsupportedRule => "a rule requires workflows, which vk cannot map to checks",
+            Self::UnsupportedRule(_) => "a rule cannot be mapped to checks",
             Self::TooManyRules => "more rules apply to the base branch than vk reads",
         }
     }

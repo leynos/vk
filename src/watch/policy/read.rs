@@ -24,8 +24,6 @@ const RULES_PER_PAGE: usize = 100;
 const MAX_RULE_PAGES: usize = 10;
 /// The rule type that names required checks.
 const REQUIRED_STATUS_CHECKS: &str = "required_status_checks";
-/// A rule type that requires whole workflows rather than named checks.
-const REQUIRED_WORKFLOWS: &str = "workflows";
 /// What GitHub says, with `404`, when classic protection requires no checks.
 /// Any other `404` means the answer was withheld.
 const NOT_REQUIRED: [&str; 2] = ["Branch not protected", "Required status checks not enabled"];
@@ -112,8 +110,45 @@ impl Rule {
                     })
                     .collect())
             }
-            REQUIRED_WORKFLOWS => Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule)),
-            _ => Ok(Vec::new()),
+            // These policies gate other aspects of merging without naming checks.
+            "branch_name_pattern"
+            | "committer_email_pattern"
+            | "commit_author_email_pattern"
+            | "commit_message_pattern"
+            | "copilot_code_review"
+            | "creation"
+            | "deletion"
+            | "file_extension_restriction"
+            | "file_path_restriction"
+            | "lock_branch"
+            | "max_file_path_length"
+            | "max_file_size"
+            | "max_ref_updates"
+            | "merge_queue"
+            | "merge_queue_locked_ref"
+            | "non_fast_forward"
+            | "pull_request"
+            | "required_deployments"
+            | "required_linear_history"
+            | "required_review_thread_resolution"
+            | "required_signatures"
+            | "tag_name_pattern"
+            | "update" => Ok(Vec::new()),
+            kind => {
+                // Only bounded rule identifiers may enter the diagnostic.
+                let name = if (1..=64).contains(&kind.len())
+                    && kind
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                {
+                    kind
+                } else {
+                    "unrecognized"
+                };
+                Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule(
+                    name.into(),
+                )))
+            }
         }
     }
 }

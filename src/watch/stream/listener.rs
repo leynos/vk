@@ -161,7 +161,7 @@ impl Recovery {
 }
 
 /// How an attempt ends when the token to make it with cannot be had.
-fn without_token(failure: FetchFailure) -> Ended {
+fn without_token(failure: &FetchFailure) -> Ended {
     match failure {
         FetchFailure::Deferred(_) => Refusal::retry(StreamLoss::Deferred).into(),
         FetchFailure::Transient => Refusal::retry(StreamLoss::Disconnected).into(),
@@ -296,7 +296,11 @@ where
         &self,
         subscription: &mut Option<SubscriptionId>,
     ) -> Result<Attached<H::Body>, Ended> {
-        let token = self.tokens.fresh().await.map_err(without_token)?;
+        let token = self
+            .tokens
+            .fresh()
+            .await
+            .map_err(|error| without_token(&error))?;
         // Read with nothing awaited since the token was taken, so that the
         // deadline is this token's and nobody else's.
         let renew_at = self.clock.elapsed() + self.tokens.renewal_due_in();

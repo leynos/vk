@@ -188,6 +188,11 @@ async fn follows_pagination_so_a_late_failure_is_seen() {
 #[case::base_retargeted("/baseRefName", json!("release"), InconsistentRead)]
 #[case::base_moved("/baseRefOid", json!(OTHER), InconsistentRead)]
 #[case::rollup_for_an_older_commit("/commits/nodes/0/commit/oid", json!(OTHER), StaleRollup)]
+#[case::unreadable_suites(
+    "/commits/nodes/0/commit/checkSuites",
+    Value::Null,
+    IncompleteReason::CollectionLimit
+)]
 #[case::rollup_gone(
     "/commits/nodes/0/commit/statusCheckRollup",
     Value::Null,

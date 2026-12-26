@@ -32,6 +32,7 @@ pub(crate) fn page(head: &str, commit: &str, nodes: &Value, next: Option<&str>) 
             "baseRefOid": BASE,
             "commits": { "nodes": [ { "commit": {
                 "oid": commit,
+                "checkSuites": { "totalCount": 0, "nodes": [] },
                 "statusCheckRollup": { "contexts": {
                     "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
                     "nodes": nodes

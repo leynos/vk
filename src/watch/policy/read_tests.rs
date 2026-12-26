@@ -203,7 +203,9 @@ async fn a_rule_requiring_workflows_is_not_supported() {
 
     assert_eq!(
         outcome.result,
-        Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule)),
+        Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule(
+            "workflows".into()
+        ))),
         "a requirement that cannot be mapped to check names is not dropped"
     );
 }

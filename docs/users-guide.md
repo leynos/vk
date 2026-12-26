@@ -432,8 +432,37 @@ Table: Diagnostics of `--required`.
 | `no_required_checks`       | Both were read and the base branch requires no checks. Omit `--required` to watch all. |
 
 The reasons are `branch_protection_inaccessible`, `rules_inaccessible`,
-`unsupported_rule` (a ruleset that requires whole workflows rather than named
-checks), and `too_many_rules`.
+`unsupported_rule`, and `too_many_rules`. Whole workflows, scanning gates
+(including code scanning) and unknown rule types produce `unsupported_rule`. A
+missing check suite list leaves the snapshot incomplete, even when every
+reported check passed.
+
+The watch ignores the following rules because they do not name status checks.
+Other merge conditions can still prevent a merge.
+
+- `branch_name_pattern`
+- `committer_email_pattern`
+- `commit_author_email_pattern`
+- `commit_message_pattern`
+- `copilot_code_review`
+- `creation`
+- `deletion`
+- `file_extension_restriction`
+- `file_path_restriction`
+- `lock_branch`
+- `max_file_path_length`
+- `max_file_size`
+- `max_ref_updates`
+- `merge_queue`
+- `merge_queue_locked_ref`
+- `non_fast_forward`
+- `pull_request`
+- `required_deployments`
+- `required_linear_history`
+- `required_review_thread_resolution`
+- `required_signatures`
+- `tag_name_pattern`
+- `update`
 
 ### Watch a workflow run
 

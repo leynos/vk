@@ -194,7 +194,7 @@ impl WatchPlan {
             AuthError::PermissionsUnavailable { permissions }
                 if self.is_required_selection && permissions != target_needs =>
             {
-                requirements_unavailable(PolicyLoss::ProtectionInaccessible)
+                requirements_unavailable(&PolicyLoss::ProtectionInaccessible)
                     .with_human_detail(error.to_string())
             }
             error => Diagnostic::from(error),

@@ -58,7 +58,7 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
                 loss.as_str()
             ),
         ),
-        Stop::RequirementsUnavailable(loss) => requirements_unavailable(loss),
+        Stop::RequirementsUnavailable(loss) => requirements_unavailable(&loss),
         Stop::NoRequiredChecks => unavailable(
             "no_required_checks",
             concat!(
@@ -107,12 +107,15 @@ fn unavailable(code: &'static str, message: impl Into<String>) -> Diagnostic {
 ///
 /// Observing all checks instead would answer a question the caller did not
 /// ask, so the watch ends without a verdict.
-pub(crate) fn requirements_unavailable(loss: PolicyLoss) -> Diagnostic {
+pub(crate) fn requirements_unavailable(loss: &PolicyLoss) -> Diagnostic {
+    let detail = match loss {
+        PolicyLoss::UnsupportedRule(name) => format!("{}: {name}", loss.describe()),
+        _ => loss.describe().to_owned(),
+    };
     unavailable(
         "requirements_unavailable",
         format!(
-            "the required checks cannot be established: {} ({})",
-            loss.describe(),
+            "the required checks cannot be established: {detail} ({})",
             loss.as_str()
         ),
     )

@@ -157,9 +157,7 @@ fn workflow_order(suite: &Suite) -> Option<WorkflowOrder> {
 /// reported the check yet.
 fn superseded_suites(page: &PullRequest) -> Option<HashSet<u64>> {
     let commit = page.commits.nodes.first().and_then(Option::as_ref);
-    let Some(suites) = commit.and_then(|node| node.commit.check_suites.as_ref()) else {
-        return Some(HashSet::new());
-    };
+    let suites = commit?.commit.check_suites.as_ref()?;
     if suites.total_count > suites.nodes.len() {
         return None;
     }

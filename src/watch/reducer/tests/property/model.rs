@@ -170,7 +170,7 @@ pub(super) fn resolve(action: &Action, model: &DriverModel) -> (Input, Option<Sn
         Action::Fail(addressee, failure) => (
             Input::FetchFailed {
                 ticket: ticket_for(*addressee),
-                failure: *failure,
+                failure: failure.clone(),
             },
             None,
         ),
