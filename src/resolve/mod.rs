@@ -81,6 +81,9 @@ pub struct ResolveOptions<'a> {
 /// };
 /// resolve_comment(
 ///     "token",
+///     &crate::api::Endpoint::default(),
+///     #[cfg(feature = "unstable-rest-resolve")]
+///     None,
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
 ///     options,
 /// ).await?;
@@ -99,6 +102,9 @@ pub struct ResolveOptions<'a> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
 /// resolve_comment(
 ///     "token",
+///     &crate::api::Endpoint::default(),
+///     #[cfg(feature = "unstable-rest-resolve")]
+///     None,
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
 ///     ResolveOptions {
 ///         transcript: Some(Path::new("graphql.jsonl")),
@@ -113,6 +119,8 @@ pub struct ResolveOptions<'a> {
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-rest-resolve")))]
 pub async fn resolve_comment(
     token: &str,
+    graphql_endpoint: &crate::api::Endpoint,
+    #[cfg(feature = "unstable-rest-resolve")] rest_endpoint: Option<&crate::api::Endpoint>,
     reference: CommentRef<'_>,
     options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
@@ -133,13 +141,18 @@ pub async fn resolve_comment(
         } = options;
         #[cfg(not(feature = "unstable-rest-resolve"))]
         let ResolveOptions { transcript } = options;
-        let gql = build_graphql_client(token, transcript)?;
+        let gql = build_graphql_client(token, transcript, graphql_endpoint)?;
         let thread_id = graphql::get_thread_id(&gql, reference)
             .instrument(debug_span!("thread_lookup"))
             .await?;
         #[cfg(feature = "unstable-rest-resolve")]
         let posted = if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
-            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+            let rest_client = rest::RestClient::new(
+                token,
+                rest_endpoint.map(crate::api::Endpoint::as_str),
+                timeout,
+                connect_timeout,
+            )?;
             rest::post_reply(&rest_client, reference, body)
                 .instrument(debug_span!("post_reply"))
                 .await?

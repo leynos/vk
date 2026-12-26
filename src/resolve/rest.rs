@@ -17,7 +17,6 @@ use octocrab::Octocrab;
 use serde_json::json;
 use std::time::{Duration, Instant};
 use tracing::warn;
-use vk::environment;
 
 /// GitHub REST client configuration.
 ///
@@ -33,8 +32,7 @@ pub(crate) struct RestClient {
 impl RestClient {
     /// Create a REST client targeting the provided `api` base URL.
     ///
-    /// The base URI is resolved in order: the explicit `api` parameter, then the
-    /// `GITHUB_API_URL` environment variable, then the public GitHub endpoint.
+    /// The command supplies a validated override or selects public GitHub.
     /// Plain `http://` loopback addresses are accepted so tests can redirect the
     /// client at a local stub server.
     ///
@@ -52,12 +50,9 @@ impl RestClient {
         timeout: Duration,
         connect_timeout: Duration,
     ) -> Result<Self, VkError> {
-        let base = api
-            .map(str::to_owned)
-            .or_else(|| environment::var("GITHUB_API_URL").ok())
-            .unwrap_or_else(|| "https://api.github.com".into());
+        let base = api.unwrap_or("https://api.github.com");
         let mut builder = Octocrab::builder()
-            .base_uri(normalize_api_base_url(&base))
+            .base_uri(normalize_api_base_url(base))
             .map_err(|e| VkError::RequestContext {
                 context: format!("parse API base URL from {base}").boxed(),
                 source: Box::new(e),

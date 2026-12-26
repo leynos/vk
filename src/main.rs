@@ -50,9 +50,9 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use thiserror::Error;
 
-use agent_context::write_context;
-pub use auth::resolve_github_token;
-use commands::{run_issue, run_pr, run_resolve};
+mod dispatch;
+
+use dispatch::dispatch;
 
 /// Supported top-level command-line subcommands.
 #[derive(Subcommand, Deserialize, Serialize, Clone, Debug)]
@@ -123,6 +123,9 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum VkError {
+    /// The endpoint is unsuitable for authenticated requests.
+    #[error("invalid API endpoint (expected HTTPS or loopback HTTP)")]
+    InvalidEndpoint,
     /// The repository could not be determined from the available references.
     #[error("unable to determine repository")]
     RepoNotFound,
@@ -276,63 +279,18 @@ async fn run() -> Result<(), VkError> {
         Err(error) => exit_on_parse_failure(early_mode, &error),
     };
 
-    if let Err(error) = dispatch(command, global_cli, config_path.as_deref()).await {
+    if let Err(error) = dispatch(
+        Arc::new(ortho_config::ProcessEnv),
+        std::env::args_os(),
+        command,
+        global_cli,
+        config_path.as_deref(),
+    )
+    .await
+    {
         exit_on_failure(early_mode, &error);
     }
     Ok(())
-}
-
-/// Load configuration and run the selected sub-command.
-async fn dispatch(
-    command: Commands,
-    global_cli: GlobalArgs,
-    config_path: Option<&std::path::Path>,
-) -> Result<(), VkError> {
-    if let Commands::Context(arguments) = &command {
-        // Describing the commands needs no configuration, and must work
-        // when the configuration is broken.
-        return write_context(arguments, &mut std::io::stdout().lock());
-    }
-    if let Commands::Reply(cli) = command {
-        let code =
-            reply::entry::run_reply(cli, global_cli, config_path, &ortho_config::ProcessEnv).await;
-        exit_unless_success(code);
-        return Ok(());
-    }
-    let cli_token = global_cli.github_token.clone();
-    let selected_config = config_loader::selected_config_path(config_path)?;
-    if let Commands::Watch(cli) = command {
-        // Answered before the global settings are loaded: they hold the
-        // personal token, which a watch must never read.
-        let invocation = watch::Invocation {
-            cli,
-            selected_config: selected_config.as_deref(),
-            has_cli_personal_token: cli_token.is_some(),
-        };
-        return run_watch(&invocation).await;
-    }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
-    global.merge(global_cli);
-
-    match command {
-        Commands::Pr(pr_cli) => {
-            let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-            run_pr(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Issue(issue_cli) => {
-            let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-            run_issue(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Resolve(resolve_cli) => {
-            let args =
-                config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-            run_resolve(args, &global, cli_token.as_deref()).await
-        }
-        // Answered above, before the global settings are loaded.
-        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
-        // Answered above, before any configuration is read.
-        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
-    }
 }
 
 /// Watch a pull request on the process's own streams, exiting with the

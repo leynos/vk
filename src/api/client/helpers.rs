@@ -129,13 +129,14 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
         HeaderValue::from_static("application/vnd.github+json"),
     );
     if !token.is_empty() {
-        let value =
+        let mut value: HeaderValue =
             format!("Bearer {}", token.as_str())
                 .parse()
                 .map_err(|e| VkError::RequestContext {
                     context: "parse Authorization header".to_string().boxed(),
                     source: Box::new(e),
                 })?;
+        value.set_sensitive(true);
         headers.insert(AUTHORIZATION, value);
     }
     Ok(headers)
@@ -223,6 +224,12 @@ mod tests {
     fn build_headers_adds_authorization_with_token() {
         let headers =
             build_headers(&Token::new("token")).expect("failed to build headers with a token");
+        assert!(
+            headers
+                .get(AUTHORIZATION)
+                .is_some_and(::http::HeaderValue::is_sensitive),
+            "authorization must be sensitive"
+        );
         let auth = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())

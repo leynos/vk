@@ -33,6 +33,20 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+### Choose a trusted API destination
+
+By default, `pr`, `issue`, and `resolve` use GitHub's GraphQL endpoint.
+`GITHUB_GRAPHQL_URL` replaces the full URL. For the optional
+`resolve --message` REST request, `GITHUB_API_URL` replaces the API base. These
+overrides receive the personal token. Set them only in a trusted environment.
+They do not change the destinations for `reply` or `watch`.
+
+HTTPS endpoints may include GitHub Enterprise API paths. Reference parsing
+still uses GitHub.com syntax. For local simulations, HTTP is accepted only with
+a numeric loopback address such as `127.0.0.1` or `[::1]`. Replace remote HTTP
+overrides with HTTPS and remove embedded credentials, queries, and fragments
+before upgrading.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is
