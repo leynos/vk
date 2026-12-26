@@ -51,12 +51,28 @@ pub(crate) enum StoreError {
     /// The ledger is not a ledger this version can interpret.
     #[error("the ledger is corrupt or from another version")]
     Unreadable,
+    /// The blocking worker stopped before reporting its result.
+    #[error("the ledger worker stopped unexpectedly")]
+    WorkerStopped,
 }
 
 impl From<io::Error> for StoreError {
     fn from(error: io::Error) -> Self {
         Self::Io(error.kind())
     }
+}
+
+/// Run one owned ledger operation outside the async executor.
+///
+/// This adapter is shared by admission, settlement, and stream capability.
+/// Once dispatched, a cancelled caller does not stop the worker: a written
+/// reservation must remain in the ledger until settled or expired as spent.
+pub(super) async fn run_blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|_| StoreError::WorkerStopped)?
 }
 
 /// Where the ledger lives.

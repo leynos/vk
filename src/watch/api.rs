@@ -276,17 +276,23 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             .as_ref()
             .ok()
             .map(|response| RateReport::for_request(response, family));
-        self.settle(reservation, report.as_ref(), family.as_str());
+        self.settle(reservation, report.as_ref(), family.as_str())
+            .await;
         Ok(outcome?)
     }
 
     /// Settle `reservation` with what its response reported, counting a
     /// response of `family` that asked the watch to stay away.
-    fn settle(&self, reservation: Reservation, report: Option<&RateReport>, family: &'static str) {
+    async fn settle(
+        &self,
+        reservation: Reservation,
+        report: Option<&RateReport>,
+        family: &'static str,
+    ) {
         if report.is_some_and(|report| report.pause.is_some()) {
             telemetry::record_rate_limited(family);
         }
-        self.budget.settle(reservation, report);
+        self.budget.settle(reservation, report).await;
     }
 
     /// Reserve one request against `bucket` and count it as sent.
@@ -358,7 +364,7 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
             Err(error) => (None, error.as_str(), None),
         };
         record.finish(ended, status);
-        self.settle(reservation, report.as_ref(), "stream");
+        self.settle(reservation, report.as_ref(), "stream").await;
         Ok(outcome?)
     }
 }
