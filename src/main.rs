@@ -40,8 +40,8 @@ pub use crate::api::{GraphQLClient, PageInfo};
 pub use issues::{Issue, fetch_issue};
 pub use missing_resource::MissingResource;
 pub use review_threads::{
-    CommentConnection, FetchOptions, ReviewComment, ReviewThread, User, exclude_outdated_threads,
-    fetch_review_threads_with_options, filter_outdated_threads, filter_threads_by_files,
+    FetchOptions, ReviewComment, ReviewThread, User, exclude_outdated_threads,
+    fetch_review_threads_with_options, filter_threads_by_files,
 };
 
 use crate::cli_args::{

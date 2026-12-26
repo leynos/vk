@@ -6,19 +6,11 @@
 //! Each response is flattened into the parent module's [`PrPage`] before it is
 //! returned, so no generated type and no envelope escapes this submodule.
 
-#![cfg_attr(
-    test,
-    expect(
-        clippy::unused_async_trait_impl,
-        reason = "automock generates async trait impls that never await"
-    )
-)]
-
 use crate::{GraphQLClient, MissingResource, PageInfo, VkError};
 use graphql_client::GraphQLQuery;
 use serde::Deserialize;
 
-use super::{CandidatePr, PrPage};
+use super::{CandidatePr, PrForBranchFetcher, PrPage, PrPageRequest};
 
 /// Typed `PrForBranchQuery` operation: the paginated PR-by-branch lookup.
 ///
@@ -116,34 +108,6 @@ impl PrNode {
             head_owner: self.head_repository.map(|head| head.owner.login),
         }
     }
-}
-
-/// Parameters for one branch pull-request page request.
-#[derive(Debug)]
-pub(crate) struct PrPageRequest<'a> {
-    /// Repository owner login.
-    pub(crate) owner: &'a str,
-    /// Repository name.
-    pub(crate) name: &'a str,
-    /// Head branch name to match.
-    pub(crate) branch: &'a str,
-    /// Cursor after which to fetch the next page; `None` requests the first.
-    pub(crate) after: Option<String>,
-}
-
-#[cfg(test)]
-use mockall::automock;
-
-/// Fetches one page of branch pull-request candidates.
-#[cfg_attr(test, automock)]
-#[allow(clippy::ref_option, reason = "automock generates &Option")]
-#[expect(
-    clippy::elidable_lifetime_names,
-    reason = "automock requires explicit lifetime for request struct"
-)]
-pub(crate) trait PrForBranchFetcher {
-    /// Fetch the page of candidates following the request's cursor.
-    async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError>;
 }
 
 impl PrForBranchFetcher for GraphQLClient {

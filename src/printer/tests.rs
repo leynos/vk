@@ -6,7 +6,7 @@ use chrono::Utc;
 use rstest::rstest;
 
 use crate::{
-    CommentConnection, ReviewComment, ReviewThread, User,
+    ReviewComment, ReviewThread, User,
     test_utils::{
         assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
     },
@@ -30,10 +30,7 @@ fn diff_comment(body: &str, url: &str) -> ReviewComment {
 /// Wrap `comments` in a `ReviewThread` with default thread metadata.
 fn thread_with(comments: Vec<ReviewComment>) -> ReviewThread {
     ReviewThread {
-        comments: CommentConnection {
-            nodes: comments,
-            ..Default::default()
-        },
+        comments,
         ..Default::default()
     }
 }
@@ -250,14 +247,11 @@ fn print_reviews_propagates_writer_errors() {
 #[test]
 fn write_thread_propagates_writer_errors() {
     let thread = ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![ReviewComment {
-                body: "First".into(),
-                url: "https://example.com#discussion_r1".into(),
-                ..Default::default()
-            }],
+        comments: vec![ReviewComment {
+            body: "First".into(),
+            url: "https://example.com#discussion_r1".into(),
             ..Default::default()
-        },
+        }],
         ..Default::default()
     };
     let skin = MadSkin::default();

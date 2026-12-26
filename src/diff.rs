@@ -163,7 +163,16 @@ mod tests {
     #[test]
     fn format_comment_diff_sample() {
         let data = include_str!("../tests/fixtures/review_comment.json");
-        let comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
+        let value: serde_json::Value = serde_json::from_str(data).expect("deserialize fixture");
+        let comment = ReviewComment {
+            diff_hunk: value
+                .get("diffHunk")
+                .expect("fixture contains a diff hunk field")
+                .as_str()
+                .expect("fixture contains a diff hunk")
+                .to_owned(),
+            ..ReviewComment::default()
+        };
         let diff = format_comment_diff(&comment).expect("diff");
         assert!(diff.contains("-import dataclasses"));
         assert!(diff.contains("import typing"));

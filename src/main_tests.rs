@@ -198,10 +198,7 @@ fn write_thread_emits_diff_once() {
         ..Default::default()
     };
     let thread = ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![c1, c2],
-            ..Default::default()
-        },
+        comments: vec![c1, c2],
         ..Default::default()
     };
     let skin = MadSkin::default();

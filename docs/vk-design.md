@@ -145,17 +145,20 @@ exhaustion, following `pageInfo` through every page, before the latest review
 per author is selected, so a review GitHub returns on a later page is never
 missed. That selection is per author; it is not the pull request's aggregate
 `reviewDecision`, which `vk` does not request. The helper
-`fetch_review_threads_with_options` accepts a `FetchOptions` struct and skips
-outdated threads before comment pagination unless `--show-outdated` is set,
-avoiding unnecessary requests. After printing a `code review` banner and a
-summary, the reviews are printed, followed by a `review comments` banner and
-the individual threads. If standard output is closed (broken pipe), the run
-terminates early. The comments banner is only emitted when threads will be
-printed; otherwise it is omitted. Other errors from `print_thread` and banner
-printing are surfaced via logging. Once all threads have been printed, a final
-banner reading `end of code review` confirms completion. Review threads missing
-the GraphQL `isOutdated` field are treated as current (client-side default) to
-preserve legacy fixture compatibility.
+`fetch_review_threads_with_options` accepts a `FetchOptions` struct and selects
+ordinary threads by resolution, outdated state, and file before comment
+pagination, avoiding requests for discarded threads. An explicit discussion
+search reads every candidate's comment pages because the target may occur on a
+later page. Completed threads contain plain comments, with no pagination
+metadata. After printing a `code review` banner and a summary, the reviews are
+printed, followed by a `review comments` banner and the individual threads. If
+standard output is closed (broken pipe), the run terminates early. The comments
+banner is only emitted when threads will be printed; otherwise it is omitted.
+Other errors from `print_thread` and banner printing are surfaced via logging.
+Once all threads have been printed, a final banner reading `end of code review`
+confirms completion. Review threads missing the GraphQL `isOutdated` field are
+treated as current (client-side default) to preserve legacy fixture
+compatibility.
 
 ### Watching CI and describing commands
 

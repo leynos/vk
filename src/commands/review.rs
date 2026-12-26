@@ -3,7 +3,7 @@
 //! The caller binds the loaders to a resolved repository and pull number.
 //! Only this projection interprets discussion and file selection together.
 
-use crate::review_threads::{filter_threads_by_files, thread_for_comment};
+use crate::review_threads::thread_for_comment;
 use crate::reviews::{PullRequestReview, latest_reviews};
 use crate::summary::summarize_files;
 use crate::{FetchOptions, ReviewThread, VkError};
@@ -63,6 +63,8 @@ where
     let all = threads(FetchOptions {
         include_resolved: explicit,
         include_outdated: explicit || selection.show_outdated,
+        files: selection.files.to_vec(),
+        comment: selection.comment,
     })
     .await?;
     let selected = match selection.comment {
@@ -74,7 +76,7 @@ where
             }
             vec![thread]
         }
-        None => filter_threads_by_files(all, selection.files),
+        None => all,
     };
     if selected.is_empty() {
         let reason = if selection.files.is_empty() {

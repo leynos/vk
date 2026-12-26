@@ -98,6 +98,8 @@
     Records the living plan for the stand-alone CI observation command.
   - [Support token-file pools for `vk reply`][execplan-474]:
     Records the living plan for explicit pool selection in the reply command.
+  - [Project GraphQL feature results into domain values](execplans/issue-496-graphql-feature-adapters.md):
+    Records the living plan for feature adapter boundaries and early selection.
 
 [execplan-474]: execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md
 

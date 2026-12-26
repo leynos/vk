@@ -4,6 +4,41 @@ use super::*;
 use crate::{MissingResource, VkError};
 
 #[rstest]
+#[case::current_matching(false, false, "src/lib.rs", None, true)]
+#[case::resolved(true, false, "src/lib.rs", None, false)]
+#[case::outdated(false, true, "src/lib.rs", None, false)]
+#[case::different_file(false, false, "README.md", None, false)]
+#[case::explicit_overrides_all(true, true, "README.md", Some(42), true)]
+fn selection_is_pure_over_thread_values(
+    #[case] is_resolved: bool,
+    #[case] is_outdated: bool,
+    #[case] path: &str,
+    #[case] comment: Option<u64>,
+    #[case] expected: bool,
+) {
+    let files = vec!["src/lib.rs".to_owned()];
+    let thread = ReviewThread {
+        is_resolved,
+        is_outdated,
+        comments: vec![ReviewComment {
+            path: path.to_owned(),
+            ..ReviewComment::default()
+        }],
+        ..ReviewThread::default()
+    };
+    let options = FetchOptions {
+        files,
+        comment,
+        ..FetchOptions::default()
+    };
+    assert_eq!(
+        should_load_thread(&thread, false, &options),
+        expected,
+        "selection mismatch for {thread:?} and {options:?}"
+    );
+}
+
+#[rstest]
 #[case(serde_json::json!({"repository": null}), MissingResource::Repository)]
 #[case(serde_json::json!({"repository": {"pullRequest": null}}), MissingResource::PullRequest(42))]
 #[tokio::test]
@@ -145,38 +180,32 @@ async fn missing_nodes_are_treated_as_empty(
 #[test]
 fn thread_for_comment_returns_slice_starting_at_id() {
     let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    body: "second".into(),
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
+        comments: vec![
+            ReviewComment {
+                url: "https://example.com#discussion_r1".into(),
+                ..Default::default()
+            },
+            ReviewComment {
+                body: "second".into(),
+                url: "https://example.com#discussion_r2".into(),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     }];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
-    let body = thread.comments.nodes.first().map(|c| c.body.as_str());
+    assert_eq!(thread.comments.len(), 1);
+    let body = thread.comments.first().map(|c| c.body.as_str());
     assert_eq!(body, Some("second"));
 }
 
 #[test]
 fn thread_for_comment_returns_none_for_missing_id() {
     let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![ReviewComment {
-                url: "https://example.com#discussion_r1".into(),
-                ..Default::default()
-            }],
+        comments: vec![ReviewComment {
+            url: "https://example.com#discussion_r1".into(),
             ..Default::default()
-        },
+        }],
         ..Default::default()
     }];
     assert!(thread_for_comment(threads, 2).is_none());
@@ -186,29 +215,23 @@ fn thread_for_comment_returns_none_for_missing_id() {
 fn thread_for_comment_picks_correct_thread_among_multiple() {
     let threads = vec![
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                url: "https://example.com#discussion_r1".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                url: "https://example.com#discussion_r2".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
     ];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
-    let url = thread.comments.nodes.first().map(|c| c.url.as_str());
+    assert_eq!(thread.comments.len(), 1);
+    let url = thread.comments.first().map(|c| c.url.as_str());
     assert_eq!(url, Some("https://example.com#discussion_r2"));
 }
 
@@ -217,41 +240,48 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 #[case(2, 1)]
 fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
     let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
+        comments: vec![
+            ReviewComment {
+                url: "https://example.com#discussion_r1".into(),
+                ..Default::default()
+            },
+            ReviewComment {
+                url: "https://example.com#discussion_r2".into(),
+                ..Default::default()
+            },
+        ],
         ..Default::default()
     }];
     let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
+    assert_eq!(thread.comments.len(), expected);
 }
 
 #[rstest]
-#[case::empty("")]
-#[case::whitespace(" ")]
+#[case::empty("", vec![])]
+#[case::whitespace(" ", vec![])]
+#[case::empty_discarded("", vec!["other.rs".to_owned()])]
+#[case::whitespace_discarded(" ", vec!["other.rs".to_owned()])]
 #[tokio::test]
 async fn comment_path_validation_error(
     repo: RepoInfo,
     #[case] path_value: &str,
+    #[case] files: Vec<String>,
     #[future]
     #[with(serde_json::Value::String(path_value.to_string()))]
     path_variant_client: TestClient,
 ) {
     let TestClient { client, join, .. } = path_variant_client.await;
-    let err =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await
-            .expect_err("expected error");
+    let err = fetch_review_threads_with_options(
+        &client,
+        &repo,
+        1,
+        FetchOptions {
+            files,
+            ..FetchOptions::default()
+        },
+    )
+    .await
+    .expect_err("expected error");
     match err {
         VkError::EmptyCommentPath { thread_id, index } => {
             assert_eq!(thread_id.as_ref(), "t");
@@ -295,23 +325,17 @@ async fn null_comment_path_is_error(
 fn filter_threads_by_files_retains_matches() {
     let threads = vec![
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "src/lib.rs".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                path: "src/lib.rs".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "README.md".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                path: "README.md".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
     ];
@@ -320,7 +344,7 @@ fn filter_threads_by_files_retains_matches() {
     assert_eq!(filtered.len(), 1);
     let path = filtered
         .first()
-        .and_then(|t| t.comments.nodes.first())
+        .and_then(|t| t.comments.first())
         .map(|c| c.path.as_str());
     assert_eq!(path, Some("README.md"));
 }
@@ -355,46 +379,4 @@ fn exclude_outdated_threads_filters(
     let filtered = super::exclude_outdated_threads(threads);
     assert_eq!(filtered.len(), expected_len);
     assert!(filtered.iter().all(|t| !t.is_outdated));
-}
-
-#[rstest]
-#[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_outdated = value,
-    |thread: &ReviewThread| thread.is_outdated,
-    "outdated",
-)]
-#[case::unresolved(
-    |threads| filter_unresolved_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_resolved = value,
-    |thread: &ReviewThread| thread.is_resolved,
-    "resolved",
-)]
-fn filter_functions_exclude_matching_threads<F, S, G>(
-    #[case] filter_fn: F,
-    #[case] set_field: S,
-    #[case] get_field: G,
-    #[case] field_name: &str,
-) where
-    F: Fn(Vec<ReviewThread>) -> Vec<ReviewThread>,
-    S: Fn(&mut ReviewThread, bool),
-    G: Fn(&ReviewThread) -> bool,
-{
-    let mut threads = vec![ReviewThread::default(), ReviewThread::default()];
-    let [first, second] = &mut threads[..] else {
-        unreachable!()
-    };
-    set_field(first, true);
-    set_field(second, false);
-
-    let filtered = filter_fn(threads);
-    assert_eq!(
-        filtered.len(),
-        1,
-        "should retain exactly one thread for {field_name}"
-    );
-    assert!(
-        !get_field(filtered.first().expect("thread present")),
-        "remaining thread should have {field_name} = false"
-    );
 }

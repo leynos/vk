@@ -516,8 +516,10 @@ in the consumer module itself: the operation marker, generated-variable
 construction, response envelopes, and the `GraphQLClient` call all belong
 there. The submodule's job is to flatten each response into the domain shapes
 the parent module already defines, so that no generated type and no wire
-envelope escapes the boundary. `src/issues/` and
-[`src/branch_pr/`](../src/branch_pr/) are the worked examples.
+envelope escapes the boundary. `issues` needs no fetcher port because it reads
+one record. `branch_pr`, `reviews`, `review_threads`, and `resolve` keep their
+selection and traversal in the parent feature module. A completed review thread
+owns `Vec<ReviewComment>`; connection metadata remains in its adapter.
 
 The generated types remain private to that submodule. `GraphQLClient` exposes
 `run_operation` for operations whose generated response type matches the
@@ -546,13 +548,14 @@ Serde failure. New GraphQL callers should preserve each `GraphQlProblem`'s
 type, message, path, and extensions rather than flattening them in the core.
 
 A traversal that a test needs to drive page by page is generic over a narrow
-fetcher trait defined in the same `wire` submodule. The trait's method takes
+fetcher trait defined in the consumer's parent module. The trait's method takes
 domain-shaped request parameters and returns a domain-shaped page; the
 `GraphQLClient` implementation is the only production one, and `automock`
 supplies the test double. Never put generated variables or response types in
 that trait's signature, or the mock would reintroduce exactly the coupling the
-submodule exists to remove. `src/branch_pr/wire.rs`'s `PrForBranchFetcher` is
-the worked example.
+submodule exists to remove. `src/branch_pr/mod.rs`'s `PrForBranchFetcher` is
+the worked example; the adapter implements it in `wire.rs`. Add a port only
+when the use case has logic worth testing independently of GraphQL.
 
 Hand-written wire envelopes that model GraphQL connection `nodes` use the
 internal `api::deserialize::nullable_nodes` deserializer. It is limited to

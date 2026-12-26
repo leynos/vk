@@ -187,12 +187,12 @@ fn write_thread_comment<W: std::io::Write>(
 ///
 /// ```ignore
 /// use vk::printer::write_thread;
-/// use vk::{ReviewComment, ReviewThread, CommentConnection};
+/// use vk::{ReviewComment, ReviewThread};
 /// use termimad::MadSkin;
 /// let diff = "@@ -1 +1 @@\n-old\n+new\n";
 /// let c1 = ReviewComment { diff_hunk: diff.into(), ..Default::default() };
 /// let c2 = ReviewComment { diff_hunk: diff.into(), ..Default::default() };
-/// let thread = ReviewThread { comments: CommentConnection { nodes: vec![c1,c2], ..Default::default() }, ..Default::default() };
+/// let thread = ReviewThread { comments: vec![c1,c2], ..Default::default() };
 /// let mut buf = Vec::new();
 /// write_thread(&mut buf, &MadSkin::default(), &thread).unwrap();
 /// ```
@@ -201,7 +201,7 @@ pub fn write_thread<W: std::io::Write>(
     skin: &MadSkin,
     thread: &ReviewThread,
 ) -> std::io::Result<()> {
-    let mut iter = thread.comments.nodes.iter();
+    let mut iter = thread.comments.iter();
     let Some(first) = iter.next() else {
         return Ok(());
     };

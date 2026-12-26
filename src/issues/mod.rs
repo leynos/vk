@@ -15,9 +15,8 @@ mod wire;
 
 /// Minimal issue representation returned by the GitHub API.
 ///
-/// `Deserialize` is retained for consumers that decode fixtures directly; the
-/// GraphQL path populates this type through the private wire adapter.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+/// The private wire adapter decodes GraphQL into this plain domain value.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Issue {
     /// Issue title.
     pub title: String,

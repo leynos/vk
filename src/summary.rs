@@ -14,11 +14,11 @@ use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
 /// # Examples
 ///
 /// ```
-/// use vk::review_threads::{CommentConnection, ReviewComment, ReviewThread};
+/// use vk::review_threads::{ReviewComment, ReviewThread};
 /// use vk::summary::summarize_files;
 ///
 /// let thread = ReviewThread {
-///     comments: CommentConnection { nodes: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }], ..Default::default() },
+///     comments: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }],
 ///     ..Default::default()
 /// };
 /// let summary = summarize_files(&[thread]);
@@ -28,7 +28,7 @@ use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
 pub fn summarize_files(threads: &[ReviewThread]) -> Vec<(String, usize)> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for t in threads {
-        for c in &t.comments.nodes {
+        for c in &t.comments {
             *counts.entry(c.path.clone()).or_default() += 1;
         }
     }
@@ -49,10 +49,10 @@ pub fn summarize_files(threads: &[ReviewThread]) -> Vec<(String, usize)> {
 ///
 /// ```
 /// use vk::summary::{summarize_files, write_summary};
-/// use vk::review_threads::{CommentConnection, ReviewComment, ReviewThread};
+/// use vk::review_threads::{ReviewComment, ReviewThread};
 ///
 /// let thread = ReviewThread {
-///     comments: CommentConnection { nodes: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }], ..Default::default() },
+///     comments: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }],
 ///     ..Default::default()
 /// };
 /// let summary = summarize_files(&[thread]);
@@ -138,7 +138,7 @@ mod tests {
     //! Tests for the file summary output.
 
     use super::*;
-    use crate::review_threads::{CommentConnection, ReviewComment, ReviewThread};
+    use crate::review_threads::{ReviewComment, ReviewThread};
     use rstest::*;
     use std::io::{self, Write};
 
@@ -174,24 +174,18 @@ mod tests {
     #[case(vec![], vec![])]
     #[case(
         vec![ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![review_comment("a.rs"), review_comment("b.rs")],
-                ..Default::default()
-            },
+            comments: vec![review_comment("a.rs"), review_comment("b.rs")],
             ..Default::default()
         }],
         vec![("a.rs".into(), 1), ("b.rs".into(), 1)]
     )]
     #[case(
         vec![ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![
+            comments: vec![
                     review_comment("a.rs"),
                     review_comment("b.rs"),
                     review_comment("a.rs"),
                 ],
-                ..Default::default()
-            },
             ..Default::default()
         }],
         vec![("a.rs".into(), 2), ("b.rs".into(), 1)]
@@ -208,21 +202,15 @@ mod tests {
     fn summarize_files_returns_expected_pairs() {
         let threads = vec![
             ReviewThread {
-                comments: CommentConnection {
-                    nodes: vec![
-                        review_comment("src/lib.rs"),
-                        review_comment("src/lib.rs"),
-                        review_comment("README.md"),
-                    ],
-                    ..Default::default()
-                },
+                comments: vec![
+                    review_comment("src/lib.rs"),
+                    review_comment("src/lib.rs"),
+                    review_comment("README.md"),
+                ],
                 ..Default::default()
             },
             ReviewThread {
-                comments: CommentConnection {
-                    nodes: vec![review_comment("README.md")],
-                    ..Default::default()
-                },
+                comments: vec![review_comment("README.md")],
                 ..Default::default()
             },
         ];

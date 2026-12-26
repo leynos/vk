@@ -1,22 +1,63 @@
 //! Helpers for fetching and filtering pull request review threads from the
 //! GitHub API.
 //!
-//! The module defines GraphQL response structures and helpers to retrieve
-//! review threads and their comments. Helpers hide outdated threads by
-//! default, keeping output focused on current discussions. Callers can opt
-//! in to outdated threads via `fetch_review_threads_with_options` or the
-//! CLI flag `--show-outdated`. Utilities for filtering threads by file
-//! path are also provided.
+//! The private wire adapter retrieves pages. This module owns plain review
+//! thread values and selects discussions by status, file, or explicit comment
+//! before loading the remaining comments of retained threads.
 
 use std::collections::HashSet;
 
 use crate::ref_parser::RepoInfo;
-use crate::{GraphQLClient, MissingResource, PageInfo, VkError};
+use crate::{GraphQLClient, PageInfo, VkError};
 
 mod wire;
 
-pub use wire::{CommentConnection, CommentQuery, ReviewComment, ReviewThread, ThreadsQuery, User};
-use wire::{CommentNode, NodeWrapper, ThreadData, comment_query, threads_query};
+/// A selected thread whose first comment page may have a continuation.
+struct PendingThread {
+    /// Plain discussion values from the first page.
+    thread: ReviewThread,
+    /// Cursor for additional comments in this discussion.
+    page_info: PageInfo,
+}
+
+/// A completed review thread independent of GraphQL pagination.
+#[derive(Debug, Default)]
+pub struct ReviewThread {
+    /// Global thread identifier.
+    pub id: String,
+    /// Whether GitHub marks this discussion resolved.
+    pub is_resolved: bool,
+    /// Whether this discussion belongs to an older diff.
+    pub is_outdated: bool,
+    /// Fully loaded comments.
+    pub comments: Vec<ReviewComment>,
+}
+
+/// A review comment used by selection and presentation.
+#[derive(Debug, Default)]
+pub struct ReviewComment {
+    /// Comment body in Markdown.
+    pub body: String,
+    /// Diff hunk surrounding the comment.
+    pub diff_hunk: String,
+    /// Original line position.
+    pub original_position: Option<i32>,
+    /// Current line position.
+    pub position: Option<i32>,
+    /// Repository-relative file path.
+    pub path: String,
+    /// Web permalink.
+    pub url: String,
+    /// Author when available.
+    pub author: Option<User>,
+}
+
+/// Minimal author identity.
+#[derive(Debug, Default, Clone)]
+pub struct User {
+    /// GitHub login.
+    pub login: String,
+}
 
 /// Options controlling which review threads to include.
 ///
@@ -27,32 +68,31 @@ use wire::{CommentNode, NodeWrapper, ThreadData, comment_query, threads_query};
 /// # Examples
 /// ```
 /// use vk::review_threads::FetchOptions;
-/// let opts = FetchOptions { include_resolved: false, include_outdated: true };
-/// assert!(!opts.include_resolved);
+/// let opts = FetchOptions { include_resolved: false, include_outdated: true, ..Default::default() };
+/// assert!(!opts.include_resolved, "resolved discussions remain hidden");
 /// ```
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct FetchOptions {
     /// Retain resolved threads when true.
     pub include_resolved: bool,
     /// Keep outdated threads when true.
     pub include_outdated: bool,
+    /// File paths for ordinary review selection.
+    pub files: Vec<String>,
+    /// Explicit comment to find across all thread pages.
+    pub comment: Option<u64>,
 }
 
 impl FetchOptions {
     /// Show only current unresolved threads.
     #[must_use]
-    pub const fn unresolved_current() -> Self {
+    #[cfg(test)]
+    pub fn unresolved_current() -> Self {
         Self {
             include_resolved: false,
             include_outdated: true,
-        }
-    }
-    /// Show all threads regardless of status.
-    #[must_use]
-    pub const fn all() -> Self {
-        Self {
-            include_resolved: true,
-            include_outdated: true,
+            files: Vec::new(),
+            comment: None,
         }
     }
 }
@@ -77,9 +117,9 @@ impl FetchOptions {
 ///     &client,
 ///     &repo,
 ///     1,
-///     FetchOptions { include_resolved: true, include_outdated: false },
+///     vk::FetchOptions { include_resolved: true, include_outdated: false, ..Default::default() },
 /// ).await?;
-/// assert!(!threads.is_empty());
+/// assert!(!threads.is_empty(), "expected review threads");
 /// # Ok(())
 /// # }
 /// ```
@@ -94,119 +134,67 @@ pub async fn fetch_review_threads_with_options(
     number: u64,
     options: FetchOptions,
 ) -> Result<Vec<ReviewThread>, VkError> {
-    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
-    // cannot be valid, so range-check as `i32` before widening.
-    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let threads = wire::list_threads(client, repo, number).await?;
 
-    let variables = threads_query::Variables {
-        owner: repo.owner.clone(),
-        name: repo.name.clone(),
-        number: gql_number,
-        cursor: None,
-    };
-
-    let threads = client
-        .paginate_operation_as::<ThreadsQuery, ThreadData, ReviewThread, _, VkError>(
-            variables,
-            None,
-            |data: ThreadData| {
-                let repository = data.repository.ok_or(MissingResource::Repository)?;
-                let pull_request = repository
-                    .pull_request
-                    .ok_or(MissingResource::PullRequest(number))?;
-                let conn = pull_request.review_threads;
-                Ok((conn.nodes, conn.page_info))
-            },
-        )
-        .await?;
-
-    let mut threads = if options.include_resolved {
-        threads
-    } else {
-        filter_unresolved_threads(threads)
-    };
-
-    if !options.include_outdated {
-        threads = exclude_outdated_threads(threads);
+    let mut selected = Vec::new();
+    for PendingThread {
+        mut thread,
+        page_info,
+    } in threads
+    {
+        validate_comment_paths(&thread)?;
+        let has_more_comments = page_info.has_next_page;
+        if !should_load_thread(&thread, has_more_comments, &options) {
+            continue;
+        }
+        if page_info.next_cursor()?.is_some() {
+            thread
+                .comments
+                .extend(wire::load_more_comments(client, &thread.id, page_info).await?);
+        }
+        validate_comment_paths(&thread)?;
+        if !should_load_thread(&thread, false, &options) {
+            continue;
+        }
+        selected.push(thread);
     }
+    Ok(selected)
+}
 
-    for thread in &mut threads {
-        let initial = std::mem::take(&mut thread.comments);
-        thread.comments = fetch_all_comments(client, &thread.id, initial).await?;
-        for (idx, comment) in thread.comments.nodes.iter().enumerate() {
-            if comment.path.trim().is_empty() {
-                return Err(VkError::EmptyCommentPath {
-                    thread_id: thread.id.clone().into_boxed_str(),
-                    index: idx,
-                });
-            }
+/// Validate every loaded comment before selection can hide malformed data.
+fn validate_comment_paths(thread: &ReviewThread) -> Result<(), VkError> {
+    for (index, comment) in thread.comments.iter().enumerate() {
+        if comment.path.trim().is_empty() {
+            return Err(VkError::EmptyCommentPath {
+                thread_id: thread.id.clone().into_boxed_str(),
+                index,
+            });
         }
     }
-    Ok(threads)
+    Ok(())
 }
 
-/// Fetch all comments for a thread, following pagination when required.
+/// Select a thread before fetching its remaining comment pages.
 ///
-/// # Errors
-///
-/// Propagates any API or pagination errors from the underlying client.
-async fn fetch_all_comments(
-    client: &GraphQLClient,
-    thread_id: &str,
-    initial: CommentConnection,
-) -> Result<CommentConnection, VkError> {
-    let CommentConnection {
-        nodes: mut comments,
-        page_info,
-    } = initial;
-    if let Some(cursor) = page_info.next_cursor()? {
-        let variables = comment_query::Variables {
-            id: thread_id.to_string(),
-            cursor: None,
-        };
-        let more = client
-            .paginate_operation_as::<CommentQuery, NodeWrapper<CommentNode>, ReviewComment, _, VkError>(
-                variables,
-                Some(cursor.to_string()),
-                |wrapper: NodeWrapper<CommentNode>| {
-                    let conn = wrapper
-                        .node
-                        .ok_or_else(|| {
-                            VkError::MissingThreadNode { thread_id: thread_id.into() }
-                        })?
-                        .comments;
-                    Ok((conn.nodes, conn.page_info))
-                },
-            )
-            .await?;
-        comments.extend(more);
+/// An explicit comment may occur on a later page, so every thread remains a
+/// candidate until the full comment search completes.
+fn should_load_thread(
+    thread: &ReviewThread,
+    has_more_comments: bool,
+    options: &FetchOptions,
+) -> bool {
+    if options.comment.is_some() {
+        return true;
     }
-    Ok(CommentConnection {
-        nodes: comments,
-        page_info: PageInfo {
-            has_next_page: false,
-            end_cursor: None,
-        },
-    })
-}
-
-/// Retain only unresolved review threads.
-///
-/// # Examples
-///
-/// ```ignore
-/// use vk::review_threads::{filter_unresolved_threads, ReviewThread};
-/// let threads = vec![
-///     ReviewThread { is_resolved: true, ..Default::default() },
-///     ReviewThread { is_resolved: false, ..Default::default() },
-/// ];
-/// let filtered = filter_unresolved_threads(threads);
-/// assert_eq!(filtered.len(), 1);
-/// assert!(!filtered[0].is_resolved);
-/// ```
-#[must_use]
-fn filter_unresolved_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
-    threads.into_iter().filter(|t| !t.is_resolved).collect()
+    (options.include_resolved || !thread.is_resolved)
+        && (options.include_outdated || !thread.is_outdated)
+        && (options.files.is_empty()
+            || thread
+                .comments
+                .first()
+                .map_or(has_more_comments, |comment| {
+                    options.files.iter().any(|file| file == &comment.path)
+                }))
 }
 
 /// Retain only non-outdated review threads.
@@ -228,10 +216,6 @@ pub fn exclude_outdated_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread>
     threads.into_iter().filter(|t| !t.is_outdated).collect()
 }
 
-/// Retain only non-outdated review threads.
-/// Alias retained for documentation and CLI consistency.
-pub use exclude_outdated_threads as filter_outdated_threads;
-
 /// Filter review threads to those whose first comment matches one of `files`.
 ///
 /// Returns the original collection when `files` is empty.
@@ -240,21 +224,15 @@ pub use exclude_outdated_threads as filter_outdated_threads;
 ///
 /// ```
 /// use vk::review_threads::{
-///     filter_threads_by_files, CommentConnection, ReviewComment, ReviewThread,
+///     filter_threads_by_files, ReviewComment, ReviewThread,
 /// };
 /// let threads = vec![
 ///     ReviewThread {
-///         comments: CommentConnection {
-///             nodes: vec![ReviewComment { path: "src/lib.rs".into(), ..Default::default() }],
-///             ..Default::default()
-///         },
+///         comments: vec![ReviewComment { path: "src/lib.rs".into(), ..Default::default() }],
 ///         ..Default::default()
 ///     },
 ///     ReviewThread {
-///         comments: CommentConnection {
-///             nodes: vec![ReviewComment { path: "README.md".into(), ..Default::default() }],
-///             ..Default::default()
-///         },
+///         comments: vec![ReviewComment { path: "README.md".into(), ..Default::default() }],
 ///         ..Default::default()
 ///     },
 /// ];
@@ -262,7 +240,7 @@ pub use exclude_outdated_threads as filter_outdated_threads;
 /// assert_eq!(filtered.len(), 1);
 /// let path = filtered
 ///     .first()
-///     .and_then(|t| t.comments.nodes.first())
+///     .and_then(|t| t.comments.first())
 ///     .map(|c| c.path.as_str());
 /// assert_eq!(path, Some("README.md"));
 /// ```
@@ -275,7 +253,6 @@ pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> 
         .into_iter()
         .filter(|t| {
             t.comments
-                .nodes
                 .first()
                 .is_some_and(|c| set.contains(c.path.as_str()))
         })
@@ -289,12 +266,11 @@ pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> 
 /// # Examples
 ///
 /// ```
-/// # use crate::review_threads::{
-/// #     thread_for_comment, CommentConnection, ReviewComment, ReviewThread,
+/// # use vk::review_threads::{
+/// #     thread_for_comment, ReviewComment, ReviewThread,
 /// # };
 /// let threads = vec![ReviewThread {
-///     comments: CommentConnection {
-///         nodes: vec![
+///     comments: vec![
 ///             ReviewComment {
 ///                 url: "https://example.com#discussion_r1".into(),
 ///                 ..Default::default()
@@ -304,12 +280,10 @@ pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> 
 ///                 ..Default::default()
 ///             },
 ///         ],
-///         ..Default::default()
-///     },
 ///     ..Default::default()
 /// }];
 /// let thread = thread_for_comment(threads, 2).expect("thread present");
-/// assert_eq!(thread.comments.nodes.len(), 1);
+/// assert_eq!(thread.comments.len(), 1);
 /// ```
 #[must_use]
 pub fn thread_for_comment(threads: Vec<ReviewThread>, comment_id: u64) -> Option<ReviewThread> {
@@ -318,14 +292,9 @@ pub fn thread_for_comment(threads: Vec<ReviewThread>, comment_id: u64) -> Option
     // by suffix is reliable
     let suffix = format!("#discussion_r{comment_id}");
     threads.into_iter().find_map(|mut t| {
-        if let Some(idx) = t
-            .comments
-            .nodes
-            .iter()
-            .position(|c| c.url.ends_with(&suffix))
-        {
-            let remaining = t.comments.nodes.split_off(idx);
-            t.comments.nodes = remaining;
+        if let Some(idx) = t.comments.iter().position(|c| c.url.ends_with(&suffix)) {
+            let remaining = t.comments.split_off(idx);
+            t.comments = remaining;
             Some(t)
         } else {
             None
@@ -337,3 +306,15 @@ pub fn thread_for_comment(threads: Vec<ReviewThread>, comment_id: u64) -> Option
 mod tests;
 #[cfg(test)]
 mod tests_options;
+
+/// Decode existing GraphQL fixtures through the same private wire projection.
+#[cfg(test)]
+pub(crate) fn decode_fixture_threads(
+    value: serde_json::Value,
+) -> Result<Vec<ReviewThread>, serde_json::Error> {
+    let threads: Vec<wire::WireThread> = serde_json::from_value(value)?;
+    Ok(threads
+        .into_iter()
+        .map(|thread| thread.into_domain().thread)
+        .collect())
+}

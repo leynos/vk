@@ -5,7 +5,7 @@
 //! the real `GraphQLClient` must remain a valid stand-in for the mock.
 
 use super::*;
-use crate::branch_pr::wire::{PrForBranchFetcher, PrPageRequest};
+use crate::branch_pr::{PrForBranchFetcher, PrPageRequest};
 
 /// The injected fetcher must see the cursor sequence the traversal issues.
 #[tokio::test]

@@ -10,15 +10,19 @@
 //! [`GraphQLClient`] call. This module owns the pagination traversal and the
 //! matching policy, and speaks only the domain shapes defined here.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unused_async_trait_impl,
+        reason = "automock generates async trait impls that never await"
+    )
+)]
+
 use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, PageInfo, VkError};
 
 mod wire;
-
-#[cfg(test)]
-pub(crate) use wire::MockPrForBranchFetcher;
-use wire::{PrForBranchFetcher, PrPageRequest};
 
 /// One candidate pull request from a page of branch lookup results.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +53,34 @@ pub(crate) struct PrPage {
     pub(crate) prs: Vec<CandidatePr>,
     /// Pagination metadata for this page.
     pub(crate) page_info: PageInfo,
+}
+
+/// Parameters for one branch pull-request page request.
+#[derive(Debug)]
+pub(crate) struct PrPageRequest<'a> {
+    /// Repository owner login.
+    pub(crate) owner: &'a str,
+    /// Repository name.
+    pub(crate) name: &'a str,
+    /// Head branch name to match.
+    pub(crate) branch: &'a str,
+    /// Cursor after which to fetch the next page; `None` requests the first.
+    pub(crate) after: Option<String>,
+}
+
+#[cfg(test)]
+use mockall::automock;
+
+/// Fetches one page of branch pull-request candidates.
+#[cfg_attr(test, automock)]
+#[allow(clippy::ref_option, reason = "automock generates &Option")]
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "automock requires explicit lifetime for request struct"
+)]
+pub(crate) trait PrForBranchFetcher {
+    /// Fetch the page of candidates following the request's cursor.
+    async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError>;
 }
 
 /// Look up the pull request number for a branch via the GitHub API.

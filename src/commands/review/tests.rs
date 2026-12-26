@@ -1,7 +1,7 @@
 //! Exercise the projection through in-memory loaders, without an HTTP client.
 
 use super::*;
-use crate::review_threads::{CommentConnection, ReviewComment};
+use crate::review_threads::ReviewComment;
 use rstest::{fixture, rstest};
 use std::future::ready;
 
@@ -10,14 +10,11 @@ fn outdated() -> ReviewThread {
     ReviewThread {
         is_outdated: true,
         is_resolved: true,
-        comments: CommentConnection {
-            nodes: vec![ReviewComment {
-                path: "lib.rs".into(),
-                url: "https://github.com/o/r/pull/1#discussion_r42".into(),
-                ..ReviewComment::default()
-            }],
-            ..CommentConnection::default()
-        },
+        comments: vec![ReviewComment {
+            path: "lib.rs".into(),
+            url: "https://github.com/o/r/pull/1#discussion_r42".into(),
+            ..ReviewComment::default()
+        }],
         ..ReviewThread::default()
     }
 }
