@@ -187,26 +187,15 @@ async fn an_oversized_response_is_not_retried() {
 
 #[tokio::test]
 async fn an_invalid_endpoint_is_not_retried() {
-    let client = GraphQLClient::with_endpoint_retry(
+    let result = GraphQLClient::with_endpoint_retry(
         "token",
         "not a valid URI",
         None,
         crate::api::RetryConfig::default(),
-    )
-    .expect("client construction does not parse endpoint");
-    let error = client
-        .run_payload::<Value>(&payload_for("InvalidEndpoint"), "InvalidEndpoint")
-        .await
-        .expect_err("request construction must fail");
-    let VkError::RequestContext { source, .. } = error else {
-        panic!("build failure must have context");
-    };
+    );
     assert!(
-        matches!(
-            source.downcast_ref::<TransportFailure>(),
-            Some(TransportFailure::Build(_))
-        ),
-        "invalid endpoint must be a permanent build failure"
+        matches!(result, Err(VkError::InvalidEndpoint)),
+        "malformed destinations must fail before a retry loop exists"
     );
 }
 

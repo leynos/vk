@@ -1001,3 +1001,28 @@ Innovation, accessed on July 20, 2025,
 <https://www.rapidinnovation.io/post/testing-and-debugging-rust-code>
 
 <!-- mdformat on -->
+
+## Check the pinned simulator integration
+
+The three command features in `tests/command_bdd.rs` exercise the binary
+against the shared scripted listener. Check the exit status, both streams,
+requests, and successful JSON Lines transcripts together. A successful
+`resolve` is silent even when standard output is unwritable. The other two
+commands must surface a failed write.
+
+For an independent protocol check, use a clean Rentaneko checkout at
+`6df176f6f98ea29aa2029506889d845735a4600f`. Its Bun lockfile pins Simulacat
+Core at `e6b286299ef380addb09f4cd00b77b13f78c1998`. Before testing, run
+`cargo fetch --locked` in both projects and `bun install --frozen-lockfile` in
+Rentaneko. From the VK checkout, run the following command with the path to
+that Rentaneko tree.
+
+```sh
+make test-rentaneko RENTANEKO_DIR=/absolute/path/to/rentaneko
+```
+
+This optional target uses offline Cargo builds in each project's default target
+directory. VK uses the test gate's inherited flags, parallel frontend and Linux
+mold settings. Rentaneko uses its own development profile and toolchain. The
+example verifies a rejected issue reference, a valid GraphQL issue request, and
+reply scenarios against loopback servers.

@@ -61,7 +61,7 @@ pub(crate) struct Streams<'a> {
 /// Run `watch` and return the process exit code.
 pub(crate) async fn run(
     invocation: &Invocation<'_>,
-    env: &dyn EnvSource,
+    env: &(impl EnvSource + ortho_config::ScanEnvSource + Clone + 'static),
     streams: &mut Streams<'_>,
 ) -> u8 {
     let mode = OutputMode::from_json_flag(invocation.cli.json);
@@ -74,14 +74,14 @@ pub(crate) async fn run(
 /// Validate the invocation, compose the production adapters, and observe.
 async fn observe_target(
     invocation: &Invocation<'_>,
-    env: &dyn EnvSource,
+    env: &(impl EnvSource + ortho_config::ScanEnvSource + Clone + 'static),
     mode: OutputMode,
     streams: &mut Streams<'_>,
 ) -> Result<u8, Diagnostic> {
     // The clock starts first so that the deadline covers configuration,
     // authentication, and every later pause.
     let clock = SystemClock::new();
-    let plan = prepare(invocation)?;
+    let plan = prepare(invocation, env)?;
     refuse_unavailable_capabilities(&plan)?;
     let host = host_config::locate(env).and_then(|path| host_config::load(&path))?;
     let key = load_signing_key(&host.private_key_path)?;
@@ -146,9 +146,16 @@ fn style_of(plan: &WatchPlan, env: &dyn EnvSource, is_stdout_terminal: bool) -> 
 }
 
 /// Merge configuration and validate the invocation.
-fn prepare(invocation: &Invocation<'_>) -> Result<WatchPlan, Diagnostic> {
-    let merged = config_loader::load_subcommand_args(&invocation.cli, invocation.selected_config)
-        .map_err(|error| configuration_diagnostic(&error.to_string()))?;
+fn prepare(
+    invocation: &Invocation<'_>,
+    env: &(impl EnvSource + ortho_config::ScanEnvSource + Clone + 'static),
+) -> Result<WatchPlan, Diagnostic> {
+    let merged = config_loader::load_subcommand_args(
+        &invocation.cli,
+        invocation.selected_config,
+        std::sync::Arc::new(env.clone()),
+    )
+    .map_err(|error| configuration_diagnostic(&error.to_string()))?;
     let args = with_command_line_only_fields(merged, &invocation.cli);
     WatchPlan::from_args(&args, invocation.has_cli_personal_token).map_err(Diagnostic::from)
 }

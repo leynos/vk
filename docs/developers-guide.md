@@ -202,9 +202,10 @@ orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
 `commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
 repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
-review threads, reviews and banners and detecting a closed output pipe. The
-`diff`, `main` and `commands` modules hold their literal patterns as
-`Option<Regex>`, with a test that each compiles, and take the pattern as a
+review threads, reviews and banners. Its writers propagate I/O failures to
+`finish_output`, which treats a closed pipe as success only at the output
+boundary. The `diff`, `main` and `commands` modules hold their literal patterns
+as `Option<Regex>`, with a test that each compiles, and take the pattern as a
 parameter where a test must exercise the unavailable case. Keep changes within
 the module that owns the behaviour unless a shared abstraction has a clear
 reuse policy.
@@ -212,6 +213,13 @@ reuse policy.
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
+
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
 
 ### Filesystem access
 
@@ -957,3 +965,24 @@ The shared collector checks the advertised length before reading and bounds the
 received bytes to one MiB even without a length. Adapters must keep body read
 errors distinct from size violations. A watch event stream remains an
 incremental reader with its own frame limits.
+
+### Authenticated API destinations
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` into GraphQL and optional resolve REST construction.
+The default client has no environment lookup. Keep installation credentials and
+reply account secrets in their existing adapters because those credentials have
+narrower origin and account constraints than personal tokens.
+
+### HTTP request and metric conventions
+
+GitHub adapters share the release user agent, API version, and REST write
+timeout defaults in `github_request`. Hand-built requests use its sensitive
+bearer header. Octocrab owns authentication for the optional REST reply.
+Adapters retain responsibility for destination policy and deadlines.
+`http_status::status_class` supplies the bounded response labels.
+
+Use dotted names under `vk.<command>` for new command metrics. Preserve
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` for existing
+dashboards until a separate migration is agreed.

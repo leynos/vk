@@ -368,3 +368,13 @@ fn extract_coderabbit_comment_section(stdout: &str) -> String {
         .get(start..end)
         .map_or_else(String::new, |slice| slice.join("\n"))
 }
+
+#[rstest]
+fn invalid_reference_has_no_opening_banner() {
+    let mut command = vk_cmd(SocketAddr::from(([127, 0, 0, 1], 1)));
+    command
+        .args(["pr", "not-a-ref"])
+        .assert()
+        .failure()
+        .stdout("");
+}

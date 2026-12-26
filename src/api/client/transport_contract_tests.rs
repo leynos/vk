@@ -17,6 +17,7 @@ struct CapturedRequest {
     path: String,
     content_type: Option<String>,
     user_agent: Option<String>,
+    version: Option<String>,
     accept: Option<String>,
     authorization: Option<String>,
     payload: Value,
@@ -37,6 +38,11 @@ impl CapturedRequest {
                 .get("content-type")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string),
+            version: parts
+                .headers
+                .get("x-github-api-version")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
             user_agent: parts
                 .headers
                 .get("user-agent")
@@ -71,8 +77,13 @@ fn assert_graphql_request_contract(captured: &CapturedRequest) {
     );
     assert_eq!(
         captured.user_agent.as_deref(),
-        Some("vk"),
-        "request should identify vk"
+        Some(concat!("vk/", env!("CARGO_PKG_VERSION"))),
+        "identify this release"
+    );
+    assert_eq!(
+        captured.version.as_deref(),
+        Some("2022-11-28"),
+        "pin the API version"
     );
     assert_eq!(
         captured.accept.as_deref(),

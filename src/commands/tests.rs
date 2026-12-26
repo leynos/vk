@@ -1,6 +1,5 @@
 //! Tests for command helper utilities.
 
-use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
 use ortho_config::MapEnv;
@@ -41,19 +40,6 @@ fn detect_utf8_locale_cases(
         "the first Unicode-convertible locale variable decides: LC_ALL={lc_all:?} LC_CTYPE={lc_ctype:?} \
          LANG={lang:?}"
     );
-}
-
-#[test]
-fn handle_banner_returns_true_on_broken_pipe() {
-    let broken_pipe =
-        || -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)) };
-    assert!(handle_banner(broken_pipe, "start"));
-}
-
-#[test]
-fn handle_banner_logs_and_returns_false_on_other_errors() {
-    let other_err = || -> std::io::Result<()> { Err(std::io::Error::other("boom")) };
-    assert!(!handle_banner(other_err, "end"));
 }
 
 mod resolve_branch_and_repo_tests {
@@ -203,4 +189,78 @@ fn an_unavailable_locale_pattern_matches_nothing() {
 fn a_compiled_locale_pattern_recognises_utf8() {
     assert!(is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.UTF-8"));
     assert!(!is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.ISO-8859-1"));
+}
+
+mod resolve_options_tests {
+    //! Tests for mapping resolve command arguments into resolve options.
+
+    use super::super::resolve_options;
+    use crate::cli_args::GlobalArgs;
+    use std::path::{Path, PathBuf};
+
+    fn global_with_transcript(path: &str) -> GlobalArgs {
+        GlobalArgs {
+            transcript: Some(PathBuf::from(path)),
+            ..GlobalArgs::default()
+        }
+    }
+
+    #[test]
+    fn forwards_transcript_path() {
+        let global = global_with_transcript("graphql.jsonl");
+        let options = resolve_options(
+            &global,
+            #[cfg(feature = "unstable-rest-resolve")]
+            Some(String::from("reply")),
+        );
+        assert_eq!(
+            options.transcript,
+            Some(Path::new("graphql.jsonl")),
+            "resolve must receive the configured transcript path"
+        );
+    }
+
+    #[test]
+    fn preserves_absent_transcript() {
+        let global = GlobalArgs::default();
+        let options = resolve_options(
+            &global,
+            #[cfg(feature = "unstable-rest-resolve")]
+            None,
+        );
+        assert!(options.transcript.is_none(), "transcript should stay unset");
+    }
+
+    #[cfg(feature = "unstable-rest-resolve")]
+    #[rstest::rstest]
+    #[case::defaults(None, None, 10, 5)]
+    #[case::overrides(Some(7), Some(3), 7, 3)]
+    fn applies_rest_timeouts(
+        #[case] http_timeout: Option<u64>,
+        #[case] connect_timeout: Option<u64>,
+        #[case] expected_timeout: u64,
+        #[case] expected_connect_timeout: u64,
+    ) {
+        let global = GlobalArgs {
+            http_timeout,
+            connect_timeout,
+            ..GlobalArgs::default()
+        };
+        let options = resolve_options(&global, Some(String::from("reply")));
+        assert_eq!(
+            options.timeout,
+            std::time::Duration::from_secs(expected_timeout),
+            "unexpected REST reply timeout"
+        );
+        assert_eq!(
+            options.connect_timeout,
+            std::time::Duration::from_secs(expected_connect_timeout),
+            "unexpected REST connect timeout"
+        );
+        assert_eq!(
+            options.message.as_deref(),
+            Some("reply"),
+            "reply message must be forwarded"
+        );
+    }
 }

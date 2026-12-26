@@ -1,116 +1,152 @@
-//! Terminal output helpers for the `vk` subcommands.
-//!
-//! These functions print review threads, review decisions and banners, and
-//! decide whether a failed write means the reader closed the pipe, in which
-//! case callers stop printing quietly.
+//! Render complete command results and classify failures at the stdout boundary.
 
+use super::review::{Empty, Report, Review};
 use crate::printer::{print_reviews, write_thread};
-use crate::reviews::{PullRequestReview, latest_reviews};
-use crate::{ReviewThread, VkError};
-use std::any::Any;
-use std::io::ErrorKind;
+use crate::summary::{write_comments_banner, write_end_banner, write_start_banner, write_summary};
+use crate::{Issue, VkError};
+use std::io::{self, ErrorKind, Write};
 use termimad::MadSkin;
-use tracing::error;
 
-/// Print a review thread to stdout.
-///
-/// This simply calls [`write_thread`] with a locked `stdout` handle.
-pub(super) fn print_thread(skin: &MadSkin, thread: &ReviewThread) -> Result<(), VkError> {
-    write_thread(std::io::stdout().lock(), skin, thread).map_err(map_printer_error)
-}
-
-/// Convert a printer error into the command error type.
-pub(super) fn map_printer_error(err: anyhow::Error) -> VkError {
-    if let Some(io) = err.downcast_ref::<std::io::Error>() {
-        return VkError::Io(Box::new(std::io::Error::new(io.kind(), err)));
+/// Only a reader that closed its pipe early can discard the remaining output.
+pub(super) fn finish_output(result: io::Result<()>) -> Result<(), VkError> {
+    match result {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(VkError::Io(Box::new(error))),
+        _ => Ok(()),
     }
-    VkError::Io(Box::new(std::io::Error::other(err)))
 }
 
-/// Inspect a print `result`, returning true when a broken pipe is detected so
-/// callers stop further output, or false when normal processing should
-/// continue.
-///
-/// The `result` captures output failures and `label` provides context for
-/// logging. Broken pipe checks apply to `std::io::Error` and
-/// `termimad::Error` values.
-pub(super) fn handle_print_result<E>(result: Result<(), E>, label: &str) -> bool
-where
-    E: std::fmt::Display + Any,
-{
-    let Err(err) = result else {
-        return false;
+/// Write the empty result with the same framing as a populated review.
+fn write_empty(out: &mut impl Write, reason: Empty) -> io::Result<()> {
+    write_start_banner(&mut *out)?;
+    let msg = match reason {
+        Empty::Outdated => "This discussion is outdated. Use --show-outdated to display it.",
+        Empty::NoThreads => "No unresolved comments.",
+        Empty::NoFiles => "No unresolved comments for the specified files.",
     };
-    let any = &err as &dyn Any;
-    if any
-        .downcast_ref::<std::io::Error>()
-        .is_some_and(|io| is_broken_pipe_kind(io.kind()))
-    {
-        return true;
-    }
-    if any
-        .downcast_ref::<termimad::Error>()
-        .is_some_and(|term_err| match term_err {
-            termimad::Error::IO(io) => is_broken_pipe_kind(io.kind()),
-            termimad::Error::InsufficientWidth(_) => false,
-        })
-    {
-        return true;
-    }
-    error!("error printing {label}: {err}");
-    false
+    writeln!(out, "{msg}")?;
+    write_end_banner(&mut *out)?;
+    out.flush()
 }
 
-/// Return whether an error chain contains a broken-pipe I/O error.
-pub(super) fn caused_by_broken_pipe(err: &anyhow::Error) -> bool {
-    err.chain().any(|c| {
-        c.downcast_ref::<std::io::Error>()
-            .is_some_and(|io| is_broken_pipe_kind(io.kind()))
-    })
-}
-
-/// Return whether an I/O error kind indicates a closed output pipe.
-pub(super) fn is_broken_pipe_kind(kind: ErrorKind) -> bool {
-    kind == ErrorKind::BrokenPipe
-}
-
-/// Print a banner and report whether output stopped because of a broken pipe.
-pub(super) fn handle_banner<F>(print: F, label: &str) -> bool
-where
-    F: FnOnce() -> std::io::Result<()>,
-{
-    if let Err(e) = print() {
-        if is_broken_pipe_kind(e.kind()) {
-            return true;
-        }
-        error!("error printing {label} banner: {e}");
-    }
-    false
-}
-
-/// Print the latest review decisions, stopping on a broken pipe.
-pub(super) fn print_reviews_block(skin: &MadSkin, reviews: Vec<PullRequestReview>) -> bool {
-    let latest = latest_reviews(reviews);
-    let stdout = std::io::stdout();
-    let mut handle = stdout.lock();
-    if let Err(e) = print_reviews(&mut handle, skin, &latest) {
-        if caused_by_broken_pipe(&e) {
-            return true;
-        }
-        error!("error printing review: {e}");
-    }
-    false
-}
-
-/// Print review threads, stopping on a broken pipe.
-pub(super) fn print_threads_block(skin: &MadSkin, threads: Vec<ReviewThread>) -> bool {
+/// Stop on the first failed write, including the final flush.
+pub(super) fn write_pr(out: &mut impl Write, report: &Report) -> io::Result<()> {
+    let Review {
+        summary,
+        reviews,
+        threads,
+    } = match report {
+        Report::Empty(reason) => return write_empty(out, *reason),
+        Report::Selected(review) => review,
+    };
+    write_start_banner(&mut *out)?;
+    write_summary(&mut *out, summary)?;
+    let skin = MadSkin::default();
+    print_reviews(&mut *out, &skin, reviews)?;
+    write_comments_banner(out)?;
     for thread in threads {
-        if let Err(e) = print_thread(skin, &thread) {
-            if matches!(e, VkError::Io(ref inner) if is_broken_pipe_kind(inner.kind())) {
-                return true;
+        write_thread(&mut *out, &skin, thread)?;
+    }
+    write_end_banner(&mut *out)?;
+    out.flush()
+}
+
+/// Use the terminal layout for both Markdown fields while retaining I/O errors.
+pub(super) fn write_issue(out: &mut impl Write, issue: &Issue) -> io::Result<()> {
+    let skin = MadSkin::default();
+    write!(out, "{}", skin.term_text(&format!("**{}**", issue.title)))?;
+    write!(out, "{}", skin.term_text(&issue.body))?;
+    writeln!(out)?;
+    out.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Fail every individual write and flush in turn.
+    use super::*;
+    use crate::{ReviewThread, reviews::PullRequestReview, summary::summarize_files};
+    use rstest::rstest;
+
+    struct Probe {
+        calls: usize,
+        fail_at: usize,
+        kind: ErrorKind,
+    }
+
+    impl Probe {
+        fn record(&mut self) -> io::Result<()> {
+            self.calls += 1;
+            if self.calls == self.fail_at {
+                Err(self.kind.into())
+            } else {
+                Ok(())
             }
-            error!("error printing thread: {e}");
         }
     }
-    false
+
+    impl Write for Probe {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.record()?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.record()
+        }
+    }
+
+    fn assert_failures(kind: ErrorKind, render: impl Fn(&mut Probe) -> io::Result<()>) {
+        let mut probe = Probe {
+            calls: 0,
+            fail_at: 0,
+            kind,
+        };
+        render(&mut probe).expect("baseline rendering must succeed");
+        assert!(probe.calls > 1, "exercise both content and flush");
+        for index in 1..=probe.calls {
+            probe.calls = 0;
+            probe.fail_at = index;
+            let result = finish_output(render(&mut probe));
+            assert_eq!(probe.calls, index, "stop on failure at call {index}");
+            match (kind, result) {
+                (ErrorKind::BrokenPipe, Ok(())) => {}
+                (ErrorKind::Other, Err(VkError::Io(error))) if error.kind() == kind => {}
+                (_, result) => panic!("wrong classification for {kind:?} at {index}: {result:?}"),
+            }
+        }
+    }
+
+    #[rstest]
+    #[case(ErrorKind::BrokenPipe)]
+    #[case(ErrorKind::Other)]
+    fn classify_output_failures(#[case] kind: ErrorKind) {
+        let issue = Issue {
+            title: "Title".into(),
+            body: "Body".into(),
+        };
+        assert_failures(kind, |out| write_issue(out, &issue));
+        assert_failures(kind, |out| write_pr(out, &Report::Empty(Empty::NoThreads)));
+        let data: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/review_threads_multiple_files.json"
+        ))
+        .expect("valid thread fixture");
+        let threads: Vec<ReviewThread> = serde_json::from_value(
+            data.pointer("/data/repository/pullRequest/reviewThreads/nodes")
+                .expect("fixture has review threads")
+                .clone(),
+        )
+        .expect("fixture contains threads");
+        assert!(!threads.is_empty(), "exercise thread output");
+        let review = PullRequestReview {
+            body: "Looks good".into(),
+            submitted_at: None,
+            state: "APPROVED".into(),
+            author: None,
+        };
+        let report = Report::Selected(Review {
+            summary: summarize_files(&threads),
+            threads,
+            reviews: vec![review],
+        });
+        assert_failures(kind, |out| write_pr(out, &report));
+    }
 }
