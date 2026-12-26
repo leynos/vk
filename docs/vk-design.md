@@ -81,7 +81,7 @@ identity and explicit token-pool selection.
   the binary initializes `tracing_subscriber::fmt()` with an environment
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
   surfaces the spans on stderr. The resolver constructs its GraphQL client
-  through the shared builder after any REST reply, so `--transcript` records
+  through the shared builder before any REST reply, so `--transcript` records
   its thread lookup and resolve mutation; the REST reply itself is not
   recorded. Each transcript entry contains the request payload and up to 500
   characters of the response body, with a trailing `...` appended when

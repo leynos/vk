@@ -105,15 +105,17 @@ impl RestClient {
 /// have gone away, so the caller continues to resolve the thread. Any other
 /// non-2xx status is mapped to [`VkError::RequestContext`], whose message names
 /// the reply route and the failing status.
+/// Returns true only when the server acknowledged the reply. An empty body
+/// or a missing target returns false.
 pub(crate) async fn post_reply(
     rest: &RestClient,
     reference: CommentRef<'_>,
     body: &str,
-) -> Result<(), VkError> {
+) -> Result<bool, VkError> {
     let body = body.trim();
     if body.is_empty() {
         // Avoid GitHub 422s by skipping empty replies.
-        return Ok(());
+        return Ok(false);
     }
 
     let route = format!(
@@ -155,7 +157,7 @@ fn handle_reply_response(
     started_at: Instant,
     reference: CommentRef<'_>,
     route: &str,
-) -> Result<(), VkError> {
+) -> Result<bool, VkError> {
     match classify_reply_status(status) {
         ReplyStatus::NotFound => {
             record_reply_attempt(
@@ -175,7 +177,7 @@ fn handle_reply_response(
                 "reply target not found"
             );
             // Treat missing original comment as non-fatal: continue to resolve.
-            Ok(())
+            Ok(false)
         }
         ReplyStatus::Success => {
             record_reply_attempt(
@@ -185,7 +187,7 @@ fn handle_reply_response(
                     result: ReplyStatus::Success,
                 },
             );
-            Ok(())
+            Ok(true)
         }
         ReplyStatus::Failure => {
             record_reply_attempt(

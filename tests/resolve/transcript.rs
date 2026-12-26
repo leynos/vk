@@ -1,7 +1,7 @@
 //! Transcript tests for `vk resolve` with the REST reply path enabled.
 //!
 //! These verify that the shared GraphQL client builder records the thread
-//! lookup and resolve mutation after a successful REST reply, and that a
+//! lookup and resolve mutation around a successful REST reply, and that a
 //! transcript creation failure falls back to an unrecorded client.
 
 use super::run_reply_flow_with_args;
@@ -10,11 +10,14 @@ use hyper::StatusCode;
 use serde_json::Value;
 
 const EXPECTED_CALLS: &[&str] = &[
+    "POST /graphql",
     "POST /repos/o/r/pulls/83/comments/1/replies",
     "POST /graphql",
-    "POST /graphql",
 ];
-const ONLY_REPLY_CALL: &[&str] = &["POST /repos/o/r/pulls/83/comments/1/replies"];
+const LOOKUP_AND_REPLY: &[&str] = &[
+    "POST /graphql",
+    "POST /repos/o/r/pulls/83/comments/1/replies",
+];
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];
 
 #[tokio::test]
@@ -126,7 +129,7 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
 }
 
 #[tokio::test]
-async fn resolve_fatal_reply_skips_graphql_and_transcript_creation() {
+async fn resolve_fatal_reply_records_only_the_lookup() {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("graphql.jsonl");
     let transcript_arg = transcript
@@ -157,11 +160,8 @@ async fn resolve_fatal_reply_skips_graphql_and_transcript_creation() {
     );
     assert_eq!(
         calls.as_slice(),
-        ONLY_REPLY_CALL,
+        LOOKUP_AND_REPLY,
         "GraphQL must not run after a fatal reply"
     );
-    assert!(
-        !transcript_exists(&transcript),
-        "a fatal reply must not create the GraphQL transcript"
-    );
+    assert_transcript_operations(&read_transcript(&transcript), &["ThreadForCommentQuery"]);
 }

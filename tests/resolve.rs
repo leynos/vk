@@ -13,6 +13,8 @@ use hyper::{
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
+#[path = "resolve/partial.rs"]
+mod partial;
 mod resolve_async_mitm;
 #[path = "support/transcript.rs"]
 mod transcript_support;
@@ -60,6 +62,23 @@ async fn run_reply_flow_with_args(
     global_args: Vec<String>,
     rust_log: Option<&'static str>,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
+    run_script(
+        rest_status,
+        api_uri_suffix,
+        global_args,
+        rust_log,
+        r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
+    )
+    .await
+}
+
+async fn run_script(
+    rest_status: StatusCode,
+    api_uri_suffix: &str,
+    global_args: Vec<String>,
+    rust_log: Option<&'static str>,
+    mutation_response: &'static str,
+) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
     let clone = Arc::clone(&calls);
@@ -79,7 +98,7 @@ async fn run_reply_flow_with_args(
             if gql_calls == 0 {
                 r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
             } else {
-                r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#
+                mutation_response
             }
         } else {
             "{}"
@@ -122,8 +141,8 @@ async fn run_reply_flow_with_args(
     StatusCode::OK,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
@@ -131,8 +150,8 @@ async fn run_reply_flow_with_args(
     StatusCode::NOT_FOUND,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
@@ -140,25 +159,25 @@ async fn run_reply_flow_with_args(
     StatusCode::NO_CONTENT,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
 #[case(
     StatusCode::MULTIPLE_CHOICES,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 #[case(
     StatusCode::FORBIDDEN,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 #[case(
     StatusCode::INTERNAL_SERVER_ERROR,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 async fn resolve_flows_reply(
     #[case] rest_status: StatusCode,
@@ -185,8 +204,7 @@ async fn resolve_flows_reply(
     assert_eq!(calls.as_slice(), expected);
 }
 
-/// A REST reply 404 is non-fatal, but a complete GraphQL lookup that cannot
-/// find the comment must surface `CommentNotFound` as exit code 3.
+/// Reject an absent comment before attempting either write.
 #[tokio::test]
 async fn resolve_reply_not_found_exits_with_code_3() {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
@@ -243,11 +261,8 @@ async fn resolve_reply_not_found_exits_with_code_3() {
     );
     assert_eq!(
         calls.lock().expect("lock calls").as_slice(),
-        [
-            "POST /repos/o/r/pulls/83/comments/1/replies",
-            "POST /graphql",
-        ],
-        "expected one reply attempt and one complete thread lookup"
+        ["POST /graphql"],
+        "a missing comment must not trigger a reply or mutation"
     );
 }
 
@@ -264,8 +279,8 @@ async fn resolve_normalizes_api_uri_trailing_slashes(#[case] api_uri_suffix: &st
     assert_eq!(
         calls.as_slice(),
         &[
-            "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
+            "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
         ]
     );
@@ -279,7 +294,7 @@ async fn resolve_reply_honours_total_http_timeout() {
     *handler.lock().expect("lock handler") = Box::new(move |req| {
         let is_reply = req.uri().path().ends_with("/replies");
         let body = if req.uri().path() == "/graphql" {
-            r#"{"data":{"repository":{"pullRequest":{"reviewComments":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"databaseId":1,"pullRequestReviewThread":{"id":"t"}}]}}}}}"#
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
         } else {
             "{}"
         };
