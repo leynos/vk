@@ -619,6 +619,15 @@ promise a final diagnostic. No detached observation survives process exit.
 
 ## 9. Configuration and OrthoConfig adoption
 
+Watch and reply use `fs_access::host_config_dir` for default trusted files.
+Only absolute XDG and home directories qualify. An explicit watch host file
+still takes precedence. This rule does not govern ordinary project settings. On
+Unix the host file may be shared for reading because the key is separate. Group
+or other write access would allow a change of destination and is rejected.
+Parse only the checked handle's bytes using the bounded 64 KiB reader and the
+TOML parser. Convert alternate host file formats to TOML. Reject `extends`
+before another file can be opened.
+
 Use VK's existing selected-subcommand adapter and `[cmds.watch]` placement. Do
 not introduce a competing configuration loader. Ordinary preference precedence
 remains CLI over environment over selected file layers.[^R16]

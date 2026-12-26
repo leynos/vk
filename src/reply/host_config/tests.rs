@@ -351,3 +351,31 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
         "invalid origin must fail closed"
     );
 }
+
+#[rstest]
+#[case(None, "/home/example/.config/vk/config.toml")]
+#[case(Some(""), "/home/example/.config/vk/config.toml")]
+#[case(Some("checkout"), "/home/example/.config/vk/config.toml")]
+#[case(Some("/trusted"), "/trusted/vk/config.toml")]
+#[tokio::test]
+async fn reply_uses_absolute_host_paths(#[case] xdg: Option<&str>, #[case] expected: &str) {
+    let mut env = MapEnv::new().with_var("HOME", "/home/example");
+    if let Some(value) = xdg {
+        env = env.with_var("XDG_CONFIG_HOME", value);
+    }
+    let (sender, paths) = std::sync::mpsc::channel();
+    let result = load(&env, deadline(), None, move |path| {
+        let _ = sender.send(path.to_path_buf());
+        Ok(zeroize::Zeroizing::new(String::new()))
+    })
+    .await;
+    assert!(
+        result.is_err(),
+        "an empty configuration cannot supply a credential"
+    );
+    assert_eq!(
+        paths.into_iter().collect::<Vec<_>>(),
+        [std::path::PathBuf::from(expected)],
+        "wrong host path for {xdg:?}"
+    );
+}

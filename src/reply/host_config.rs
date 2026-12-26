@@ -119,19 +119,13 @@ pub(super) async fn load(
     reader: impl Fn(&Path) -> Result<Zeroizing<String>, PrivateFileError> + Send + 'static,
 ) -> Result<Pending, HostError> {
     let home = env.get("HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
-    let directory = env
-        .get("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home.as_ref().map(|path| path.join(".config")))
-        .filter(|path| path.is_absolute())
-        .ok_or(INVALID)?;
+    let directory = crate::fs_access::host_config_dir(env).ok_or(INVALID)?;
     let credentials_directory = env
         .get("CREDENTIALS_DIRECTORY")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     let selector = selector.map(str::to_owned);
-    let config = directory.join("vk/config.toml");
+    let config = directory.join("config.toml");
     timeout_at(
         deadline,
         tokio::task::spawn_blocking(move || {

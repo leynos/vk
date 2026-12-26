@@ -192,9 +192,9 @@ and mannequins still awaits live verification. An unusable author cannot be
 mentioned.
 
 Set up a [dedicated credential](github-token.md) and add this table to
-`$XDG_CONFIG_HOME/vk/config.toml` or, when that variable is unset,
-`$HOME/.config/vk/config.toml`. Replace the example login with the account that
-manages the pull request.
+`$XDG_CONFIG_HOME/vk/config.toml` or, when that variable is unset, empty or
+relative, `$HOME/.config/vk/config.toml`. Replace the example login with the
+account that manages the pull request.
 
 ```toml
 [reply]
@@ -474,6 +474,12 @@ administration when [required checks](#watch-only-the-required-checks) are
 watched. Contents is what lets the App see the head commit of a private
 repository; without it GitHub refuses the token and the watch exits 3. Set
 `RUST_LOG=vk=debug` to see why a response could not be interpreted.
+
+The default watch and reply configuration directories require an absolute
+`XDG_CONFIG_HOME` or, failing that, an absolute `HOME`. A relative XDG value is
+ignored. On Unix, remove group and other write permission from the watch host
+file with `chmod go-w`. It can remain readable. Keep the separate key private.
+The host file is self-contained TOML, at most 64 KiB.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):
