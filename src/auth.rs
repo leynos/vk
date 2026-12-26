@@ -4,35 +4,9 @@
 //! `GITHUB_TOKEN`, and finally configuration file values. Empty values are
 //! ignored.
 
-use ortho_config::{EnvSource, ProcessEnv};
+use ortho_config::EnvSource;
 
-/// Resolve the GitHub token from CLI, environment, and configuration inputs.
-///
-/// Precedence is:
-/// - CLI flag
-/// - `VK_GITHUB_TOKEN`
-/// - `GITHUB_TOKEN`
-/// - configuration file
-///
-/// Empty values are ignored. Returns an empty `String` when no source provides
-/// a token.
-///
-/// # Examples
-/// ```
-/// use vk::resolve_github_token;
-///
-/// let token = resolve_github_token(Some("cli-token"), None);
-/// assert_eq!(token, "cli-token");
-/// ```
-#[must_use]
-pub fn resolve_github_token(cli_token: Option<&str>, config_token: Option<&str>) -> String {
-    resolve_github_token_in(cli_token, config_token, &ProcessEnv)
-}
-
-/// Resolve the GitHub token, reading environment variables from `env`.
-///
-/// This is [`resolve_github_token`] with the environment injected, so tests
-/// supply a map instead of changing the process environment.
+/// Resolve the GitHub token from CLI, injected environment, then configuration.
 pub(crate) fn resolve_github_token_in(
     cli_token: Option<&str>,
     config_token: Option<&str>,

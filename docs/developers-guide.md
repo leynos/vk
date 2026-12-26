@@ -202,6 +202,13 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
@@ -914,3 +921,24 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+### Authenticated API destinations
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` into GraphQL and optional resolve REST construction.
+The default client has no environment lookup. Keep installation credentials and
+reply account secrets in their existing adapters because those credentials have
+narrower origin and account constraints than personal tokens.
+
+### HTTP request and metric conventions
+
+GitHub adapters share the release user agent, API version, and REST write
+timeout defaults in `github_request`. Hand-built requests use its sensitive
+bearer header. Octocrab owns authentication for the optional REST reply.
+Adapters retain responsibility for destination policy and deadlines.
+`http_status::status_class` supplies the bounded response labels.
+
+Use dotted names under `vk.<command>` for new command metrics. Preserve
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` for existing
+dashboards until a separate migration is agreed.

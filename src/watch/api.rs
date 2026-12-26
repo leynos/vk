@@ -21,10 +21,7 @@ use super::telemetry::{self, RequestRecord};
 
 /// The production API origin.
 const GITHUB_API_ORIGIN: &str = "https://api.github.com";
-/// REST API version requested on every call.
-const API_VERSION: &str = "2022-11-28";
-/// User agent sent on every call.
-const USER_AGENT_VALUE: &str = concat!("vk/", env!("CARGO_PKG_VERSION"));
+use crate::github_request::{API_VERSION, USER_AGENT_VALUE};
 
 /// Why an API origin was rejected.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -129,9 +126,7 @@ impl Secret {
 
     /// Build the `Authorization` header value, marked sensitive.
     fn bearer(&self) -> Option<HeaderValue> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.value)).ok()?;
-        value.set_sensitive(true);
-        Some(value)
+        crate::github_request::bearer(&self.value).ok()
     }
 }
 

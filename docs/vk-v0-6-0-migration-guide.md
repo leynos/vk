@@ -70,6 +70,19 @@ default host configuration. Project preferences under `[cmds.reply]` are
 optional. See
 [Reply to a comment](users-guide.md#reply-to-a-comment-experimental).
 
+## `vk resolve` honours transcript options
+
+`vk resolve` now records each completed GraphQL exchange when the global
+`--transcript PATH` option or `VK_TRANSCRIPT` is set. Previously the option and
+environment variable had no effect on `vk resolve`. Each entry contains the
+request payload and up to 500 characters of the response body, with a trailing
+`...` appended when truncated; see
+[Resolve a review thread](users-guide.md#resolve-a-review-thread).
+
+If the transcript cannot be opened, `vk` emits a `WARN` event and continues
+without recording. The default log filter shows errors only; set
+`RUST_LOG=warn` to see the warning.
+
 ## Verification
 
 Run the repository gates after upgrading:
