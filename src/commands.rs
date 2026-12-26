@@ -307,6 +307,9 @@ pub async fn run_resolve(
     global: &GlobalArgs,
     cli_token: Option<&str>,
 ) -> Result<(), VkError> {
+    if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
+        return Err(VkError::ReplyUnavailable);
+    }
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;

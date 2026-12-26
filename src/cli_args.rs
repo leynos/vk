@@ -120,7 +120,7 @@ pub struct ResolveArgs {
         short = 'm',
         long = "message",
         value_name = "MESSAGE",
-        help = "Reply text to post before resolving the comment"
+        help = "Reply before resolving (requires unstable-rest-resolve, otherwise use vk reply)"
     )]
     pub message: Option<String>,
 }
