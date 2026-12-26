@@ -504,6 +504,20 @@ streams the installation can safely sustain. Verify how the stream load
 interacts with GitHub's general concurrent-request limits before rolling out at
 the intended host concurrency.[^R3][^R4]
 
+## Consistency across watch adapters
+
+The quota ledger returns the same deferral and reason that admission exposes.
+Only the file adapter translates a rate report into a ledger observation,
+because it has the clock needed to resolve a relative cooldown. Token renewal
+owns the credential cell. Session provenance reads only its installation ID.
+
+The three output renderers share a bounded window over the items in display
+order. The window limits presentation only. It never limits the evidence used
+for a verdict. The command context publishes both verdict classes and each
+diagnostic class. Local request construction failures preserve the existing
+machine code and exit class, with a message explaining that no request could be
+built.
+
 ## 8. Agent-native machine interface
 
 Follow OrthoConfig's canonical `--json`, `--no-input`, and `context --json`

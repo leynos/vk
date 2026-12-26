@@ -157,7 +157,8 @@ fn classify(
 ) -> Result<Response<Bytes>, AuthError> {
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
-        ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
+        ApiError::InvalidRequest => AuthError::InvalidRequest,
+        ApiError::Http(HttpError::BodyTooLarge) => AuthError::Protocol,
         ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
     })?;
     if is_rate_limited(&response) {

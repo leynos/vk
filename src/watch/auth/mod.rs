@@ -88,6 +88,9 @@ pub(crate) enum AuthError {
     /// GitHub answered in an unexpected shape.
     #[error("GitHub returned an unexpected response while obtaining an installation token")]
     Protocol,
+    /// Request construction failed before any network access.
+    #[error("vk could not build the installation token request")]
+    InvalidRequest,
 }
 
 /// Repository permissions requested for a pull request watch, all read-only.
@@ -143,7 +146,7 @@ impl AuthError {
             Self::PermissionsUnavailable { .. } => "permissions_unavailable",
             Self::Unavailable => "github_unavailable",
             Self::Deferred(reason) => reason.as_str(),
-            Self::Protocol => "unexpected_response",
+            Self::InvalidRequest | Self::Protocol => "unexpected_response",
         }
     }
 

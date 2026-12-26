@@ -40,7 +40,7 @@ fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
 /// The parts of a refusal's body that can name a rate limit. The rest of
 /// the body, which for a GraphQL answer is its data, is skipped unread.
 #[derive(Deserialize)]
-struct Refusal {
+struct RateLimitBody {
     /// The message of a REST error.
     #[serde(default)]
     message: Option<String>,
@@ -64,7 +64,7 @@ fn is_limit_error(error: &serde_json::Value) -> bool {
 /// Whether the body of `response` names a rate limit: in the message of a
 /// REST refusal, or among the errors of a GraphQL answer.
 fn is_limited_by_body(response: &Response<Bytes>) -> bool {
-    let Ok(refusal) = serde_json::from_slice::<Refusal>(response.body()) else {
+    let Ok(refusal) = serde_json::from_slice::<RateLimitBody>(response.body()) else {
         return false;
     };
     match response.status() {

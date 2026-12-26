@@ -40,6 +40,8 @@ pub(crate) enum FetchFailure {
     Signing,
     /// The response was not the expected shape.
     Protocol,
+    /// Local request construction failed.
+    InvalidRequest,
     /// The shared request budget did not admit the read; nothing was sent.
     Deferred(DeferralReason),
     /// The checks the base branch requires cannot be established.
@@ -141,6 +143,8 @@ pub(crate) enum StreamLoss {
     SubscriptionEnded,
     /// GitHub answered in an unexpected shape.
     Protocol,
+    /// Local request construction failed.
+    InvalidRequest,
     /// The shared request budget is holding the subscription back.
     Deferred,
     /// The connection failed, went quiet, or was closed.
@@ -158,7 +162,7 @@ impl StreamLoss {
             Self::Forbidden => "event_stream_forbidden",
             Self::NotFound => "event_stream_not_found",
             Self::SubscriptionEnded => "subscription_ended",
-            Self::Protocol => "event_stream_protocol",
+            Self::Protocol | Self::InvalidRequest => "event_stream_protocol",
             Self::Deferred => "event_stream_deferred",
             Self::Disconnected => "event_stream_disconnected",
             Self::TokenRenewal => "event_stream_token_renewal",
@@ -173,6 +177,7 @@ impl StreamLoss {
             Self::Forbidden => "GitHub refused the event subscription",
             Self::NotFound => "GitHub found nothing to subscribe to",
             Self::SubscriptionEnded => "GitHub ended the event subscription",
+            Self::InvalidRequest => "vk could not build the event stream request",
             Self::Protocol => "the event stream was not in the expected form",
             Self::Deferred => "the shared request budget is holding the event stream back",
             Self::Disconnected => "the event stream is disconnected",
@@ -298,6 +303,8 @@ pub(crate) enum Stop {
     Signing,
     /// GitHub answered in an unexpected shape.
     Protocol,
+    /// Local request construction failed.
+    InvalidRequest,
     /// An event stream was required and cannot be had.
     StreamUnavailable(StreamLoss),
     /// Required checks were asked for and cannot be established.

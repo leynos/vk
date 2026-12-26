@@ -224,3 +224,71 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod context_contract {
+    //! Keep the parser's public exit classes aligned with operational outcomes.
+    use super::DiagnosticClass;
+    use crate::agent_context::{agent_context, declarations};
+    use crate::watch::reducer::Verdict;
+    use clap::CommandFactory;
+
+    /// Exhaustive even when a new diagnostic has no context declaration yet.
+    fn class_index(class: DiagnosticClass) -> usize {
+        match class {
+            DiagnosticClass::Usage => 2,
+            DiagnosticClass::Authentication => 3,
+            DiagnosticClass::Superseded => 4,
+            DiagnosticClass::ObservationUnavailable => 5,
+            DiagnosticClass::Timeout => 6,
+            DiagnosticClass::Interrupted => 7,
+        }
+    }
+
+    #[test]
+    fn context_publishes_the_operational_classes() {
+        let context =
+            agent_context(crate::Cli::command(), &declarations()).expect("command context");
+        let output = context
+            .commands
+            .iter()
+            .find(|command| command.path == ["vk", "watch"])
+            .and_then(|command| command.output.as_ref())
+            .expect("watch output contract");
+        let names = output
+            .exit_classes
+            .iter()
+            .map(|class| class.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names.first(),
+            Some(&Verdict::Satisfied.as_str()),
+            "success class"
+        );
+        assert_eq!(
+            names.get(usize::from(Verdict::Failed.exit_code())),
+            Some(&"checks_failed"),
+            "negative verdict class"
+        );
+        let classes = [
+            DiagnosticClass::Usage,
+            DiagnosticClass::Authentication,
+            DiagnosticClass::Superseded,
+            DiagnosticClass::ObservationUnavailable,
+            DiagnosticClass::Timeout,
+            DiagnosticClass::Interrupted,
+        ];
+        assert_eq!(
+            names.len(),
+            classes.len() + 2,
+            "each outcome needs exactly one class"
+        );
+        for class in classes {
+            assert_eq!(
+                names.get(class_index(class)),
+                Some(&class.as_str()),
+                "missing {class:?}"
+            );
+        }
+    }
+}

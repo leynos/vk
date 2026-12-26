@@ -4,6 +4,34 @@
 //! Human framing writes sanitized text. Neither depends on a terminal.
 
 pub(crate) mod human;
+
+/// Count a bounded presentation independently of its underlying evidence.
+struct Window {
+    /// Matching records before the presentation limit.
+    total: usize,
+    /// Records included in this response.
+    returned: usize,
+}
+
+impl Window {
+    /// Apply a limit without changing the verdict input.
+    fn new(total: usize, limit: usize) -> Self {
+        Self {
+            total,
+            returned: total.min(limit),
+        }
+    }
+
+    /// Limit the ordered records to the advertised count.
+    fn visible<I: Iterator>(&self, items: I) -> std::iter::Take<I> {
+        items.take(self.returned)
+    }
+
+    /// Count records omitted from the display.
+    const fn hidden(&self) -> usize {
+        self.total - self.returned
+    }
+}
 pub(crate) mod result;
 pub(crate) mod stream;
 
