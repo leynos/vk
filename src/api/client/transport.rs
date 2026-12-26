@@ -198,6 +198,7 @@ async fn collect_response_body(
     started_at: Instant,
 ) -> Result<HttpResponse, VkError> {
     let status = response.status().as_u16();
+    let headers = response.headers().clone();
     if let Some(error) = advertised_body_limit_error(&response, context, started_at) {
         return Err(error);
     }
@@ -230,7 +231,11 @@ async fn collect_response_body(
     // fails, so only a collection error can surface above.
     let body = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
     record_transport_attempt(started_at, GraphQLAttemptOutcome::Response { status });
-    Ok(HttpResponse { status, body })
+    Ok(HttpResponse {
+        status,
+        headers,
+        body,
+    })
 }
 
 /// Reject an oversized advertised body before requesting its stream chunks.

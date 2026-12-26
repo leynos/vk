@@ -200,6 +200,18 @@ response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
 
+`src/github_rate_limit.rs` owns GitHub's shared rate-limit interpretation for
+GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
+body, and observation time. It has no transport or credential dependency.
+Adapters may call it after a response arrives, then apply their own policy.
+GraphQL reports a retry delay, watch updates its allowance and stream pause,
+and reply stops after a refused write. A 403 without a rate-limit signal
+remains a permission refusal. `Retry-After` accepts seconds and HTTP dates,
+with a reset time as a fallback. Watch pauses until that reset only when the
+remaining allowance is zero; reply and GraphQL report the delay on a refusal.
+ADR 0008 records the shared interpretation and amends ADR 001's historical
+retry-preservation constraint for explicit rate limits.
+
 ## Utility
 
 Splitting the printing logic into reusable `write_*` functions enables testing
@@ -287,6 +299,10 @@ also carry a redacted snippet of the request payload, replacing sensitive
 fields such as `token` with `<redacted>`. Paginated operations discard partial
 results when a later request or mapping fails, preserving all-or-nothing
 semantics.
+
+A response that names a GitHub rate limit stops the GraphQL request and reports
+the primary or secondary limit and any supplied delay. The reader can retry
+after that delay. Other HTTP status failures follow the retry policy.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.

@@ -16,11 +16,13 @@ use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::SystemTime;
 use tokio::time::sleep;
 use tracing::warn;
 
 use crate::VkError;
 use crate::boxed::BoxedStr;
+use crate::github_rate_limit;
 use vk::environment;
 
 use self::helpers::{
@@ -177,6 +179,28 @@ impl GraphQLClient {
             })
             .await?;
         self.log_transcript(payload, operation, &resp).await;
+        let observed = SystemTime::now();
+        if let Some(limit) = github_rate_limit::classify(
+            ::http::StatusCode::from_u16(resp.status)
+                .map_err(|_| VkError::BadResponse("invalid HTTP status".into()))?,
+            &resp.headers,
+            resp.body.as_bytes(),
+            observed,
+        ) {
+            return Err(VkError::RequestContext {
+                context: format!(
+                    "HTTP status {} | body snippet: {}",
+                    resp.status,
+                    snippet(&resp.body, BODY_SNIPPET_LEN)
+                )
+                .boxed(),
+                source: Box::new(github_rate_limit::RateLimitError::new(
+                    resp.status,
+                    limit,
+                    observed,
+                )),
+            });
+        }
         if !(200..300).contains(&resp.status) {
             // The transport surfaces every completed HTTP response, so a
             // non-2xx status is classified here. reqwest gave this a
