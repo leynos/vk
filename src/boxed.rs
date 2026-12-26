@@ -11,12 +11,7 @@ pub trait BoxedStr {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// use crate::boxed::BoxedStr;
-    ///
-    /// let boxed: Box<str> = String::from("hi").boxed();
-    /// assert_eq!(&*boxed, "hi");
-    /// ```
+    /// For example, boxing an owned message transfers its string storage.
     #[must_use]
     fn boxed(self) -> Box<str>;
 }

@@ -284,10 +284,7 @@ fn describe_context(command: &Command) -> AgentCommand {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let context = agent_context(Cli::command(), &declarations())?;
-/// assert_eq!(context.package, "vk");
-/// ```
+/// For example, the watch entry describes its JSON renderer.
 pub(crate) fn agent_context(
     mut root: Command,
     declarations: &[Declaration],

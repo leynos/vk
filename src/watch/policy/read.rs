@@ -256,9 +256,7 @@ impl<H: HttpPort> Reader<'_, H> {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let requirements = read(&api, &token, &target, "main").await?;
-/// ```
+/// For example, a pull request targeting `main` uses the policy for `main`.
 pub(crate) async fn read<H: HttpPort>(
     api: &ApiClient<'_, H>,
     token: &Secret,

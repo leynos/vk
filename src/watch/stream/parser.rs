@@ -65,12 +65,7 @@ impl Parser {
     ///
     /// # Examples
     ///
-    /// ```ignore
-    /// let mut parser = Parser::default();
-    /// assert_eq!(parser.feed(b"event: a\ndata: 1\n"), Ok(vec![]));
-    /// let frame = Frame { event: "a".into(), data: "1".into() };
-    /// assert_eq!(parser.feed(b"\n"), Ok(vec![Item::Event(frame)]));
-    /// ```
+    /// A partial event waits for its terminating blank line.
     pub(crate) fn feed(&mut self, chunk: &[u8]) -> Result<Vec<Item>, FrameTooLarge> {
         let mut items = Vec::new();
         for &byte in chunk {

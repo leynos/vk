@@ -58,10 +58,7 @@ fn open_parent(parent: &Path) -> io::Result<Dir> {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let state = open_owned_dir(Path::new("/home/me/.local/state/vk"))?;
-/// let ledger = state.open("watch-ledger.json")?;
-/// ```
+/// For example, open the state directory before accessing its ledger.
 pub(crate) fn open_owned_dir(path: &Path) -> io::Result<Dir> {
     Dir::create_ambient_dir_all(path, ambient_authority())?;
     Dir::open_ambient_dir(path, ambient_authority())

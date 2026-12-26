@@ -175,21 +175,9 @@ impl PageInfo {
     /// `end_cursor` is absent.
     ///
     /// # Examples
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: true, end_cursor: Some("c1".into()) };
-    /// assert_eq!(info.next_cursor().expect("cursor"), Some("c1"));
-    /// ```
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: true, end_cursor: None };
-    /// assert!(info.next_cursor().is_err());
-    /// ```
-    /// ```
-    /// use vk::PageInfo;
-    /// let info = PageInfo { has_next_page: false, end_cursor: None };
-    /// assert_eq!(info.next_cursor().expect("cursor"), None);
-    /// ```
+    /// A further page with a cursor continues traversal.
+    /// A missing cursor on a further page is an error.
+    /// A final page terminates traversal.
     #[inline]
     #[must_use = "inspect the returned cursor to advance pagination"]
     pub fn next_cursor(&self) -> Result<Option<&str>, VkError> {

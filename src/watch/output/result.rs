@@ -252,9 +252,7 @@ struct RequestsSection {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// assert_eq!(failed_required(&[]), Some(0));
-/// ```
+/// An empty check list has no failed required checks.
 pub(crate) fn failed_required(checks: &[CheckRecord]) -> Option<usize> {
     checks
         .iter()

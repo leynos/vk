@@ -37,6 +37,13 @@ make lint
 make test
 ```
 
+The final stage of `make test` runs `make test-doc`. This invokes
+`cargo test --doc --all-features` with the same inherited flags, compiler
+backend and linker selection as the test suite. Pull request CI runs the same
+target separately before coverage. Cargo tests examples in the library only.
+Describe binary-only examples in prose and cover their behaviour in unit tests.
+Use `no_run` for library examples that need a network connection.
+
 Run commands sequentially. The repository relies on shared Cargo caching, and
 sequential execution keeps cache use predictable.
 

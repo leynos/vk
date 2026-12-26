@@ -28,9 +28,7 @@ pub(crate) enum Evaluation {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// assert_eq!(evaluate(&[]), Evaluation::Pending);
-/// ```
+/// An empty set of checks remains pending.
 pub(crate) fn evaluate(checks: &[CheckRecord]) -> Evaluation {
     let counts = Counts::of(checks);
     if counts.total() == 0 || counts.pending > 0 {

@@ -81,11 +81,7 @@ pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let mut silence = Silence::default();
-/// assert!(!silence.is_heartbeat_due(Duration::ZERO));
-/// assert!(silence.is_heartbeat_due(HEARTBEAT_INTERVAL));
-/// ```
+/// A newly started watch owes no immediate heartbeat.
 #[derive(Debug, Default)]
 pub(crate) struct Silence {
     /// Monotonic time of the first idle moment since the last write or

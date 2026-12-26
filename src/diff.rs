@@ -72,21 +72,7 @@ fn num_disp(num: i32) -> String {
 /// comment's target line where possible.
 ///
 /// # Examples
-/// ```ignore
-/// use vk::diff::format_comment_diff;
-/// # use vk::ReviewComment;
-/// let comment = ReviewComment {
-///     body: String::new(),
-///     diff_hunk: "@@ -1 +1 @@\n-line\n+line".into(),
-///     original_position: Some(1),
-///     position: Some(1),
-///     path: String::new(),
-///     url: String::new(),
-///     author: None,
-/// };
-/// let diff = format_comment_diff(&comment).unwrap();
-/// assert!(diff.contains("-line"));
-/// ```
+/// For example, an added line retains its plus sign.
 pub fn format_comment_diff(comment: &ReviewComment) -> Result<String, std::fmt::Error> {
     format_diff_with(comment, HUNK_RE.as_ref())
 }

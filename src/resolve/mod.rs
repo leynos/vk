@@ -36,34 +36,9 @@ pub struct CommentRef<'a> {
 ///
 /// # Examples
 ///
-/// Basic usage:
+/// For example, resolving comment 2 first requires its enclosing thread identifier.
 ///
-/// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
-/// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment("token", CommentRef { repo: &repo, pull_number: 1, comment_id: 2 }).await?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// Resolving and posting a reply (requires `unstable-rest-resolve`):
-///
-/// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
-/// use std::time::Duration;
-/// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment(
-///     "token",
-///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     Some(String::from("Thanks")),
-///     Duration::from_secs(10),
-///     Duration::from_secs(5),
-/// ).await?;
-/// # Ok(())
-/// # }
-/// ```
+/// With `unstable-rest-resolve`, a message requests a reply as well as resolution.
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-rest-resolve")))]
 pub async fn resolve_comment(
     token: &str,

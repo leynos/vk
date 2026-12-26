@@ -72,11 +72,7 @@ fn expected(requirement: &Requirement) -> CheckRecord {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let requirements = [Requirement { context: "build".to_owned(), app_id: None }];
-/// let selected = select(&requirements, &[]);
-/// assert_eq!(selected[0].kind, CheckKind::Expected);
-/// ```
+/// For example, a required build context selects matching build evidence.
 pub(crate) fn select(requirements: &[Requirement], observed: &[CheckRecord]) -> Vec<CheckRecord> {
     let related = observed
         .iter()

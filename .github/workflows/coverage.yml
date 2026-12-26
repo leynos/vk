@@ -73,6 +73,8 @@ jobs:
           cranelift: 'true'
       - name: Lint
         run: make lint
+      - name: Test library documentation examples
+        run: make test-doc
       - name: Generate coverage
         uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         env:

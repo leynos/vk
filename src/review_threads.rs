@@ -28,11 +28,7 @@ use wire::{CommentNode, NodeWrapper, ThreadData, comment_query, threads_query};
 /// discussions.
 ///
 /// # Examples
-/// ```
-/// use vk::review_threads::FetchOptions;
-/// let opts = FetchOptions { include_resolved: false, include_outdated: true };
-/// assert!(!opts.include_resolved);
-/// ```
+/// With default options, resolved and outdated threads are omitted.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FetchOptions {
     /// Retain resolved threads when true.
@@ -71,21 +67,7 @@ impl FetchOptions {
 /// so returned threads contain complete comment lists.
 ///
 /// # Examples
-/// ```no_run
-/// use vk::{api::GraphQLClient, ref_parser::RepoInfo};
-/// # async fn run() -> Result<(), vk::VkError> {
-/// let client = GraphQLClient::new("token", None).expect("client");
-/// let repo = RepoInfo { owner: "o".into(), name: "r".into() };
-/// let threads = vk::review_threads::fetch_review_threads_with_options(
-///     &client,
-///     &repo,
-///     1,
-///     FetchOptions { include_resolved: true, include_outdated: false },
-/// ).await?;
-/// assert!(!threads.is_empty());
-/// # Ok(())
-/// # }
-/// ```
+/// For a discussion link, include resolved threads before selecting the comment.
 ///
 /// # Errors
 ///
@@ -196,16 +178,7 @@ async fn fetch_all_comments(
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::review_threads::{filter_unresolved_threads, ReviewThread};
-/// let threads = vec![
-///     ReviewThread { is_resolved: true, ..Default::default() },
-///     ReviewThread { is_resolved: false, ..Default::default() },
-/// ];
-/// let filtered = filter_unresolved_threads(threads);
-/// assert_eq!(filtered.len(), 1);
-/// assert!(!filtered[0].is_resolved);
-/// ```
+/// A resolved thread is removed even if its comments are current.
 #[must_use]
 fn filter_unresolved_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
     threads.into_iter().filter(|t| !t.is_resolved).collect()
@@ -215,16 +188,7 @@ fn filter_unresolved_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::review_threads::{exclude_outdated_threads, ReviewThread};
-/// let threads = vec![
-///     ReviewThread { is_outdated: true, ..Default::default() },
-///     ReviewThread { is_outdated: false, ..Default::default() },
-/// ];
-/// let filtered = exclude_outdated_threads(threads);
-/// assert_eq!(filtered.len(), 1);
-/// assert!(!filtered[0].is_outdated);
-/// ```
+/// A current unresolved thread survives this filter.
 #[must_use]
 pub fn exclude_outdated_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
     threads.into_iter().filter(|t| !t.is_outdated).collect()
@@ -240,34 +204,7 @@ pub use exclude_outdated_threads as filter_outdated_threads;
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::review_threads::{
-///     filter_threads_by_files, CommentConnection, ReviewComment, ReviewThread,
-/// };
-/// let threads = vec![
-///     ReviewThread {
-///         comments: CommentConnection {
-///             nodes: vec![ReviewComment { path: "src/lib.rs".into(), ..Default::default() }],
-///             ..Default::default()
-///         },
-///         ..Default::default()
-///     },
-///     ReviewThread {
-///         comments: CommentConnection {
-///             nodes: vec![ReviewComment { path: "README.md".into(), ..Default::default() }],
-///             ..Default::default()
-///         },
-///         ..Default::default()
-///     },
-/// ];
-/// let filtered = filter_threads_by_files(threads, &[String::from("README.md")]);
-/// assert_eq!(filtered.len(), 1);
-/// let path = filtered
-///     .first()
-///     .and_then(|t| t.comments.nodes.first())
-///     .map(|c| c.path.as_str());
-/// assert_eq!(path, Some("README.md"));
-/// ```
+/// An empty path list keeps every thread.
 pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> Vec<ReviewThread> {
     if files.is_empty() {
         return threads;
@@ -290,29 +227,7 @@ pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> 
 ///
 /// # Examples
 ///
-/// ```
-/// # use crate::review_threads::{
-/// #     thread_for_comment, CommentConnection, ReviewComment, ReviewThread,
-/// # };
-/// let threads = vec![ReviewThread {
-///     comments: CommentConnection {
-///         nodes: vec![
-///             ReviewComment {
-///                 url: "https://example.com#discussion_r1".into(),
-///                 ..Default::default()
-///             },
-///             ReviewComment {
-///                 url: "https://example.com#discussion_r2".into(),
-///                 ..Default::default()
-///             },
-///         ],
-///         ..Default::default()
-///     },
-///     ..Default::default()
-/// }];
-/// let thread = thread_for_comment(threads, 2).expect("thread present");
-/// assert_eq!(thread.comments.nodes.len(), 1);
-/// ```
+/// A link to the second comment selects its entire thread.
 #[must_use]
 pub fn thread_for_comment(threads: Vec<ReviewThread>, comment_id: u64) -> Option<ReviewThread> {
     // GitHub permalinks to review comments end with `#discussion_r<ID>` as

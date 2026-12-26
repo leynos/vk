@@ -36,16 +36,7 @@ pub struct TestClient {
 ///
 /// # Examples
 ///
-/// ```no_run
-/// use vk::test_utils::start_server;
-///
-/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
-/// let body = String::from("{}");
-/// let server = start_server(vec![body]);
-/// server.join.abort();
-/// let _ = server.join.await;
-/// # });
-/// ```
+/// For example, two queued responses can model a successful retry.
 pub fn start_server(responses: Vec<String>) -> TestClient {
     let responses = Arc::new(responses);
     let counter = Arc::new(AtomicUsize::new(0));

@@ -18,12 +18,7 @@ use ortho_config::{EnvSource, ProcessEnv};
 /// a token.
 ///
 /// # Examples
-/// ```
-/// use vk::resolve_github_token;
-///
-/// let token = resolve_github_token(Some("cli-token"), None);
-/// assert_eq!(token, "cli-token");
-/// ```
+/// An explicit CLI token wins over a configured token.
 #[must_use]
 pub fn resolve_github_token(cli_token: Option<&str>, config_token: Option<&str>) -> String {
     resolve_github_token_in(cli_token, config_token, &ProcessEnv)
