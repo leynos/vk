@@ -1,12 +1,14 @@
 //! GraphQL client implementation and request orchestration.
 
+mod decoder;
 mod helpers;
 mod http;
 mod metrics;
 
 mod operation_kind;
 mod pagination;
-mod request_loop;
+pub(crate) mod port;
+pub(crate) mod request_loop;
 mod transcript;
 mod transport;
 pub(crate) use transport::TransportFailure;
@@ -14,21 +16,17 @@ mod types;
 
 // `::http` disambiguates the extern crate from this module's own `http`
 // submodule, which would otherwise shadow it.
-use ::http::header::HeaderMap;
+use ::http::HeaderMap;
 use serde::de::DeserializeOwned;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::SystemTime;
 use tracing::warn;
 
-use crate::api::{EnvelopeKind, GraphQlError};
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
-use crate::github_rate_limit;
 
-use self::helpers::{BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, snippet};
-use self::http::HttpResponse;
-use self::transport::{PostJsonRequest, Transport};
-use self::types::GraphQLResponse;
+use self::helpers::build_headers;
+use self::transcript::{TranscriptWriter, open_transcript};
+use self::transport::Transport;
 use super::retry::RetryConfig;
 
 pub use self::types::{Endpoint, Token};
@@ -78,12 +76,8 @@ pub(crate) fn build_graphql_client(
 /// The client handles authentication headers and optional request
 /// transcription for debugging.
 pub struct GraphQLClient {
-    /// Headers applied to every GraphQL request.
-    headers: HeaderMap,
-    /// GraphQL endpoint targeted by this client.
-    endpoint: Endpoint,
     /// Optional writer for request and response transcripts.
-    transcript: Option<Arc<std::sync::Mutex<std::io::BufWriter<cap_std::fs::File>>>>,
+    transcript: Option<TranscriptWriter>,
     /// Retry and timeout settings for requests.
     retry: RetryConfig,
     /// Pooled direct HTTP transport for GraphQL requests.
@@ -140,146 +134,22 @@ impl GraphQLClient {
     ) -> Result<Self, GraphQlError> {
         let token = token.into();
         let endpoint = Endpoint::new(endpoint.as_ref())?;
-        let transcript = transcript
-            .map(|p| {
-                crate::fs_access::create_file(&p)
-                    .map(|file| Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
-            })
-            .transpose()
-            .map_err(|e| GraphQlError::TranscriptIo(Box::new(e)))?;
         let headers = build_headers(&token)?;
-        Ok(Self {
-            transport: Transport::new()?,
-            headers,
-            endpoint,
+        let transcript = open_transcript(transcript)?;
+        Ok(Self::from_parts(endpoint, headers, transcript, retry))
+    }
+
+    /// Assemble a client from validated and prepared inputs without I/O.
+    fn from_parts(
+        endpoint: Endpoint,
+        headers: HeaderMap,
+        transcript: Option<TranscriptWriter>,
+        retry: RetryConfig,
+    ) -> Self {
+        Self {
+            transport: Transport::new(endpoint, headers),
             transcript,
             retry,
-        })
-    }
-
-    /// Execute an HTTP request and return the status code and body.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] if the request fails or the
-    /// response body cannot be read.
-    async fn execute_single_request(
-        &self,
-        payload: &serde_json::Value,
-        operation: &str,
-    ) -> Result<HttpResponse, GraphQlError> {
-        let resp = self
-            .transport
-            .post_json(PostJsonRequest {
-                endpoint: &self.endpoint,
-                headers: &self.headers,
-                payload,
-                operation,
-                timeout: self.retry.request_timeout,
-            })
-            .await?;
-        self.log_transcript(payload, operation, &resp).await;
-        let observed = SystemTime::now();
-        if let Some(limit) = github_rate_limit::classify(
-            ::http::StatusCode::from_u16(resp.status).map_err(|_| {
-                GraphQlError::MalformedEnvelope {
-                    status: resp.status,
-                    message: "invalid HTTP status".into(),
-                    snippet: "".into(),
-                    kind: EnvelopeKind::Other,
-                }
-            })?,
-            &resp.headers,
-            resp.body.as_bytes(),
-            observed,
-        ) {
-            return Err(GraphQlError::RateLimit {
-                context: format!(
-                    "HTTP status {} | body snippet: {}",
-                    resp.status,
-                    snippet(&resp.body, BODY_SNIPPET_LEN)
-                )
-                .boxed(),
-                status: resp.status,
-                kind: limit.kind.as_str(),
-                retry_after_seconds: limit.retry_after_seconds(observed),
-            });
-        }
-        if !(200..300).contains(&resp.status) {
-            let cause = if resp.status == 401 {
-                "authentication failed; check the GitHub token"
-            } else {
-                "GitHub rejected the request"
-            };
-            return Err(GraphQlError::HttpStatus {
-                status: resp.status,
-                message: format!(
-                    "{cause} | body snippet: {}",
-                    snippet(&resp.body, BODY_SNIPPET_LEN)
-                )
-                .boxed(),
-            });
-        }
-        Ok(resp)
-    }
-
-    /// Parse a GraphQL response body into the desired type.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] if the body cannot be deserialized or contains
-    /// GraphQL errors.
-    fn process_graphql_response<T>(resp: &HttpResponse, operation: &str) -> Result<T, GraphQlError>
-    where
-        T: DeserializeOwned,
-    {
-        let body = &resp.body;
-        let status = resp.status;
-        let resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body).map_err(|e| {
-            let snippet = snippet(body, BODY_SNIPPET_LEN);
-            GraphQlError::MalformedEnvelope {
-                status,
-                message: e.to_string().boxed(),
-                snippet: snippet.boxed(),
-                kind: if body.trim_start().starts_with('<') {
-                    EnvelopeKind::Html
-                } else {
-                    EnvelopeKind::Other
-                },
-            }
-        })?;
-        if let Some(errors) = resp.errors.filter(|errors| !errors.is_empty()) {
-            return Err(GraphQlError::ApiErrors {
-                errors,
-                has_data: resp.data.is_some(),
-            });
-        }
-        let Some(value) = resp.data else {
-            let body_snippet = snippet(body, BODY_SNIPPET_LEN);
-            return Err(GraphQlError::MissingData {
-                status,
-                operation: operation.to_string().boxed(),
-                snippet: body_snippet.boxed(),
-            });
-        };
-        match serde_path_to_error::deserialize::<_, T>(value.clone()) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                let snippet = match serde_json::to_string_pretty(&value) {
-                    Ok(json) => snippet(&json, VALUE_SNIPPET_LEN),
-                    Err(e) => {
-                        warn!("Failed to serialize error snippet: {e}");
-                        "<failed to serialize error snippet>".to_string()
-                    }
-                };
-                let path = e.path().to_string();
-                let inner = e.into_inner();
-                Err(GraphQlError::UndecodableData {
-                    status,
-                    message: format!("{inner} at {path}").boxed(),
-                    snippet: snippet.boxed(),
-                })
-            }
         }
     }
 

@@ -4,7 +4,7 @@
 //! `graphql_client` operations, with cursor pagination driven through the
 //! [`CursorVariables`] trait.
 
-mod client;
+pub(crate) mod client;
 pub(crate) mod deserialize;
 mod error;
 mod pagination;

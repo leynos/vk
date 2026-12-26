@@ -1,11 +1,31 @@
 //! Transcript logging for GraphQL requests.
 
 use super::GraphQLClient;
-use super::HttpResponse;
 use super::helpers::{BODY_SNIPPET_LEN, snippet};
+use super::http::HttpResponse;
 use super::metrics::{TranscriptFailure, record_transcript_failure};
 use serde_json::json;
 use tracing::warn;
+
+/// Prepared transcript sink owned by a direct-client composition root.
+pub(super) type TranscriptWriter =
+    std::sync::Arc<std::sync::Mutex<std::io::BufWriter<cap_std::fs::File>>>;
+
+/// Open the optional transcript before assembling the direct client.
+///
+/// # Errors
+///
+/// Returns the file creation error without constructing a partial client.
+pub(super) fn open_transcript(
+    path: Option<std::path::PathBuf>,
+) -> Result<Option<TranscriptWriter>, crate::api::GraphQlError> {
+    path.map(|path| {
+        crate::fs_access::create_file(&path)
+            .map(|file| std::sync::Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
+            .map_err(|source| crate::api::GraphQlError::TranscriptIo(Box::new(source)))
+    })
+    .transpose()
+}
 
 /// One failure encountered while recording a transcript entry.
 enum TranscriptWriteError {

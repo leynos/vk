@@ -3,8 +3,9 @@
 //! Replaces the former reqwest client with a pooled `hyper_util` legacy client
 //! layered over a `hyper_rustls` HTTPS connector. This reassembles what reqwest
 //! provided for free — connection pooling, rustls TLS, a total-request timeout,
-//! and body collection — while leaving the surrounding transcript, retry, and
-//! error-context machinery in [`super::GraphQLClient`] untouched.
+//! and body collection. It implements the one-attempt [`GraphQlTransport`]
+//! port; response classification, transcripts, and retry policy live outside
+//! this adapter.
 //!
 //! Deliberate behavioural differences from the reqwest client it replaces:
 //!
@@ -31,9 +32,9 @@ use serde_json::Value;
 use thiserror::Error;
 use tracing::instrument;
 
-use super::helpers::{operation_name, payload_snippet, snippet};
-use super::http::HttpResponse;
+use super::helpers::payload_snippet;
 use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
+use super::port::{GraphQlHttpResponse, GraphQlRequest, GraphQlTransport};
 use super::types::Endpoint;
 use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
@@ -59,30 +60,16 @@ pub(crate) enum TransportFailure {
 pub(super) struct Transport {
     /// Pooled client shared by every GraphQL request.
     client: Pool,
-}
-
-/// Inputs for one JSON POST through the GraphQL transport.
-///
-/// Grouping the request data keeps the transport boundary cohesive as the
-/// caller preserves the existing GraphQL request contract.
-pub(super) struct PostJsonRequest<'a> {
-    /// GraphQL endpoint to receive the request.
-    pub(super) endpoint: &'a Endpoint,
     /// Headers applied to the request.
-    pub(super) headers: &'a HeaderMap,
-    /// JSON payload serialized into the request body.
-    pub(super) payload: &'a Value,
-    /// Stable operation name included in the request envelope.
-    pub(super) operation: &'a str,
-    /// Deadline covering request submission and body collection.
-    pub(super) timeout: Duration,
+    headers: HeaderMap,
+    /// Validated endpoint for this direct client.
+    endpoint: Endpoint,
 }
 
 /// Builds the established GraphQL request-error context for one attempt.
 ///
-/// This remains private to the transport: [`super::GraphQLClient`] owns
-/// response classification and transcripts, while each transport attempt owns
-/// only low-level context for request construction, transport, and body errors.
+/// Each transport attempt owns only low-level context for request
+/// construction, transport, and body errors.
 struct RequestErrorContext {
     /// Redacted operation and payload details shared by all attempt errors.
     base: String,
@@ -90,10 +77,9 @@ struct RequestErrorContext {
 
 impl RequestErrorContext {
     /// Derive the stable, redacted error details from a GraphQL request payload.
-    fn from_payload(payload: &Value) -> Self {
-        let snip = payload_snippet(payload);
-        let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
-        let operation = operation_name(query).map_or_else(|| snippet(query, 64), str::to_string);
+    fn from_request(request: &GraphQlRequest<'_>) -> Self {
+        let snip = payload_snippet(request.payload);
+        let operation = request.operation;
         Self {
             base: format!("operation {operation}; {snip}"),
         }
@@ -116,20 +102,18 @@ impl Transport {
     /// Mozilla's webpki roots with the ring crypto provider, matching reqwest's
     /// former `rustls-tls` feature.
     ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] to preserve a fallible construction contract for a
-    /// future extraction into a shared crate, where TLS provider selection may
-    /// become fallible; the current webpki/ring setup cannot fail.
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "fallible signature is part of the documented transport contract; \
-                  webpki-roots setup happens to be infallible today"
-    )]
-    pub(super) fn new() -> Result<Self, GraphQlError> {
+    pub(super) fn new(endpoint: Endpoint, headers: HeaderMap) -> Self {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
-        Ok(Self { client })
+        Self {
+            client,
+            headers,
+            endpoint,
+        }
     }
+}
+
+impl GraphQlTransport for Transport {
+    type Error = GraphQlError;
 
     /// Send the supplied `request` as a JSON POST and return its status and body.
     ///
@@ -155,26 +139,18 @@ impl Transport {
             failure_category = tracing::field::Empty,
         )
     )]
-    pub(super) async fn post_json(
-        &self,
-        request: PostJsonRequest<'_>,
-    ) -> Result<HttpResponse, GraphQlError> {
-        let PostJsonRequest {
-            endpoint,
-            headers,
-            payload,
-            operation: _,
-            timeout,
-        } = request;
-        let context = RequestErrorContext::from_payload(payload);
+    async fn send(&self, request: GraphQlRequest<'_>) -> Result<GraphQlHttpResponse, GraphQlError> {
+        let context = RequestErrorContext::from_request(&request);
         let started_at = Instant::now();
-        let request = build_request(endpoint, headers, payload).map_err(|source| {
-            record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-            GraphQlError::RequestBuild {
-                context: context.with_status(None),
-                source,
-            }
-        })?;
+        let timeout = request.timeout;
+        let request =
+            build_request(&self.endpoint, &self.headers, request.payload).map_err(|source| {
+                record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
+                GraphQlError::RequestBuild {
+                    context: context.with_status(None),
+                    source,
+                }
+            })?;
 
         let response = tokio::time::timeout(timeout, self.client.request(request))
             .await
@@ -202,7 +178,7 @@ async fn collect_response_body(
     context: &RequestErrorContext,
     timeout: Duration,
     started_at: Instant,
-) -> Result<HttpResponse, GraphQlError> {
+) -> Result<GraphQlHttpResponse, GraphQlError> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let remaining = timeout.saturating_sub(started_at.elapsed());
@@ -234,15 +210,18 @@ async fn collect_response_body(
                 },
             }
         })?;
-    // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
-    // fails, so only a collection error can surface above.
-    let body = String::from_utf8_lossy(collected.body()).into_owned();
+    let response = GraphQlHttpResponse::from_parts(status, headers, collected.into_body())
+        .map_err(|_| {
+            record_transport_attempt(
+                started_at,
+                GraphQLAttemptOutcome::BodyLimitFailure { status },
+            );
+            GraphQlError::BodyLimit {
+                context: context.with_status(Some(status)),
+            }
+        })?;
     record_transport_attempt(started_at, GraphQLAttemptOutcome::Response { status });
-    Ok(HttpResponse {
-        status,
-        headers,
-        body,
-    })
+    Ok(response)
 }
 
 /// Convert an elapsed request deadline into the established error shape.

@@ -208,10 +208,11 @@ former validates a page's next cursor; the latter rejects repeated cursors.
 request, and issue nodes as `MissingResource` values before mapping their
 response into domain data.
 
-Requests are sent by a private hyper-based transport
-([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses
-rustls with Mozilla's webpki roots; this replaces the former `reqwest` client.
-The total-request timeout spans both sending the request and collecting the
+Requests are sent through a one-attempt transport port
+([src/api/client/port.rs](../src/api/client/port.rs)); the direct Hyper adapter
+([src/api/client/transport.rs](../src/api/client/transport.rs)) uses rustls
+with Mozilla's webpki roots; this replaces the former `reqwest` client. The
+total-request timeout spans both sending the request and collecting the
 response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.

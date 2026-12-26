@@ -31,3 +31,26 @@ fn propagates_construction_error_when_retry_without_transcript_also_fails() {
         other => panic!("expected request context error, got {other:?}"),
     }
 }
+
+#[test]
+fn invalid_credentials_do_not_create_a_transcript() {
+    let directory = tempdir().expect("create temp directory");
+    let transcript = directory.path().join("graphql.jsonl");
+
+    let error = build_graphql_client(
+        "invalid\nheader",
+        Some(&transcript),
+        &super::Endpoint::default(),
+    )
+    .err()
+    .expect("invalid header must reject the client");
+
+    assert!(
+        matches!(error, GraphQlError::RequestBuild { .. }),
+        "invalid credentials must fail during header construction"
+    );
+    assert!(
+        !transcript.exists(),
+        "the client must validate credentials before opening a transcript"
+    );
+}

@@ -469,15 +469,27 @@ sets `cfg(test)`, so that flag cannot select individual consumers.
 
 ### GraphQL transport
 
-`src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
-bespoke GraphQL client. It supports HTTPS for production endpoints and plain
-HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the retry loop using `backon` delays;
-the transport only executes one HTTP attempt and maps typed transport failures
-into `VkError::RequestContext`. The parser in
-`src/api/client/operation_kind.rs` permits retries only for a matched named
-query; unknown operations use a single attempt. Completed HTTP status failures
-have their own numeric `VkError::HttpStatus` variant.
+`src/api/client/port.rs` defines one bounded GraphQL HTTP attempt: the caller
+supplies the serialized payload, operation name, and deadline; the adapter
+returns status, original headers, and at most one MiB of bytes. Adapters own
+their credentials and request admission. `GraphQlHttpResponse::from_parts`
+checks the same byte limit when an adapter supplies pre-collected bytes and
+returns a narrow size error that each adapter maps to its own typed failure.
+The pooled Hyper/rustls implementation in `transport.rs` supports HTTPS for
+production endpoints and plain HTTP for loopback tests. Its constructor is
+infallible and accepts validated endpoint and prepared headers; the VK
+composition owns the `vk/{version}` user agent.
+
+`http.rs` classifies completed responses without sending requests, and
+`decoder.rs` parses GraphQL envelopes without retry or transcript effects.
+`request_loop.rs` composes these steps under an explicit `None` or read-query
+retry policy. The direct `GraphQLClient` owns its transcript observer. A watch
+adapter uses `run_payload_once` with a no-op observer and admits its attempt
+through its own quota ledger. The one-attempt result distinguishes its typed
+adapter error from HTTP or GraphQL protocol errors, so an admission deferral
+stays an admission deferral. Only a parsed, matched named query can use read
+retries; unknown operations and mutations use one attempt. Typed errors cross
+the GraphQL boundary and convert to `VkError` at command boundaries.
 
 The GraphQL pool disables Hyper's implicit cancelled-request replay. The
 client's operation-aware loop is the only owner of GraphQL retries, so a
@@ -489,9 +501,9 @@ future. Response collection is capped at one MiB before bytes are accumulated,
 so chunked and content-length responses cannot make the client retain an
 unbounded body.
 
-The transport's private context and collection helpers are only composed by one
-transport attempt. Do not call them from `GraphQLClient`: it retains ownership
-of retry, transcript, and HTTP-status policy.
+The transport's private context and collection helpers are composed by one
+attempt. Do not call them from response classification or decoding. Keep
+transcript writing and metrics outside the pure decoder.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
