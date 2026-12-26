@@ -4,7 +4,9 @@
 //! trusted origin and a path made of verified identifiers. A URL taken from a
 //! response or an event is never given a credential.
 
-use std::cell::Cell;
+#[path = "request_counts.rs"]
+mod request_counts;
+pub(crate) use request_counts::RequestCounts;
 
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use http::{HeaderValue, Method, Request, Response};
@@ -141,40 +143,6 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// Requests issued by one invocation, by API family.
-#[derive(Debug, Default)]
-pub(crate) struct RequestCounts {
-    /// REST requests, including authentication.
-    rest: Cell<u32>,
-    /// GraphQL requests.
-    graphql: Cell<u32>,
-    /// GraphQL points GitHub reported charging.
-    graphql_points: Cell<u32>,
-}
-
-impl RequestCounts {
-    /// REST requests so far.
-    pub(crate) fn rest(&self) -> u32 {
-        self.rest.get()
-    }
-
-    /// GraphQL requests so far.
-    pub(crate) fn graphql(&self) -> u32 {
-        self.graphql.get()
-    }
-
-    /// GraphQL points charged so far.
-    pub(crate) fn graphql_points(&self) -> u32 {
-        self.graphql_points.get()
-    }
-
-    /// Record the point cost GitHub reported for one GraphQL request.
-    pub(crate) fn charge_graphql_points(&self, points: u32) {
-        self.graphql_points
-            .set(self.graphql_points.get().saturating_add(points));
-    }
-}
-
 /// Why a request could not be sent or answered.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ApiError {
@@ -288,9 +256,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             .await
     }
 
-    /// Send `request` if the budget admits it, and report how it ended.
-    ///
-    /// A request that is not admitted is neither sent nor counted.
+    /// Count and settle only requests the shared budget admits.
     async fn send(
         &self,
         request: Request<Bytes>,
@@ -306,18 +272,27 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             Err(error) => (error.as_str(), None),
         };
         record.finish(ended, status);
-        let report = outcome.as_ref().ok().map(rate_report);
-        self.settle(reservation, report.as_ref(), family.as_str());
+        let report = outcome
+            .as_ref()
+            .ok()
+            .map(|response| RateReport::for_request(response, family));
+        self.settle(reservation, report.as_ref(), family.as_str())
+            .await;
         Ok(outcome?)
     }
 
     /// Settle `reservation` with what its response reported, counting a
     /// response of `family` that asked the watch to stay away.
-    fn settle(&self, reservation: Reservation, report: Option<&RateReport>, family: &'static str) {
+    async fn settle(
+        &self,
+        reservation: Reservation,
+        report: Option<&RateReport>,
+        family: &'static str,
+    ) {
         if report.is_some_and(|report| report.pause.is_some()) {
             telemetry::record_rate_limited(family);
         }
-        self.budget.settle(reservation, report);
+        self.budget.settle(reservation, report).await;
     }
 
     /// Reserve one request against `bucket` and count it as sent.
@@ -326,11 +301,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             telemetry::record_deferral(deferral.reason.as_str());
             ApiError::Deferred(deferral)
         })?;
-        let counter = match bucket.family {
-            Family::Rest => &self.counts.rest,
-            Family::Graphql => &self.counts.graphql,
-        };
-        counter.set(counter.get().saturating_add(1));
+        self.counts.admit(bucket.family);
         Ok(reservation)
     }
 
@@ -380,17 +351,20 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
         let record = RequestRecord::start("stream");
         let span = tracing::debug_span!("watch_request", family = "stream");
         let outcome = self.http.open(request).instrument(span).await;
-        // Only a refusal is a whole response whose headers can be read.
         let (report, ended, status) = match &outcome {
-            Ok(Opened::Refused(response)) => {
+            Ok(Opened::Collected(response)) => {
                 let status = Some(response.status().as_u16());
                 (Some(rate_report(response)), "response", status)
             }
-            Ok(Opened::Stream(_)) => (None, "stream", None),
+            Ok(Opened::Stream(head, _)) => (
+                Some(rate_report(head)),
+                "stream",
+                Some(head.status().as_u16()),
+            ),
             Err(error) => (None, error.as_str(), None),
         };
         record.finish(ended, status);
-        self.settle(reservation, report.as_ref(), "stream");
+        self.settle(reservation, report.as_ref(), "stream").await;
         Ok(outcome?)
     }
 }

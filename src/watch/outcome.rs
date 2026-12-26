@@ -46,6 +46,9 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
         ),
         Stop::AccessDenied => access_denied(),
         Stop::Signing => signing_failed(),
+        Stop::InvalidRequest => {
+            unavailable("unexpected_response", "vk could not build the request")
+        }
         Stop::Protocol => unavailable(
             "unexpected_response",
             "GitHub returned a response vk could not interpret",
@@ -129,6 +132,13 @@ fn timeout_diagnostic(last: Option<&Snapshot>, blocking: Blocking) -> Diagnostic
         ),
     );
     diagnostic.retryable = true;
+    if let Blocking::Deferred(deferral) = blocking {
+        diagnostic.retry_after = deferral.until.map(|until| {
+            until
+                .to_rfc3339_opts(SecondsFormat::AutoSi, true)
+                .into_boxed_str()
+        });
+    }
     diagnostic.last_observation = Some(Box::new(LastObservation {
         blocking: blocking.as_str(),
         head_sha: last.map(|snapshot| snapshot.head_sha.clone()),

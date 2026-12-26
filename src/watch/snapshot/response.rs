@@ -24,10 +24,9 @@ pub(crate) fn answered(
 ) -> Result<Response<Bytes>, FetchFailure> {
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
-        ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
-            FetchFailure::Protocol
-        }
-        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
+        ApiError::InvalidRequest => FetchFailure::InvalidRequest,
+        ApiError::Http(HttpError::BodyTooLarge) => FetchFailure::Protocol,
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral),
     })?;
     if is_rate_limited(&response) || response.status().is_server_error() {
         return Err(FetchFailure::Transient);
@@ -59,4 +58,20 @@ pub(super) fn usable(
             Err(FetchFailure::Protocol)
         }
     }
+}
+
+#[test]
+fn invalid_request_is_a_local_failure() {
+    let error = answered(Err(ApiError::InvalidRequest)).expect_err("no response was received");
+    assert_eq!(
+        error,
+        FetchFailure::InvalidRequest,
+        "retain the local cause"
+    );
+    let diagnostic =
+        crate::watch::outcome::stop_diagnostic(crate::watch::reducer::Stop::InvalidRequest);
+    assert_eq!(
+        diagnostic.message, "vk could not build the request",
+        "do not blame the server"
+    );
 }

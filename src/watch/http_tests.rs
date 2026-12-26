@@ -162,7 +162,7 @@ async fn open_streams_a_response_whose_type_has_leading_whitespace() {
         .await
         .expect("open the stream");
 
-    let Opened::Stream(_) = opened else {
+    let Opened::Stream(_, _) = opened else {
         panic!("a 200 response typed `text/event-stream` after spaces should stream");
     };
 }
@@ -184,7 +184,7 @@ async fn open_collects_a_refused_response() {
         .open(get(address, "/events"))
         .await
         .expect("open the refusal");
-    let Opened::Refused(response) = opened else {
+    let Opened::Collected(response) = opened else {
         panic!("a 404 should be collected as a refusal, not streamed");
     };
 
@@ -222,7 +222,7 @@ async fn chunks_yields_the_stream_body_then_ends() {
         .open(get(address, "/events"))
         .await
         .expect("open the stream");
-    let Opened::Stream(mut chunks) = opened else {
+    let Opened::Stream(_, mut chunks) = opened else {
         panic!("a 200 `text/event-stream` response should stream");
     };
 

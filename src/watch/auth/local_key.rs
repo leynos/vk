@@ -157,8 +157,9 @@ fn classify(
 ) -> Result<Response<Bytes>, AuthError> {
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
-        ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
-        ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
+        ApiError::InvalidRequest => AuthError::InvalidRequest,
+        ApiError::Http(HttpError::BodyTooLarge) => AuthError::Protocol,
+        ApiError::Deferred(deferral) => AuthError::Deferred(deferral),
     })?;
     if is_rate_limited(&response) {
         // A limited 403 says nothing about what the App is permitted.

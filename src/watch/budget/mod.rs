@@ -111,6 +111,9 @@ pub(crate) struct Reservation {
 /// A future that borrows its budget.
 pub(crate) type Admission<'a> = Pin<Box<dyn Future<Output = Result<Reservation, Deferral>> + 'a>>;
 
+/// A settlement that completes only after the ledger update has finished.
+pub(crate) type Settlement<'a> = Pin<Box<dyn Future<Output = ()> + 'a>>;
+
 /// Admits requests against a shared allowance.
 ///
 /// Permitted callers: `api::ApiClient` only. Every authenticated request
@@ -127,7 +130,7 @@ pub(crate) trait Budget {
     /// Settling returns no error: the request has already been sent, and
     /// its caller has nothing to undo. Each implementation decides what an
     /// unrecordable outcome costs; see [`FileBudget`].
-    fn settle(&self, reservation: Reservation, report: Option<&RateReport>);
+    fn settle(&self, reservation: Reservation, report: Option<&RateReport>) -> Settlement<'_>;
 }
 
 #[cfg(test)]
@@ -138,7 +141,7 @@ pub(crate) mod fake {
     use std::cell::RefCell;
 
     use super::{
-        Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation, StoreError,
+        Admission, Bucket, Budget, Deferral, DeferralReason, RateReport, Reservation, Settlement,
         StreamCapability,
     };
 
@@ -163,8 +166,9 @@ pub(crate) mod fake {
             })
         }
 
-        fn settle(&self, _reservation: Reservation, report: Option<&RateReport>) {
-            self.settled.borrow_mut().push(report.copied());
+        fn settle(&self, _reservation: Reservation, report: Option<&RateReport>) -> Settlement<'_> {
+            let report = report.copied();
+            Box::pin(async move { self.settled.borrow_mut().push(report) })
         }
     }
 
@@ -176,13 +180,21 @@ pub(crate) mod fake {
     }
 
     impl StreamCapability for FakeCapability {
-        fn is_known_disabled(&self, installation_id: u64) -> Result<bool, StoreError> {
-            Ok(self.disabled.borrow().contains(&installation_id))
+        fn is_known_disabled(
+            &self,
+            installation_id: u64,
+        ) -> super::capability::CapabilityResult<'_, bool> {
+            Box::pin(async move { Ok(self.disabled.borrow().contains(&installation_id)) })
         }
 
-        fn note_disabled(&self, installation_id: u64) -> Result<(), StoreError> {
-            self.disabled.borrow_mut().push(installation_id);
-            Ok(())
+        fn note_disabled(
+            &self,
+            installation_id: u64,
+        ) -> super::capability::CapabilityResult<'_, ()> {
+            Box::pin(async move {
+                self.disabled.borrow_mut().push(installation_id);
+                Ok(())
+            })
         }
     }
 
@@ -198,6 +210,12 @@ pub(crate) mod fake {
             Box::pin(async move { Err(deferral) })
         }
 
-        fn settle(&self, _reservation: Reservation, _report: Option<&RateReport>) {}
+        fn settle(
+            &self,
+            _reservation: Reservation,
+            _report: Option<&RateReport>,
+        ) -> Settlement<'_> {
+            Box::pin(async {})
+        }
     }
 }

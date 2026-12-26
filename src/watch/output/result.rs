@@ -285,8 +285,9 @@ impl ResultDocument {
     /// Build the document for a verified verdict.
     pub(crate) fn new(verdict: Verdict, snapshot: &Snapshot, provenance: &Provenance<'_>) -> Self {
         let reported = snapshot.reported();
-        let items: Vec<CheckItem> = display_order(reported)
-            .take(provenance.limit)
+        let window = super::Window::new(reported.len(), provenance.limit);
+        let items: Vec<CheckItem> = window
+            .visible(display_order(reported))
             .map(|check| CheckItem {
                 name: check.name.clone(),
                 kind: check.kind.as_str(),
@@ -320,9 +321,9 @@ impl ResultDocument {
                 ..Counts::of(reported).into()
             },
             check_items: CheckItems {
-                total: reported.len(),
-                returned: items.len(),
-                truncated: items.len() < reported.len(),
+                total: window.total,
+                returned: window.returned,
+                truncated: window.hidden() > 0,
                 items,
             },
             transport: provenance.transport.as_str(),

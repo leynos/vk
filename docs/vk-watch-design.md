@@ -422,15 +422,29 @@ The ledger records observed limits/reset times, conservative remaining budget,
 reserved cost for in-flight work, the next pacing opportunity, server
 cooldowns, and bounded process leases. It contains no credential material.
 
+Admission, settlement, and Event Streams capability reads and writes dispatch
+their owned file operations to Tokio's blocking pool. Await settlement before
+the API client returns a response, and await a recorded stream refusal before
+the listener resumes. The advisory lock still covers one synchronous
+read-modify-write; its 50 short retry attempts are bounded and never sleep on
+an async executor thread. Cancelling a caller after dispatch does not cancel
+its blocking worker. A reservation it wrote remains charged until settled or
+until its lease expires as spent. Lease IDs use random UUIDs because process
+IDs can repeat across containers sharing one state directory.
+
 The ledger coordinates cooperating VK processes. Because agents share its
 operating-system user, it is not a security boundary against a process that
 ignores or edits it.
 
-Before each request, a process reserves the validated cost of that operation.
-After the response, it records request counts and the server's rate headers;
-GraphQL reconciles reserved cost against actual query cost. Bound concurrent
-short requests, initially to four per installation per host. An uncertain
-reservation after a crash remains charged until it can be safely retired.
+Each REST request reserves one unit. For the single watch rollup operation, the
+ledger reserves the latest reported point cost in that account's GraphQL
+bucket, initially one point. A successful stream opening contributes its
+response headers before the body is consumed. A known deferral deadline is
+reported as an absolute UTC timestamp in `retry_after` on timeout. After the
+response, it records request counts and the server's rate headers; GraphQL
+reconciles reserved cost against actual query cost. Bound concurrent short
+requests, initially to four per installation per host. An uncertain reservation
+after a crash remains charged until it can be safely retired.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining
@@ -507,6 +521,20 @@ The documented subscription ceiling also does not establish how many long-lived
 streams the installation can safely sustain. Verify how the stream load
 interacts with GitHub's general concurrent-request limits before rolling out at
 the intended host concurrency.[^R3][^R4]
+
+## Consistency across watch adapters
+
+The quota ledger returns the same deferral and reason that admission exposes.
+Only the file adapter translates a rate report into a ledger observation,
+because it has the clock needed to resolve a relative cooldown. Token renewal
+owns the credential cell. Session provenance reads only its installation ID.
+
+The three output renderers share a bounded window over the items in display
+order. The window limits presentation only. It never limits the evidence used
+for a verdict. The command context publishes both verdict classes and each
+diagnostic class. Local request construction failures preserve the existing
+machine code and exit class, with a message explaining that no request could be
+built.
 
 ## 8. Agent-native machine interface
 

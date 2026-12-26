@@ -87,6 +87,8 @@ pub(crate) struct Diagnostic {
     pub(crate) accepted: Vec<String>,
     /// Extra detail shown only to a human reader.
     pub(crate) human_detail: Option<String>,
+    /// Earliest retry time in UTC, when a quota window is known.
+    pub(crate) retry_after: Option<Box<str>>,
     /// Last state seen before a timeout.
     pub(crate) last_observation: Option<Box<LastObservation>>,
 }
@@ -108,6 +110,7 @@ impl Diagnostic {
             code,
             message: message.into(),
             retryable: false,
+            retry_after: None,
             accepted: Vec::new(),
             human_detail: None,
             last_observation: None,
@@ -137,6 +140,7 @@ impl Diagnostic {
             code: self.code,
             exit_code: self.class.exit_code(),
             retryable: self.retryable,
+            retry_after: self.retry_after.as_deref(),
             message: &self.message,
             accepted: &self.accepted,
             last_observation: self.last_observation.as_deref(),
@@ -159,6 +163,9 @@ pub(crate) struct DiagnosticDocument<'a> {
     exit_code: u8,
     /// Whether repeating the invocation later may succeed.
     retryable: bool,
+    /// UTC timestamp of the next quota opportunity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retry_after: Option<&'a str>,
     /// Machine-safe message.
     message: &'a str,
     /// Accepted values for a rejected closed-set input.
@@ -222,5 +229,73 @@ mod tests {
             Some(&serde_json::json!(2)),
             "usage documents carry exit code 2"
         );
+    }
+}
+
+#[cfg(test)]
+mod context_contract {
+    //! Keep the parser's public exit classes aligned with operational outcomes.
+    use super::DiagnosticClass;
+    use crate::agent_context::{agent_context, declarations};
+    use crate::watch::reducer::Verdict;
+    use clap::CommandFactory;
+
+    /// Exhaustive even when a new diagnostic has no context declaration yet.
+    fn class_index(class: DiagnosticClass) -> usize {
+        match class {
+            DiagnosticClass::Usage => 2,
+            DiagnosticClass::Authentication => 3,
+            DiagnosticClass::Superseded => 4,
+            DiagnosticClass::ObservationUnavailable => 5,
+            DiagnosticClass::Timeout => 6,
+            DiagnosticClass::Interrupted => 7,
+        }
+    }
+
+    #[test]
+    fn context_publishes_the_operational_classes() {
+        let context =
+            agent_context(crate::Cli::command(), &declarations()).expect("command context");
+        let output = context
+            .commands
+            .iter()
+            .find(|command| command.path == ["vk", "watch"])
+            .and_then(|command| command.output.as_ref())
+            .expect("watch output contract");
+        let names = output
+            .exit_classes
+            .iter()
+            .map(|class| class.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names.first(),
+            Some(&Verdict::Satisfied.as_str()),
+            "success class"
+        );
+        assert_eq!(
+            names.get(usize::from(Verdict::Failed.exit_code())),
+            Some(&"checks_failed"),
+            "negative verdict class"
+        );
+        let classes = [
+            DiagnosticClass::Usage,
+            DiagnosticClass::Authentication,
+            DiagnosticClass::Superseded,
+            DiagnosticClass::ObservationUnavailable,
+            DiagnosticClass::Timeout,
+            DiagnosticClass::Interrupted,
+        ];
+        assert_eq!(
+            names.len(),
+            classes.len() + 2,
+            "each outcome needs exactly one class"
+        );
+        for class in classes {
+            assert_eq!(
+                names.get(class_index(class)),
+                Some(&class.as_str()),
+                "missing {class:?}"
+            );
+        }
     }
 }

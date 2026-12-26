@@ -356,3 +356,21 @@ fn set_mode(path: &Path, mode: u32) {
     #[cfg(not(unix))]
     let _ = (path, mode);
 }
+
+#[rstest]
+fn local_construction_failure_is_not_a_remote_error(target: PullRequestTarget) {
+    let error = super::classify(
+        Err(crate::watch::api::ApiError::InvalidRequest),
+        target.token_scope(),
+        || AuthError::AppRejected,
+    )
+    .expect_err("a malformed request fails locally");
+    assert!(
+        matches!(error, AuthError::InvalidRequest),
+        "wrong error {error:?}"
+    );
+    assert!(
+        error.to_string().contains("could not build"),
+        "wrong description {error}"
+    );
+}

@@ -278,6 +278,15 @@ fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: Harness) {
     let first = harness.watch(&["--json", "--timeout", "3s"]);
     let second = harness.watch(&["--json", "--timeout", "3s"]);
 
+    let retry = second.stderr_document();
+    let when = retry
+        .get("retry_after")
+        .and_then(Value::as_str)
+        .expect("a known cooldown must include its retry time");
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(when).is_ok(),
+        "retry_after must be an absolute timestamp: {when}"
+    );
     assert_eq!(
         (first.code, second.code),
         (8, 8),

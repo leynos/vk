@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use proptest::prelude::*;
 use rstest::rstest;
 
-use super::{Allowance, Lease, Ledger, Observed, Policy, Refusal, Refused};
+use super::{Allowance, Deferral, DeferralReason, Lease, Ledger, Observed, Policy};
 
 /// Policy used throughout: keep 100 units back, four requests at once.
 const POLICY: Policy = Policy {
@@ -29,6 +29,7 @@ fn lease(id: &str, expires: i64) -> Lease {
 /// A response reporting `remaining` of 5,000 in the window ending at 3,600.
 fn reported(remaining: u32) -> Observed {
     Observed {
+        points: None,
         limit: Some(5000),
         remaining: Some(remaining),
         reset_at: Some(at(3600)),
@@ -56,8 +57,8 @@ fn an_unknown_allowance_admits_one_probe_and_holds_the_rest() {
     );
     assert_eq!(
         allowance.admit(lease("b", 30), at(1), POLICY),
-        Err(Refused {
-            reason: Refusal::Busy,
+        Err(Deferral {
+            reason: DeferralReason::Busy,
             until: Some(at(30))
         }),
         "the rest wait for what the probe learns"
@@ -67,9 +68,12 @@ fn an_unknown_allowance_admits_one_probe_and_holds_the_rest() {
 #[rstest]
 #[case::well_above(4000, Ok(()))]
 #[case::one_spare(101, Ok(()))]
-#[case::at_the_reserve(100, Err(Refusal::Reserve))]
-#[case::exhausted(0, Err(Refusal::Reserve))]
-fn the_reserve_is_never_spent(#[case] remaining: u32, #[case] expected: Result<(), Refusal>) {
+#[case::at_the_reserve(100, Err(DeferralReason::Reserve))]
+#[case::exhausted(0, Err(DeferralReason::Reserve))]
+fn the_reserve_is_never_spent(
+    #[case] remaining: u32,
+    #[case] expected: Result<(), DeferralReason>,
+) {
     let mut allowance = known(remaining);
     let admitted = allowance
         .admit(lease("a", 30), at(1), POLICY)
@@ -96,7 +100,7 @@ fn requests_in_flight_count_against_the_allowance() {
         allowance
             .admit(lease("b", 30), at(1), POLICY)
             .map_err(|refused| refused.reason),
-        Err(Refusal::Reserve),
+        Err(DeferralReason::Reserve),
         "two processes cannot spend the same unit"
     );
 }
@@ -111,8 +115,8 @@ fn at_most_four_requests_are_in_flight() {
     }
     assert_eq!(
         allowance.admit(lease("e", 40), at(1), POLICY),
-        Err(Refused {
-            reason: Refusal::Busy,
+        Err(Deferral {
+            reason: DeferralReason::Busy,
             until: Some(at(30))
         }),
         "a fifth waits for one of the four"
@@ -167,7 +171,7 @@ fn a_reset_makes_the_allowance_unknown_again() {
         allowance
             .admit(lease("b", 3700), at(3600), POLICY)
             .map_err(|refused| refused.reason),
-        Err(Refusal::Busy),
+        Err(DeferralReason::Busy),
         "a reset does not release every waiting process at once"
     );
 }
@@ -221,8 +225,8 @@ fn a_cooldown_refuses_every_request_until_it_ends() {
     allowance.settle("a", Some(&limited), at(2));
     assert_eq!(
         allowance.admit(lease("b", 60), at(30), POLICY),
-        Err(Refused {
-            reason: Refusal::Cooldown,
+        Err(Deferral {
+            reason: DeferralReason::Cooldown,
             until: Some(at(120))
         }),
         "the pause GitHub asked for is shared by every process"
