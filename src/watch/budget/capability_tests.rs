@@ -14,8 +14,8 @@ use crate::watch::clock::fake::FakeClock;
 
 /// A state home that is removed when the test ends.
 #[fixture]
-fn state_home() -> TempDir {
-    TempDir::new().expect("create temporary state home")
+fn state_home() -> std::io::Result<TempDir> {
+    TempDir::new()
 }
 
 /// A budget for `app_id` sharing the ledger under `state_home`.
@@ -24,8 +24,7 @@ fn budget<'a>(
     clock: &'a FakeClock,
     app_id: &str,
 ) -> FileBudget<'a, FakeClock> {
-    let home = state_home.path().to_str().expect("temporary path is UTF-8");
-    let store = LedgerStore::locate(&MapEnv::new().with_var("XDG_STATE_HOME", home));
+    let store = LedgerStore::locate(&MapEnv::new().with_var("XDG_STATE_HOME", state_home.path()));
     let reserves = Reserves {
         rest: 0,
         graphql: 0,
@@ -33,11 +32,18 @@ fn budget<'a>(
     FileBudget::new(store, clock, ("api.github.com", app_id), reserves)
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Fixture errors propagate; assertions check behaviour"
+)]
 #[rstest]
-fn a_finding_is_shared_for_an_hour_and_then_forgotten(state_home: TempDir) {
+fn a_finding_is_shared_for_an_hour_and_then_forgotten(
+    state_home: std::io::Result<TempDir>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let home = state_home?;
     let clock = FakeClock::new();
-    let finder = budget(&state_home, &clock, "6169914");
-    let other_process = budget(&state_home, &clock, "6169914");
+    let finder = budget(&home, &clock, "6169914");
+    let other_process = budget(&home, &clock, "6169914");
     assert!(
         other_process.is_known_disabled(7) == Ok(false),
         "nothing is known before anything was found"
@@ -55,31 +61,47 @@ fn a_finding_is_shared_for_an_hour_and_then_forgotten(state_home: TempDir) {
         other_process.is_known_disabled(7) == Ok(false),
         "after an hour the account may have been enrolled"
     );
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Fixture errors propagate; assertions check behaviour"
+)]
 #[rstest]
-fn a_finding_is_about_one_installation_of_one_app(state_home: TempDir) {
+fn a_finding_is_about_one_installation_of_one_app(
+    state_home: std::io::Result<TempDir>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let home = state_home?;
     let clock = FakeClock::new();
-    budget(&state_home, &clock, "6169914")
+    budget(&home, &clock, "6169914")
         .note_disabled(7)
         .expect("record the finding");
 
     assert!(
-        budget(&state_home, &clock, "6169914").is_known_disabled(8) == Ok(false),
+        budget(&home, &clock, "6169914").is_known_disabled(8) == Ok(false),
         "another installation is another account"
     );
     assert!(
-        budget(&state_home, &clock, "42").is_known_disabled(7) == Ok(false),
+        budget(&home, &clock, "42").is_known_disabled(7) == Ok(false),
         "installation numbers are only unique within an App"
     );
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Fixture errors propagate; assertions check behaviour"
+)]
 #[rstest]
-fn an_unreadable_ledger_is_reported_and_left_alone(state_home: TempDir) {
+fn an_unreadable_ledger_is_reported_and_left_alone(
+    state_home: std::io::Result<TempDir>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let home = state_home?;
     let clock = FakeClock::new();
-    let budget = budget(&state_home, &clock, "6169914");
+    let budget = budget(&home, &clock, "6169914");
     budget.note_disabled(7).expect("record the finding");
-    let ledger = state_home.path().join("vk").join("watch-ledger.json");
+    let ledger = home.path().join("vk").join("watch-ledger.json");
     crate::fs_access::write_string(&ledger, "damaged").expect("damage the ledger");
 
     assert_eq!(
@@ -92,14 +114,22 @@ fn an_unreadable_ledger_is_reported_and_left_alone(state_home: TempDir) {
         "damaged",
         "a damaged ledger is left for a person to look at"
     );
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Fixture errors propagate; assertions check behaviour"
+)]
 #[rstest]
-fn asking_neither_locks_nor_writes_the_ledger(state_home: TempDir) {
+fn asking_neither_locks_nor_writes_the_ledger(
+    state_home: std::io::Result<TempDir>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let home = state_home?;
     let clock = FakeClock::new();
-    let budget = budget(&state_home, &clock, "6169914");
+    let budget = budget(&home, &clock, "6169914");
     budget.note_disabled(7).expect("record the finding");
-    let directory = Dir::open_ambient_dir(state_home.path().join("vk"), ambient_authority())
+    let directory = Dir::open_ambient_dir(home.path().join("vk"), ambient_authority())
         .expect("open the state directory");
     let before = directory.read_to_string("watch-ledger.json").ok();
     directory
@@ -117,4 +147,5 @@ fn asking_neither_locks_nor_writes_the_ledger(state_home: TempDir) {
         (Ok(true), false, before),
         "a query reads the finding without taking the lock or rewriting the ledger"
     );
+    Ok(())
 }
