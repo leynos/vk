@@ -117,8 +117,14 @@ target runs the issue and reply examples against a clean Rentaneko checkout at
 `RENTANEKO_REV` in the Makefile. Follow the
 [checkout and dependency preparation steps](vk-end-to-end-testing-guide.md#check-the-pinned-simulator-integration)
 before running the offline builds. They use each project's own target
-directory. Keep the Rentaneko revision and its Simulacat Core lockfile pin
-together when updating the examples.
+directory. The target uses `jq` to select the executable from Cargo's JSON
+build messages. This honours the configured target directory and target triple
+without guessing a binary path. A failed build or missing or ambiguous
+executable stops the simulation. Run `bash tests/rentaneko-target.sh` to
+exercise the recipe with a stand-in Cargo and a custom target directory.
+
+Keep the Rentaneko revision and its Simulacat Core lockfile pin together when
+updating the examples.
 
 The regular suite runs `tests/command_bdd.rs` without that checkout. Its
 `operations::check` helper belongs to the command scenarios. It compares
