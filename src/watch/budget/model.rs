@@ -279,21 +279,18 @@ impl Allowance {
                 self.pending_cost = 0;
             }
             self.reset_at = observed.reset_at;
-            self.remaining = observed.remaining;
-        } else {
-            if self.remaining.is_some() || observed.remaining.is_none() {
-                self.charge(cost);
-            }
-            // Responses can report a larger count than an earlier one, for
-            // instance from another region; only a lower count is believed.
-            // A count without a window to place it in would never expire,
-            // so it is not kept.
-            let reported = self.reset_at.and(observed.remaining);
-            self.remaining = match (self.remaining, reported) {
-                (Some(known), Some(reported)) => Some(known.min(reported)),
-                (known, reported) => known.or(reported),
-            };
+            self.remaining = None;
         }
+        // An unplaced count cannot cover this request. Keep its cost pending
+        // until a usable balance arrives, even if just one header was absent.
+        let reported = self.reset_at.and(observed.remaining);
+        if self.remaining.is_some() || reported.is_none() {
+            self.charge(cost);
+        }
+        self.remaining = match (self.remaining, reported) {
+            (Some(known), Some(reported)) => Some(known.min(reported)),
+            (known, reported) => known.or(reported),
+        };
         if let Some(left) = self.remaining.as_mut() {
             *left = left.saturating_sub(std::mem::take(&mut self.pending_cost));
         }
