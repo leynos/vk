@@ -3,7 +3,6 @@
 //! Contains helper functions and types for parsing GitHub references that are
 //! not part of the public API.
 
-use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -86,22 +85,17 @@ fn parse_url_resource(
     Ok((repo, number))
 }
 
-/// Parse a full URL or bare number into a repository and resource number.
-///
-/// Git lookups for a bare number run in `dir` when it is `Some`, otherwise in
-/// the process working directory. An invalid explicit default repository is
-/// reported as [`VkError::InvalidRef`] instead of falling back to Git.
+/// Parse a full URL or bare number without consulting local Git state.
 pub(super) fn parse_reference(
     input: &str,
     default_repo: DefaultRepo,
     resource_type: ResourceType,
-    dir: Option<&Path>,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(Option<RepoInfo>, u64), VkError> {
     if let Some(res) = parse_github_url(input, resource_type) {
-        return res;
+        return res.map(|(repo, number)| (Some(repo), number));
     }
     if let Ok(number) = input.parse::<u64>() {
-        return Ok((super::resolve_repository(default_repo, dir)?, number));
+        return Ok((default_repo.explicit_repository()?, number));
     }
     Err(VkError::InvalidRef)
 }

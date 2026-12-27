@@ -19,6 +19,7 @@ mod config_loader;
 mod diff;
 mod error;
 mod fs_access;
+mod git_discovery;
 mod github_app;
 mod html;
 mod issues;

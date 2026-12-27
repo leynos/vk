@@ -43,6 +43,7 @@ proptest! {
             .expect("safe short repository is valid");
         let (from_url, number) = parse_pr_reference(resource_url(&owner, &name).as_str(), None)
             .expect("safe resource URL is valid");
+        let from_url = from_url.expect("an explicit URL always supplies a repository");
 
         prop_assert_eq!(&short.owner, &owner, "short owner must round-trip");
         prop_assert_eq!(&short.name, expected_name, "short name must round-trip");

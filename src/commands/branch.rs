@@ -6,7 +6,8 @@
 
 use crate::VkError;
 use crate::ref_parser::{
-    DefaultRepo, RepoInfo, current_branch_impl, repo_from_origin_impl, resolve_repository,
+    DefaultRepo, RepoInfo, current_branch, discover_repository, repo_from_origin,
+    resolve_repository,
 };
 use std::path::Path;
 
@@ -34,7 +35,7 @@ pub(super) struct BranchContext {
 /// because in fork workflows it points at the upstream repository (where PRs
 /// live) while `origin` points at the user's fork.
 ///
-/// `repo_from_origin_impl` is called lazily. On the happy path, when `--repo`
+/// `repo_from_origin` is called lazily. On the happy path, when `--repo`
 /// resolves the repository, git runs twice: once for `symbolic-ref` and once
 /// for the head-owner lookup. When `FETCH_HEAD` resolves the repository it runs
 /// three times, adding `rev-parse`. The rare `origin` fallback adds one more
@@ -48,13 +49,19 @@ pub(super) struct BranchContext {
 /// Returns `VkError::DetachedHead` when the repository is in detached HEAD
 /// state, `VkError::InvalidRef` when an explicit `--repo` is invalid, or
 /// `VkError::RepoNotFound` when the repository cannot be determined.
-pub(super) fn resolve_branch_and_repo(
+pub(super) async fn resolve_branch_and_repo(
     default_repo: DefaultRepo<'_>,
     dir: Option<&Path>,
 ) -> Result<BranchContext, VkError> {
-    let branch = current_branch_impl(dir).ok_or(VkError::DetachedHead)?;
-    let repo = resolve_repository(default_repo, dir)?;
-    let head_owner = repo_from_origin_impl(dir).map(|r| r.owner);
+    let explicit = default_repo.explicit_repository()?;
+    let branch = current_branch(dir).await?.ok_or(VkError::DetachedHead)?;
+    let repo = resolve_repository(explicit, || discover_repository(dir)).await?;
+    let head_owner = repo_from_origin(dir)
+        .await
+        .map_err(|source| VkError::GitDiscovery {
+            source: Box::new(source),
+        })?
+        .map(|r| r.owner);
     Ok(BranchContext {
         repo,
         branch,

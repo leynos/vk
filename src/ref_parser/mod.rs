@@ -2,14 +2,13 @@
 
 use crate::VkError;
 use std::borrow::Cow;
-use std::path::Path;
 
 mod git;
 mod parse;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use git::{current_branch_impl, repo_from_fetch_head_impl, repo_from_origin_impl};
+pub(crate) use git::{current_branch, discover_repository, repo_from_origin};
 
 use parse::{ResourceType, parse_discussion_fragment, parse_reference};
 pub use parse::{parse_fragment_only, parse_repo_str};
@@ -29,8 +28,8 @@ pub struct RepoInfo {
 /// Optional default repository for resolving bare numeric references.
 ///
 /// When parsing a bare number (e.g., "42"), the default repository provides
-/// the owner/repo context. If not provided, falls back to `FETCH_HEAD`, then
-/// `origin`, for numeric refs.
+/// the owner/repo context. Without a default, parsing leaves the repository
+/// unspecified and command orchestration consults `FETCH_HEAD`, then `origin`.
 #[derive(Debug, Clone, Copy)]
 pub struct DefaultRepo<'a>(DefaultRepoValue<'a>);
 
@@ -44,6 +43,16 @@ enum DefaultRepoValue<'a> {
 }
 
 impl<'a> DefaultRepo<'a> {
+    /// Parse only the explicit default, leaving local discovery to callers.
+    pub(crate) fn explicit_repository(self) -> Result<Option<RepoInfo>, VkError> {
+        match self.0 {
+            DefaultRepoValue::Parsed(repo) => Ok(Some(repo.clone())),
+            DefaultRepoValue::Raw(Some(text)) => {
+                parse_repo_str(text).map(Some).ok_or(VkError::InvalidRef)
+            }
+            DefaultRepoValue::Raw(None) => Ok(None),
+        }
+    }
     /// Carry the command boundary's parsed repository without parsing it again.
     pub(crate) fn parsed(repo: Option<&'a RepoInfo>) -> Self {
         repo.map_or(Self(DefaultRepoValue::Raw(None)), |repo| {
@@ -74,45 +83,28 @@ impl<'a> From<&'a str> for DefaultRepo<'a> {
     }
 }
 
-/// Resolve the selected default or discover a repository from Git.
+/// Use the parsed repository or invoke the command's discovery callback once.
 ///
-/// An invalid explicit default is an error. Only an absent default permits
-/// fallback to `FETCH_HEAD`, then `origin`.
-///
-/// # Errors
-///
-/// Returns [`VkError::InvalidRef`] for invalid public-parser text or
-/// [`VkError::RepoNotFound`] when Git cannot identify a repository.
-pub(crate) fn resolve_repository(
-    default_repo: DefaultRepo<'_>,
-    dir: Option<&Path>,
+/// For example, a full URL supplies `Some(repo)` and skips the callback.
+/// Discovery failures propagate unchanged when the parser supplies `None`.
+pub(crate) async fn resolve_repository(
+    explicit: Option<RepoInfo>,
+    discover: impl AsyncFnOnce() -> Result<RepoInfo, VkError>,
 ) -> Result<RepoInfo, VkError> {
-    let explicit = match default_repo.0 {
-        DefaultRepoValue::Parsed(repo) => Some(repo.clone()),
-        DefaultRepoValue::Raw(Some(text)) => Some(parse_repo_str(text).ok_or(VkError::InvalidRef)?),
-        DefaultRepoValue::Raw(None) => None,
-    };
-    if let Some(repo) = explicit {
-        tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from --repo");
-        return Ok(repo);
+    match explicit {
+        Some(repo) => {
+            tracing::debug!("using explicit repository");
+            Ok(repo)
+        }
+        None => discover().await,
     }
-    repo_from_fetch_head_impl(dir)
-        .inspect(|repo| {
-            tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from FETCH_HEAD");
-        })
-        .or_else(|| {
-            repo_from_origin_impl(dir).inspect(|repo| {
-                tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from origin remote");
-            })
-        })
-        .ok_or(VkError::RepoNotFound)
 }
 
-/// Parse an issue reference into repository and issue number.
+/// Parse an issue reference into an optional repository and issue number.
 ///
 /// Accepts either a full GitHub issue URL or a bare issue number (using
-/// `default_repo` for context, falling back to `FETCH_HEAD`, then `origin`,
-/// for numeric refs).
+/// `default_repo` for context). A bare number without a default returns
+/// `None` for the repository; the command resolves it separately.
 ///
 /// # Arguments
 ///
@@ -128,6 +120,7 @@ pub(crate) fn resolve_repository(
 ///     "https://github.com/owner/repo/issues/42",
 ///     None,
 /// ).expect("valid issue URL");
+/// let repo = repo.expect("URL contains a repository");
 /// assert_eq!(repo.owner, "owner");
 /// assert_eq!(repo.name, "repo");
 /// assert_eq!(number, 42);
@@ -136,21 +129,20 @@ pub(crate) fn resolve_repository(
 /// # Errors
 ///
 /// Returns [`VkError::InvalidRef`] for malformed input,
-/// [`VkError::RepoNotFound`] when a bare number is provided without a
-/// resolvable repository, or [`VkError::WrongResourceType`] when the URL
+/// [`VkError::WrongResourceType`] when the URL
 /// points to a pull request instead of an issue.
 pub fn parse_issue_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64), VkError> {
-    parse_reference(input, default_repo.into(), ResourceType::Issues, None)
+) -> Result<(Option<RepoInfo>, u64), VkError> {
+    parse_reference(input, default_repo.into(), ResourceType::Issues)
 }
 
-/// Parse a pull request reference into repository and PR number.
+/// Parse a pull request reference into an optional repository and PR number.
 ///
 /// Accepts either a full GitHub pull request URL or a bare PR number (using
-/// `default_repo` for context, falling back to `FETCH_HEAD`, then `origin`,
-/// for numeric refs).
+/// `default_repo` for context). A bare number without a default returns
+/// `None` for the repository; the command resolves it separately.
 ///
 /// # Arguments
 ///
@@ -166,6 +158,7 @@ pub fn parse_issue_reference<'a>(
 ///     "https://github.com/owner/repo/pull/42",
 ///     None,
 /// ).expect("valid PR URL");
+/// let repo = repo.expect("URL contains a repository");
 /// assert_eq!(repo.owner, "owner");
 /// assert_eq!(repo.name, "repo");
 /// assert_eq!(number, 42);
@@ -174,14 +167,13 @@ pub fn parse_issue_reference<'a>(
 /// # Errors
 ///
 /// Returns [`VkError::InvalidRef`] for malformed input,
-/// [`VkError::RepoNotFound`] when a bare number is provided without a
-/// resolvable repository, or [`VkError::WrongResourceType`] when the URL
+/// [`VkError::WrongResourceType`] when the URL
 /// points to an issue instead of a pull request.
 pub fn parse_pr_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64), VkError> {
-    parse_reference(input, default_repo.into(), ResourceType::PullRequest, None)
+) -> Result<(Option<RepoInfo>, u64), VkError> {
+    parse_reference(input, default_repo.into(), ResourceType::PullRequest)
 }
 
 /// Parse a pull request reference with an optional discussion fragment.
@@ -196,6 +188,7 @@ pub fn parse_pr_reference<'a>(
 /// # use vk::ref_parser::parse_pr_thread_reference;
 /// let (repo, number, comment) = parse_pr_thread_reference("https://github.com/o/r/pull/1#discussion_r2", None)
 ///     .expect("valid reference");
+/// let repo = repo.expect("URL contains a repository");
 /// assert_eq!(repo.owner, "o");
 /// assert_eq!(repo.name, "r");
 /// assert_eq!(number, 1);
@@ -209,7 +202,7 @@ pub fn parse_pr_reference<'a>(
 pub fn parse_pr_thread_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
+) -> Result<(Option<RepoInfo>, u64, Option<u64>), VkError> {
     let (base, comment) = parse_discussion_fragment(input)?;
     let (repo, number) = parse_pr_reference(base, default_repo)?;
     Ok((repo, number, comment))

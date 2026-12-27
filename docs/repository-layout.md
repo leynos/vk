@@ -62,8 +62,10 @@ _Figure 1: Compact repository tree for contributor orientation._
   Git-reported paths.
 - `src/github_app/`: Shared GitHub App host configuration, key provider,
   permission scopes, metered API adapters, and the request ledger.
+- `src/git_discovery.rs`: Bounded asynchronous Git and `FETCH_HEAD` discovery
+  shared by command and reply entry points.
 - `src/printer/`: Terminal output formatting and presentation logic.
-- `src/ref_parser/`: GitHub reference parsing and Git integration helpers.
+- `src/ref_parser/`: Pure GitHub reference parsing and narrow discovery calls.
 - `src/reply/` owns comment validation, composition, the reply use case,
   credential checks and the REST adapter. Executable scenarios live in
   `tests/features/reply.feature` and `tests/reply_bdd/`.

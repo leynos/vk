@@ -9,7 +9,8 @@ use super::*;
 #[case::period_in_directory("branch 'series./one'")]
 #[case::plus("branch 'feature+fix'")]
 #[case::unicode("branch 'révision'")]
-fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &str) {
+#[tokio::test]
+async fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &str) {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
         .and_then(|repo| {
@@ -19,7 +20,8 @@ fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &s
         })
         .expect("build checkout with a fetched ref and distinct origin");
 
-    let repository = resolve_repository(DefaultRepo::from(None), Some(fixture.path()))
+    let repository = resolve_repository(None, || discover_repository(Some(fixture.path())))
+        .await
         .expect("fetched ref should select upstream");
     assert_eq!(repository.owner, "upstream", "FETCH_HEAD owner must win");
     assert_eq!(repository.name, "repo", "FETCH_HEAD name must win");
@@ -34,13 +36,15 @@ fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &s
 #[case::hidden_segment("branch 'topic/.hidden' of github.com:wrong/repo")]
 #[case::reflog("branch 'topic@{1}' of github.com:wrong/repo")]
 #[case::malformed_ref("'refs/pull/../head' of github.com:wrong/repo")]
-fn ambiguous_local_fetch_falls_back_to_origin(#[case] description: &str) {
+#[tokio::test]
+async fn ambiguous_local_fetch_falls_back_to_origin(#[case] description: &str) {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
         .and_then(|repo| repo.with_fetch_head(&format!("deadbeef\t\t{description}")))
         .expect("build checkout with ambiguous local fetch");
 
-    let repository = resolve_repository(DefaultRepo::from(None), Some(fixture.path()))
+    let repository = resolve_repository(None, || discover_repository(Some(fixture.path())))
+        .await
         .expect("ambiguous fetch must give way to origin");
     assert_eq!(
         repository.owner, "origin-owner",
@@ -49,13 +53,15 @@ fn ambiguous_local_fetch_falls_back_to_origin(#[case] description: &str) {
     assert_eq!(repository.name, "origin-repo", "origin must win ambiguity");
 }
 
-#[test]
-fn username_https_origin_is_discovered() {
+#[tokio::test]
+async fn username_https_origin_is_discovered() {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("https://username@github.com/owner/repo.git"))
         .expect("build checkout with a username-bearing origin");
 
-    let repository = repo_from_origin_impl(Some(fixture.path()))
+    let repository = repo_from_origin(Some(fixture.path()))
+        .await
+        .expect("read configured origin")
         .expect("GitHub username must not hide the origin repository");
     assert_eq!(repository.owner, "owner", "origin owner must be retained");
     assert_eq!(repository.name, "repo", "origin name must be retained");
@@ -73,7 +79,8 @@ fn username_https_explicit_default_is_parsed() {
 #[case::relative(camino::Utf8Path::new("upstream/repo.git"))]
 #[case::spaces(camino::Utf8Path::new("./vendor github.com:owner/repo.git"))]
 #[case::separator(camino::Utf8Path::new("./vendor of github.com:owner/repo.git"))]
-fn local_fetch_path_falls_back_to_distinct_github_origin(#[case] local: &camino::Utf8Path) {
+#[tokio::test]
+async fn local_fetch_path_falls_back_to_distinct_github_origin(#[case] local: &camino::Utf8Path) {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
         .and_then(|repo| {
@@ -83,7 +90,8 @@ fn local_fetch_path_falls_back_to_distinct_github_origin(#[case] local: &camino:
         })
         .expect("build checkout with local fetch and GitHub origin");
 
-    let repository = resolve_repository(DefaultRepo::from(None), Some(fixture.path()))
+    let repository = resolve_repository(None, || discover_repository(Some(fixture.path())))
+        .await
         .expect("local fetch path must give way to GitHub origin");
     assert_eq!(
         repository.owner, "origin-owner",
@@ -92,13 +100,16 @@ fn local_fetch_path_falls_back_to_distinct_github_origin(#[case] local: &camino:
     assert_eq!(repository.name, "origin-repo", "origin supplies the name");
 }
 
-#[test]
-fn local_origin_path_is_not_a_github_repository() {
+#[tokio::test]
+async fn local_origin_path_is_not_a_github_repository() {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("upstream/repo.git"))
         .expect("build checkout with local origin path");
     assert!(
-        repo_from_origin_impl(Some(fixture.path())).is_none(),
+        repo_from_origin(Some(fixture.path()))
+            .await
+            .expect("read local origin")
+            .is_none(),
         "a local origin path must not be interpreted as a GitHub repository"
     );
 }

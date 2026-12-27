@@ -78,12 +78,13 @@ pub(crate) fn create_file(path: &Path) -> io::Result<File> {
     open_parent(parent)?.create(name)
 }
 
-/// Read the whole file at `path` into a string.
+/// Read the whole file at `path` into a string for test assertions.
 ///
 /// # Errors
 ///
 /// Returns the I/O error when the parent directory or the file cannot be
 /// opened, or when the contents are not valid UTF-8.
+#[cfg(test)]
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
     let (parent, name) = parent_and_name(path)?;
     let mut contents = String::new();

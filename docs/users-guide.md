@@ -69,6 +69,11 @@ HTTPS remotes with a username still identify their owner and repository; a
 canonical quoted `refs/` fetch, such as a pull-request ref, keeps precedence
 over a different `origin`. An ambiguous fetch description falls back to
 `origin`; use `--repo` when the checkout's fetch history is untrusted.
+Discovery has a deadline and rejects oversized Git output or fetch records. A
+failed Git process or unreadable fetch record is reported as a discovery error;
+a missing remote is reported as an undetermined repository. Running `vk pr`
+without a reference outside a checkout reports an undetermined repository. If
+Git cannot start, the diagnostic identifies a discovery failure instead.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's

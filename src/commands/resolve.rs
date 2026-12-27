@@ -6,7 +6,7 @@ use super::auth::{AppCommand, CommandIdentity, token_scope};
 use crate::VkError;
 use crate::cli_args::ResolveArgs;
 use crate::github_app::permissions::RESOLVE_COMMAND_PERMISSIONS;
-use crate::ref_parser::parse_pr_thread_reference;
+use crate::ref_parser::{discover_repository, parse_pr_thread_reference, resolve_repository};
 use crate::resolve::{self, CommentRef};
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -37,8 +37,9 @@ pub async fn run_resolve(args: ResolveArgs, inputs: RepositoryCommand<'_>) -> Re
         cli_token,
         env,
     } = inputs;
-    let (repo, number, comment) = parse_pr_thread_reference(&args.reference, default_repo)?;
+    let (explicit, number, comment) = parse_pr_thread_reference(&args.reference, default_repo)?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;
+    let repo = resolve_repository(explicit, || discover_repository(None)).await?;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
     let reference = CommentRef {
         repo: &repo,

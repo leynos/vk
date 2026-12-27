@@ -12,7 +12,7 @@ use crate::VkError;
 use crate::cli_args::IssueArgs;
 use crate::github_app::permissions::ISSUE_COMMAND_PERMISSIONS;
 use crate::issues::fetch_issue_with;
-use crate::ref_parser::parse_issue_reference;
+use crate::ref_parser::{discover_repository, parse_issue_reference, resolve_repository};
 
 /// Run the `issue` command and print issue details.
 ///
@@ -30,7 +30,8 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
         env,
     } = inputs;
     let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
-    let (repo, number) = parse_issue_reference(reference, default_repo)?;
+    let (explicit, number) = parse_issue_reference(reference, default_repo)?;
+    let repo = resolve_repository(explicit, || discover_repository(None)).await?;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
 
     let issue = match identity {

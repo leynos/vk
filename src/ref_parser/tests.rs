@@ -23,8 +23,8 @@ fn detached_head_repo() -> GitRepoFixture {
 fn parse_url() {
     let (repo, number) =
         parse_pr_reference("https://github.com/owner/repo/pull/42", None).expect("valid reference");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 42);
 }
 
@@ -32,8 +32,8 @@ fn parse_url() {
 fn parse_url_git_suffix() {
     let (repo, number) = parse_pr_reference("https://github.com/owner/repo.git/pull/7", None)
         .expect("valid reference");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 7);
 }
 
@@ -41,8 +41,8 @@ fn parse_url_git_suffix() {
 fn parse_url_dotted_repo_name() {
     let (repo, number) = parse_pr_reference("https://github.com/owner/my.repo.git/pull/5", None)
         .expect("valid reference");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "my.repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "my.repo");
     assert_eq!(number, 5);
 }
 
@@ -50,13 +50,13 @@ fn parse_url_dotted_repo_name() {
 fn parse_url_plural_segment() {
     let (repo, number) = parse_pr_reference("https://github.com/owner/repo/pulls/13", None)
         .expect("valid reference");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 13);
 }
 
-#[test]
-fn repo_from_fetch_head_git_suffix() {
+#[tokio::test]
+async fn repo_from_fetch_head_git_suffix() {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|f| {
             f.with_fetch_head(
@@ -65,9 +65,62 @@ fn repo_from_fetch_head_git_suffix() {
         })
         .expect("build FETCH_HEAD fixture");
 
-    let repo = repo_from_fetch_head_impl(Some(fixture.path())).expect("repo from fetch head");
+    let repo = git::repo_from_fetch_head(Some(fixture.path()))
+        .await
+        .expect("Git query")
+        .expect("repo from fetch head");
     assert_eq!(repo.owner, "foo");
     assert_eq!(repo.name, "bar");
+}
+
+#[tokio::test]
+async fn non_regular_fetch_head_is_an_error_before_origin_fallback() {
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
+        .expect("build checkout with a distinct GitHub origin");
+    crate::fs_access::open_owned_dir(fixture.path())
+        .expect("open checkout")
+        .create_dir(".git/FETCH_HEAD")
+        .expect("create non-regular FETCH_HEAD");
+
+    let error = discover_repository(Some(fixture.path()))
+        .await
+        .expect_err("non-regular FETCH_HEAD must not fall back to origin");
+    assert!(
+        matches!(error, VkError::GitDiscovery { .. }),
+        "FETCH_HEAD read error must propagate: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn absent_directory_uses_the_callers_working_directory() {
+    const CHILD_MARKER: &str = "VK_TEST_DISCOVERY_CWD_CHILD";
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        let repository = discover_repository(None)
+            .await
+            .expect("discover origin from child working directory");
+        assert_eq!(repository.owner, "cwd-owner", "child cwd selects owner");
+        assert_eq!(repository.name, "cwd-repo", "child cwd selects repository");
+        return;
+    }
+
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/cwd-owner/cwd-repo.git"))
+        .expect("build checkout with a cwd origin");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("--exact")
+        .arg("ref_parser::tests::absent_directory_uses_the_callers_working_directory")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(CHILD_MARKER, "1")
+        .env("GIT_DIR", fixture.path().join("nonexistent-override"))
+        .current_dir(fixture.path())
+        .output()
+        .expect("run discovery test in isolated child cwd");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "child discovery must use fixture cwd: {output:?}"
+    );
 }
 
 #[path = "tests/discovery_regressions.rs"]
@@ -111,8 +164,8 @@ fn parse_repo_str_rejects_unsafe_segments() {
 fn parse_issue_url() {
     let (repo, number) =
         parse_issue_reference("https://github.com/owner/repo/issues/3", None).expect("valid ref");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 3);
 }
 
@@ -120,8 +173,8 @@ fn parse_issue_url() {
 fn parse_issue_url_plural() {
     let (repo, number) =
         parse_issue_reference("https://github.com/owner/repo/issues/31", None).expect("valid ref");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 31);
 }
 
@@ -129,8 +182,8 @@ fn parse_issue_url_plural() {
 fn parse_issue_url_git_suffix() {
     let (repo, number) = parse_issue_reference("https://github.com/owner/repo.git/issues/9", None)
         .expect("valid ref");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 9);
 }
 
@@ -138,24 +191,24 @@ fn parse_issue_url_git_suffix() {
 fn parse_issue_url_singular() {
     let (repo, number) =
         parse_issue_reference("https://github.com/owner/repo/issue/11", None).expect("valid ref");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 11);
 }
 
 #[test]
 fn parse_pr_number_with_repo() {
     let (repo, number) = parse_pr_reference("5", Some("foo/bar")).expect("valid ref");
-    assert_eq!(repo.owner, "foo");
-    assert_eq!(repo.name, "bar");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "foo");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "bar");
     assert_eq!(number, 5);
 }
 
 #[test]
 fn parse_issue_number_with_repo() {
     let (repo, number) = parse_issue_reference("8", Some("baz/qux")).expect("valid ref");
-    assert_eq!(repo.owner, "baz");
-    assert_eq!(repo.name, "qux");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "baz");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "qux");
     assert_eq!(number, 8);
 }
 
@@ -164,8 +217,8 @@ fn parse_pr_thread_reference_with_comment() {
     let (repo, number, comment) =
         parse_pr_thread_reference("https://github.com/owner/repo/pull/1#discussion_r99", None)
             .expect("parse");
-    assert_eq!(repo.owner, "owner");
-    assert_eq!(repo.name, "repo");
+    assert_eq!(repo.as_ref().expect("explicit repository").owner, "owner");
+    assert_eq!(repo.as_ref().expect("explicit repository").name, "repo");
     assert_eq!(number, 1);
     assert_eq!(comment, Some(99));
 }
@@ -179,14 +232,25 @@ fn parse_pr_thread_reference_rejects_bad_fragment(#[case] input: &str) {
 }
 
 #[rstest]
-fn current_branch_parses_symbolic_ref(feature_branch_repo: GitRepoFixture) {
-    let branch = current_branch_impl(Some(feature_branch_repo.path())).expect("branch from HEAD");
+#[tokio::test]
+async fn current_branch_parses_symbolic_ref(feature_branch_repo: GitRepoFixture) {
+    let branch = current_branch(Some(feature_branch_repo.path()))
+        .await
+        .expect("Git query")
+        .expect("branch from HEAD");
     assert_eq!(branch, "feature-branch");
 }
 
 #[rstest]
-fn current_branch_returns_none_for_detached_head(detached_head_repo: GitRepoFixture) {
-    assert!(current_branch_impl(Some(detached_head_repo.path())).is_none());
+#[tokio::test]
+async fn current_branch_returns_none_for_detached_head(detached_head_repo: GitRepoFixture) {
+    assert!(
+        current_branch(Some(detached_head_repo.path()))
+            .await
+            .expect("Git query")
+            .is_none(),
+        "detached HEAD has no branch"
+    );
 }
 
 #[rstest]
@@ -215,157 +279,101 @@ fn parse_fragment_only_rejects_invalid_input(#[case] input: &str) {
     assert!(parse_fragment_only(input).is_err());
 }
 
-#[test]
-fn repo_from_origin_extracts_owner_and_name() {
+#[tokio::test]
+async fn repo_from_origin_extracts_owner_and_name() {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|f| f.with_origin("https://github.com/fork-owner/my-repo.git"))
         .expect("build origin fixture");
 
-    let repo = repo_from_origin_impl(Some(fixture.path())).expect("repo from origin");
+    let repo = repo_from_origin(Some(fixture.path()))
+        .await
+        .expect("Git query")
+        .expect("repo from origin");
     assert_eq!(repo.owner, "fork-owner");
     assert_eq!(repo.name, "my-repo");
 }
 
-#[test]
-fn repo_from_origin_returns_none_without_remote() {
+#[tokio::test]
+async fn repo_from_origin_returns_none_without_remote() {
     let fixture = GitRepoFixture::on_branch("main").expect("init main fixture");
 
-    assert!(repo_from_origin_impl(Some(fixture.path())).is_none());
-}
-
-/// Resolve a bare number as `resource_type` with git run in the fixture's directory.
-fn parse_bare_in(
-    fixture: &GitRepoFixture,
-    input: &str,
-    resource_type: ResourceType,
-) -> Result<(RepoInfo, u64), VkError> {
-    parse_reference(
-        input,
-        DefaultRepo::from(None),
-        resource_type,
-        Some(fixture.path()),
-    )
-}
-
-/// A fresh worktree where `git fetch` has not yet been run: no `FETCH_HEAD`,
-/// but `origin` is configured.
-fn origin_only_fixture() -> GitRepoFixture {
-    GitRepoFixture::on_branch("feature-branch")
-        .and_then(|f| f.with_origin("https://github.com/leynos/chutoro.git"))
-        .expect("build origin-only fixture")
-}
-
-/// A fork workflow: `origin` is the fork and `FETCH_HEAD` names the upstream.
-fn fork_and_upstream_fixture() -> GitRepoFixture {
-    GitRepoFixture::on_branch("feature-branch")
-        .and_then(|f| f.with_origin("https://github.com/fork/repo.git"))
-        .and_then(|f| {
-            f.with_fetch_head(
-                "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/upstream/repo.git",
-            )
-        })
-        .expect("build fork-and-upstream fixture")
-}
-
-// Issue-number resolution shares the bare-number code path with PRs via
-// `parse_reference`, so both resource types run the same cases: a future
-// divergence between the two entry points cannot regress either unnoticed.
-
-#[rstest]
-#[case::pull_request(ResourceType::PullRequest)]
-#[case::issue(ResourceType::Issues)]
-fn bare_number_falls_back_to_origin_without_fetch_head(#[case] resource_type: ResourceType) {
-    let fixture = origin_only_fixture();
-
-    let (repo, number) = parse_bare_in(&fixture, "17", resource_type)
-        .expect("origin should resolve repo for a bare number");
-    assert_eq!(repo.owner, "leynos");
-    assert_eq!(repo.name, "chutoro");
-    assert_eq!(number, 17);
+    assert!(
+        repo_from_origin(Some(fixture.path()))
+            .await
+            .expect("Git query")
+            .is_none(),
+        "missing origin has no repository"
+    );
 }
 
 #[rstest]
-#[case::pull_request(ResourceType::PullRequest)]
 #[case::issue(ResourceType::Issues)]
-fn bare_number_rejects_invalid_explicit_repo_without_fallback(#[case] resource_type: ResourceType) {
-    let fixture = fork_and_upstream_fixture();
+#[case::pull_request(ResourceType::PullRequest)]
+fn bare_number_parses_without_repository_or_git(#[case] resource: ResourceType) {
+    let (repo, number) = parse_reference("17", DefaultRepo::from(None), resource)
+        .expect("bare number is syntactically valid");
+    assert!(
+        repo.is_none(),
+        "parser must leave repository discovery to its caller"
+    );
+    assert_eq!(number, 17, "parser must retain the number");
+}
 
-    let error = parse_reference(
-        "3",
-        DefaultRepo::from(Some("owner/repo?x")),
-        resource_type,
-        Some(fixture.path()),
-    )
-    .expect_err("invalid explicit repo must not fall back to FETCH_HEAD or origin");
-
+#[rstest]
+#[case::issue(ResourceType::Issues)]
+#[case::pull_request(ResourceType::PullRequest)]
+fn invalid_explicit_repository_does_not_discover(#[case] resource: ResourceType) {
+    let error = parse_reference("3", DefaultRepo::from(Some("owner/repo?x")), resource)
+        .expect_err("invalid explicit repository must fail during parsing");
     assert!(
         matches!(error, VkError::InvalidRef),
-        "invalid explicit repo is an invalid reference: {error:?}"
+        "invalid default is a parser error: {error:?}"
     );
 }
 
-#[rstest]
-#[case::pull_request(ResourceType::PullRequest)]
-#[case::issue(ResourceType::Issues)]
-fn bare_number_prefers_fetch_head_over_origin(#[case] resource_type: ResourceType) {
-    let fixture = fork_and_upstream_fixture();
-
-    let (repo, _) = parse_bare_in(&fixture, "3", resource_type).expect("FETCH_HEAD should win");
-    assert_eq!(repo.owner, "upstream");
-    assert_eq!(repo.name, "repo");
+#[tokio::test]
+async fn repository_discovery_prefers_fetch_head_over_origin() {
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/fork/repo.git"))
+        .and_then(|repo| {
+            repo.with_fetch_head(
+                "deadbeef\t\tbranch 'main' of https://github.com/upstream/repo.git",
+            )
+        })
+        .expect("build fork fixture");
+    let repo = resolve_repository(None, || discover_repository(Some(fixture.path())))
+        .await
+        .expect("discover repository");
+    assert_eq!(repo.owner, "upstream", "fetched upstream takes precedence");
 }
 
-/// Environment variable that makes the re-executed test binary run the
-/// public-entry-point checks instead of spawning another child.
-const PUBLIC_ENTRY_POINTS_CHILD: &str = "VK_REF_PARSER_PUBLIC_ENTRY_POINTS_CHILD";
-
-/// The public entry points use the process working directory. Run them in a
-/// child process whose directory is the fixture, so this test never changes
-/// the parent's directory.
-#[rstest]
-#[case::origin_fallback(origin_only_fixture(), "leynos")]
-#[case::fetch_head_precedence(fork_and_upstream_fixture(), "upstream")]
-fn public_entry_points_use_the_process_working_directory(
-    #[case] fixture: GitRepoFixture,
-    #[case] expected_owner: &str,
-) {
-    let test_name = format!(
-        "{}::public_entry_points_child",
-        module_path!()
-            .split_once("::")
-            .map_or(module_path!(), |(_, rest)| rest)
+#[tokio::test]
+async fn repository_discovery_falls_back_to_origin() {
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/fork/repo.git"))
+        .expect("build origin fixture");
+    let repo = resolve_repository(None, || discover_repository(Some(fixture.path())))
+        .await
+        .expect("discover repository");
+    assert_eq!(
+        repo.owner, "fork",
+        "origin supplies repository without fetch"
     );
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
-        .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
-        .env(PUBLIC_ENTRY_POINTS_CHILD, expected_owner)
-        .current_dir(fixture.path())
-        .output()
-        .expect("spawn the child test process");
+}
+
+#[tokio::test]
+async fn discovery_failure_only_applies_to_an_absent_repository() {
+    let explicit = parse_repo_str("example/project").expect("valid repository");
+    let unavailable = async || Err(VkError::RepoNotFound);
+    let repo = resolve_repository(Some(explicit), unavailable)
+        .await
+        .expect("explicit repository bypasses Git");
+    assert_eq!(repo.owner, "example", "the parsed owner must survive");
     assert!(
-        output.status.success(),
-        "child failed: {}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr),
+        matches!(
+            resolve_repository(None, unavailable).await,
+            Err(VkError::RepoNotFound)
+        ),
+        "the command must receive the lookup failure"
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("public entry points resolved"),
-        "the child did not reach its assertions (test name filter?): {stdout}",
-    );
-}
-
-/// Child half of the test above: runs only when the parent set the variable.
-#[test]
-fn public_entry_points_child() {
-    let Some(expected_owner) = std::env::var_os(PUBLIC_ENTRY_POINTS_CHILD) else {
-        return;
-    };
-    let expected_owner = expected_owner.to_string_lossy();
-    let (pr_repo, pr_number) = parse_pr_reference("5", None).expect("PR number should resolve");
-    let (issue_repo, issue_number) =
-        parse_issue_reference("5", None).expect("issue number should resolve");
-    assert_eq!(pr_repo.owner, expected_owner);
-    assert_eq!(issue_repo.owner, expected_owner);
-    assert_eq!((pr_number, issue_number), (5, 5));
-    println!("public entry points resolved");
 }
