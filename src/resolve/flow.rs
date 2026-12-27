@@ -67,6 +67,11 @@ pub(crate) async fn resolve_comment(
     reference: CommentRef<'_>,
     options: &ResolveOptions<'_>,
 ) -> Result<(), ResolveError> {
+    in_resolve_span(reference, resolve_in_order(api, reference, options)).await
+}
+
+/// Scope one resolution to its polls so unrelated tasks cannot inherit its span.
+async fn in_resolve_span<T>(reference: CommentRef<'_>, operation: impl Future<Output = T>) -> T {
     let span = debug_span!(
         "resolve_comment",
         owner = reference.repo.owner,
@@ -74,7 +79,15 @@ pub(crate) async fn resolve_comment(
         pull_number = reference.pull_number,
         comment_id = reference.comment_id
     );
-    let _enter = span.enter();
+    operation.instrument(span).await
+}
+
+/// Look up, optionally reply, then resolve.
+async fn resolve_in_order(
+    api: &impl ResolutionApi,
+    reference: CommentRef<'_>,
+    options: &ResolveOptions<'_>,
+) -> Result<(), ResolveError> {
     let thread_id = api
         .thread_id(reference)
         .instrument(debug_span!("thread_lookup"))

@@ -24,6 +24,7 @@ async fn resolution_failure_reports_only_acknowledged_replies(
 ) {
     let replies = super::ScriptReplies {
         rest_status: status,
+        retry_each_query: false,
         mutation_response,
     };
     let (calls, _, stderr, exit) = super::run_script(replies, "", Vec::new(), None).await;
