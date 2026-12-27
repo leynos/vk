@@ -1690,8 +1690,8 @@ guide describes the command as supported.
 
 [^2]: VK at the inspected revision:
     [`src/main.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/main.rs),
-    [`src/cli_args/mod.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/cli_args/mod.rs),
-    [`src/commands/mod.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/commands/mod.rs),
+    [`src/cli_args.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/cli_args.rs),
+    [`src/commands.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/commands.rs),
     [`src/ref_parser/`](https://github.com/leynos/vk/tree/101744e6d1146933c913cac2c4f8311f814cc4ac/src/ref_parser),
     [`src/resolve/rest.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/resolve/rest.rs),
     and

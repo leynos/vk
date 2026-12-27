@@ -163,7 +163,7 @@ async fn resolve_flows_reply(
 ) {
     let (calls, stdout, stderr, status) = run_reply_flow(rest_status, "").await;
     let stdout_text = String::from_utf8_lossy(&stdout);
-    let stderr_text = String::from_utf8_lossy(&stderr);
+    let stderr_text = String::from_utf8(stderr).expect("resolve stderr must be UTF-8");
     let code = rest_status.as_u16().to_string();
     assert!(
         stdout_text.trim().is_empty(),

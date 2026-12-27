@@ -7,6 +7,10 @@ use std::sync::Arc;
 /// A relative environment selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup errors propagate while assertions verify the selector"
+)]
 fn a_relative_environment_selector_loads_a_subcommand() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let path = write_file(
@@ -36,6 +40,10 @@ fn a_relative_environment_selector_loads_a_subcommand() -> Result<(), Box<dyn st
 /// A relative CLI selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup errors propagate while assertions verify the selector"
+)]
 fn a_relative_cli_selector_loads_a_subcommand() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let path = write_file(

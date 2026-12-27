@@ -12,9 +12,9 @@ use std::time::Duration;
 
 #[tokio::test]
 #[ignore = "requires recorded network transcript"]
-async fn e2e_pr_42() {
+async fn e2e_pr_42() -> anyhow::Result<()> {
+    let mut responses = load_transcript("tests/fixtures/pr42.json")?.into_iter();
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let mut responses = load_transcript("tests/fixtures/pr42.json").into_iter();
     *handler.lock().expect("lock handler") = Box::new(move |_req| {
         let body = responses.next().unwrap_or_else(empty_comments_fallback);
         Response::builder()
@@ -41,6 +41,7 @@ async fn e2e_pr_42() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
@@ -141,9 +142,13 @@ async fn pr_discussion_reference_fetches_resolved_thread() {
 }
 
 #[tokio::test]
-async fn pr_exits_cleanly_on_broken_pipe() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "assertion verifies successful pipe shutdown"
+)]
+async fn pr_exits_cleanly_on_broken_pipe() -> anyhow::Result<()> {
+    let mut responses = load_transcript("tests/fixtures/pr42.json")?.into_iter();
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let mut responses = load_transcript("tests/fixtures/pr42.json").into_iter();
     *handler.lock().expect("lock handler") = Box::new(move |_req| {
         let body = responses.next().unwrap_or_else(empty_comments_fallback);
         Response::builder()
@@ -175,6 +180,10 @@ async fn pr_exits_cleanly_on_broken_pipe() {
     .await
     .expect("command timed out")
     .expect("spawn blocking");
-    assert!(status.success());
+    assert!(
+        status.success(),
+        "closing the output pipe must not cause vk to fail: {status}"
+    );
     shutdown.shutdown().await;
+    Ok(())
 }

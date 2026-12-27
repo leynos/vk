@@ -792,7 +792,7 @@ receiver, event relay, or shared PR-observer service.
 [^R13]: [GitHub CLI listener implementation](https://github.com/cli/cli/blob/trunk/pkg/cmd/event/listen/listen.go).
 [^R14]: [GraphQL rate and query limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api).
 [^R15]: [OrthoConfig agent-native CLI design](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/agent-native-cli-design.md).
-[^R16]: [VK configuration adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader/mod.rs)
+[^R16]: [VK configuration adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader.rs)
     and
     [subcommand adapter](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/config_loader/subcommand.rs).
 [^R17]: [OrthoConfig released 0.12.0 roadmap](https://github.com/leynos/ortho-config/blob/v0.12.0/docs/roadmap.md)

@@ -160,14 +160,43 @@ mod tests {
     #[test]
     fn missing_newline_marker_does_not_advance_file_coordinates() {
         let lines = parse_diff_lines(
-            ["-old", r"\ No newline at end of file", "+new"].into_iter(),
+            ["-old", r"\ No newline at end of file", " context"].into_iter(),
             Some(7),
             Some(9),
         );
         assert_eq!(
-            lines.last().and_then(|(_, new, _)| *new),
-            Some(9),
-            "the marker consumes no file line"
+            lines.len(),
+            3,
+            "the marker must remain a separate display row"
+        );
+        assert_eq!(
+            lines
+                .get(1)
+                .map(|(old, new, text)| (*old, *new, text.as_str())),
+            Some((None, None, r"\ No newline at end of file")),
+            "the marker must have no file coordinate"
+        );
+        assert_eq!(
+            lines
+                .get(2)
+                .map(|(old, new, text)| (*old, *new, text.as_str())),
+            Some((Some(8), Some(9), " context")),
+            "the context line must retain both coordinates after the marker"
+        );
+    }
+
+    #[test]
+    fn exhausted_diff_coordinates_do_not_wrap() {
+        let lines = parse_diff_lines(
+            [" context", " context"].into_iter(),
+            Some(i32::MAX),
+            Some(i32::MAX),
+        );
+        let coordinates: Vec<_> = lines.iter().map(|(old, new, _)| (*old, *new)).collect();
+        assert_eq!(
+            coordinates,
+            [(Some(i32::MAX), Some(i32::MAX)), (None, None)],
+            "advancing either exhausted coordinate must yield None"
         );
     }
 

@@ -51,7 +51,7 @@ concordat QG-002 approves, in the `build-test` job. The feature-gated job runs
 `make lint-clippy` alone, so the suite runs once per pull request.
 
 The package lint tables follow the Netsuke baseline, retaining the stricter
-private documentation and unexpected configuration checks. Cargo recognises the
+private documentation and unexpected configuration checks. Cargo recognizes the
 declared features and target conditions. The additional tool conditions are
 `kani` and `dylint_lib`. Netsuke's runtime condition does not apply to VK.
 
