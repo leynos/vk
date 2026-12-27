@@ -1,13 +1,8 @@
 //! Direct hyper transport for GraphQL requests.
 //!
-//! The pooled hyper client owns TLS, request deadlines and bounded body
-//! collection. [`super::GraphQLClient`] owns retries and transcripts.
-//! The following behaviours differ from the former reqwest transport.
-//!
-//! - System proxies are not honoured. The former reqwest transport used
-//!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
-//! - Redirects are not followed. A GraphQL POST receiving 3xx surfaces as an
-//!   unexpected status instead of following reqwest's former redirect policy.
+//! The pooled client owns TLS, deadlines and bounded bodies. The GraphQL client
+//! owns retries and transcripts. Unlike the former reqwest transport, this
+//! client neither uses system proxies nor follows redirects.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -167,10 +162,10 @@ impl<'a> ResponseFailure<'a> {
             };
         }
         if self.status.is_client_error() {
-            let cause = if self.status.as_u16() == 401 {
-                "authentication failed; check the GitHub token"
-            } else {
-                "GitHub rejected the request"
+            let cause = match self.status.as_u16() {
+                401 => "authentication failed; check the GitHub token",
+                403 => "rate-limit classification incomplete",
+                _ => "GitHub rejected the request",
             };
             return VkError::HttpStatus(
                 self.status.as_u16(),
@@ -322,6 +317,11 @@ async fn collect_response_body(
     } else {
         remaining
     };
+    let reported_timeout = if status == http::StatusCode::FORBIDDEN.as_u16() {
+        remaining
+    } else {
+        timeout
+    };
     let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
         .await
         .map_err(|_| {
@@ -331,7 +331,7 @@ async fn collect_response_body(
                     status: Some(status),
                 },
             );
-            request_timeout_error(context.with_status(Some(status)), timeout)
+            request_timeout_error(context.with_status(Some(status)), reported_timeout)
         })?
         .map_err(|source| {
             let outcome = if matches!(source, bounded_http::BodyError::TooLarge) {

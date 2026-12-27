@@ -6,6 +6,12 @@ use crate::VkError;
 use crate::api::RetryConfig;
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use bytes::Bytes;
+use futures::FutureExt as _;
+use metrics::{Key, Label, with_local_recorder};
+use metrics_util::{
+    MetricKind,
+    debugging::{DebugValue, DebuggingRecorder},
+};
 use rstest::rstest;
 use serde_json::Value;
 use std::convert::Infallible;
@@ -64,19 +70,50 @@ fn retry_config() -> RetryConfig {
     }
 }
 
+/// A local build failure emits one transport-attempt metric and sends nothing.
+fn counted_build_failure() -> (VkError, usize) {
+    let client =
+        GraphQLClient::with_endpoint_retry("token", "ftp://invalid/graphql", None, retry_config())
+            .expect("client stores endpoint until request construction");
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let payload = payload_for("InvalidEndpoint");
+    let error = with_local_recorder(&recorder, || {
+        client
+            .run_payload::<Value>(&payload, "InvalidEndpoint")
+            .now_or_never()
+    })
+    .expect("local build failure must finish before any network wait")
+    .expect_err("unsupported endpoint must fail");
+    let attempt = metrics_util::CompositeKey::new(
+        MetricKind::Counter,
+        Key::from_parts(
+            "vk.api.graphql_transport.requests.total",
+            vec![
+                Label::new("outcome", "failure"),
+                Label::new("status_class", "none"),
+                Label::new("failure_category", "transport"),
+            ],
+        ),
+    );
+    assert!(
+        snapshotter
+            .snapshot()
+            .into_vec()
+            .iter()
+            .any(|(key, _, _, value)| { *key == attempt && *value == DebugValue::Counter(1) }),
+        "one local request-construction attempt must be recorded"
+    );
+    (error, 0)
+}
+
 async fn counted_http_failure(case: FailureCase) -> (VkError, usize) {
+    if matches!(case, FailureCase::Build) {
+        return counted_build_failure();
+    }
     let (mut client, join, requests) =
         create_test_server(move |_| async move { Ok::<_, Infallible>(response(case)) });
     client.retry = retry_config();
-    if matches!(case, FailureCase::Build) {
-        client = GraphQLClient::with_endpoint_retry(
-            "token",
-            "ftp://invalid/graphql",
-            None,
-            retry_config(),
-        )
-        .expect("client stores the endpoint until request construction");
-    }
     let payload = if matches!(case, FailureCase::Mutation) {
         serde_json::json!({
             "query": "mutation ResolveReviewThreadMutation { __typename }",
@@ -86,8 +123,13 @@ async fn counted_http_failure(case: FailureCase) -> (VkError, usize) {
     } else {
         payload_for("CountedFailure")
     };
+    let operation = if matches!(case, FailureCase::Mutation) {
+        "ResolveReviewThreadMutation"
+    } else {
+        "CountedFailure"
+    };
     let error = client
-        .run_payload::<Value>(&payload, "CountedFailure")
+        .run_payload::<Value>(&payload, operation)
         .await
         .expect_err("failure case must stop");
     let count = requests.load(Ordering::SeqCst);
