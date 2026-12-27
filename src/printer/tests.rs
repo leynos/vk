@@ -163,6 +163,8 @@ fn write_comment_body_collapses_details() {
 #[case(("a\n\n\nb", "a\n\nb"))]
 #[case(("a\n\n\n\nb", "a\n\nb"))]
 #[case(("a\n\n\nb\n\n\nc", "a\n\nb\n\nc"))]
+#[case(("```\na\n\n\nb\n```", "```\na\n\n\nb\n```"))]
+#[case(("    a\n\n\n    b", "    a\n\n\n    b"))]
 fn collapse_excessive_newlines_handles_edge_cases(#[case] example: (&str, &str)) {
     let (input, expected) = example;
     assert_eq!(
@@ -342,7 +344,7 @@ fn github_fields_are_filtered_before_styling(#[case] control: char) {
 #[test]
 fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
     let mut comment = diff_comment(
-        "**日本語** 🎉\n\nalpha\tbeta\n\n`Vec<T>`\n\n<details><summary>a&#x202e;b</summary>hidden</details>",
+        "**日本語** 🎉\n\nalpha\tbeta\n\n    Box<U>\n\n`Vec<T>`\n\n<details><summary>a&#x202e;b</summary>hidden</details>",
         "https://example.com",
     );
     comment.diff_hunk = "@@ -1 +1 @@\n+last\r".into();
@@ -350,7 +352,15 @@ fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
     write_thread(&mut out, &MadSkin::default(), &thread_with(vec![comment]))
         .expect("display review");
     let rendered = String::from_utf8(out).expect("UTF-8 review");
-    for expected in ["日本語", "🎉", "alpha", "beta", "Vec<T>", "a�b", "last�"] {
+    for expected in [
+        "日本語",
+        "🎉",
+        "alpha\tbeta",
+        "Box<U>",
+        "Vec<T>",
+        "a�b",
+        "last�",
+    ] {
         assert!(
             rendered.contains(expected),
             "missing {expected} in {rendered:?}"

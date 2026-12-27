@@ -32,36 +32,32 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
     Cow::Owned(owned)
 }
 
-/// Preserve literal tags and entities inside Markdown backtick runs.
-/// For example, HTML parsing must leave `Vec<T>` intact in a code span.
-fn protect_code(input: &str) -> Cow<'_, str> {
-    if !input.contains('`') {
-        return Cow::Borrowed(input);
+/// Split Markdown at code boundaries without rewriting the source syntax.
+///
+/// HTML decoding and whitespace normalization both need these boundaries.
+/// For example, the code in `    Vec<T>` must survive both stages verbatim.
+pub(crate) fn code_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    use pulldown_cmark::{Event, Parser, Tag};
+    Parser::new(input)
+        .into_offset_iter()
+        .filter_map(|(event, range)| {
+            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+}
+
+/// Escape literal code before HTML parsing, retaining its Markdown delimiters.
+fn protect_code(input: &str) -> String {
+    // An explicit body also preserves indentation before the first code block.
+    let mut output = String::from("<body>");
+    let mut cursor = 0;
+    for range in code_ranges(input) {
+        output.push_str(input.get(cursor..range.start).unwrap_or_default());
+        let code = input.get(range.clone()).unwrap_or_default();
+        output.push_str(&code.replace('&', "&amp;").replace('<', "&lt;"));
+        cursor = range.end;
     }
-    let mut output = String::with_capacity(input.len());
-    let mut rest = input;
-    let mut delimiter = None;
-    while !rest.is_empty() {
-        let run = rest.bytes().take_while(|byte| *byte == b'`').count();
-        if run > 0 {
-            delimiter = match delimiter {
-                Some(size) if size == run => None,
-                Some(size) => Some(size),
-                None => Some(run),
-            };
-            let (ticks, tail) = rest.split_at(run);
-            output.push_str(ticks);
-            rest = tail;
-        }
-        let (text, tail) = rest.split_at(rest.find('`').unwrap_or(rest.len()));
-        if delimiter.is_some() {
-            output.push_str(&text.replace('&', "&amp;").replace('<', "&lt;"));
-        } else {
-            output.push_str(text);
-        }
-        rest = tail;
-    }
-    Cow::Owned(output)
+    output.push_str(input.get(cursor..).unwrap_or_default());
+    output
 }
 
 /// Collapse root `<details>` blocks in the given text.
@@ -81,7 +77,7 @@ fn protect_code(input: &str) -> Cow<'_, str> {
 pub fn collapse_details(input: &str) -> String {
     let normalised = normalize_line_endings(input);
     let protected = protect_code(&normalised);
-    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(protected.as_ref());
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(protected);
     let mut out = String::new();
     for child in dom.document.children.borrow().iter() {
         collapse_node(child, &mut out, false);

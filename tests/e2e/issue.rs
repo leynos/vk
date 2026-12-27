@@ -86,7 +86,7 @@ async fn issue_neutralizes_controls_in_title_and_body() {
     let output = output.expect("join vk").expect("run vk");
     assert!(output.status.success(), "issue display failed: {output:?}");
     let text = String::from_utf8(output.stdout).expect("UTF-8 output");
-    for expected in ["日本語", "🎉", "alpha", "beta", "Vec<T>"] {
+    for expected in ["日本語", "🎉", "alpha\tbeta", "Vec<T>"] {
         assert!(text.contains(expected), "missing {expected} in {text:?}");
     }
     assert_eq!(

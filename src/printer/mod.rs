@@ -86,22 +86,24 @@ impl Formattable for PullRequestReview {
 /// let mut buf = Vec::new();
 /// write_formattable(&mut buf, &MadSkin::default(), &comment).unwrap();
 /// ```
-/// Collapse sequences of more than two newlines into at most two newlines.
+/// Limit runs of line feeds outside Markdown code to two.
 fn collapse_excessive_newlines(input: String) -> String {
     if !input.contains("\n\n\n") {
         return input;
     }
 
     let mut buf = String::with_capacity(input.len());
+    let mut code = crate::html::code_ranges(&input).peekable();
     let mut newline_count = 0;
-    for ch in input.chars() {
-        if ch == '\n' {
+    for (index, ch) in input.char_indices() {
+        while code.next_if(|range| range.end <= index).is_some() {}
+        let literal = code.peek().is_some_and(|range| range.contains(&index));
+        if ch == '\n' && !literal {
             newline_count += 1;
-            if newline_count <= 2 {
-                buf.push(ch);
-            }
         } else {
             newline_count = 0;
+        }
+        if newline_count <= 2 {
             buf.push(ch);
         }
     }
