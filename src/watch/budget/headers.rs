@@ -150,6 +150,20 @@ mod tests {
         );
     }
 
+    /// Header and body evidence must agree with the shared limit classifier.
+    fn assert_pause(response: &Response<Bytes>, expected: Option<Pause>) {
+        assert_eq!(
+            rate_report(response).pause,
+            expected,
+            "unexpected pause for {response:?}"
+        );
+        assert_eq!(
+            is_rate_limited(response),
+            expected.is_some(),
+            "a pause is reported exactly when the response is a rate limit"
+        );
+    }
+
     #[rstest]
     #[case::retry_after(429, &[("retry-after", "90")], Some(Pause::For(Duration::from_secs(90))))]
     #[case::secondary(403, &[("retry-after", "60")], Some(Pause::For(Duration::from_secs(60))))]
@@ -169,17 +183,7 @@ mod tests {
         #[case] headers: &[(&str, &str)],
         #[case] expected: Option<Pause>,
     ) {
-        let response = response(status, headers);
-        assert_eq!(
-            rate_report(&response).pause,
-            expected,
-            "unexpected pause for {status} with {headers:?}"
-        );
-        assert_eq!(
-            is_rate_limited(&response),
-            expected.is_some(),
-            "a pause is reported exactly when the response is a rate limit"
-        );
+        assert_pause(&response(status, headers), expected);
     }
 
     #[test]
@@ -235,16 +239,6 @@ mod tests {
         #[case] body: serde_json::Value,
         #[case] expected: Option<Pause>,
     ) {
-        let response = answer(status, &body);
-        assert_eq!(
-            rate_report(&response).pause,
-            expected,
-            "unexpected pause for {status} with {body}"
-        );
-        assert_eq!(
-            is_rate_limited(&response),
-            expected.is_some(),
-            "a pause is reported exactly when the response is a rate limit"
-        );
+        assert_pause(&answer(status, &body), expected);
     }
 }
