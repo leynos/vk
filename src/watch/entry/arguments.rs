@@ -3,7 +3,7 @@ use crate::cli_args::watch::ColorPolicy as Color;
 use crate::cli_args::{TransportPolicy as Transport, WatchArgs};
 use crate::cli_common::duration::{DEFAULT_TIMEOUT, parse_timeout};
 use crate::watch::plan::{
-    ColorPolicy, CommitSha, DEFAULT_LIMIT, MAX_LIMIT, TransportPolicy, UsageError, WatchPlan,
+    ColorPolicy, CommitSha, DEFAULT_LIMIT, PlanError, TransportPolicy, UsageError, WatchPlan,
 };
 use crate::watch::reducer::HeadPolicy;
 use crate::watch::target::{Target, parse_target};
@@ -62,10 +62,7 @@ impl WatchPlan {
             .as_deref()
             .map_or(Ok(DEFAULT_TIMEOUT), parse_timeout)?;
         let limit = args.limit.unwrap_or(DEFAULT_LIMIT);
-        if !(1..=MAX_LIMIT).contains(&limit) {
-            return Err(UsageError::InvalidLimit);
-        }
-        Ok(Self {
+        Self::try_new(Self {
             target,
             head_policy,
             is_required_selection: args.required,
@@ -83,6 +80,12 @@ impl WatchPlan {
                 Color::Never => ColorPolicy::Never,
             },
             is_plain: args.plain,
+        })
+        .map_err(|error| match error {
+            PlanError::InvalidLimit => UsageError::InvalidLimit,
+            PlanError::RunPolicy => UsageError::PullRequestOnly {
+                flag: pull_request_only_flag(args).unwrap_or("--follow-head"),
+            },
         })
     }
 }

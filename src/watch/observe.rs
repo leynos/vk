@@ -221,7 +221,7 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
 
     /// Let the sink note that the driver is about to wait, cancelling if
     /// the sink can no longer be written to. Returns whether it did.
-    fn poll_idle_sink(&mut self) -> bool {
+    fn announce_idle_or_cancel(&mut self) -> bool {
         let is_closed = self.sink.idle(self.clock.elapsed()).is_err();
         if is_closed {
             self.cancel();
@@ -277,7 +277,7 @@ where
         if let Some(observation) = driver.run_queue() {
             return observation;
         }
-        if driver.poll_idle_sink() {
+        if driver.announce_idle_or_cancel() {
             continue;
         }
         let woke = driver

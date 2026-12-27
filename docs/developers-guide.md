@@ -254,7 +254,10 @@ Table: Ownership within `src/watch/`.
 | Module                        | Owns                                                                                       |
 | ----------------------------- | ------------------------------------------------------------------------------------------ |
 | `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
-| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
+| `entry/arguments`             | Command options translated and validated into a `WatchPlan`.                               |
+| `entry/sources`               | Per-session `Sources` and snapshot reader selection after authentication.                  |
+| `plan`, `target`, `duration`  | Validated watch policy, target identity, and duration values.                              |
+| shared `http_status`          | Bounded `status_class` labels used by API, resolve, and watch adapters.                    |
 | `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
 | `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
@@ -345,9 +348,13 @@ Rules that hold across these modules:
   `404` mean "nothing required". The wrapper reads the policy again whenever a
   snapshot could decide, when the base changes, and after five minutes, so no
   verdict rests on a remembered policy. The wrapper is for pull request targets
-  only and is composed in `session`. `snapshot::answered` is the shared first
-  step of classifying a reply, for callers that read a refusal differently from
-  `snapshot::response::usable`.
+  only and is composed in `entry/sources.rs`. `snapshot::answered` is the
+  shared first step of classifying a reply, for callers that read a refusal
+  differently from `snapshot::response::usable`.
+- The observation `Session` receives a `SnapshotSource`; it does not select a
+  reader. Pull-request evidence holds checks. Run evidence holds one
+  `WorkflowRun` verdict record and `Job` display records; `Evidence::run`
+  rejects any other record kind.
 - A name taken from a reply is checked before it is placed in a request path:
   `policy::read::branch_path` refuses dot and empty segments and
   percent-encodes the rest.

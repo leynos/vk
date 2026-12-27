@@ -247,6 +247,13 @@ reader. The reducer owns the last reported transport and attachment count.
 Telemetry observes its fallback transitions and uses the same bounded HTTP
 status labels as the other command adapters.
 
+`WatchPlan::try_new` checks target, head, required-selection, and display-limit
+invariants independently of CLI spelling. The constructor owns those domain
+rules; `entry/arguments` retains flag parsing, diagnostic names, and the
+pre-authentication rejection order. Production plan construction passes through
+the checked constructor. The post-authentication source factory remains in
+`entry/sources`, and the observer emits metrics from reducer transitions.
+
 Pull request evidence holds the checks used for both evaluation and display.
 Run evidence bundles the attempt, one authoritative run record, and its jobs.
 Its checked constructor requires a `WorkflowRun` verdict record and only `Job`

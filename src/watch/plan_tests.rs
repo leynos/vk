@@ -1,7 +1,7 @@
 //! Tests for invocation validation.
 
 use super::TransportPolicy;
-use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
+use super::{DEFAULT_LIMIT, MAX_LIMIT, PlanError, UsageError, WatchPlan};
 use crate::cli_args::WatchArgs;
 use crate::cli_common::duration::DEFAULT_TIMEOUT;
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, REQUIRED_CHECKS_PERMISSIONS};
@@ -19,6 +19,38 @@ fn valid_args() -> WatchArgs {
         target: "https://github.com/leynos/vk/pull/7".to_owned(),
         ..WatchArgs::default()
     }
+}
+
+#[rstest]
+#[case::required(true, HeadPolicy::Pin(None))]
+#[case::pinned(false, HeadPolicy::Pin(Some(SHA.to_owned())))]
+#[case::following(false, HeadPolicy::Follow)]
+fn domain_constructor_rejects_pull_request_policy_for_runs(
+    #[case] is_required: bool,
+    #[case] head_policy: HeadPolicy,
+) {
+    let mut candidate = WatchPlan::from_args(&valid_args(), false).expect("valid baseline");
+    candidate.target = crate::watch::target::parse_target(RUN_URL).expect("valid run");
+    candidate.is_required_selection = is_required;
+    candidate.head_policy = head_policy;
+    assert_eq!(
+        WatchPlan::try_new(candidate),
+        Err(PlanError::RunPolicy),
+        "run policy is rejected independently of CLI parsing"
+    );
+}
+
+#[rstest]
+#[case::zero(0)]
+#[case::above_max(MAX_LIMIT + 1)]
+fn domain_constructor_rejects_invalid_limits(#[case] limit: u32) {
+    let mut candidate = WatchPlan::from_args(&valid_args(), false).expect("valid baseline");
+    candidate.limit = limit;
+    assert_eq!(
+        WatchPlan::try_new(candidate),
+        Err(PlanError::InvalidLimit),
+        "display limit is checked without command-line arguments"
+    );
 }
 
 #[test]

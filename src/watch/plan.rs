@@ -102,6 +102,17 @@ pub(crate) struct WatchPlan {
     pub(crate) is_plain: bool,
 }
 
+/// A domain invariant rejected when building an observation plan.
+#[derive(Debug, Error, PartialEq, Eq, Clone)]
+pub(crate) enum PlanError {
+    /// A workflow run has no movable head or required-check selection.
+    #[error("workflow runs cannot select pull request checks or head policy")]
+    RunPolicy,
+    /// The display limit is outside its supported range.
+    #[error("display limit must be between 1 and {MAX_LIMIT}")]
+    InvalidLimit,
+}
+
 /// Why an invocation was rejected before observation began.
 #[derive(Debug, Error, PartialEq, Eq, Clone)]
 pub(crate) enum UsageError {
@@ -170,6 +181,27 @@ impl From<UsageError> for Diagnostic {
 }
 
 impl WatchPlan {
+    /// Validate domain policy independently of command-line spelling.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PlanError`] for incompatible target policy or display limit.
+    pub(crate) fn try_new(candidate: Self) -> Result<Self, PlanError> {
+        if candidate.has_run_policy_conflict() {
+            return Err(PlanError::RunPolicy);
+        }
+        if !(1..=MAX_LIMIT).contains(&candidate.limit) {
+            return Err(PlanError::InvalidLimit);
+        }
+        Ok(candidate)
+    }
+
+    /// Whether a run was given pull-request-only policy.
+    fn has_run_policy_conflict(&self) -> bool {
+        matches!(self.target, Target::Run(_))
+            && (self.is_required_selection || self.head_policy != HeadPolicy::Pin(None))
+    }
+
     /// What a token must be able to read for this watch.
     ///
     /// Required checks add the one permission that reads classic branch

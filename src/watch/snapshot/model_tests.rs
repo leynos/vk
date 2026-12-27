@@ -1,5 +1,6 @@
 //! Construction tests for the run evidence role invariant.
 
+use proptest::prelude::*;
 use rstest::rstest;
 
 use super::{
@@ -17,6 +18,48 @@ fn record(kind: CheckKind) -> CheckRecord {
         app: None,
         app_id: None,
         is_required: None,
+    }
+}
+
+const KINDS: [CheckKind; 6] = [
+    CheckKind::CheckRun,
+    CheckKind::Status,
+    CheckKind::WorkflowRun,
+    CheckKind::Job,
+    CheckKind::Expected,
+    CheckKind::Unreadable,
+];
+
+#[test]
+fn every_record_kind_has_exactly_one_permitted_run_role() {
+    for kind in KINDS {
+        assert_eq!(
+            Evidence::run(1, record(kind), vec![]).is_ok(),
+            kind == CheckKind::WorkflowRun,
+            "only workflow runs can decide: {kind:?}"
+        );
+        assert_eq!(
+            Evidence::run(1, record(CheckKind::WorkflowRun), vec![record(kind)]).is_ok(),
+            kind == CheckKind::Job,
+            "only jobs can be displayed: {kind:?}"
+        );
+    }
+}
+
+proptest! {
+    #[test]
+    fn an_invalid_job_at_any_position_is_rejected(
+        prefix_length in 0usize..40,
+        suffix_length in 0usize..40,
+        invalid_kind in prop::sample::select(KINDS.into_iter().filter(|kind| *kind != CheckKind::Job).collect::<Vec<_>>()),
+    ) {
+        let mut jobs = vec![record(CheckKind::Job); prefix_length];
+        jobs.push(record(invalid_kind));
+        jobs.extend(vec![record(CheckKind::Job); suffix_length]);
+        prop_assert_eq!(
+            Evidence::run(1, record(CheckKind::WorkflowRun), jobs),
+            Err(RunEvidenceError::WrongJobKind)
+        );
     }
 }
 
