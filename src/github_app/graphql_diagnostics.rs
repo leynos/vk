@@ -322,3 +322,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "graphql_diagnostics/property_tests.rs"]
+mod property_tests;

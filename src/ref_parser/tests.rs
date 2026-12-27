@@ -4,6 +4,9 @@ use super::*;
 use crate::test_utils::GitRepoFixture;
 use rstest::{fixture, rstest};
 
+#[path = "tests/segment_properties.rs"]
+mod segment_properties;
+
 /// rstest fixture for a repository on a feature branch.
 #[fixture]
 fn feature_branch_repo() -> GitRepoFixture {
