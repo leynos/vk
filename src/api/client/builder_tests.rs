@@ -9,7 +9,7 @@ fn falls_back_to_unrecorded_client_when_transcript_cannot_be_created() {
     let directory = tempdir().expect("create temp directory");
     let transcript = directory.path().join("missing").join("graphql.jsonl");
 
-    let client = build_graphql_client("token", Some(&transcript));
+    let client = build_graphql_client("token", Some(&transcript), &super::Endpoint::default());
 
     assert!(
         client.is_ok(),
@@ -19,7 +19,7 @@ fn falls_back_to_unrecorded_client_when_transcript_cannot_be_created() {
 
 #[test]
 fn propagates_construction_error_when_retry_without_transcript_also_fails() {
-    let error = build_graphql_client("invalid\nheader", None)
+    let error = build_graphql_client("invalid\nheader", None, &super::Endpoint::default())
         .err()
         .expect("client construction must fail for an invalid header token");
 

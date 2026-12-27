@@ -10,6 +10,7 @@ mod pagination;
 mod retry;
 pub(crate) mod scalars;
 
+pub(crate) use client::build_graphql_client;
 pub use client::{Endpoint, GraphQLClient, Token};
 pub(crate) use client::{build_graphql_client, status_class};
 #[cfg(test)]

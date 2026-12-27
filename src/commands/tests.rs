@@ -264,3 +264,17 @@ mod resolve_options_tests {
         );
     }
 }
+
+#[test]
+fn failed_outdated_hint_reports_output_failure() {
+    let mut full = [];
+    let failure = super::output::finish_output(super::output::write_pr(
+        &mut full.as_mut_slice(),
+        &super::review::Report::Empty(super::review::Empty::Outdated),
+    ))
+    .expect_err("a full output sink cannot deliver the outdated hint");
+    assert!(
+        matches!(failure, crate::VkError::Io(ref source) if source.kind() == std::io::ErrorKind::WriteZero),
+        "preserve the failed hint write: {failure:?}"
+    );
+}

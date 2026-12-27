@@ -1,11 +1,9 @@
 //! Render complete command results and classify failures at the stdout boundary.
 
+use super::review::{Empty, Report, Review};
 use crate::printer::{print_reviews, write_thread};
-use crate::reviews::{PullRequestReview, latest_reviews};
-use crate::summary::{
-    summarize_files, write_comments_banner, write_end_banner, write_start_banner, write_summary,
-};
-use crate::{Issue, ReviewThread, VkError};
+use crate::summary::{write_comments_banner, write_end_banner, write_start_banner, write_summary};
+use crate::{Issue, VkError};
 use std::io::{self, ErrorKind, Write};
 use termimad::MadSkin;
 
@@ -18,16 +16,12 @@ pub(super) fn finish_output(result: io::Result<()>) -> Result<(), VkError> {
 }
 
 /// Write the empty result with the same framing as a populated review.
-pub(super) fn write_empty(
-    out: &mut impl Write,
-    files: &[String],
-    comment: Option<u64>,
-) -> io::Result<()> {
+fn write_empty(out: &mut impl Write, reason: Empty) -> io::Result<()> {
     write_start_banner(&mut *out)?;
-    let msg = match (comment.is_some(), files.is_empty()) {
-        (true, _) => "No unresolved comments in the requested discussion.",
-        (false, true) => "No unresolved comments.",
-        (false, false) => "No unresolved comments for the specified files.",
+    let msg = match reason {
+        Empty::Outdated => "This discussion is outdated. Use --show-outdated to display it.",
+        Empty::NoThreads => "No unresolved comments.",
+        Empty::NoFiles => "No unresolved comments for the specified files.",
     };
     writeln!(out, "{msg}")?;
     write_end_banner(&mut *out)?;
@@ -35,15 +29,19 @@ pub(super) fn write_empty(
 }
 
 /// Stop on the first failed write, including the final flush.
-pub(super) fn write_pr(
-    out: &mut impl Write,
-    threads: &[ReviewThread],
-    reviews: Vec<PullRequestReview>,
-) -> io::Result<()> {
+pub(super) fn write_pr(out: &mut impl Write, report: &Report) -> io::Result<()> {
+    let Review {
+        summary,
+        reviews,
+        threads,
+    } = match report {
+        Report::Empty(reason) => return write_empty(out, *reason),
+        Report::Selected(review) => review,
+    };
     write_start_banner(&mut *out)?;
-    write_summary(&mut *out, &summarize_files(threads))?;
+    write_summary(&mut *out, summary)?;
     let skin = MadSkin::default();
-    print_reviews(&mut *out, &skin, &latest_reviews(reviews))?;
+    print_reviews(&mut *out, &skin, reviews)?;
     write_comments_banner(out)?;
     for thread in threads {
         write_thread(&mut *out, &skin, thread)?;
@@ -65,6 +63,7 @@ pub(super) fn write_issue(out: &mut impl Write, issue: &Issue) -> io::Result<()>
 mod tests {
     //! Fail every individual write and flush in turn.
     use super::*;
+    use crate::{ReviewThread, reviews::PullRequestReview, summary::summarize_files};
     use rstest::rstest;
 
     struct Probe {
@@ -133,7 +132,7 @@ mod tests {
             body: "Body".into(),
         };
         assert_failures(kind, |out| write_issue(out, &issue));
-        assert_failures(kind, |out| write_empty(out, &[], None));
+        assert_failures(kind, |out| write_pr(out, &Report::Empty(Empty::NoThreads)));
         let data: serde_json::Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/review_threads_multiple_files.json"
         ))
@@ -151,6 +150,11 @@ mod tests {
             state: "APPROVED".into(),
             author: None,
         };
-        assert_failures(kind, |out| write_pr(out, &threads, vec![review.clone()]));
+        let report = Report::Selected(Review {
+            summary: summarize_files(&threads),
+            threads,
+            reviews: vec![review],
+        });
+        assert_failures(kind, |out| write_pr(out, &report));
     }
 }
