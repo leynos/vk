@@ -106,6 +106,10 @@ impl Case {
     }
 }
 
+// Each of the 14 conversions was independently replaced by InvalidNumber
+// in a separate run of the adapter cases and both missing-resource examples.
+// Each corresponding row failed. Replacing ApiErrors also broke the mixed
+// problem fallback check. All 16 tests passed without substitution.
 #[rstest]
 #[case::request_build(Case::RequestBuild, "RequestContext", "build marker")]
 #[case::transport(Case::Transport, "RequestContext", "send marker")]

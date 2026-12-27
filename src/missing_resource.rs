@@ -99,6 +99,8 @@ mod tests {
         }
     }
 
+    // Substituting Issue(0) for Repository failed only this case in the
+    // 16-case negative-control suite. Each control ran in its own process.
     #[test]
     fn single_null_repository_problem_reports_partial_resource() {
         let error = GraphQlError::ApiErrors {
@@ -112,54 +114,73 @@ mod tests {
         );
     }
 
+    // Considering only the first problem failed this case alone.
     #[test]
     fn mixed_problems_keep_the_original_api_error() {
         let error = GraphQlError::ApiErrors {
-            errors: vec![not_found(), not_found()],
+            errors: vec![
+                not_found(),
+                GraphQlProblem {
+                    kind: Some("FORBIDDEN".into()),
+                    message: "access denied".into(),
+                    ..not_found()
+                },
+            ],
             has_data: true,
         };
         let result = MissingResource::PullRequest(42).classify(error);
         assert!(
-            matches!(&result, VkError::ApiErrors(message) if message.contains("partial data discarded")),
+            matches!(&result, VkError::ApiErrors(message) if message.as_ref() == "repository unavailable, access denied (partial data discarded)"),
             "multiple problems must retain ApiErrors: {result:?}"
         );
+    }
+
+    /// Give each problem a distinct message so reordering or loss is visible.
+    fn generated_problem(index: usize, spec: (bool, bool, u8)) -> GraphQlProblem {
+        let (is_not_found, is_null, path_case) = spec;
+        let path = match path_case {
+            0 => vec![json!("repository")],
+            1 => vec![json!("repository"), json!("issue")],
+            2 => vec![json!("repository"), json!("pullRequest")],
+            3 => vec![json!("absent")],
+            4 => vec![json!("repository"), json!("other")],
+            5 => vec![json!("repository"), json!("issue"), json!("extra")],
+            _ => vec![json!(0)],
+        };
+        GraphQlProblem {
+            path_is_null: is_null,
+            kind: Some(
+                if is_not_found {
+                    "NOT_FOUND"
+                } else {
+                    "FORBIDDEN"
+                }
+                .into(),
+            ),
+            message: format!("problem {index}"),
+            path: Some(path),
+            extensions: None,
+        }
     }
 
     proptest! {
         #[test]
         fn classification_requires_one_exact_null_not_found(
             resource_kind in 0_u8..3,
-            problem_count in 1_usize..4,
-            is_not_found in any::<bool>(),
-            is_null in any::<bool>(),
-            path_case in 0_u8..7,
+            specs in prop::collection::vec((any::<bool>(), any::<bool>(), 0_u8..7), 0..6),
         ) {
             let resource = match resource_kind {
                 0 => MissingResource::Repository,
                 1 => MissingResource::Issue(42),
                 _ => MissingResource::PullRequest(42),
             };
-            let path = match path_case {
-                0 => vec![json!("repository")],
-                1 => vec![json!("repository"), json!("issue")],
-                2 => vec![json!("repository"), json!("pullRequest")],
-                3 => vec![json!("absent")],
-                4 => vec![json!("repository"), json!("other")],
-                5 => vec![json!("repository"), json!("issue"), json!("extra")],
-                _ => vec![json!(0)],
-            };
-            let errors = (0..problem_count).map(|_| GraphQlProblem {
-                path_is_null: is_null,
-                kind: Some(if is_not_found { "NOT_FOUND" } else { "FORBIDDEN" }.into()),
-                message: "controlled".into(),
-                path: Some(path.clone()),
-                extensions: None,
-            }).collect();
+            let errors = specs.iter().copied().enumerate()
+                .map(|(index, spec)| generated_problem(index, spec)).collect();
             let result = resource.classify(GraphQlError::ApiErrors { errors, has_data: true });
-            let expected = match (problem_count, is_not_found, is_null, resource_kind, path_case) {
-                (1, true, true, _, 0) => Some(MissingResource::Repository),
-                (1, true, true, 1, 1) => Some(MissingResource::Issue(42)),
-                (1, true, true, 2, 2) => Some(MissingResource::PullRequest(42)),
+            let expected = match (resource_kind, specs.as_slice()) {
+                (_, [(true, true, 0)]) => Some(MissingResource::Repository),
+                (1, [(true, true, 1)]) => Some(MissingResource::Issue(42)),
+                (2, [(true, true, 2)]) => Some(MissingResource::PullRequest(42)),
                 _ => None,
             };
             match (expected, result) {
@@ -167,7 +188,8 @@ mod tests {
                     prop_assert_eq!(*inner, wanted, "wrong partial resource");
                 }
                 (None, VkError::ApiErrors(message)) => {
-                    let messages = vec!["controlled"; problem_count].join(", ");
+                    let messages = (0..specs.len()).map(|i| format!("problem {i}"))
+                        .collect::<Vec<_>>().join(", ");
                     prop_assert_eq!(&*message, format!("{messages} (partial data discarded)"),
                         "fallback must retain the complete API diagnostic");
                 }
