@@ -68,7 +68,7 @@ enum Commands {
     /// threads are searched. Without a fragment, only unresolved threads are
     /// shown.
     Pr(PrArgs),
-    /// Read a GitHub issue (todo)
+    /// Read a GitHub issue
     Issue(IssueArgs),
     /// Resolve a pull request comment.
     ///

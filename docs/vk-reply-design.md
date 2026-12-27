@@ -1350,12 +1350,12 @@ command's `rstest-bdd` dependencies.
   take from the account rather than the inherited environment; and each failure
   (absent, logged out, non-zero exit, empty output, `null`, and a value that
   fails the pattern), which must stop before any request with a posting token.
-  The seam is a `mockall` double of the lookup, so no unit test runs a real
+  The seam is a hand-written fake of the lookup, so no unit test runs a real
   `gh`. The child's environment is asserted by the behavioural scenario below,
   which is the only test that starts one; it derives the expected home from the
   password database rather than hard-coding a machine path.
 - Preflight and write classification: Tables 8 and 10, driven through a
-  `mockall` implementation of the API port that can fail at each stage.
+  hand-written implementation of the API port that can fail at each stage.
 - Redaction: `format!("{:?}")` of every type that can hold a token contains
   no token text.
 - Duplicate matching: an exact match wins over a bot's echo of the identifier;

@@ -49,6 +49,22 @@ before upgrading.
 
 ## Configure default values
 
+Place global options before the command. The following list describes their
+scope. `context` reads no configuration and needs no credentials.
+
+- `--config-path PATH` selects a file for `pr`, `issue`, `resolve`, `reply` and
+  `watch`.
+- `--repo OWNER/NAME` supplies the default repository for `pr`, `issue`,
+  `resolve` and `reply`.
+- `--github-token TOKEN` authenticates `pr`, `issue` and `resolve`. Both
+  `reply` and `watch` reject this flag.
+- `--transcript PATH` records GraphQL exchanges for `pr`, `issue` and
+  `resolve`. Protect the file because request variables and response text can
+  disclose private content. `reply` rejects the flag and `watch` ignores it.
+- `--http-timeout SECS` and `--connect-timeout SECS` set request and connection
+  timeouts for `reply` and the optional REST reply in `resolve`. Commands that
+  cannot use them reject these flags with exit code 2.
+
 Configuration is powered by `ortho_config`. The most common global option is
 the default repository, which lets numeric pull request references resolve to
 `owner/repo`:
@@ -57,11 +73,20 @@ the default repository, which lets numeric pull request references resolve to
 vk --repo leynos/vk pr 191
 ```
 
-The same value can be supplied through `VK_REPO` or a configuration file:
+Only `pr`, `issue` and `resolve` load the full global configuration, including
+repository, personal token and transcript settings. For these commands the same
+repository can be supplied through `VK_REPO` or a configuration file:
 
 ```toml
 repo = "leynos/vk"
 ```
+
+For `reply`, a full URL or `--repo` supplies the repository. With a short
+reference and no `--repo`, the command checks Git's `FETCH_HEAD`, then
+`origin`. The command reads its own settings and the two global request
+timeouts. It ignores `VK_REPO`, the top-level `repo` setting, personal tokens
+and transcript settings from the environment and file. `watch` uses its own
+configuration and does not load global settings.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's
@@ -171,10 +196,13 @@ The resolver first locates the thread through GitHub GraphQL. Default builds
 reject `-m` and `--message` with exit code 2 before sending a request. Use
 `vk reply` first and then `vk resolve`. Only builds with the optional feature
 apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
-also apply to `vk reply`. Other commands reject explicit timeout options with
-exit code 2. Remove them from shared command aliases and global configuration
-and supply them only for REST writes. Watch and context do not load global
-configuration.
+also apply to `vk reply`. The `pr` and `issue` commands and `resolve` without a
+non-blank reply reject these timeouts with exit code 2, whether supplied by a
+flag, `VK_HTTP_TIMEOUT`, `VK_CONNECT_TIMEOUT`, or the top-level `http_timeout`
+and `connect_timeout` settings. Remove them from shared aliases, the
+environment, and global configuration and supply them only for REST writes. The
+`watch` and `context` commands reject the flags but do not load the global
+timeout settings.
 
 When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
 `--message` posts a reply before resolving:

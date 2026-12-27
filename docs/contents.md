@@ -90,6 +90,7 @@
     this for the recorded plan behind the v0.8.0 configuration adoption work.
   - [Migrate to Ortho Config v0.12.0](execplans/issue-446-migrate-from-ortho-config-v0-11-0-to-v0-12-0.md):
     Records the living plan for the v0.11.0 to v0.12.0 migration.
+  - [Implement `vk reply`](execplans/vk-reply.md) covers posting replies.
   - [Implement `vk watch`](execplans/watch-subcommand.md):
     Records the living plan for the stand-alone CI observation command.
   - [Support token-file pools for `vk reply`][execplan-474]:

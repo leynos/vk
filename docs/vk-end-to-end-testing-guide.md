@@ -938,7 +938,7 @@ async fn test_configuration_is_read_from_temp_file() {
         // 4. Point the command to the temporary config file.
         // Here we use an argument, but one could also use.current_dir()
         // if the app searches in the current directory.
-       .arg("--config")
+       .arg("--config-path")
        .arg(config_file.path()) // Pass the path of the temporary file.
        .args(&["pr", "1"]);     // Use a PR number, relying on the repo from the file.
 

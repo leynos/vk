@@ -19,11 +19,14 @@ listing.
 │   ├── branch_pr/
 │   ├── cli_common/
 │   ├── commands/
+│   ├── config_loader/
+│   ├── issues/
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── reply/
 │   ├── resolve/
 │   ├── review_threads/
+│   ├── reviews/
 │   └── watch/
 ├── tests/
 │   ├── e2e/
@@ -57,6 +60,9 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
+- `src/config_loader/`: Configuration discovery and precedence.
+- `src/issues/`: Issue queries and response mapping.
+- `src/reviews/`: Pull request review queries and response mapping.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
 - `src/printer/`: Terminal output formatting and presentation logic.
