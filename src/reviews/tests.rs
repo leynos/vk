@@ -4,6 +4,7 @@ use super::*;
 use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
 use crate::{GraphQLClient, User, VkError};
+
 // Explicit `chrono::DateTime` shadows the `scalars::DateTime` alias pulled
 // in by `use super::*`, so the `DateTime<Utc>` case parameters below resolve
 // to the generic chrono type.

@@ -4,8 +4,8 @@ use http::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
 use serde_json::Value;
 use tracing::warn;
 
-use super::types::{GraphQLError, Token};
-use crate::VkError;
+use super::types::Token;
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
 /// Maximum number of characters to keep when logging response body snippets.
@@ -109,18 +109,8 @@ fn name_after_keyword(rest: &str) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Convert GraphQL errors into a single `VkError` message.
-pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
-    let msg = errors
-        .into_iter()
-        .map(|e| e.message)
-        .collect::<Vec<_>>()
-        .join(", ");
-    VkError::ApiErrors(msg.boxed())
-}
-
 /// Build standard GraphQL headers with an optional authorization token.
-pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
+pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static("vk"));
     headers.insert(
@@ -128,13 +118,12 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
         HeaderValue::from_static("application/vnd.github+json"),
     );
     if !token.is_empty() {
-        let value =
-            format!("Bearer {}", token.as_str())
-                .parse()
-                .map_err(|e| VkError::RequestContext {
-                    context: "parse Authorization header".to_string().boxed(),
-                    source: Box::new(e),
-                })?;
+        let value = format!("Bearer {}", token.as_str()).parse().map_err(|e| {
+            GraphQlError::RequestBuild {
+                context: "parse Authorization header".to_string().boxed(),
+                source: Box::new(e),
+            }
+        })?;
         headers.insert(AUTHORIZATION, value);
     }
     Ok(headers)
@@ -144,13 +133,35 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
 mod tests {
     //! Tests for the GraphQL client helpers.
 
-    use super::{
-        GraphQLError, Token, build_headers, handle_graphql_errors, operation_name, payload_snippet,
-        snippet,
-    };
+    use super::{Token, build_headers, operation_name, payload_snippet, snippet};
+    use crate::api::GraphQlError;
     use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+    use proptest::prelude::*;
     use rstest::rstest;
     use serde_json::json;
+
+    #[test]
+    fn invalid_authorization_value_retains_request_build_context() {
+        let error = build_headers(&Token::new("invalid\nheader"))
+            .expect_err("a newline in a token must reject Authorization");
+        assert!(
+            matches!(&error, GraphQlError::RequestBuild { context, .. } if context.as_ref() == "parse Authorization header"),
+            "invalid header must retain RequestBuild and its context: {error:?}"
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn snippets_are_character_bounded_for_unicode(text in any::<String>(), max in 0_usize..600) {
+            let result = snippet(&text, max);
+            let expected_max = if max == 0 { 0 } else { max + 3 };
+            prop_assert!(result.chars().count() <= expected_max,
+                "snippet exceeds {expected_max} characters for max {max}");
+            if text.chars().count() <= max {
+                prop_assert_eq!(result, text, "short text must remain unchanged");
+            }
+        }
+    }
 
     #[rstest]
     #[case("", 3, "")]
@@ -194,19 +205,6 @@ mod tests {
         assert!(!snip.contains("creds-000"));
         assert!(!snip.contains("private-456"));
         assert!(snip.contains("<redacted>"));
-    }
-
-    #[test]
-    fn handle_graphql_errors_joins_messages() {
-        let err = handle_graphql_errors(vec![
-            GraphQLError {
-                message: "one".to_string(),
-            },
-            GraphQLError {
-                message: "two".to_string(),
-            },
-        ]);
-        assert_eq!(err.to_string(), "API errors: one, two");
     }
 
     #[test]

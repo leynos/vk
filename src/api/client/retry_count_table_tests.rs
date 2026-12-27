@@ -1,9 +1,8 @@
 //! Request counts for each GraphQL retry failure class.
 
+use super::GraphQLClient;
 use super::tests::{create_test_server, payload_for};
-use super::{GraphQLClient, TransportFailure};
-use crate::VkError;
-use crate::api::RetryConfig;
+use crate::api::{GraphQlError, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use bytes::Bytes;
 use futures::FutureExt as _;
@@ -71,7 +70,7 @@ fn retry_config() -> RetryConfig {
 }
 
 /// A local build failure emits one transport-attempt metric and sends nothing.
-fn counted_build_failure() -> (VkError, usize) {
+fn counted_build_failure() -> (GraphQlError, usize) {
     let client =
         GraphQLClient::with_endpoint_retry("token", "ftp://invalid/graphql", None, retry_config())
             .expect("client stores endpoint until request construction");
@@ -107,7 +106,7 @@ fn counted_build_failure() -> (VkError, usize) {
     (error, 0)
 }
 
-async fn counted_http_failure(case: FailureCase) -> (VkError, usize) {
+async fn counted_http_failure(case: FailureCase) -> (GraphQlError, usize) {
     if matches!(case, FailureCase::Build) {
         return counted_build_failure();
     }
@@ -138,7 +137,7 @@ async fn counted_http_failure(case: FailureCase) -> (VkError, usize) {
     (error, count)
 }
 
-async fn counted_connection_failure() -> (VkError, usize) {
+async fn counted_connection_failure() -> (GraphQlError, usize) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback listener");
@@ -203,14 +202,8 @@ async fn failure_class_has_expected_request_count(
         );
     }
     if matches!(case, FailureCase::Build) {
-        let VkError::RequestContext { source, .. } = error else {
-            panic!("invalid endpoint must retain build context");
-        };
         assert!(
-            matches!(
-                source.downcast_ref::<TransportFailure>(),
-                Some(TransportFailure::Build(_))
-            ),
+            matches!(error, GraphQlError::RequestBuild { .. }),
             "invalid endpoint must fail during local construction"
         );
     }

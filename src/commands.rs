@@ -64,7 +64,7 @@ fn build_graphql_client(
         Ok(c) => Ok(c),
         Err(e) => {
             warn!("failed to create transcript: {e}");
-            GraphQLClient::new(token, None)
+            GraphQLClient::new(token, None).map_err(Into::into)
         }
     }
 }

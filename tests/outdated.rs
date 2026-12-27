@@ -5,11 +5,17 @@
 //! values, and CLI arguments to exercise precedence at the executable boundary.
 
 use assert_cmd::prelude::*;
+use http_body_util::Full;
+use hyper::{Response, StatusCode};
 use predicates::{prelude::*, str::contains};
 use rstest::rstest;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tokio::task;
 
 #[path = "support/capfs.rs"]
@@ -207,4 +213,180 @@ fn pr_outdated_output_cases(#[case] case: PrCase) {
 })]
 fn selected_file_output_cases(#[case] case: PrCase) {
     run_case(case);
+}
+
+/// The command must explain that it ignored data even for specialised errors.
+#[rstest]
+#[case::missing("NOT_FOUND", "pull request #1 not found")]
+#[case::limited("RATE_LIMITED", "rate limit")]
+#[tokio::test]
+async fn partial_response_diagnostics(#[case] kind: &str, #[case] expected: &str) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let response = serde_json::json!({
+        "data": {"repository": {"pullRequest": null}},
+        "errors": [{"type":kind,"path":["repository","pullRequest"],"message":"unavailable"}]
+    });
+    set_sequential_responder(&handler, vec![response.to_string(); 6]);
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "partial data must fail the command"
+    );
+    assert!(
+        diagnostic.contains(expected),
+        "lost the original error: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("partial data discarded"),
+        "missing partial data notice: {diagnostic}"
+    );
+}
+
+#[tokio::test]
+async fn retry_trace_omits_discarded_rate_limit_data() {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&requests);
+    *handler.lock().expect("configure responder") = Box::new(move |_request| {
+        let first = hits.fetch_add(1, Ordering::SeqCst) == 0;
+        let body = if first {
+            serde_json::json!({
+                "data": {"private": "secret-retry-log-marker"},
+                "errors": [{"type": "RATE_LIMITED", "message": "wait briefly"}]
+            })
+            .to_string()
+        } else {
+            "{}".to_owned()
+        };
+        Response::builder()
+            .status(if first {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_REQUEST
+            })
+            .header("retry-after", "0")
+            .header("Content-Type", "application/json")
+            .body(Full::from(body))
+            .expect("valid scripted response")
+    });
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("RUST_LOG", "warn")
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        requests.load(Ordering::SeqCst) >= 2,
+        "rate limit must trigger a retry"
+    );
+    assert!(
+        diagnostic.contains("retrying GraphQL query"),
+        "retry trace must be captured: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("partial data discarded"),
+        "retry trace must announce discarded data: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("secret-retry-log-marker"),
+        "retry trace must omit partial data: {diagnostic}"
+    );
+}
+
+const MALFORMED: &str =
+    r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#;
+const TRUNCATED: &str = r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1"#;
+const PREFIXED: &str =
+    r#")]}',{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#;
+
+/// Malformed problem lists must never reveal discarded response data.
+#[rstest]
+#[case::success(StatusCode::OK, MALFORMED)]
+#[case::permanent(StatusCode::BAD_REQUEST, MALFORMED)]
+#[case::server_wait(StatusCode::SERVICE_UNAVAILABLE, MALFORMED)]
+#[case::truncated_permanent(StatusCode::BAD_REQUEST, TRUNCATED)]
+#[case::truncated_server_wait(StatusCode::SERVICE_UNAVAILABLE, TRUNCATED)]
+#[case::prefixed_permanent(StatusCode::BAD_REQUEST, PREFIXED)]
+#[case::prefixed_server_wait(StatusCode::SERVICE_UNAVAILABLE, PREFIXED)]
+#[case::html_prefix(StatusCode::BAD_REQUEST, r#"<html>{"data":"secret-malformed-marker"}"#)]
+#[tokio::test]
+async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
+    #[case] status: StatusCode,
+    #[case] envelope: &'static str,
+) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&requests);
+    *handler.lock().expect("configure responder") = Box::new(move |_request| {
+        let first = hits.fetch_add(1, Ordering::SeqCst) == 0;
+        let response_status = if first {
+            status
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        let body = if first { envelope } else { "{}" };
+        Response::builder()
+            .status(response_status)
+            .header("retry-after", "0")
+            .body(Full::from(body))
+            .expect("valid scripted response")
+    });
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("RUST_LOG", "warn")
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "malformed response must fail");
+    let notice = if envelope == MALFORMED {
+        "partial data discarded"
+    } else {
+        "response body omitted"
+    };
+    assert!(
+        diagnostic.contains(notice),
+        "unsafe or missing data notice: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("secret-malformed-marker"),
+        "diagnostic must omit response data: {diagnostic}"
+    );
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        assert!(
+            diagnostic.contains("retrying GraphQL query"),
+            "no retry warning: {diagnostic}"
+        );
+        assert!(
+            requests.load(Ordering::SeqCst) >= 2,
+            "server wait must retry"
+        );
+    }
 }

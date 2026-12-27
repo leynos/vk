@@ -27,16 +27,15 @@ use super::CommentRef;
 // of the same name in scope of the derive; the shared alias supplies it.
 use crate::api::scalars::BigInt;
 use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
-use crate::{VkError, api::GraphQLClient};
+use crate::{MissingResource, VkError, api::GraphQLClient};
 use graphql_client::GraphQLQuery;
 
 /// Typed `ThreadForCommentQuery` operation: pages review threads (with their
 /// first 100 comments) so [`get_thread_id`] can locate the thread owning a
 /// comment database id.
 ///
-/// Uses the generated `ResponseData` directly: the fetcher trait below is the
-/// only consumer, its unit tests construct the generated types via [`tests`]
-/// helpers, and the integration stubs supply every selected field.
+/// The wire envelope requires both resource keys before handing the
+/// selected pull request to the generated decoder.
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",
@@ -58,7 +57,24 @@ pub(crate) struct ThreadForCommentQuery;
 pub(crate) struct ResolveReviewThreadMutation;
 
 /// One page of thread-for-comment data as returned by the API.
-pub(crate) type ThreadPage = thread_for_comment_query::ResponseData;
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct ThreadPage {
+    /// Null means inaccessible, while omission means a malformed response.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
+    repository: Option<ThreadRepository>,
+}
+
+/// Require the pull request key before decoding the generated connection.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ThreadRepository {
+    /// The pull request owning the selected review threads.
+    #[serde(
+        rename = "pullRequest",
+        deserialize_with = "crate::api::deserialize::present_or_null"
+    )]
+    pull_request: Option<thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequest>,
+}
+
 /// Generated review-thread connection used during thread lookup.
 type ReviewThreads =
     thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreads;
@@ -115,7 +131,9 @@ impl ReviewCommentsFetcher for GraphQLClient {
             number,
             after: query.after,
         };
-        self.run_operation::<ThreadForCommentQuery>(variables).await
+        self.run_operation_as::<ThreadForCommentQuery, ThreadPage>(variables)
+            .await
+            .map_err(|error| MissingResource::PullRequest(query.number).classify(error))
     }
 }
 
@@ -147,11 +165,12 @@ fn find_thread_in_page(
 }
 
 /// Extract review threads from a GraphQL response page.
-fn review_threads_from_page(data: ThreadPage) -> Result<ReviewThreads, VkError> {
-    data.repository
-        .and_then(|repository| repository.pull_request)
-        .map(|pull_request| pull_request.review_threads)
-        .ok_or_else(|| VkError::BadResponse("missing review threads".into()))
+fn review_threads_from_page(data: ThreadPage, number: u64) -> Result<ReviewThreads, VkError> {
+    let repository = data.repository.ok_or(MissingResource::Repository)?;
+    let pull_request = repository
+        .pull_request
+        .ok_or(MissingResource::PullRequest(number))?;
+    Ok(pull_request.review_threads)
 }
 
 /// Return the cursor for the next review-thread page, if one exists.
@@ -199,7 +218,7 @@ pub(crate) async fn get_thread_id(
     loop {
         pages_seen += 1;
         if page_limit_exceeded(pages_seen) {
-            return Err(page_limit_error());
+            return Err(page_limit_error().into());
         }
         let data = gql
             .fetch_review_comments(ReviewCommentsQuery {
@@ -209,14 +228,14 @@ pub(crate) async fn get_thread_id(
                 after: cursor.clone(),
             })
             .await?;
-        let threads = review_threads_from_page(data)?;
-        if let Some(nodes) = threads.nodes {
-            let (id, page_truncated) = find_thread_in_page(nodes, &target);
-            if let Some(id) = id {
-                return Ok(id);
-            }
-            comments_truncated |= page_truncated;
+        let threads = review_threads_from_page(data, reference.pull_number)?;
+        let (id, page_truncated) = threads
+            .nodes
+            .map_or((None, false), |nodes| find_thread_in_page(nodes, &target));
+        if let Some(id) = id {
+            return Ok(id);
         }
+        comments_truncated |= page_truncated;
         let Some(next) = next_thread_cursor(&threads.page_info, &mut cursor_history)? else {
             break;
         };
