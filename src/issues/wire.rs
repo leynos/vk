@@ -62,7 +62,7 @@ pub(super) fn issue_variables(
     Ok(issue_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number: i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?),
+        number: crate::api::scalars::graphql_number(number).ok_or(VkError::InvalidNumber)?,
     })
 }
 

@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use crate::bounded_http::{self, Pool, RetryCancelled};
+use crate::bounded_http::{self, Pool};
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -91,7 +91,7 @@ impl HyperHttp {
     /// built, so production traffic is always `https://`.
     pub(crate) fn new() -> Self {
         Self {
-            client: bounded_http::client(None, RetryCancelled::Enabled),
+            client: bounded_http::client(None),
         }
     }
 
@@ -281,6 +281,11 @@ pub(crate) mod fake {
             body: &serde_json::Value,
         ) -> &Self {
             self.queue_response(ReplyTarget::Rest, response_with(status, headers, body))
+        }
+
+        /// Supply raw bytes for protocol failures that JSON cannot represent.
+        pub(crate) fn reply_bytes(&self, body: Vec<u8>) -> &Self {
+            self.queue_response(ReplyTarget::Rest, Response::new(Bytes::from(body)))
         }
 
         /// Queue a transport failure.

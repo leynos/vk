@@ -466,6 +466,10 @@ reports whether they passed:
 vk watch https://github.com/leynos/vk/pull/191 --timeout 45m
 ```
 
+Pull request numbers must be between 1 and 2,147,483,647. Watch rejects a
+larger number before requesting an installation token. Workflow run IDs can
+exceed this limit.
+
 The command pins the head commit it first sees and observes that commit only.
 It polls GitHub, and when every check has finished it reads the checks once
 more before reporting, so a verdict is never based on a single read. If the

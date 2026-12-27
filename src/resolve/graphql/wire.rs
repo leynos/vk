@@ -102,7 +102,8 @@ impl ReviewCommentsFetcher for GraphQLClient {
         &self,
         query: ReviewCommentsQuery<'a>,
     ) -> Result<ThreadLookupPage, VkError> {
-        let number = i64::from(i32::try_from(query.number).map_err(|_| VkError::InvalidNumber)?);
+        let number =
+            crate::api::scalars::graphql_number(query.number).ok_or(VkError::InvalidNumber)?;
         let variables = thread_for_comment_query::Variables {
             owner: query.owner.to_string(),
             name: query.name.to_string(),

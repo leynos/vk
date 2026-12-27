@@ -52,13 +52,6 @@ pub(crate) struct ResponseMetadata {
     /// HTTP status received before body handling.
     pub status: u16,
     /// Original headers needed by quota-aware callers.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "issue #497 consumes failed-attempt quota headers after stacking"
-        )
-    )]
     pub headers: HeaderMap,
     /// Adapter clock observation for absolute server dates.
     pub observed: SystemTime,
@@ -81,13 +74,6 @@ pub(crate) struct GraphQlTransportError<E> {
     /// Adapter-owned error, including admission refusals.
     pub error: E,
     /// Present when response headers arrived before the failure.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "issue #497 consumes failed-attempt metadata after stacking"
-        )
-    )]
     pub response: Option<Box<ResponseMetadata>>,
 }
 

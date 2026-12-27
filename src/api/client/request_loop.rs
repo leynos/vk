@@ -125,26 +125,12 @@ pub(crate) enum SingleAttemptError<E> {
         /// Typed response or decoder failure.
         error: GraphQlError,
         /// Original status and headers for quota settlement.
-        #[cfg_attr(
-            not(test),
-            expect(
-                dead_code,
-                reason = "issue #497 consumes failed-attempt metadata after stacking"
-            )
-        )]
         response: Box<ResponseMetadata>,
     },
 }
 
 impl<E> SingleAttemptError<E> {
     /// Return received response facts even when the attempt failed.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "issue #497 consumes failed-attempt metadata after stacking"
-        )
-    )]
     pub(crate) fn response(&self) -> Option<&ResponseMetadata> {
         match self {
             Self::Transport(failure) => failure.response.as_deref(),

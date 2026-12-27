@@ -1,7 +1,7 @@
 //! Pin the posting origin and trust roots independently of the resolve client.
 
 use super::super::Failure;
-use crate::bounded_http::{self, Pool, RetryCancelled};
+use crate::bounded_http::{self, Pool};
 use http::{HeaderValue, Method, Request, header};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -28,7 +28,7 @@ impl Transport {
         let authorization = crate::github_request::bearer(token)
             .map_err(|_| Failure::authentication("token_file_invalid"))?;
 
-        let client = bounded_http::client(Some(connect_timeout), RetryCancelled::Disabled);
+        let client = bounded_http::client(Some(connect_timeout));
         Ok(Self {
             origin: origin.to_owned(),
             authorization,

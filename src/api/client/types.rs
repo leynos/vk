@@ -104,13 +104,14 @@ pub(super) struct GraphQLResponse<T> {
     /// Data returned by the operation, when present.
     pub(super) data: Option<T>,
     /// Errors reported by the GraphQL service, when present.
-    pub(super) errors: Option<Vec<GraphQlProblem>>,
+    #[serde(default)]
+    pub(super) errors: Vec<GraphQlProblem>,
 }
 
 impl GraphQLResponse<serde_json::Value> {
     /// Record nulls before discarding partial data, including indexed paths.
     pub(super) fn take_problems(&mut self) -> Vec<GraphQlProblem> {
-        let mut problems = self.errors.take().unwrap_or_default();
+        let mut problems = std::mem::take(&mut self.errors);
         for problem in &mut problems {
             problem.path_is_null = self
                 .data
@@ -228,7 +229,7 @@ mod property_tests {
             }
             let mut response = GraphQLResponse {
                 data: Some(data),
-                errors: Some(vec![problem(path)]),
+                errors: vec![problem(path)],
             };
             let actual = response.take_problems().first().expect("generated response has one problem").path_is_null;
             prop_assert_eq!(actual, expected, "path case {} resolved incorrectly", path_case);
