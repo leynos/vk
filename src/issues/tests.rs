@@ -46,8 +46,7 @@ async fn issue_query_sends_its_operation_and_variables() {
         );
         assert_eq!(request.pointer("/variables/number"), Some(&json!(42)));
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -60,8 +59,7 @@ async fn missing_issue_returns_a_semantic_error() {
     assert!(
         matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -78,8 +76,7 @@ async fn missing_issue_node_returns_a_semantic_error() {
     assert!(
         matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -92,6 +89,5 @@ async fn out_of_range_issue_number_does_not_send_a_request() {
 
     assert!(matches!(result, Err(VkError::InvalidNumber)));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

@@ -19,10 +19,7 @@ use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use tokio::{
-    task::JoinHandle,
-    time::{Duration, sleep},
-};
+use tokio::time::{Duration, sleep};
 
 /// Full body for a normal scripted response.
 pub(super) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
@@ -30,7 +27,9 @@ pub(super) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
 }
 
 /// Start a loopback server for the transport edge case under test.
-pub(super) fn start_loopback_server<F, Fut, B>(handler: F) -> (SocketAddr, JoinHandle<()>)
+pub(super) fn start_loopback_server<F, Fut, B>(
+    handler: F,
+) -> (SocketAddr, vk::test_utils::scripted_http::Listener)
 where
     F: Fn(Request<Incoming>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
@@ -44,9 +43,8 @@ where
     .expect("bind loopback server")
 }
 /// Stop a loopback stub after the client has completed its assertion path.
-pub(super) async fn stop_loopback_server(task: JoinHandle<()>) {
-    task.abort();
-    let _ = task.await;
+pub(super) async fn stop_loopback_server(task: vk::test_utils::scripted_http::Listener) {
+    task.shutdown().await;
 }
 /// Build deterministic retry settings for one loopback scenario.
 pub(super) fn loopback_retry(timeout: Duration) -> RetryConfig {

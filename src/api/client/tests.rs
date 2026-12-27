@@ -17,7 +17,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicUsize, Ordering},
 };
-use tokio::{task::JoinHandle, time::Duration};
+use tokio::time::Duration;
 
 fn start_server(responses: Vec<String>) -> TestClient {
     test_utils::start_server(responses)
@@ -63,7 +63,11 @@ struct ScriptedResp {
 
 fn start_server_scripted(
     script: Vec<ScriptedResp>,
-) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>) {
+) -> (
+    GraphQLClient,
+    vk::test_utils::scripted_http::Listener,
+    Arc<AtomicUsize>,
+) {
     let server = test_utils::test_http::start_scripted(
         script
             .into_iter()
@@ -78,8 +82,11 @@ fn start_server_scripted(
 }
 
 /// Capture the body sent by a typed pagination operation.
-pub(super) fn mock_server_with_capture() -> (GraphQLClient, Arc<Mutex<Vec<Value>>>, JoinHandle<()>)
-{
+pub(super) fn mock_server_with_capture() -> (
+    GraphQLClient,
+    Arc<Mutex<Vec<Value>>>,
+    vk::test_utils::scripted_http::Listener,
+) {
     let server =
         test_utils::test_http::start_scripted(vec![ScriptedReply::json(200, "{\"data\":{}}")]);
     (server.client, server.requests, server.join)
@@ -119,8 +126,7 @@ async fn run_payload_retries_missing_data() {
         serde_json::json!({"x": 1}),
         "retry should return successful data"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 #[tokio::test]
 async fn run_payload_retries_on_5xx_then_succeeds() {
@@ -144,8 +150,7 @@ async fn run_payload_retries_on_5xx_then_succeeds() {
         serde_json::json!({"x": 1}),
         "retry should return successful data"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 #[tokio::test]
 async fn run_payload_retries_html_5xx_then_succeeds() {
@@ -172,8 +177,7 @@ async fn run_payload_retries_html_5xx_then_succeeds() {
         "retry should return successful data"
     );
     assert!(hits.load(Ordering::SeqCst) >= 2, "expected at least 2 hits");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 // NOTE: the string-based `fetch_page` and its non-object-variables guard were
 // removed with the `run_query` surface; typed `Variables` structs are objects
@@ -230,6 +234,5 @@ async fn run_payload_retains_status_when_response_body_times_out() {
         2,
         "one retry should follow the timed-out body"
     );
-    server_task.abort();
-    let _ = server_task.await;
+    server_task.shutdown().await;
 }

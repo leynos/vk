@@ -58,14 +58,44 @@ impl ScriptedReply {
     }
 }
 
-/// Serve requests on an ephemeral loopback port until the task is aborted.
+/// Own the listener and signal cancellation when the fixture goes out of scope.
+pub struct Listener {
+    /// Signal the listener to stop accepting requests.
+    stop: tokio::sync::oneshot::Sender<()>,
+    /// Own the listener and its connection set.
+    task: JoinHandle<()>,
+}
+
+impl Listener {
+    /// Close the listener and await all connection tasks.
+    /// For example, `listener.shutdown().await` also closes pooled sockets.
+    ///
+    /// # Panics
+    ///
+    /// Resumes a failed responder assertion in the calling test.
+    pub async fn shutdown(self) {
+        let _ = self.stop.send(());
+        propagate(self.task.await);
+    }
+}
+
+/// Never turn a responder assertion into an apparently successful test.
+fn propagate(result: Result<(), tokio::task::JoinError>) {
+    if let Err(error) = result
+        && error.is_panic()
+    {
+        std::panic::resume_unwind(error.into_panic());
+    }
+}
+
+/// Serve requests on an ephemeral loopback port until shutdown.
 ///
 /// # Errors
 ///
 /// Returns listener bind and address errors to the test caller.
 /// For example, a command test supplies a closure that returns a JSON
 /// response and receives both its loopback address and cancellable task.
-pub fn serve_loopback<H, F, B>(handler: H) -> io::Result<(SocketAddr, JoinHandle<()>)>
+pub fn serve_loopback<H, F, B>(handler: H) -> io::Result<(SocketAddr, Listener)>
 where
     H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
     F: Future<Output = Response<B>> + Send + 'static,
@@ -77,10 +107,12 @@ where
     let address = listener.local_addr()?;
     let listener = TcpListener::from_std(listener)?;
     let handler = Arc::new(handler);
+    let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
+                _ = &mut stopped => break,
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { break };
                     let handler = Arc::clone(&handler);
@@ -93,11 +125,34 @@ where
                             .serve_connection(TokioIo::new(stream), service).await;
                     });
                 }
-                _ = connections.join_next(), if !connections.is_empty() => {}
+                Some(result) = connections.join_next(), if !connections.is_empty() => propagate(result),
             }
         }
+        connections.abort_all();
+        while let Some(result) = connections.join_next().await {
+            propagate(result);
+        }
     });
-    Ok((address, task))
+    Ok((address, Listener { stop, task }))
+}
+
+/// Distinguish malformed JSON from a request that exceeds the fixture budget.
+async fn capture(request: Request<Incoming>) -> Result<Value, StatusCode> {
+    let body = Limited::new(request.into_body(), MAX_REQUEST_BYTES)
+        .collect()
+        .await
+        .map_err(|error| {
+            if error.is::<http_body_util::LengthLimitError>() {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::BAD_REQUEST
+            }
+        })?
+        .to_bytes();
+    if body.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)
 }
 
 /// Running scripted server with request history.
@@ -106,10 +161,10 @@ pub struct ScriptedServer {
     pub address: SocketAddr,
     /// Number of requests received.
     pub hits: Arc<AtomicUsize>,
-    /// JSON request bodies in arrival order.
+    /// JSON bodies in request order, with null for pending or invalid bodies.
     pub requests: Arc<Mutex<Vec<Value>>>,
     /// The server task, aborted when the test ends.
-    pub join: JoinHandle<()>,
+    pub join: Listener,
 }
 
 impl ScriptedServer {
@@ -145,17 +200,31 @@ impl ScriptedServer {
             let received = Arc::clone(&received);
             let fallback = fallback.clone();
             async move {
-                let ordinal = count.fetch_add(1, Ordering::SeqCst);
-                let body = Limited::new(request.into_body(), MAX_REQUEST_BYTES)
-                    .collect()
-                    .await;
-                if let Ok(body) = body
-                    && let Ok(value) = serde_json::from_slice(&body.to_bytes())
-                {
-                    received
+                // Reserve a slot before reading so a slower first body cannot
+                // move behind a later request in the capture log.
+                let ordinal = {
+                    let mut log = received
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(value);
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let index = log.len();
+                    log.push(Value::Null);
+                    count.fetch_add(1, Ordering::SeqCst);
+                    index
+                };
+                let value = match capture(request).await {
+                    Ok(value) => value,
+                    Err(status) => {
+                        let mut response = Response::new(Full::new(Bytes::new()));
+                        *response.status_mut() = status;
+                        return response;
+                    }
+                };
+                if let Some(slot) = received
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_mut(ordinal)
+                {
+                    *slot = value;
                 }
                 let reply = script.get(ordinal).cloned().unwrap_or(fallback);
                 Response::builder()
@@ -197,11 +266,70 @@ impl ScriptedServer {
             .clone()
     }
 
-    /// Abort and await the listener task after test assertions.
+    /// Stop the listener and await all connections after test assertions.
     /// For example, a request using the same client after shutdown fails because
     /// the listener and its active connections have closed.
     pub async fn shutdown(self) {
-        self.join.abort();
-        let _ = self.join.await;
+        self.join.shutdown().await;
+    }
+}
+
+/// Drive the same listener on a private runtime while a test blocks on a CLI.
+pub struct ProcessListener {
+    /// Loopback address to pass to the child process.
+    pub address: SocketAddr,
+    /// Signal the listener to stop accepting requests.
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    /// Drive the runtime until shutdown completes.
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ProcessListener {
+    /// Start a server that outlives synchronous child process calls.
+    /// For example, `ProcessListener::start(handler)?` serves until dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns runtime, socket or worker creation errors.
+    pub fn start<H, F, B>(handler: H) -> io::Result<Self>
+    where
+        H: Fn(Request<Incoming>) -> F + Send + Sync + 'static,
+        F: Future<Output = Response<B>> + Send + 'static,
+        B: hyper::body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (address, listener) = {
+            let _guard = runtime.enter();
+            serve_loopback(handler)?
+        };
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let worker = std::thread::Builder::new().spawn(move || {
+            runtime.block_on(async {
+                let _ = stopped.await;
+                listener.shutdown().await;
+            });
+        })?;
+        Ok(Self {
+            address,
+            stop: Some(stop),
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for ProcessListener {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        if let Err(payload) = worker.join()
+            && !std::thread::panicking()
+        {
+            std::panic::resume_unwind(payload);
+        }
     }
 }

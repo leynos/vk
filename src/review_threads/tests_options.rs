@@ -52,8 +52,7 @@ async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_cl
     let ids: Vec<_> = threads.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["t1", "t2"]);
     assert_eq!(hits.load(Ordering::SeqCst), 3);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -100,8 +99,7 @@ async fn accepts_max_i32_number(repo: RepoInfo) {
         1,
         "unexpected number of HTTP calls"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -139,8 +137,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
     .await
     .expect("fetch threads");
     assert_eq!(all.len(), 2);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 
     let TestClient { client, join, .. } = start_server(vec![body]);
     let unresolved_only = fetch_review_threads_with_options(
@@ -156,8 +153,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
     .expect("fetch threads");
     assert_eq!(unresolved_only.len(), 1);
     assert!(unresolved_only.first().is_some_and(|t| !t.is_resolved));
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -229,8 +225,7 @@ async fn fetch_review_threads_with_options_filters_outdated(
         assert!(ids.contains(&expected));
     }
     assert_eq!(hits.load(Ordering::SeqCst), expected_hits);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -256,6 +251,5 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
         bodies,
         (0..=100).map(|i| format!("c{i}")).collect::<Vec<_>>()
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

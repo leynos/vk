@@ -11,7 +11,7 @@ use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use tokio::task::JoinHandle;
+
 use vk::test_utils::scripted_http::serve_loopback;
 
 /// Mutable handler invoked for each incoming request.
@@ -19,12 +19,12 @@ pub type Handler = Arc<Mutex<Box<dyn FnMut(&Request<Incoming>) -> Response<Full<
 
 /// Handle for stopping a listener and all its connections.
 pub struct ShutdownHandle {
-    join: JoinHandle<()>,
+    join: vk::test_utils::scripted_http::Listener,
 }
 
 impl ShutdownHandle {
     /// Wrap the task returned by the shared loopback listener.
-    pub(super) fn new(join: JoinHandle<()>) -> Self {
+    pub(super) fn new(join: vk::test_utils::scripted_http::Listener) -> Self {
         Self { join }
     }
 
@@ -32,8 +32,7 @@ impl ShutdownHandle {
     /// For example, `shutdown().await` finishes before the test returns and
     /// leaves no pooled request connection running.
     pub async fn shutdown(self) {
-        self.join.abort();
-        let _ = self.join.await;
+        self.join.shutdown().await;
     }
 }
 

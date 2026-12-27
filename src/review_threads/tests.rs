@@ -116,12 +116,13 @@ async fn missing_nodes_are_treated_as_empty(
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await;
     assert!(result.expect("missing nodes are empty").is_empty());
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
-#[test]
-fn thread_for_comment_returns_slice_starting_at_id() {
+#[rstest]
+#[case(1, 2)]
+#[case(2, 1)]
+fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
     let threads = vec![ReviewThread {
         comments: CommentConnection {
             nodes: vec![
@@ -139,10 +140,14 @@ fn thread_for_comment_returns_slice_starting_at_id() {
         },
         ..Default::default()
     }];
-    let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    let thread = thread_for_comment(threads, id).expect("thread present");
+    assert_eq!(thread.comments.nodes.len(), expected, "remaining comments");
     let body = thread.comments.nodes.first().map(|c| c.body.as_str());
-    assert_eq!(body, Some("second"));
+    assert_eq!(
+        body,
+        Some(if id == 2 { "second" } else { "" }),
+        "matched comment starts the slice"
+    );
 }
 
 #[test]
@@ -191,30 +196,6 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 }
 
 #[rstest]
-#[case(1, 2)]
-#[case(2, 1)]
-fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
-    let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    }];
-    let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
-}
-
-#[rstest]
 #[case::empty("")]
 #[case::whitespace(" ")]
 #[tokio::test]
@@ -237,8 +218,7 @@ async fn comment_path_validation_error(
         }
         other => panic!("unexpected error: {other}"),
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -265,8 +245,7 @@ async fn null_comment_path_is_error(
     assert_eq!(status, 200);
     assert!(message.contains("comments.nodes[0].path"), "{message}");
     assert!(snippet.contains("reviewThreads"), "{snippet}");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[test]

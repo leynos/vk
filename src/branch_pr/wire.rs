@@ -368,7 +368,6 @@ mod tests {
                 Some(&serde_json::Value::Null)
             );
         }
-        join.abort();
-        let _ = join.await;
+        join.shutdown().await;
     }
 }
