@@ -6,8 +6,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use super::{RecordingSink, ScriptedSource, limits, snapshot};
-use crate::watch::clock::Clock as _;
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::clock::Clock as _;
+use crate::github_app::clock::fake::FakeClock;
 use crate::watch::observe::{Feeds, NoHints, observe};
 use crate::watch::reducer::{Outcome, Stop};
 use crate::watch::snapshot::CheckState;

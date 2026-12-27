@@ -8,11 +8,11 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::{Refusal, SubscriptionId, refusal, subscribe};
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
-use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
-use crate::watch::budget::{Budget, DeferralReason};
-use crate::watch::http::HttpError;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
+use crate::github_app::budget::fake::{ClosedBudget, OpenBudget};
+use crate::github_app::budget::{Budget, DeferralReason};
+use crate::github_app::http::HttpError;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::reducer::StreamLoss;
 
 /// Web address of the pull request subscribed to.

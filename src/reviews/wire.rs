@@ -21,14 +21,13 @@ use crate::{PageInfo, User};
 /// Typed `ReviewsQuery` operation: the paginated pull-request review listing.
 ///
 /// The response is decoded into the hand-written [`ReviewData`] via
-/// [`GraphQLClient::paginate_operation_as`] rather than the generated
+/// [`paginate_operation_as`](crate::api::paginate_operation_as) rather than the generated
 /// `ResponseData` because the schema types `state` as the enum
 /// `PullRequestReviewState`, whereas the public [`PullRequestReview::state`] is
 /// a `String` that must preserve the wire value verbatim (including any future
 /// or unknown state). Decoding into the hand-written struct avoids an
 /// enum round-trip while still validating the query at compile time.
 ///
-/// [`GraphQLClient::paginate_operation_as`]: crate::GraphQLClient::paginate_operation_as
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",

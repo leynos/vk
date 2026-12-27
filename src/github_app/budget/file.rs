@@ -1,6 +1,6 @@
 //! The production budget: admission against the shared ledger file.
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -11,9 +11,9 @@ use super::{
     Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, Pause, RateReport,
     Reservation,
 };
-use crate::watch::clock::Clock;
-use crate::watch::http::REQUEST_TIMEOUT;
-use crate::watch::telemetry;
+use crate::github_app::clock::Clock;
+use crate::github_app::http::REQUEST_TIMEOUT;
+use crate::github_app::telemetry;
 
 /// Most requests in flight at once against one allowance.
 const MAX_IN_FLIGHT: usize = 4;
@@ -30,7 +30,10 @@ const BUSY_PAUSE_MAX: Duration = Duration::from_millis(400);
 /// for at least a minute.
 const UNSPECIFIED_PAUSE: Duration = Duration::from_secs(60);
 
-/// Allowance that watch never spends, by API family.
+/// Counter that makes this process's reservations distinct across budgets.
+static NEXT_LEASE: AtomicU64 = AtomicU64::new(0);
+
+/// Allowance that App commands never spend, by API family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reserves {
     /// REST calls kept back.
@@ -49,8 +52,6 @@ pub(crate) struct FileBudget<'a, C> {
     owner: String,
     /// Allowance kept back.
     reserves: Reserves,
-    /// Counter that makes this process's reservations distinct.
-    next_lease: Cell<u64>,
 }
 
 impl<'a, C: Clock> FileBudget<'a, C> {
@@ -66,7 +67,6 @@ impl<'a, C: Clock> FileBudget<'a, C> {
             clock,
             owner: format!("{api_host}|{app_id}"),
             reserves,
-            next_lease: Cell::new(0),
         }
     }
 
@@ -111,9 +111,8 @@ impl<'a, C: Clock> FileBudget<'a, C> {
 
     /// A reservation for one unit, distinct from every other this process
     /// or another has made.
-    fn lease(&self, now: DateTime<Utc>) -> Lease {
-        let sequence = self.next_lease.get();
-        self.next_lease.set(sequence.wrapping_add(1));
+    fn lease(now: DateTime<Utc>) -> Lease {
+        let sequence = NEXT_LEASE.fetch_add(1, Ordering::Relaxed);
         Lease {
             id: format!("{}-{sequence}", std::process::id()),
             cost: 1,
@@ -125,7 +124,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
     fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let now = self.clock.now();
         let key = self.key(bucket);
-        let lease = self.lease(now);
+        let lease = Self::lease(now);
         let lease_id = lease.id.clone();
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {

@@ -8,8 +8,8 @@ use std::time::Duration;
 use rstest::rstest;
 
 use super::{Answer, RecordingSink, ScriptedSource, limits, snapshot};
-use crate::watch::clock::Clock as _;
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::clock::Clock as _;
+use crate::github_app::clock::fake::FakeClock;
 use crate::watch::observe::{Feeds, Hints, Limits, Observation, SAFETY_MIN, observe};
 use crate::watch::reducer::{
     Outcome, Progress, Stop, StreamLoss, StreamPolicy, StreamSignal, Transport, Verdict,

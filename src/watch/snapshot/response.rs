@@ -3,9 +3,9 @@
 use http::{Response, StatusCode};
 use hyper::body::Bytes;
 
-use crate::watch::api::ApiError;
-use crate::watch::budget::is_rate_limited;
-use crate::watch::http::HttpError;
+use crate::github_app::api::ApiError;
+use crate::github_app::budget::is_rate_limited;
+use crate::github_app::http::HttpError;
 use crate::watch::reducer::FetchFailure;
 
 /// Return what GitHub answered, whatever its status, once a later request

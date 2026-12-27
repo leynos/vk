@@ -57,6 +57,9 @@
   selected token-file pool for `vk reply` and amends ADR 004.
 - [ADR 0007](adrs/adr-0007-project-one-review-timeline.md) proposes a shared
   review timeline for all output modes.
+- [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md) records
+  shared GitHub App sign-in, per-command permissions, and identity selection for
+  `pr`, `issue`, and `resolve`, plus the `--message` restriction for `resolve`.
 
 ## Migration guides
 
@@ -94,6 +97,9 @@
     Records the living plan for the stand-alone CI observation command.
   - [Support token-file pools for `vk reply`][execplan-474]:
     Records the living plan for explicit pool selection in the reply command.
+  - [Authenticate commands as the GitHub App](execplans/issue-469-authenticate-vk-pr-vk-issue-and-vk-resolve-as-the-github-app.md):
+    Records the plan for sharing App authentication with `pr`, `issue`, and
+    `resolve`.
 
 [execplan-474]: execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md
 

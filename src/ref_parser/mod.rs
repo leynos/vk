@@ -9,7 +9,8 @@ mod tests;
 
 pub(crate) use git::{current_branch_impl, repo_from_fetch_head_impl, repo_from_origin_impl};
 
-use parse::{GITHUB_RE, ResourceType, parse_reference, strip_git_suffix};
+use parse::{ResourceType, parse_discussion_fragment, parse_reference};
+pub use parse::{parse_fragment_only, parse_repo_str};
 
 /// Fragment prefix for discussion comment IDs in GitHub URLs.
 const DISCUSSION_FRAGMENT: &str = "#discussion_r";
@@ -61,44 +62,6 @@ impl<'a> From<&'a str> for DefaultRepo<'a> {
     fn from(s: &'a str) -> Self {
         Self(Some(s))
     }
-}
-
-/// Parse a repository string into owner and name components.
-///
-/// Accepts GitHub URLs (`github.com[/:]owner/repo[.git]`) or short format
-/// (`owner/repo`).
-///
-/// # Examples
-///
-/// ```
-/// # use vk::ref_parser::parse_repo_str;
-/// let repo = parse_repo_str("owner/repo").expect("valid owner/repo string");
-/// assert_eq!(repo.owner, "owner");
-/// assert_eq!(repo.name, "repo");
-/// ```
-pub fn parse_repo_str(repo: &str) -> Option<RepoInfo> {
-    let re = GITHUB_RE.as_ref().ok()?;
-    let Some(caps) = re.captures(repo) else {
-        return parse_short_repo(repo);
-    };
-    let owner = caps.name("owner")?.as_str().to_owned();
-    let name = strip_git_suffix(caps.name("repo")?.as_str()).to_owned();
-    Some(RepoInfo { owner, name })
-}
-
-/// Parse the short `owner/repo` form, which must contain exactly one slash.
-fn parse_short_repo(repo: &str) -> Option<RepoInfo> {
-    if repo.chars().filter(|&c| c == '/').count() != 1 {
-        return None;
-    }
-    let (owner, name_part) = repo.split_once('/')?;
-    if owner.is_empty() || name_part.is_empty() {
-        return None;
-    }
-    Some(RepoInfo {
-        owner: owner.to_owned(),
-        name: strip_git_suffix(name_part).to_owned(),
-    })
 }
 
 /// Parse an issue reference into repository and issue number.
@@ -177,22 +140,6 @@ pub fn parse_pr_reference<'a>(
     parse_reference(input, default_repo.into(), ResourceType::PullRequest, None)
 }
 
-/// Parse a discussion fragment from the input, returning the base string and optional comment ID.
-///
-/// If the input contains `#discussion_r`, splits at that point and parses the numeric ID.
-/// Returns the base URL/reference and `Some(comment_id)` when a valid fragment is present,
-/// or the original input and `None` when no fragment exists.
-fn parse_discussion_fragment(input: &str) -> Result<(&str, Option<u64>), VkError> {
-    match input.split_once(DISCUSSION_FRAGMENT) {
-        Some((base, id)) if !id.is_empty() => {
-            let cid = id.parse().map_err(|_| VkError::InvalidRef)?;
-            Ok((base, Some(cid)))
-        }
-        Some(_) => Err(VkError::InvalidRef),
-        None => Ok((input, None)),
-    }
-}
-
 /// Parse a pull request reference with an optional discussion fragment.
 ///
 /// Accepts either a full GitHub URL or a bare number (using `default_repo`),
@@ -239,27 +186,4 @@ pub fn parse_pr_thread_reference<'a>(
 /// ```
 pub fn is_fragment_only(input: &str) -> bool {
     input.starts_with(DISCUSSION_FRAGMENT)
-}
-
-/// Extract the comment ID from a fragment-only input.
-///
-/// # Examples
-///
-/// ```
-/// # use vk::ref_parser::parse_fragment_only;
-/// assert_eq!(parse_fragment_only("#discussion_r123").expect("valid fragment"), 123);
-/// ```
-///
-/// # Errors
-///
-/// Returns [`VkError::InvalidRef`] if the fragment is malformed or the ID is
-/// not a valid number.
-pub fn parse_fragment_only(input: &str) -> Result<u64, VkError> {
-    let id_str = input
-        .strip_prefix(DISCUSSION_FRAGMENT)
-        .ok_or(VkError::InvalidRef)?;
-    if id_str.is_empty() {
-        return Err(VkError::InvalidRef);
-    }
-    id_str.parse().map_err(|_| VkError::InvalidRef)
 }

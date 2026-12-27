@@ -51,7 +51,7 @@ pub(crate) fn page_limit_error() -> VkError {
 ///
 /// `graphql_client` renders each operation's variables as a typed struct, so
 /// cursor injection cannot mutate an untyped JSON map. Paginated operations
-/// implement this trait so [`super::GraphQLClient::paginate_operation_as`] can
+/// implement this trait so [`paginate_operation_as`](crate::api::paginate_operation_as) can
 /// advance the cursor between pages without knowing the concrete variables
 /// type.
 ///

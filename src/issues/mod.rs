@@ -8,6 +8,7 @@
 //! public [`Issue`] domain type and the [`fetch_issue`] entry point, and speaks
 //! only that type across the boundary.
 
+use crate::api::GraphqlExecutor;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, VkError};
 
@@ -33,6 +34,15 @@ pub struct Issue {
 /// fails, or the response is malformed or reports no such issue.
 pub async fn fetch_issue(
     client: &GraphQLClient,
+    repo: &RepoInfo,
+    number: u64,
+) -> Result<Issue, VkError> {
+    fetch_issue_with(client, repo, number).await
+}
+
+/// Fetch a single issue through any GraphQL executor.
+pub(crate) async fn fetch_issue_with<E: GraphqlExecutor + ?Sized>(
+    client: &E,
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Issue, VkError> {

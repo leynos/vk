@@ -5,7 +5,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::fetch;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::snapshot::fixtures::{HEAD, check_run, page};
 use crate::watch::snapshot::{CheckKind, CheckState, Completeness, IncompleteReason};
 
