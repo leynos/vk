@@ -1,13 +1,14 @@
 //! Bounded metrics for the GraphQL HTTP transport.
 //!
-//! The transport owns these observations because it alone distinguishes HTTP,
-//! timeout, transport, body-read, and body-limit outcomes. Labels are fixed
-//! classifications rather than request data, keeping tokens, payloads, URLs,
-//! operation names, and response content out of metric cardinality.
+//! The direct client injects this recorder into its HTTP adapter. The adapter
+//! reports bounded attempt outcomes; this module selects stable metric labels
+//! without putting tokens, payloads, URLs, or response content in cardinality.
 
 use metrics::{Unit, counter, histogram};
 use tokio::time::Instant;
 use tracing::Span;
+
+use super::port::{AttemptOutcome, AttemptRecorder};
 
 /// Metric counting GraphQL transport attempts.
 const REQUEST_COUNT: &str = "vk.api.graphql_transport.requests.total";
@@ -65,7 +66,7 @@ pub(super) fn record_retry() {
 }
 
 /// Record a traversal stopped by the GraphQL pagination page limit.
-pub(super) fn record_page_limit() {
+pub(in crate::api) fn record_page_limit() {
     counter!(
         description: "Count GraphQL paginations stopped by the configured page limit.",
         PAGE_LIMIT_COUNT
@@ -73,34 +74,7 @@ pub(super) fn record_page_limit() {
     .increment(1);
 }
 
-/// Outcome of one GraphQL transport attempt expressed with bounded labels.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum GraphQLAttemptOutcome {
-    /// The HTTP exchange completed with a response status.
-    Response {
-        /// HTTP status returned by the server.
-        status: u16,
-    },
-    /// The whole-exchange deadline expired.
-    Timeout {
-        /// Status received before the deadline elapsed, if response headers arrived.
-        status: Option<u16>,
-    },
-    /// Request construction or the transport failed before a response arrived.
-    TransportFailure,
-    /// Reading a response body failed after headers arrived.
-    BodyReadFailure {
-        /// HTTP status returned before the body read failed.
-        status: u16,
-    },
-    /// The response body exceeded the configured byte limit.
-    BodyLimitFailure {
-        /// HTTP status returned before the limit was exceeded.
-        status: u16,
-    },
-}
-
-impl GraphQLAttemptOutcome {
+impl AttemptOutcome {
     /// Return the fixed metric labels for this outcome.
     fn labels(self) -> (&'static str, &'static str, &'static str) {
         match self {
@@ -119,7 +93,7 @@ impl GraphQLAttemptOutcome {
 use crate::http_status::status_class;
 
 /// Record the current attempt with its duration and bounded labels.
-pub(super) fn record_transport_attempt(started_at: Instant, outcome: GraphQLAttemptOutcome) {
+fn record_transport_attempt(started_at: Instant, outcome: AttemptOutcome) {
     let (outcome, status_class, failure_category) = outcome.labels();
     Span::current().record("outcome", outcome);
     Span::current().record("status_class", status_class);
@@ -143,6 +117,15 @@ pub(super) fn record_transport_attempt(started_at: Instant, outcome: GraphQLAtte
     .record(started_at.elapsed().as_secs_f64());
 }
 
+/// Production metrics recorder selected at client assembly.
+pub(super) struct MetricsRecorder;
+
+impl AttemptRecorder for MetricsRecorder {
+    fn record(&self, started_at: Instant, outcome: AttemptOutcome) {
+        record_transport_attempt(started_at, outcome);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Tests for GraphQL transport metrics.
@@ -157,14 +140,14 @@ mod tests {
     use rstest::rstest;
 
     #[rstest]
-    #[case(GraphQLAttemptOutcome::Response { status: 200 })]
-    #[case(GraphQLAttemptOutcome::Response { status: 503 })]
-    #[case(GraphQLAttemptOutcome::Timeout { status: None })]
-    #[case(GraphQLAttemptOutcome::Timeout { status: Some(503) })]
-    #[case(GraphQLAttemptOutcome::TransportFailure)]
-    #[case(GraphQLAttemptOutcome::BodyReadFailure { status: 503 })]
-    #[case(GraphQLAttemptOutcome::BodyLimitFailure { status: 503 })]
-    fn records_bounded_metrics_for_each_transport_outcome(#[case] attempt: GraphQLAttemptOutcome) {
+    #[case(AttemptOutcome::Response { status: 200 })]
+    #[case(AttemptOutcome::Response { status: 503 })]
+    #[case(AttemptOutcome::Timeout { status: None })]
+    #[case(AttemptOutcome::Timeout { status: Some(503) })]
+    #[case(AttemptOutcome::TransportFailure)]
+    #[case(AttemptOutcome::BodyReadFailure { status: 503 })]
+    #[case(AttemptOutcome::BodyLimitFailure { status: 503 })]
+    fn records_bounded_metrics_for_each_transport_outcome(#[case] attempt: AttemptOutcome) {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         let (outcome, status_class, failure_category) = attempt.labels();
@@ -197,14 +180,14 @@ mod tests {
         #[test]
         fn status_and_outcome_labels_stay_within_the_documented_sets(status in any::<u16>()) {
             let outcomes = [
-                GraphQLAttemptOutcome::Response { status },
-                GraphQLAttemptOutcome::Timeout { status: None },
-                GraphQLAttemptOutcome::Timeout {
+                AttemptOutcome::Response { status },
+                AttemptOutcome::Timeout { status: None },
+                AttemptOutcome::Timeout {
                     status: Some(status),
                 },
-                GraphQLAttemptOutcome::TransportFailure,
-                GraphQLAttemptOutcome::BodyReadFailure { status },
-                GraphQLAttemptOutcome::BodyLimitFailure { status },
+                AttemptOutcome::TransportFailure,
+                AttemptOutcome::BodyReadFailure { status },
+                AttemptOutcome::BodyLimitFailure { status },
             ];
             for outcome in outcomes {
                 let (outcome, status_class, failure_category) = outcome.labels();

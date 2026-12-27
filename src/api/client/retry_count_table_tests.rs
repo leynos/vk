@@ -68,7 +68,7 @@ fn retry_config() -> RetryConfig {
     RetryConfig {
         attempts: 1,
         base_delay: Duration::from_millis(1),
-        request_timeout: Duration::from_millis(100),
+        request_timeout: Duration::from_secs(1),
         jitter: false,
     }
 }
@@ -77,6 +77,9 @@ async fn counted_http_failure(case: FailureCase) -> (GraphQlError, usize) {
     let (mut client, join, requests) =
         create_test_server(move |_| async move { Ok::<_, Infallible>(response(case)) });
     client.retry = retry_config();
+    if matches!(case, FailureCase::Timeout) {
+        client.retry.request_timeout = Duration::from_millis(100);
+    }
     if matches!(case, FailureCase::Build) {
         let error = GraphQLClient::with_endpoint_retry(
             "token",

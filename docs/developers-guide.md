@@ -560,17 +560,46 @@ allowance. The loop charges late wake-ups against server-directed waits. Use
 Tokio's paused runtime and `advance` to test elapsed time and sleeps together
 without waiting for a real timer.
 
-`src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
-bespoke GraphQL client. It supports HTTPS for production endpoints and plain
-HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the retry loop using `backon` delays;
-the transport only executes one HTTP attempt and returns typed `GraphQlError`
-failures. The parser in `src/api/client/operation_kind.rs` permits retries only
-for a matched named query; unknown operations use a single attempt. Ordinary
-completed HTTP status failures retain a numeric status in
-`GraphQlError::HttpStatus`. A rate limit or HTTP 5xx with a server-directed
-wait retains the numeric status in a distinct typed `GraphQlError` variant. The
-command adapter preserves its established `VkError::RequestContext` diagnostic.
+`src/api/client/port.rs` defines one bounded GraphQL HTTP attempt. An adapter
+receives payload, operation, and deadline, then returns status, original
+headers, bounded bytes, and its wall-clock observation. If headers arrive
+before an attempt fails, the port's typed error retains status, headers, and
+that observation. `run_payload_once` retains the same metadata when
+classification or decoding fails. Quota-aware callers can inspect the metadata
+on either failure path without parsing an error message or logging header
+values. The direct `src/api/client/transport.rs` adapter owns the pooled
+Hyper/rustls client, credential headers, and HTTP body collection. It supports
+HTTPS for production and plain HTTP for loopback tests. Its injected wall clock
+retains the header observation for metadata, then reads the injected clock
+after body collection and response observation to interpret absolute reset and
+`Retry-After` dates. Relative `Retry-After` seconds retain their duration.
+Failed body reads use the same decision-time clock without losing header
+metadata. Watch can use the same port after quota admission. No adapter owns
+GraphQL retry, transcript, or completed-response decoding policy.
+
+The direct transport sends a POST built in `transport_request.rs` and accepts
+an injected attempt recorder. The command assembly validates credentials, opens
+an optional `PreparedTranscript`, then constructs the client. Client
+constructors accept that prepared sink and do not touch the filesystem. The
+response observer receives a bounded response through the port before status
+classification; the direct transcript sink and a caller's quota observer can
+record it without relying on the client's private response wrapper. The direct
+client selects its metrics recorder at assembly. Crate callers can pass a
+prepared transcript and a custom attempt recorder together through
+`ClientRecording` to `GraphQLClient::from_parts`. The recorder uses only fixed
+outcome labels, never original response headers or request data.
+
+`src/api/client/http.rs` classifies completed status and rate failures,
+retaining structured GraphQL problems and discarding partial data from logs.
+`src/api/client/decoder.rs` decodes successful envelopes without transport or
+retry effects. `src/api/client/request_loop.rs` composes the port, optional
+observer, classifier, decoder, and `backon` read retries. The parser in
+`src/api/client/operation_kind.rs` permits retries only for a matched named
+query; unknown operations use a single attempt. Ordinary completed HTTP status
+failures retain a numeric status in `GraphQlError::HttpStatus`. A rate limit or
+HTTP 5xx with a server-directed wait retains the numeric status in a distinct
+typed `GraphQlError` variant. The command adapter preserves its established
+`VkError::RequestContext` diagnostic.
 
 The GraphQL pool disables Hyper's implicit cancelled-request replay. The
 client's operation-aware loop is the only owner of GraphQL retries, so a
@@ -582,18 +611,18 @@ future. Response collection is capped at one MiB before bytes are accumulated,
 so chunked and content-length responses cannot make the client retain an
 unbounded body.
 
-The transport's private context and collection helpers are only composed by one
-transport attempt. Do not call them from `GraphQLClient`: it retains ownership
-of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
-and headers before body collection consumes the response; it is used only to
-classify that attempt's incomplete body. `GraphQlError::ServerRetryAfter`
-carries a 5xx status and wait from the response boundary to the GraphQL retry
-loop. A complete body also retains typed GraphQL problems and whether data was
-discarded. `http::response_error_context` is private to completed response
-classification; its two callers build rate-limit and server-wait contexts
-without raw partial data. Other adapters retain their own wait policy.
-Malformed problem lists still preserve the data-presence flag for safe context
-and command diagnostics; malformed JSON omits its raw body excerpt.
+The transport's private context and collection helpers are composed by one
+transport attempt. Do not call them from response classification or decoding.
+`ResponseFailure` captures status and headers before body collection consumes
+the response; it is used only to classify that attempt's incomplete body.
+`GraphQlError::ServerRetryAfter` carries a 5xx status and wait from the
+response boundary to the GraphQL retry loop. A complete body also retains typed
+GraphQL problems and whether data was discarded. `http::response_error_context`
+is private to completed response classification; its two callers build
+rate-limit and server-wait contexts without raw partial data. Other adapters
+retain their own wait policy. Malformed problem lists still preserve the
+data-presence flag for safe context and command diagnostics; malformed JSON
+omits its raw body excerpt.
 
 The typed `Endpoint` rejects unsupported schemes before client construction.
 The transport reports HTTP 401 from headers and gives other ordinary 4xx bodies
@@ -650,13 +679,14 @@ The adapters use `present_or_null` for those keys and retain generated types
 for the selected issue and pull request payloads.
 
 Paginated operations implement the internal `CursorVariables` trait for their
-generated variables and use `paginate_operation_as`. The helper clones the base
-variables, replaces the cursor for each request, stops at the first page
-without a next cursor, and discards accumulated items if a request or mapping
-fails. It caps a traversal at 1,000 pages. The crate-visible `CursorHistory` is
-the single owner of cursor cycle detection: typed GraphQL paginators seed it
-with the request's initial cursor and record each returned cursor before a
-follow-up request. Only typed GraphQL paginators may use this history.
+generated variables and use `paginate_operation_as`. The collecting client uses
+the `traverse_pages` loop. It accepts a page fetcher and a visitor that may
+stop on a match before inspecting the next cursor. The loop owns the 1,000-page
+bound, missing cursor checks, cycle detection through `CursorHistory`, and the
+page-limit metric. The bound counts page fetches; transport retries can make
+more HTTP requests. The collecting client helper discards accumulated items if
+a request or mapping fails. Keep watch pagination separate because it has its
+own 10-page and 1,000-record limits.
 
 The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
 and pagination errors stay typed through retry classification;

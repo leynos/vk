@@ -685,11 +685,17 @@ needed. The accepted client-modernization ADR deliberately removed reqwest;
 adding it solely for an SSE convenience wrapper needs a separate
 justification.[^R2]
 
-The current GraphQL transport collects the body under a whole-request timeout
-and returns a header-free wrapper. SSE needs a separate streaming path; short
-watch requests need typed quota and retry headers. Watch owns retries so that
-budget accounting sees every attempt. Do not place an automatically retrying
-client beneath its admission policy.[^R18]
+At the inspected revision, the GraphQL transport collected the body under a
+whole-request timeout and returned a header-free wrapper. Server-sent events
+(SSE) need a separate streaming path. Short watch requests need typed quota and
+retry headers. Watch owns retries so that budget accounting sees every attempt.
+Do not place an automatically retrying client beneath its admission
+policy.[^R18]
+
+**As delivered.** The GraphQL transport returns the status, headers, and
+bounded response bytes. Failures retain available response metadata. The direct
+client discards headers when it returns successfully decoded data. Watch
+retains control over retry admission and budget accounting.
 
 Extend the existing tests with injected clocks, jitter sources, token
 providers, HTTP transports, and state directories. Redact the new credential

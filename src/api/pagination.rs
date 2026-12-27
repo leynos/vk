@@ -1,9 +1,19 @@
-//! Pagination helpers for cursor-based GraphQL connections.
+//! Traverse GraphQL connections with one shared cursor loop.
+//!
+//! `traverse_pages` drives the client collector. Callers supply a page
+//! fetcher and a `ControlFlow`
+//! visitor. A match breaks traversal before cursor validation. Continuing
+//! checks for missing or repeated cursors. The loop allows `MAX_PAGES`
+//! (1,000 page fetches) and records the page-limit metric before another
+//! fetch. A fetch may issue multiple HTTP requests when it retries. Watch
+//! enforces its own 10-page and 1,000-record limits in a separate loop.
 
+use super::client::metrics::record_page_limit;
 use super::error::{GraphQlError, PaginationError};
 use crate::boxed::BoxedStr;
 use serde::Deserialize;
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 /// Maximum number of pages fetched by one pagination traversal.
 pub(crate) const MAX_PAGES: usize = 1000;
@@ -58,11 +68,11 @@ impl PageInfo {
     }
 }
 
-/// Cursor history shared by the crate's GraphQL pagination traversals.
+/// Cursor history shared by GraphQL pagination traversals.
 ///
 /// It owns the cycle-detection invariant for paginators that advance through
-/// opaque cursors. Callers seed it with an optional initial cursor and record
-/// each cursor returned by the server before making the next request.
+/// opaque cursors. Callers seed it with the initial cursor and record each
+/// returned cursor before making the next request.
 pub(crate) struct CursorHistory {
     /// Cursors that have already been used or returned by this traversal.
     seen: HashSet<String>,
@@ -97,6 +107,51 @@ pub(crate) fn page_limit_error() -> GraphQlError {
         max_pages: MAX_PAGES,
     }
     .into()
+}
+
+/// Traverse GraphQL pages until the connection ends or a visitor finds a value.
+///
+/// The fetch closure receives the cursor for each request and supplies a page
+/// with its page metadata. `visit` can return `Break(found)` before any cursor
+/// checks, so a match on the current page needs no further request. For
+/// example, a visitor that breaks on page two makes exactly two fetches even
+/// when GitHub advertises more pages. A traversal without a match returns
+/// `None` after its terminal page.
+///
+/// # Errors
+///
+/// Propagates fetch errors and rejects missing or repeated cursors. A
+/// non-terminating connection stops after `MAX_PAGES` page fetches and records a
+/// page-limit metric before returning `PaginationError::PageLimit`.
+pub(crate) async fn traverse_pages<Page, Found, E, Fetch, Visit>(
+    start_cursor: Option<String>,
+    mut fetch: Fetch,
+    mut visit: Visit,
+) -> Result<Option<Found>, E>
+where
+    E: From<GraphQlError>,
+    Fetch: AsyncFnMut(Option<String>) -> Result<(Page, PageInfo), E>,
+    Visit: FnMut(Page) -> ControlFlow<Found, ()>,
+{
+    let mut cursor = start_cursor;
+    let mut history = CursorHistory::new(cursor.as_deref());
+    let mut pages_seen = 0;
+    loop {
+        pages_seen += 1;
+        if page_limit_exceeded(pages_seen) {
+            record_page_limit();
+            return Err(page_limit_error().into());
+        }
+        let (page, info) = fetch(cursor.take()).await?;
+        if let ControlFlow::Break(found) = visit(page) {
+            return Ok(Some(found));
+        }
+        let Some(next) = info.next_cursor().map_err(E::from)? else {
+            return Ok(None);
+        };
+        history.record_next(next).map_err(E::from)?;
+        cursor = Some(next.to_owned());
+    }
 }
 
 /// Set the pagination cursor on a generated `Variables` struct.

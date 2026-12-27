@@ -1,11 +1,43 @@
 //! Transcript logging for GraphQL requests.
 
-use super::GraphQLClient;
-use super::HttpResponse;
 use super::helpers::{BODY_SNIPPET_LEN, snippet};
+use super::http::HttpResponse;
 use super::metrics::{TranscriptFailure, record_transcript_failure};
 use serde_json::json;
 use tracing::warn;
+
+/// Prepared transcript sink owned by a direct-client composition root.
+#[derive(Clone)]
+pub struct PreparedTranscript(
+    std::sync::Arc<std::sync::Mutex<std::io::BufWriter<cap_std::fs::File>>>,
+);
+
+impl PreparedTranscript {
+    /// Open a transcript before passing it to a side-effect-free client constructor.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed file creation failure.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # use crate::api::{GraphQLClient, GraphQlError, PreparedTranscript};
+    /// # fn demo(path: &std::path::Path) -> Result<(), GraphQlError> {
+    /// let transcript = PreparedTranscript::open(path)?;
+    /// let client = GraphQLClient::new("token", Some(transcript))?;
+    /// # let _ = client;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn open(path: &std::path::Path) -> Result<Self, crate::api::GraphQlError> {
+        let file = crate::fs_access::create_file(path)
+            .map_err(|source| crate::api::GraphQlError::TranscriptIo(Box::new(source)))?;
+        Ok(Self(std::sync::Arc::new(std::sync::Mutex::new(
+            std::io::BufWriter::new(file),
+        ))))
+    }
+}
 
 /// One failure encountered while recording a transcript entry.
 enum TranscriptWriteError {
@@ -38,7 +70,7 @@ impl std::fmt::Display for TranscriptWriteError {
     }
 }
 
-impl GraphQLClient {
+impl PreparedTranscript {
     /// Write the request and response to the transcript if enabled.
     pub(super) async fn log_transcript(
         &self,
@@ -46,9 +78,6 @@ impl GraphQLClient {
         operation: &str,
         resp: &HttpResponse,
     ) {
-        let Some(transcript) = &self.transcript else {
-            return;
-        };
         let entry = serde_json::to_string(&json!({
             "operation": operation,
             "status": resp.status,
@@ -62,7 +91,7 @@ impl GraphQLClient {
         let Ok(entry) = entry else {
             return;
         };
-        let transcript = std::sync::Arc::clone(transcript);
+        let transcript = std::sync::Arc::clone(&self.0);
         let result = tokio::task::spawn_blocking(move || {
             use std::io::Write as _;
 

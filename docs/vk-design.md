@@ -188,16 +188,21 @@ all threads, including resolved ones, and selects the one containing the
 specified comment, trimming the thread so printing begins with that entry.
 
 Networking logic resides in [src/api/mod.rs](../src/api/mod.rs). It exports
-`GraphQLClient`, `Endpoint`, `Token`, `RetryConfig`, `GraphQlError`, and
-`PageInfo`. `GraphQLClient::new`, `with_endpoint`, and `with_endpoint_retry`
-construct clients with the standard or an explicit endpoint and retry settings.
-Its public `run_operation` method accepts a `graphql_client::GraphQLQuery`
-operation and its generated variables; named operation documents under
-`graphql/` are checked against the vendored schema at compile time. Internal
-consumers use the `run_operation_as` and `paginate_operation_as` boundaries
-when a hand-written response target or cursor pagination is needed. Paginated
-operations implement `CursorVariables`, and traversal stops at 1,000 pages or
-on the first error, discarding accumulated items when an error occurs.
+`GraphQLClient`, `Endpoint`, `Token`, `PreparedTranscript`, `RetryConfig`,
+`GraphQlError`, and `PageInfo`. `GraphQLClient::new`, `with_endpoint`, and
+`with_endpoint_retry` construct clients with the standard or an explicit
+endpoint and retry settings. They accept a prepared transcript sink and perform
+no file I/O. The command assembly validates credentials before opening the
+optional sink, then injects it and the bounded attempt metrics recorder.
+Internal callers can supply their own attempt recorder through
+`ClientRecording` when assembling a client from validated parts. Its public
+`run_operation` method accepts a `graphql_client::GraphQLQuery` operation and
+its generated variables; named operation documents under `graphql/` are checked
+against the vendored schema at compile time. Internal consumers use the
+`run_operation_as` and `paginate_operation_as` boundaries when a hand-written
+response target or cursor pagination is needed. Paginated operations implement
+`CursorVariables`, and traversal stops at 1,000 pages or on the first error,
+discarding accumulated items when an error occurs.
 
 The GraphQL client owns its request, response, and pagination error types.
 `GraphQlError` distinguishes construction, transport, timeout, body limit, HTTP
@@ -221,21 +226,24 @@ cases. The command layer alone converts `GraphQlError` to `VkError` in
 `PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
 former validates a page's next cursor; the latter rejects repeated cursors.
 `PaginationError` distinguishes a missing cursor, a repeated cursor, and the
-1,000-page bound. Feature wire adapters treat nullable repository, pull
-request, and issue nodes as `MissingResource` values before mapping their
-response into domain data. These resource fields require a wire key: explicit
-`null` means a missing resource, while an omitted key is malformed response
-data. Review-thread and comment node lists must also be complete before an
-explicit discussion can be reported missing. A null list or entry makes the
-search inconclusive and exits 1. A comment node without `fullDatabaseId` is
-also inconclusive. A complete empty list can establish absence and exits 3 for
-an explicit target. The resolver applies the same rule across all fetched
-pages; it never sends a mutation after an inconclusive lookup.
+1,000-page bound. `traverse_pages` owns those invariants for collecting
+operations. Its visitor can stop before the next cursor is checked. Feature
+wire adapters treat nullable repository, pull request, and issue nodes as
+`MissingResource` values before mapping their response into domain data. These
+resource fields require a wire key: explicit `null` means a missing resource,
+while an omitted key is malformed response data. Review-thread and comment node
+lists must also be complete before an explicit discussion can be reported
+missing. A null list or entry makes the search inconclusive and exits 1. A
+comment node without `fullDatabaseId` is also inconclusive. A complete empty
+list can establish absence and exits 3 for an explicit target. The resolver
+applies the same rule across all fetched pages; it never sends a mutation after
+an inconclusive lookup.
 
-Requests are sent by a private hyper-based transport
-([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses
-rustls with Mozilla's webpki roots; this replaces the former `reqwest` client.
-The total-request timeout spans both sending the request and collecting the
+Requests are sent through a one-attempt transport port
+([src/api/client/port.rs](../src/api/client/port.rs)); the direct Hyper adapter
+([src/api/client/transport.rs](../src/api/client/transport.rs)) uses rustls
+with Mozilla's webpki roots; this replaces the former `reqwest` client. The
+total-request timeout spans both sending the request and collecting the
 response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.

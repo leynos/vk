@@ -86,30 +86,6 @@ pub(super) fn payload_snippet(payload: &Value) -> String {
     snippet(&json, REQUEST_SNIPPET_LEN)
 }
 
-/// Extract the operation name from a GraphQL query string.
-///
-/// Returns `None` when the input does not begin with a recognised operation
-/// prefix or when no name is present.
-pub(super) fn operation_name(query: &str) -> Option<&str> {
-    let trimmed = query.trim_start();
-    ["query", "mutation", "subscription"]
-        .into_iter()
-        .find_map(|prefix| trimmed.strip_prefix(prefix).and_then(name_after_keyword))
-}
-
-/// Read the operation name that follows an operation keyword.
-///
-/// `rest` is the text after the keyword. A valid delimiter must follow the
-/// keyword to avoid false positives like `queryX`.
-fn name_after_keyword(rest: &str) -> Option<&str> {
-    let first = rest.chars().next()?;
-    matches!(first, '{' | '(' | ' ' | '\n' | '\t' | '\r').then_some(())?;
-    rest.trim_start()
-        .split(|c: char| c.is_whitespace() || c == '(' || c == '{')
-        .next()
-        .filter(|s| !s.is_empty())
-}
-
 /// Build standard GraphQL headers with an optional authorization token.
 pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
     let mut headers = HeaderMap::new();
@@ -142,7 +118,7 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
 mod tests {
     //! Tests for the GraphQL client helpers.
 
-    use super::{Token, build_headers, operation_name, payload_snippet, snippet};
+    use super::{Token, build_headers, payload_snippet, snippet};
     use crate::api::GraphQlError;
     use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
     use proptest::prelude::*;
@@ -180,15 +156,6 @@ mod tests {
     #[case("👍👍👍", 2, "👍👍...")]
     fn snippet_cases(#[case] text: &str, #[case] max: usize, #[case] expected: &str) {
         assert_eq!(snippet(text, max), expected);
-    }
-
-    #[rstest]
-    #[case("query RetryOp { __typename }", Some("RetryOp"))]
-    #[case("mutation UpdateThing { __typename }", Some("UpdateThing"))]
-    #[case("subscription OnEvent { __typename }", Some("OnEvent"))]
-    #[case("queryFoo { __typename }", None)]
-    fn operation_name_cases(#[case] query: &str, #[case] expected: Option<&str>) {
-        assert_eq!(operation_name(query), expected);
     }
 
     #[test]

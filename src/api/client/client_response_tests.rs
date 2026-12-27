@@ -213,3 +213,26 @@ fn check_limit(error: GraphQlError, status: u16) {
         other => panic!("unexpected error: {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn malformed_html_cannot_expose_prefixed_data_in_debug_output() {
+    let response = r#"<html>{"data":{"private":"discarded-marker"}}"#;
+    let TestClient { client, join, .. } =
+        crate::test_utils::test_http::start_scripted_with_fallback(
+            vec![],
+            crate::test_utils::scripted_http::ScriptedReply::json(200, response.to_owned()),
+        );
+    let error = client
+        .run_payload::<Value>(&super::tests::payload_for("Probe"), "Probe")
+        .await
+        .expect_err("HTML-prefixed data must fail decoding");
+    join.shutdown().await;
+    assert!(
+        matches!(&error, GraphQlError::MalformedEnvelope { .. }),
+        "a malformed envelope must retain its typed failure, got {error:?}"
+    );
+    assert!(
+        !format!("{error:?}").contains("discarded-marker"),
+        "discarded data must not appear in the debug diagnostic"
+    );
+}

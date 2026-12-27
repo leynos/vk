@@ -15,7 +15,7 @@ use std::sync::atomic::Ordering;
 use tokio::time::Duration;
 
 /// Produce a body that fails after the server has sent its status and headers.
-fn failed_body(is_stalled: bool) -> UnsyncBoxBody<Bytes, std::io::Error> {
+pub(super) fn failed_body(is_stalled: bool) -> UnsyncBoxBody<Bytes, std::io::Error> {
     if is_stalled {
         StreamBody::new(futures::stream::pending::<
             Result<Frame<Bytes>, std::io::Error>,
