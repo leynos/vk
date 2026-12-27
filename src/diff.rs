@@ -309,6 +309,51 @@ mod tests {
         assert!(out.contains(target), "missing {target} in {out}");
     }
 
+    #[rstest::rstest]
+    #[case::removed(DiffSide::Left, 7, "7|-old")]
+    #[case::added(DiffSide::Right, 9, "9|+new")]
+    fn render_lines_adjacent_to_newline_marker(
+        #[case] side: DiffSide,
+        #[case] line: i32,
+        #[case] expected: &str,
+    ) {
+        let comment = ReviewComment {
+            diff_hunk: "@@ -7 +9 @@\n-old\n\\ No newline at end of file\n+new".into(),
+            original_line: Some(line),
+            ..ReviewComment::default()
+        };
+        let rendered = format_comment_diff(&comment, side).expect("render both file endings");
+        assert!(
+            rendered.contains(expected),
+            "missing {expected} in {rendered}"
+        );
+    }
+
+    #[test]
+    fn multi_line_selection_uses_the_original_range_end() {
+        // Reduced from https://github.com/leynos/vk/pull/523#discussion_r5048476904.
+        // GitHub returned originalStartLine 987, originalLine 989 and null line.
+        // Only the end coordinate is needed by the renderer.
+        let comment = ReviewComment {
+            diff_hunk: format!(
+                "@@ -931,14 +973,17 @@\n{}+rerun\n+match exists\n+can still create a duplicate",
+                " context\n".repeat(14)
+            ),
+            original_line: Some(989),
+            line: None,
+            ..ReviewComment::default()
+        };
+        let rendered = format_comment_diff(&comment, DiffSide::Right).expect("render range");
+        assert!(
+            rendered.contains("989|+can still create a duplicate"),
+            "missing end: {rendered}"
+        );
+        assert!(
+            rendered.trim_start().starts_with("984|"),
+            "expected five lines before the end: {rendered}"
+        );
+    }
+
     #[test]
     fn missing_newline_markers_leave_the_file_coordinates_unchanged() {
         let lines = parse_diff_lines(

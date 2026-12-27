@@ -92,7 +92,7 @@ async fn e2e_missing_nodes_are_treated_as_empty() {
 #[tokio::test]
 async fn pr_discussion_reference_fetches_resolved_thread() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    // The end of a multi-line selection moved from 539 to 512. The
+    // The comment moved from 539 to 512. The
     // returned hunk still ends at the original revision's coordinate.
     let hunk = format!(
         "@@ -500,40 +500,40 @@\n{} target-end\n",
