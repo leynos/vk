@@ -19,6 +19,8 @@ mod rest;
 mod rest_invariants;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_metrics;
+#[cfg(test)]
+mod span_suspension_tests;
 
 #[cfg(feature = "unstable-rest-resolve")]
 pub(crate) use flow::ReplyOutcome;
