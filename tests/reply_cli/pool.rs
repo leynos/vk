@@ -302,3 +302,60 @@ fn rejects_relative_credentials_directory() -> Result<(), Box<dyn std::error::Er
     assert_no_requests(&stub);
     Ok(())
 }
+
+/// A TLS handshake that never completes distinguishes the connector's
+/// network error from the outer HTTP deadline and the overall command limit.
+#[rstest]
+#[case::file_http(1, 8, None, "network_timeout")]
+#[case::file_connect(8, 1, None, "network_error")]
+#[case::env_connect(3, 8, Some(("VK_CONNECT_TIMEOUT", None)), "network_error")]
+#[case::env_http(8, 3, Some(("VK_HTTP_TIMEOUT", None)), "network_timeout")]
+#[case::cli_connect(3, 8, Some(("VK_CONNECT_TIMEOUT", Some("--connect-timeout"))), "network_error")]
+#[case::cli_http(8, 3, Some(("VK_HTTP_TIMEOUT", Some("--http-timeout"))), "network_timeout")]
+fn configured_deadlines_reach_the_transport(
+    #[case] http: u64,
+    #[case] connect: u64,
+    #[case] setting: Option<(&str, Option<&str>)>,
+    #[case] expected: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let origin = format!("https://{}", listener.local_addr()?);
+    let config = format!("http_timeout = {http}\nconnect_timeout = {connect}\n{POOL}")
+        .replace("http://127.0.0.1:9", &origin);
+    let (directory, _stub) = home(&config, &SECRETS)?;
+    let mut child = match setting {
+        Some((_, Some(flag))) => super::reply_with_options(&[flag, "1"]),
+        _ => reply(),
+    };
+    child
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", directory.path());
+    match setting {
+        Some((key, Some(_))) => {
+            child.env(key, "7");
+        }
+        Some((key, None)) => {
+            child.env(key, "1");
+        }
+        None => {}
+    }
+    let output = child
+        .args([
+            "--posting-credential",
+            "reply-a",
+            "-m",
+            "hello",
+            "--timeout",
+            "5s",
+        ])
+        .output()?;
+    listener.set_nonblocking(true)?;
+    let (mut connection, _) = listener.accept()?;
+    connection.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+    let mut record = [0_u8; 1];
+    std::io::Read::read_exact(&mut connection, &mut record)?;
+    assert_eq!(record, [22], "the reply client must begin a TLS handshake");
+    let error: Value = serde_json::from_slice(&output.stderr)?;
+    assert_safe_diagnostic(&error, expected, &["synthetic-secret-a", "hello"]);
+    Ok(())
+}
