@@ -1,22 +1,17 @@
-//! Pagination helpers for the GraphQL client.
+//! Collect complete GraphQL connections for the client.
+//!
+//! `GraphQLClient::paginate_operation_as` sets each operation's cursor,
+//! fetches the typed page and maps it to items and pagination metadata.
+//! It delegates cursor checks and the page limit to the shared traversal in
+//! `crate::api::pagination::traverse_pages`.
+//! Review and comment listings receive items in page order only after
+//! traversal succeeds. An error discards the accumulated items.
 
 use super::GraphQLClient;
-use super::metrics::record_page_limit;
 use crate::api::GraphQlError;
-use crate::api::{CursorHistory, CursorVariables, page_limit_error, page_limit_exceeded};
+use crate::api::{CursorVariables, traverse_pages};
 use serde::de::DeserializeOwned;
-
-/// Advance pagination only when the API returned a new cursor.
-fn next_cursor(
-    cursor_history: &mut CursorHistory,
-    page_info: &crate::api::PageInfo,
-) -> Result<Option<String>, GraphQlError> {
-    let Some(next) = page_info.next_cursor()? else {
-        return Ok(None);
-    };
-    cursor_history.record_next(next)?;
-    Ok(Some(next.to_string()))
-}
+use std::ops::ControlFlow;
 
 impl GraphQLClient {
     /// Fetch and concatenate all pages of a codegen'd operation, decoding each
@@ -54,26 +49,20 @@ impl GraphQLClient {
         E: From<GraphQlError>,
     {
         let mut items = Vec::new();
-        let mut cursor = start_cursor;
-        let mut cursor_history = CursorHistory::new(cursor.as_deref());
-        let mut pages_seen = 0usize;
-        loop {
-            pages_seen += 1;
-            if page_limit_exceeded(pages_seen) {
-                record_page_limit();
-                return Err(page_limit_error().into());
-            }
-            let mut vars = variables.clone();
-            let request_cursor = cursor.take();
-            vars.set_cursor(request_cursor.clone());
-            let data = self.run_operation_as::<Q, T>(vars).await?;
-            let (mut page, info) = map(data)?;
-            items.append(&mut page);
-            let Some(next) = next_cursor(&mut cursor_history, &info)? else {
-                break;
-            };
-            cursor = Some(next);
-        }
+        let _: Option<()> = traverse_pages(
+            start_cursor,
+            async |request_cursor| {
+                let mut vars = variables.clone();
+                vars.set_cursor(request_cursor);
+                let data = self.run_operation_as::<Q, T>(vars).await?;
+                map(data)
+            },
+            |mut page| {
+                items.append(&mut page);
+                ControlFlow::Continue(())
+            },
+        )
+        .await?;
         Ok(items)
     }
 }

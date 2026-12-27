@@ -1,29 +1,42 @@
 //! HTTP response wrapper used by the GraphQL client.
 
-use http::header::CONTENT_TYPE;
-use http::{HeaderMap, HeaderValue, Method, Request, Uri};
-use http_body_util::Full;
-use hyper::body::Bytes;
+use http::HeaderMap;
 use serde_json::Value;
+use std::time::SystemTime;
 
 use super::helpers::{BODY_SNIPPET_LEN, snippet};
-use super::types::{Endpoint, GraphQLResponse};
-use crate::api::{GraphQlError, HttpGraphQlDetails};
+use super::port::GraphQlHttpResponse;
+use super::types::GraphQLResponse;
+use crate::api::{EnvelopeKind, GraphQlError, HttpGraphQlDetails};
 use crate::boxed::BoxedStr;
+use crate::github_rate_limit;
 
 /// The status and body returned by a GraphQL HTTP request.
 #[derive(Debug)]
-pub(super) struct HttpResponse {
+pub(crate) struct HttpResponse {
     /// The HTTP response status code.
     pub(super) status: u16,
     /// Response headers retained for GitHub rate-limit classification.
     pub(super) headers: HeaderMap,
     /// The response body as text.
     pub(super) body: String,
+    /// Adapter clock value for absolute reset headers.
+    pub(super) observed: SystemTime,
 }
 
-/// Keep failed-response context bounded without displaying discarded data.
-pub(super) fn response_error_context(response: &HttpResponse, has_data: bool) -> Box<str> {
+impl From<&GraphQlHttpResponse> for HttpResponse {
+    fn from(response: &GraphQlHttpResponse) -> Self {
+        Self {
+            status: response.status(),
+            headers: response.headers().clone(),
+            body: String::from_utf8_lossy(response.body()).into_owned(),
+            observed: response.observed(),
+        }
+    }
+}
+
+/// Keep completed-error context bounded without displaying discarded data.
+fn response_error_context(response: &HttpResponse, has_data: bool) -> Box<str> {
     if has_data {
         format!("HTTP status {} (partial data discarded)", response.status).boxed()
     } else {
@@ -53,28 +66,60 @@ pub(super) fn safe_body_snippet(body: &str) -> String {
     }
 }
 
-/// Build a JSON POST while preserving request-construction errors.
-pub(super) fn build_request(
-    endpoint: &Endpoint,
-    headers: &HeaderMap,
-    payload: &Value,
-) -> Result<Request<Full<Bytes>>, Box<dyn std::error::Error + Send + Sync>> {
-    let uri: Uri = endpoint.as_str().parse()?;
-    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
-        return Err("GraphQL endpoint requires an absolute HTTP or HTTPS URI".into());
+/// Retain a bounded server-directed wait on a completed HTTP 5xx refusal.
+fn server_error_wait(resp: &HttpResponse, observed: SystemTime) -> Option<GraphQlError> {
+    if !(500..600).contains(&resp.status) {
+        return None;
     }
-    let body = Bytes::from(serde_json::to_vec(payload)?);
-    let mut request = Request::new(Full::new(body));
-    *request.method_mut() = Method::POST;
-    *request.uri_mut() = uri;
-    let map = request.headers_mut();
-    *map = headers.clone();
-    map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    Ok(request)
+    let retry_after = github_rate_limit::retry_after(&resp.headers, observed)?;
+    let (errors, has_data) = GraphQLResponse::error_details(&resp.body);
+    let details =
+        (!errors.is_empty() || has_data).then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
+    Some(GraphQlError::ServerRetryAfter {
+        context: response_error_context(resp, has_data),
+        status: resp.status,
+        retry_after,
+        details,
+    })
 }
 
-/// Preserve a completed non-success status and any GraphQL errors it supplied.
-pub(super) fn http_status_error(response: &HttpResponse) -> GraphQlError {
+/// Classify a complete HTTP response without transport or retry side effects.
+pub(super) fn classify_response(
+    resp: &HttpResponse,
+    observed: SystemTime,
+) -> Result<(), GraphQlError> {
+    if let Some(limit) = github_rate_limit::classify(
+        ::http::StatusCode::from_u16(resp.status).map_err(|_| GraphQlError::MalformedEnvelope {
+            status: resp.status,
+            message: "invalid HTTP status".into(),
+            snippet: "".into(),
+            kind: EnvelopeKind::Other,
+        })?,
+        &resp.headers,
+        resp.body.as_bytes(),
+        observed,
+    ) {
+        let (errors, has_data) = GraphQLResponse::error_details(&resp.body);
+        return Err(GraphQlError::RateLimit {
+            context: response_error_context(resp, has_data),
+            errors,
+            has_data,
+            status: resp.status,
+            kind: limit.kind.as_str(),
+            retry_after_seconds: limit.retry_after_seconds(observed),
+        });
+    }
+    if let Some(error) = server_error_wait(resp, observed) {
+        return Err(error);
+    }
+    if !(200..300).contains(&resp.status) {
+        return Err(http_status_error(resp));
+    }
+    Ok(())
+}
+
+/// Keep completed HTTP problems typed without showing discarded data.
+fn http_status_error(response: &HttpResponse) -> GraphQlError {
     let cause = if response.status == 401 {
         "authentication failed; check the GitHub token"
     } else {

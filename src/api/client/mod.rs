@@ -1,81 +1,38 @@
 //! GraphQL client implementation and request orchestration.
 
+mod decoder;
 mod helpers;
 mod http;
-mod metrics;
+pub(in crate::api) mod metrics;
 
 mod operation_kind;
 mod pagination;
-mod request_loop;
+pub(crate) mod port;
+pub(crate) mod request_loop;
 mod transcript;
 mod transport;
+mod transport_request;
 pub(crate) use transport::TransportFailure;
 mod types;
 
 // `::http` disambiguates the extern crate from this module's own `http`
 // submodule, which would otherwise shadow it.
-use ::http::header::HeaderMap;
+use ::http::HeaderMap;
 use serde::de::DeserializeOwned;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::SystemTime;
 use tracing::warn;
 
-use crate::api::{EnvelopeKind, GraphQlError, HttpGraphQlDetails};
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
-use crate::github_rate_limit;
 
-use self::helpers::{BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, snippet};
-use self::http::{HttpResponse, http_status_error, response_error_context};
-use self::transport::{PostJsonRequest, Transport};
-use self::types::GraphQLResponse;
+use self::helpers::build_headers;
+use self::metrics::MetricsRecorder;
+use self::port::AttemptRecorder;
+use self::transport::Transport;
 use super::retry::RetryConfig;
 
+pub use self::transcript::PreparedTranscript;
 pub use self::types::{Endpoint, Token};
-
-/// Retain a bounded server-directed wait on an HTTP 5xx refusal.
-fn server_error_wait(resp: &HttpResponse, observed: SystemTime) -> Option<GraphQlError> {
-    if !(500..600).contains(&resp.status) {
-        return None;
-    }
-    let retry_after = github_rate_limit::retry_after(&resp.headers, observed)?;
-    let (errors, has_data) = GraphQLResponse::error_details(&resp.body);
-    let details =
-        (!errors.is_empty() || has_data).then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
-    Some(GraphQlError::ServerRetryAfter {
-        context: response_error_context(resp, has_data),
-        status: resp.status,
-        retry_after,
-        details,
-    })
-}
-
-/// Avoid displaying malformed response bodies that may contain discarded data.
-fn malformed_envelope_error(status: u16, body: &str, error: &serde_json::Error) -> GraphQlError {
-    let is_html = body.trim_start().starts_with('<');
-    let has_data = GraphQLResponse::error_details(body).1;
-    let body_snippet = if is_html {
-        self::http::safe_body_snippet(body)
-    } else if has_data {
-        "partial data discarded".to_owned()
-    } else {
-        "response body omitted".to_owned()
-    };
-    GraphQlError::MalformedEnvelope {
-        status,
-        message: if has_data {
-            "invalid GraphQL envelope".boxed()
-        } else {
-            error.to_string().boxed()
-        },
-        snippet: body_snippet.boxed(),
-        kind: if is_html {
-            EnvelopeKind::Html
-        } else {
-            EnvelopeKind::Other
-        },
-    }
-}
 
 #[cfg(test)]
 mod builder_tests;
@@ -88,15 +45,17 @@ mod retry_body_tests;
 #[cfg(test)]
 mod retry_count_table_tests;
 #[cfg(test)]
+mod retry_metadata_tests;
+#[cfg(test)]
 mod retry_policy_tests;
 #[cfg(test)]
 mod tests;
 
 /// Create a [`GraphQLClient`], falling back to no transcript on failure.
 ///
-/// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it emits a `WARN` event (visible when
-/// `RUST_LOG` enables warnings) and retries without one.
+/// The command assembly validates credentials, then opens the optional
+/// transcript. A file-creation failure emits a `WARN` event (visible when
+/// `RUST_LOG` enables warnings) and assembles a client without transcription.
 ///
 /// # Examples
 ///
@@ -113,13 +72,41 @@ pub(crate) fn build_graphql_client(
     transcript: Option<&Path>,
     endpoint: &Endpoint,
 ) -> Result<GraphQLClient, GraphQlError> {
-    match GraphQLClient::with_endpoint(token, endpoint, transcript.map(Path::to_path_buf)) {
-        Ok(client) => Ok(client),
-        Err(error @ GraphQlError::TranscriptIo(_)) => {
+    let endpoint = Endpoint::new(endpoint.as_str())?;
+    let headers = build_headers(&Token::new(token))?;
+    let transcript = transcript.and_then(|path| match PreparedTranscript::open(path) {
+        Ok(writer) => Some(writer),
+        Err(error) => {
             warn!("failed to create transcript: {error}");
-            GraphQLClient::with_endpoint(token, endpoint, None)
+            None
         }
-        Err(error) => Err(error),
+    });
+    Ok(GraphQLClient::from_parts(
+        endpoint,
+        headers,
+        RetryConfig::default(),
+        ClientRecording::direct(transcript),
+    ))
+}
+
+/// Recording sinks prepared by the direct client's composition root.
+///
+/// Keep these together only while assembling the client; request decoding and
+/// retry never create or select recording infrastructure.
+pub(crate) struct ClientRecording {
+    /// Optional transcript observer for completed responses.
+    pub(crate) transcript: Option<PreparedTranscript>,
+    /// Recorder for bounded low-level attempt outcomes.
+    pub(crate) attempts: Box<dyn AttemptRecorder>,
+}
+
+impl ClientRecording {
+    /// Select the command's default metric sink and optional prepared transcript.
+    fn direct(transcript: Option<PreparedTranscript>) -> Self {
+        Self {
+            transcript,
+            attempts: Box::new(MetricsRecorder),
+        }
     }
 }
 
@@ -128,12 +115,8 @@ pub(crate) fn build_graphql_client(
 /// The client handles authentication headers and optional request
 /// transcription for debugging.
 pub struct GraphQLClient {
-    /// Headers applied to every GraphQL request.
-    headers: HeaderMap,
-    /// GraphQL endpoint targeted by this client.
-    endpoint: Endpoint,
     /// Optional writer for request and response transcripts.
-    transcript: Option<Arc<std::sync::Mutex<std::io::BufWriter<cap_std::fs::File>>>>,
+    transcript: Option<PreparedTranscript>,
     /// Retry and timeout settings for requests.
     retry: RetryConfig,
     /// Pooled direct HTTP transport for GraphQL requests.
@@ -143,16 +126,15 @@ pub struct GraphQLClient {
 impl GraphQLClient {
     /// Create a client using the standard GitHub endpoint.
     ///
-    /// The optional `transcript` path records each request and response
-    /// for troubleshooting failed queries.
+    /// A prepared transcript records request and response pairs. Opening the
+    /// file is a separate, explicit step before constructing the client.
     ///
     /// # Errors
     ///
-    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
-    /// authorization header cannot be constructed.
+    /// Returns a [`GraphQlError`] if the authorization header is invalid.
     pub fn new(
         token: impl Into<Token>,
-        transcript: Option<std::path::PathBuf>,
+        transcript: Option<PreparedTranscript>,
     ) -> Result<Self, GraphQlError> {
         let token = token.into();
         let endpoint = Endpoint::default();
@@ -166,12 +148,11 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
-    /// authorization header cannot be constructed.
+    /// Returns a [`GraphQlError`] if the endpoint or authorization header is invalid.
     pub fn with_endpoint(
         token: impl Into<Token>,
         endpoint: impl AsRef<str>,
-        transcript: Option<std::path::PathBuf>,
+        transcript: Option<PreparedTranscript>,
     ) -> Result<Self, GraphQlError> {
         Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
     }
@@ -180,135 +161,35 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`GraphQlError`] if the transcript file cannot be opened or the
-    /// authorization header cannot be constructed.
+    /// Returns a [`GraphQlError`] if the endpoint or authorization header is invalid.
     pub fn with_endpoint_retry(
         token: impl Into<Token>,
         endpoint: impl AsRef<str>,
-        transcript: Option<std::path::PathBuf>,
+        transcript: Option<PreparedTranscript>,
         retry: RetryConfig,
     ) -> Result<Self, GraphQlError> {
         let token = token.into();
         let endpoint = Endpoint::new(endpoint.as_ref())?;
-        let transcript = transcript
-            .map(|p| {
-                crate::fs_access::create_file(&p)
-                    .map(|file| Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
-            })
-            .transpose()
-            .map_err(|e| GraphQlError::TranscriptIo(Box::new(e)))?;
         let headers = build_headers(&token)?;
-        Ok(Self {
-            transport: Transport::new(SystemTime::now)?,
-            headers,
+        Ok(Self::from_parts(
             endpoint,
-            transcript,
+            headers,
             retry,
-        })
+            ClientRecording::direct(transcript),
+        ))
     }
 
-    /// Execute an HTTP request and return the status code and body.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] if the request fails or the
-    /// response body cannot be read.
-    async fn execute_single_request(
-        &self,
-        payload: &serde_json::Value,
-        operation: &str,
-    ) -> Result<HttpResponse, GraphQlError> {
-        let resp = self
-            .transport
-            .post_json(PostJsonRequest {
-                endpoint: &self.endpoint,
-                headers: &self.headers,
-                payload,
-                operation,
-                timeout: self.retry.request_timeout,
-            })
-            .await?;
-        self.log_transcript(payload, operation, &resp).await;
-        let observed = (self.transport.wall_time)();
-        if let Some(limit) = github_rate_limit::classify(
-            ::http::StatusCode::from_u16(resp.status).map_err(|_| {
-                GraphQlError::MalformedEnvelope {
-                    status: resp.status,
-                    message: "invalid HTTP status".into(),
-                    snippet: "".into(),
-                    kind: EnvelopeKind::Other,
-                }
-            })?,
-            &resp.headers,
-            resp.body.as_bytes(),
-            observed,
-        ) {
-            let (errors, has_data) = GraphQLResponse::error_details(&resp.body);
-            return Err(GraphQlError::RateLimit {
-                errors,
-                has_data,
-                context: response_error_context(&resp, has_data),
-                status: resp.status,
-                kind: limit.kind.as_str(),
-                retry_after_seconds: limit.retry_after_seconds(observed),
-            });
-        }
-        if let Some(error) = server_error_wait(&resp, observed) {
-            return Err(error);
-        }
-        if !(200..300).contains(&resp.status) {
-            return Err(http_status_error(&resp));
-        }
-        Ok(resp)
-    }
-
-    /// Parse a GraphQL response body into the desired type.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] if the body cannot be deserialized or contains
-    /// GraphQL errors.
-    fn process_graphql_response<T>(resp: &HttpResponse, operation: &str) -> Result<T, GraphQlError>
-    where
-        T: DeserializeOwned,
-    {
-        let body = &resp.body;
-        let status = resp.status;
-        let mut resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body)
-            .map_err(|error| malformed_envelope_error(status, body, &error))?;
-        let errors = resp.take_problems();
-        if !errors.is_empty() {
-            return Err(GraphQlError::ApiErrors {
-                errors,
-                has_data: resp.data.is_some(),
-            });
-        }
-        let Some(value) = resp.data else {
-            let body_snippet = snippet(body, BODY_SNIPPET_LEN);
-            return Err(GraphQlError::MissingData {
-                status,
-                operation: operation.to_string().boxed(),
-                snippet: body_snippet.boxed(),
-            });
-        };
-        match serde_path_to_error::deserialize::<_, T>(value.clone()) {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                let snippet = match serde_json::to_string_pretty(&value) {
-                    Ok(json) => snippet(&json, VALUE_SNIPPET_LEN),
-                    Err(e) => {
-                        warn!("Failed to serialize error snippet: {e}");
-                        "<failed to serialize error snippet>".to_string()
-                    }
-                };
-                let path = e.path().to_string();
-                let inner = e.into_inner();
-                Err(GraphQlError::UndecodableData {
-                    status,
-                    message: format!("{inner} at {path}").boxed(),
-                    snippet: snippet.boxed(),
-                })
-            }
+    /// Assemble a client from validated and prepared inputs without I/O.
+    pub(crate) fn from_parts(
+        endpoint: Endpoint,
+        headers: HeaderMap,
+        retry: RetryConfig,
+        recording: ClientRecording,
+    ) -> Self {
+        Self {
+            transport: Transport::new(endpoint, headers, recording.attempts),
+            transcript: recording.transcript,
+            retry,
         }
     }
 

@@ -1,5 +1,7 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
+use crate::api::client::port::{AttemptOutcome, AttemptRecorder};
+use crate::api::client::{ClientRecording, Endpoint, Token};
 use crate::api::{GraphQLClient, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use crate::test_utils::scripted_http::serve_loopback;
@@ -17,6 +19,53 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::time::{Duration, sleep};
+
+/// Caller-owned recorder used to prove assembly selects the attempt sink.
+struct RecordingAttempts(Arc<Mutex<Vec<AttemptOutcome>>>);
+
+impl AttemptRecorder for RecordingAttempts {
+    fn record(&self, _started_at: tokio::time::Instant, outcome: AttemptOutcome) {
+        self.0.lock().expect("attempt recorder lock").push(outcome);
+    }
+}
+
+#[tokio::test]
+async fn transport_uses_the_injected_attempt_recorder() {
+    let (address, server_task) = start_loopback_server(|_request| async {
+        Ok::<_, Infallible>(Response::new(body(r#"{"data":{}}"#)))
+    });
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let client = GraphQLClient::from_parts(
+        Endpoint::new(&format!("http://{address}")).expect("loopback endpoint"),
+        super::super::helpers::build_headers(&Token::new("token")).expect("request headers"),
+        RetryConfig::default(),
+        ClientRecording {
+            transcript: None,
+            attempts: Box::new(RecordingAttempts(Arc::clone(&recorded))),
+        },
+    );
+    let payload = json!({"query": "query Probe { viewer { login } }", "operationName": "Probe"});
+    let response = client
+        .run_payload::<Value>(&payload, "Probe")
+        .await
+        .expect("one bounded response");
+    assert_eq!(
+        response,
+        json!({}),
+        "the client must decode the scripted data"
+    );
+    {
+        let attempts = recorded.lock().expect("attempt recorder lock");
+        assert!(
+            matches!(
+                attempts.as_slice(),
+                [AttemptOutcome::Response { status: 200 }]
+            ),
+            "the injected recorder must receive exactly one completed attempt: {attempts:?}"
+        );
+    }
+    stop_loopback_server(server_task).await;
+}
 
 /// Full body for a normal scripted response.
 pub(in crate::api::client) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
@@ -301,7 +350,7 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
         GraphQLClient::with_endpoint_retry(
             "token",
             format!("http://{address}"),
-            Some(transcript_path.clone()),
+            Some(crate::api::PreparedTranscript::open(&transcript_path).expect("open transcript")),
             loopback_retry(Duration::from_secs(1)),
         )
         .expect("build GraphQL client"),

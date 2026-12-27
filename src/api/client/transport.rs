@@ -1,12 +1,18 @@
 //! Direct hyper transport for GraphQL requests.
 //!
-//! The pooled hyper client owns TLS, request deadlines and bounded body
-//! collection. [`super::GraphQLClient`] owns retries and transcripts.
-//! The following behaviours differ from the former reqwest transport.
+//! Uses a pooled Hyper/rustls connector and one total request deadline. It
+//! implements the one-attempt [`GraphQlTransport`] port; classification,
+//! transcripts and retry policy remain outside this adapter.
+//! Deliberate behavioural differences from the reqwest client it replaces:
 //!
-//! - System proxies are not honoured. The former reqwest transport used
-//!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
-//! - Redirects are not followed; a GraphQL POST receiving 3xx surfaces as an unexpected status.
+//! - System proxies are not honoured. reqwest read `HTTP(S)_PROXY` from the
+//!   environment by default; a bare hyper client does not, and this transport
+//!   intentionally does not restore that. GraphQL traffic to GitHub (or a
+//!   loopback test server) does not traverse a proxy in any supported
+//!   deployment, so this is an accepted, untested blind spot.
+//! - Redirects are not followed. reqwest followed up to ten redirects by
+//!   default; the GraphQL POST target never issues one in practice, so a 3xx
+//!   would surface as a non-2xx error exactly like any other unexpected status.
 
 use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
@@ -15,19 +21,20 @@ use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::HeaderMap;
 use http::header::CONTENT_LENGTH;
 use hyper::{Response, body::Incoming};
-use serde_json::Value;
 use thiserror::Error;
 use tracing::instrument;
 
-use super::helpers::{operation_name, payload_snippet, snippet};
-use super::http::HttpResponse;
-use super::http::build_request;
-use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
+use super::helpers::payload_snippet;
+use super::port::{
+    AttemptOutcome, AttemptRecorder, GraphQlHttpResponse, GraphQlRequest, GraphQlTransport,
+    GraphQlTransportError, ResponseMetadata,
+};
+use super::transport_request::{build_request, request_timeout_error};
 use super::types::Endpoint;
 use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
-/// Bound error-body detail collection without delaying permanent 4xx failures.
+/// Bound collection of client-error details within the request deadline.
 const CLIENT_ERROR_BODY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Failure category retained behind the command's request context.
@@ -51,45 +58,38 @@ pub(crate) enum TransportFailure {
 pub(super) struct Transport {
     /// Pooled client shared by every GraphQL request.
     client: Pool,
-    /// Read wall time only at the HTTP boundary to interpret absolute reset times.
+    /// Clock used to interpret absolute GitHub reset times.
     pub(super) wall_time: fn() -> SystemTime,
-}
-
-/// Inputs for one JSON POST through the GraphQL transport.
-///
-/// Grouping the request data keeps the transport boundary cohesive as the
-/// caller preserves the existing GraphQL request contract.
-pub(super) struct PostJsonRequest<'a> {
-    /// GraphQL endpoint to receive the request.
-    pub(super) endpoint: &'a Endpoint,
     /// Headers applied to the request.
-    pub(super) headers: &'a HeaderMap,
-    /// JSON payload serialized into the request body.
-    pub(super) payload: &'a Value,
-    /// Stable operation name included in the request envelope.
-    pub(super) operation: &'a str,
-    /// Deadline covering request submission and body collection.
-    pub(super) timeout: Duration,
+    headers: HeaderMap,
+    /// Validated endpoint for this direct client.
+    endpoint: Endpoint,
+    /// Caller-selected recorder for bounded attempt observations.
+    recorder: Box<dyn AttemptRecorder>,
 }
 
 /// Builds the established GraphQL request-error context for one attempt.
 ///
-/// This remains private to the transport: [`super::GraphQLClient`] owns
-/// response classification and transcripts, while each transport attempt owns
-/// only low-level context for request construction, transport, and body errors.
+/// Each transport attempt owns only low-level context for request
+/// construction, transport, and body errors.
 struct RequestErrorContext {
     /// Redacted operation and payload details shared by all attempt errors.
     base: String,
+    /// Start of the one-attempt deadline and recording interval.
+    started_at: Instant,
+    /// Total request and body-collection budget.
+    timeout: Duration,
 }
 
 impl RequestErrorContext {
     /// Derive the stable, redacted error details from a GraphQL request payload.
-    fn from_payload(payload: &Value) -> Self {
-        let snip = payload_snippet(payload);
-        let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
-        let operation = operation_name(query).map_or_else(|| snippet(query, 64), str::to_string);
+    fn from_request(request: &GraphQlRequest<'_>) -> Self {
+        let snip = payload_snippet(request.payload);
+        let operation = request.operation;
         Self {
             base: format!("operation {operation}; {snip}"),
+            started_at: Instant::now(),
+            timeout: request.timeout,
         }
     }
 
@@ -110,10 +110,10 @@ struct ResponseFailure<'a> {
     status: http::StatusCode,
     /// Clock instant used to interpret rate-limit reset headers.
     observed: SystemTime,
-    /// Explicit GitHub rate limit observed in the status and headers.
-    limit: Option<crate::github_rate_limit::RateLimit>,
-    /// HTTP 5xx wait instruction, independent of rate-limit classification.
-    server_retry_after: Option<Duration>,
+    /// Headers retained for classification after a body failure.
+    headers: http::HeaderMap,
+    /// Adapter clock read after any failed body collection.
+    wall_time: fn() -> SystemTime,
 }
 
 impl<'a> ResponseFailure<'a> {
@@ -122,38 +122,41 @@ impl<'a> ResponseFailure<'a> {
         response: &Response<Incoming>,
         context: &'a RequestErrorContext,
         observed: SystemTime,
+        wall_time: fn() -> SystemTime,
     ) -> Self {
         let status = response.status();
-        let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
-        let server_retry_after = status
-            .is_server_error()
-            .then(|| crate::github_rate_limit::retry_after(response.headers(), observed))
-            .flatten();
+        let headers = response.headers().clone();
         Self {
             context,
             status,
             observed,
-            limit,
-            server_retry_after,
+            headers,
+            wall_time,
         }
     }
 
     /// Keep permanent status, size-limit, and server wait evidence on body failure.
     fn classify(self, error: GraphQlError) -> GraphQlError {
+        let decision_at = (self.wall_time)();
         if matches!(error, GraphQlError::BodyLimit { .. }) {
             return error;
         }
-        if let Some(limit) = self.limit {
+        if let Some(limit) =
+            crate::github_rate_limit::classify(self.status, &self.headers, &[], decision_at)
+        {
             return GraphQlError::RateLimit {
+                context: self.context.with_status(Some(self.status.as_u16())),
                 errors: Vec::new(),
                 has_data: false,
-                context: self.context.with_status(Some(self.status.as_u16())),
                 status: self.status.as_u16(),
                 kind: limit.kind.as_str(),
-                retry_after_seconds: limit.retry_after_seconds(self.observed),
+                retry_after_seconds: limit.retry_after_seconds(decision_at),
             };
         }
-        if let Some(retry_after) = self.server_retry_after {
+        if self.status.is_server_error()
+            && let Some(retry_after) =
+                crate::github_rate_limit::retry_after(&self.headers, decision_at)
+        {
             return GraphQlError::ServerRetryAfter {
                 context: self.context.with_status(Some(self.status.as_u16())),
                 status: self.status.as_u16(),
@@ -177,8 +180,11 @@ impl<'a> ResponseFailure<'a> {
     }
 }
 
-/// Reject permanent statuses from headers without waiting for a stalled body.
-/// Preserve an advertised size violation; a chunked body's size is unknown.
+/// Reject HTTP 401 from headers, without waiting for a stalled body.
+///
+/// An advertised oversized body can be diagnosed without reading it. A
+/// chunked body's eventual size is unknowable without delaying the permanent
+/// authentication failure, so authentication takes precedence in that case.
 fn immediate_status_failure(response: &Response<Incoming>) -> Option<(GraphQlError, bool)> {
     let status = response.status();
     let is_advertised_oversized = response
@@ -211,29 +217,29 @@ fn immediate_status_failure(response: &Response<Incoming>) -> Option<(GraphQlErr
 impl Transport {
     /// Build a transport with a pooled client over an HTTPS/HTTP connector.
     ///
-    /// The connector serves both `https://` (production) and `http://` (the
-    /// loopback stub servers used by the test suite) URLs. Its root store is
-    /// Mozilla's webpki roots with the ring crypto provider, matching reqwest's
-    /// former `rustls-tls` feature.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] to preserve a fallible construction contract for a
-    /// future extraction into a shared crate, where TLS provider selection may
-    /// become fallible; the current webpki/ring setup cannot fail.
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "the current TLS provider is infallible"
-    )]
-    pub(super) fn new(wall_time: fn() -> SystemTime) -> Result<Self, GraphQlError> {
+    /// The connector permits HTTPS and HTTP for loopback tests.
+    pub(super) fn new(
+        endpoint: Endpoint,
+        headers: HeaderMap,
+        recorder: Box<dyn AttemptRecorder>,
+    ) -> Self {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
-        Ok(Self { client, wall_time })
+        Self {
+            client,
+            headers,
+            endpoint,
+            wall_time: SystemTime::now,
+            recorder,
+        }
     }
+}
+
+impl GraphQlTransport for Transport {
+    type Error = GraphQlError;
 
     /// Send the supplied `request` as a JSON POST and return its status and body.
     ///
-    /// The timeout covers connection, send, and bounded body collection.
-    /// A timeout becomes [`GraphQlError::Timeout`] for retry classification.
+    /// The deadline covers connection, send, and bounded body collection.
     ///
     /// # Errors
     ///
@@ -250,127 +256,135 @@ impl Transport {
             failure_category = tracing::field::Empty,
         )
     )]
-    pub(super) async fn post_json(
+    async fn send(
         &self,
-        request: PostJsonRequest<'_>,
-    ) -> Result<HttpResponse, GraphQlError> {
-        let PostJsonRequest {
-            endpoint,
-            headers,
-            payload,
-            operation: _,
-            timeout,
-        } = request;
-        let context = RequestErrorContext::from_payload(payload);
-        let started_at = Instant::now();
-        let request = build_request(endpoint, headers, payload).map_err(|source| {
-            record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-            GraphQlError::RequestBuild {
-                context: context.with_status(None),
-                source,
-            }
-        })?;
+        request: GraphQlRequest<'_>,
+    ) -> Result<GraphQlHttpResponse, GraphQlTransportError<GraphQlError>> {
+        let context = RequestErrorContext::from_request(&request);
+        let started_at = context.started_at;
+        let timeout = context.timeout;
+        let request =
+            build_request(&self.endpoint, &self.headers, request.payload).map_err(|source| {
+                self.recorder
+                    .record(started_at, AttemptOutcome::TransportFailure);
+                GraphQlTransportError::new(GraphQlError::RequestBuild {
+                    context: context.with_status(None),
+                    source,
+                })
+            })?;
 
         let response = tokio::time::timeout(timeout, self.client.request(request))
             .await
             .map_err(|_| {
-                record_transport_attempt(
-                    started_at,
-                    GraphQLAttemptOutcome::Timeout { status: None },
-                );
-                request_timeout_error(context.with_status(None), timeout)
+                self.recorder
+                    .record(started_at, AttemptOutcome::Timeout { status: None });
+                GraphQlTransportError::new(request_timeout_error(
+                    context.with_status(None),
+                    timeout,
+                ))
             })?
             .map_err(|source| {
-                record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-                GraphQlError::Transport {
+                self.recorder
+                    .record(started_at, AttemptOutcome::TransportFailure);
+                GraphQlTransportError::new(GraphQlError::Transport {
                     context: context.with_status(None),
                     source: Box::new(source),
-                }
+                })
             })?;
+        let metadata = ResponseMetadata {
+            status: response.status().as_u16(),
+            headers: response.headers().clone(),
+            observed: (self.wall_time)(),
+        };
         if let Some((error, is_oversized)) = immediate_status_failure(&response) {
             let status = response.status().as_u16();
             let outcome = if is_oversized {
-                GraphQLAttemptOutcome::BodyLimitFailure { status }
+                AttemptOutcome::BodyLimitFailure { status }
             } else {
-                GraphQLAttemptOutcome::Response { status }
+                AttemptOutcome::Response { status }
             };
-            record_transport_attempt(started_at, outcome);
-            return Err(error);
+            self.recorder.record(started_at, outcome);
+            return Err(GraphQlTransportError::with_response(error, metadata));
         }
-        let failure = ResponseFailure::from_response(&response, &context, (self.wall_time)());
-        collect_response_body(response, &context, timeout, started_at)
+        let failure =
+            ResponseFailure::from_response(&response, &context, metadata.observed, self.wall_time);
+        self.collect_response_body(response, &failure)
             .await
-            .map_err(|error| failure.classify(error))
+            .map_err(|error| {
+                GraphQlTransportError::with_response(failure.classify(error), metadata)
+            })
     }
 }
 
-/// Collect a limited response body while retaining its known status in errors.
-async fn collect_response_body(
-    response: Response<Incoming>,
-    context: &RequestErrorContext,
-    timeout: Duration,
-    started_at: Instant,
-) -> Result<HttpResponse, GraphQlError> {
-    let status = response.status().as_u16();
-    let headers = response.headers().clone();
-    let remaining = timeout.saturating_sub(started_at.elapsed());
-    // A bounded window retains completed 4xx details. The 403 window may also
-    // reveal a body-only limit; header hints survive an incomplete body.
-    let is_bounded_client_error = (400..500).contains(&status) && status != 429;
-    let remaining = if is_bounded_client_error {
-        remaining.min(CLIENT_ERROR_BODY_TIMEOUT)
-    } else {
-        remaining
-    };
-    let reported_timeout = if is_bounded_client_error {
-        remaining
-    } else {
-        timeout
-    };
-    let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
-        .await
+impl Transport {
+    /// Collect a limited response body while retaining its known status in errors.
+    async fn collect_response_body(
+        &self,
+        response: Response<Incoming>,
+        failure: &ResponseFailure<'_>,
+    ) -> Result<GraphQlHttpResponse, GraphQlError> {
+        let context = failure.context;
+        let started_at = context.started_at;
+        let timeout = context.timeout;
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let remaining = timeout.saturating_sub(started_at.elapsed());
+        let is_bounded_client_error = (400..500).contains(&status) && status != 429;
+        let remaining = if is_bounded_client_error {
+            remaining.min(CLIENT_ERROR_BODY_TIMEOUT)
+        } else {
+            remaining
+        };
+        let reported_timeout = if is_bounded_client_error {
+            remaining
+        } else {
+            timeout
+        };
+        let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
+            .await
+            .map_err(|_| {
+                self.recorder.record(
+                    started_at,
+                    AttemptOutcome::Timeout {
+                        status: Some(status),
+                    },
+                );
+                request_timeout_error(context.with_status(Some(status)), reported_timeout)
+            })?
+            .map_err(|source| {
+                let outcome = if matches!(source, bounded_http::BodyError::TooLarge) {
+                    AttemptOutcome::BodyLimitFailure { status }
+                } else {
+                    AttemptOutcome::BodyReadFailure { status }
+                };
+                self.recorder.record(started_at, outcome);
+                match source {
+                    bounded_http::BodyError::TooLarge => GraphQlError::BodyLimit {
+                        context: context.with_status(Some(status)),
+                    },
+                    bounded_http::BodyError::Read(source) => GraphQlError::BodyRead {
+                        context: context.with_status(Some(status)),
+                        source,
+                    },
+                }
+            })?;
+        let response = GraphQlHttpResponse::from_parts_at(
+            status,
+            headers,
+            collected.into_body(),
+            failure.observed,
+        )
         .map_err(|_| {
-            record_transport_attempt(
-                started_at,
-                GraphQLAttemptOutcome::Timeout {
-                    status: Some(status),
-                },
-            );
-            request_timeout_error(context.with_status(Some(status)), reported_timeout)
-        })?
-        .map_err(|source| {
-            let outcome = if matches!(source, bounded_http::BodyError::TooLarge) {
-                GraphQLAttemptOutcome::BodyLimitFailure { status }
-            } else {
-                GraphQLAttemptOutcome::BodyReadFailure { status }
-            };
-            record_transport_attempt(started_at, outcome);
-            match source {
-                bounded_http::BodyError::TooLarge => GraphQlError::BodyLimit {
-                    context: context.with_status(Some(status)),
-                },
-                bounded_http::BodyError::Read(source) => GraphQlError::BodyRead {
-                    context: context.with_status(Some(status)),
-                    source,
-                },
+            self.recorder
+                .record(started_at, AttemptOutcome::BodyLimitFailure { status });
+            GraphQlError::BodyLimit {
+                context: context.with_status(Some(status)),
             }
         })?;
-    // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
-    // fails, so only a collection error can surface above.
-    let body = String::from_utf8_lossy(collected.body()).into_owned();
-    record_transport_attempt(started_at, GraphQLAttemptOutcome::Response { status });
-    Ok(HttpResponse {
-        status,
-        headers,
-        body,
-    })
-}
-
-/// Convert an elapsed request deadline into the established error shape.
-fn request_timeout_error(context: Box<str>, timeout: Duration) -> GraphQlError {
-    GraphQlError::Timeout {
-        context,
-        duration: timeout,
+        let response = response.with_decision_clock(self.wall_time);
+        self.recorder
+            .record(started_at, AttemptOutcome::Response { status });
+        Ok(response)
     }
 }
 
