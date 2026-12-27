@@ -142,9 +142,10 @@ alongside the success case, and the assessment again deferred live GitHub
 verification to separate authorization.
 
 Live verification established that a token with `pull_requests: write` and no
-`contents: write` was refused for `resolveReviewThread`, while the same private
-thread resolved with `metadata: read`, `pull_requests: read`, and
-`contents: write`. The user authorized the broader grant for this test. The
+`contents: write` was refused for `resolveReviewThread`, while a new thread on
+a second private draft resolved with `metadata: read`, `pull_requests: read`,
+and `contents: write`. The user authorized the broader grant for this test. The
 grant allows a holder of the App private key to mint a token that can change
-repository contents; this risk is recorded in ADR 0012. The private fixture was
-retired after verification.
+repository contents; this risk is recorded in ADR 0012. Both drafts were closed
+without merging. Their branches were deleted and the default branch remained
+unchanged.

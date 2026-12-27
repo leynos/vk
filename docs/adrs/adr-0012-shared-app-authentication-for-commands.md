@@ -129,10 +129,10 @@ selection, endpoint isolation from environment overrides on both success and
 App failure, shared ledger admission across commands and `vk watch`, paginated
 fork and resolved-discussion lookups, retries, uncertain mutation outcomes, and
 minted-JWT and echoed-token redaction in errors and transcripts. Live
-verification on a private repository confirmed that `vk issue` can read issues,
-`vk pr` can read a review thread, and `vk resolve` can resolve that thread with
-`metadata: read`, `pull_requests: read`, and `contents: write`. A token with
-`pull_requests: write` and no `contents: write` was refused for the mutation.
-The wider contents grant is therefore an explicit security cost of App
-resolution. The private test fixture was retired after verification. Full
-private pull request review and diff-hunk read coverage remains a release check.
+verification on a private repository confirmed that `vk issue` can read issues
+and `vk pr` can fetch reviews and display a discussion with its diff hunk.
+GitHub refused to resolve a thread with `pull_requests: write` and no
+`contents: write`. On a fresh draft, `vk resolve` resolved a new thread with
+`metadata: read`, `pull_requests: read`, and `contents: write`. The wider
+contents grant is therefore an explicit security cost of App resolution. Both
+drafts were closed without merging and their branches removed.
