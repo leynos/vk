@@ -7,12 +7,13 @@
 //!
 //! The GraphQL operation itself lives in the private [`wire`] submodule, which
 //! owns the `graphql_client` codegen item, the response envelopes, and the
-//! [`GraphQLClient`] call. This module owns the pagination traversal and the
-//! matching policy, and speaks only the domain shapes defined here.
+//! [`GraphQLClient`] call. The shared `traverse_pages` function drives pagination.
+//! This module selects a matching pull request and decides when to stop.
 
-use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
+use crate::api::traverse_pages;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, PageInfo, VkError};
+use std::ops::ControlFlow;
 
 mod wire;
 
@@ -102,47 +103,45 @@ pub async fn fetch_pr_for_branch(
     find_pr_number(client, repo, branch, head_owner).await
 }
 
+/// Select the first eligible candidate from one page in GitHub order.
+fn select_candidate(prs: &[CandidatePr], head_owner: Option<&str>) -> Option<u64> {
+    head_owner
+        .map_or_else(
+            || prs.first(),
+            |owner| prs.iter().find(|pr| pr.head_owner_matches(owner)),
+        )
+        .map(|pr| pr.number)
+}
+
 /// Page through branch pull-request candidates until one matches.
 ///
-/// The traversal is bounded by [`page_limit_exceeded`] and refuses a cursor
-/// that would repeat, so an uncooperative server cannot make it loop forever.
+/// The shared traversal owns the page bound, cursor validation, and cycle
+/// detection; a match stops before another cursor is inspected or requested.
 pub(crate) async fn find_pr_number(
     fetcher: &impl PrForBranchFetcher,
     repo: &RepoInfo,
     branch: &str,
     head_owner: Option<&str>,
 ) -> Result<u64, VkError> {
-    let mut after = None;
-    let mut cursor_history = CursorHistory::new(after.as_deref());
-    let mut pages_seen = 0usize;
-    loop {
-        pages_seen += 1;
-        if page_limit_exceeded(pages_seen) {
-            return Err(page_limit_error().into());
-        }
-        let request_cursor = after.take();
-        let page = fetcher
-            .fetch_pr_page(PrPageRequest {
-                owner: &repo.owner,
-                name: &repo.name,
-                branch,
-                after: request_cursor.clone(),
-            })
-            .await?;
-        let matching_pr = head_owner.map_or_else(
-            || page.prs.first(),
-            |owner| page.prs.iter().find(|pr| pr.head_owner_matches(owner)),
-        );
-        if let Some(pr) = matching_pr {
-            return Ok(pr.number);
-        }
-        let Some(cursor) = page.page_info.next_cursor()? else {
-            break;
-        };
-        cursor_history.record_next(cursor)?;
-        after = Some(cursor.to_owned());
-    }
-    Err(crate::MissingResource::Branch(branch.into()).into())
+    let found: Option<u64> = traverse_pages(
+        None,
+        |after| async {
+            let page = fetcher
+                .fetch_pr_page(PrPageRequest {
+                    owner: &repo.owner,
+                    name: &repo.name,
+                    branch,
+                    after,
+                })
+                .await?;
+            Ok::<_, VkError>((page.prs, page.page_info))
+        },
+        |prs| {
+            select_candidate(&prs, head_owner).map_or(ControlFlow::Continue(()), ControlFlow::Break)
+        },
+    )
+    .await?;
+    found.ok_or_else(|| crate::MissingResource::Branch(branch.into()).into())
 }
 
 #[cfg(test)]

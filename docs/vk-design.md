@@ -227,17 +227,17 @@ cases. The command layer alone converts `GraphQlError` to `VkError` in
 former validates a page's next cursor; the latter rejects repeated cursors.
 `PaginationError` distinguishes a missing cursor, a repeated cursor, and the
 1,000-page bound. `traverse_pages` owns those invariants for collecting
-operations. Its visitor can stop before the next cursor is checked. Feature
-wire adapters treat nullable repository, pull request, and issue nodes as
-`MissingResource` values before mapping their response into domain data. These
-resource fields require a wire key: explicit `null` means a missing resource,
-while an omitted key is malformed response data. Review-thread and comment node
-lists must also be complete before an explicit discussion can be reported
-missing. A null list or entry makes the search inconclusive and exits 1. A
-comment node without `fullDatabaseId` is also inconclusive. A complete empty
-list can establish absence and exits 3 for an explicit target. The resolver
-applies the same rule across all fetched pages; it never sends a mutation after
-an inconclusive lookup.
+operations and early-exit branch or thread lookups; the visitor can stop before
+the next cursor is checked. Feature wire adapters treat nullable repository,
+pull request, and issue nodes as `MissingResource` values before mapping their
+response into domain data. These resource fields require a wire key: explicit
+`null` means a missing resource, while an omitted key is malformed response
+data. Review-thread and comment node lists must also be complete before an
+explicit discussion can be reported missing. A null list or entry makes the
+search inconclusive and exits 1. A comment node without `fullDatabaseId` is
+also inconclusive. A complete empty list can establish absence and exits 3 for
+an explicit target. The resolver applies the same rule across all fetched
+pages; it never sends a mutation after an inconclusive lookup.
 
 Requests are sent through a one-attempt transport port
 ([src/api/client/port.rs](../src/api/client/port.rs)); the direct Hyper adapter

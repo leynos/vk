@@ -679,14 +679,15 @@ The adapters use `present_or_null` for those keys and retain generated types
 for the selected issue and pull request payloads.
 
 Paginated operations implement the internal `CursorVariables` trait for their
-generated variables and use `paginate_operation_as`. The collecting client uses
-the `traverse_pages` loop. It accepts a page fetcher and a visitor that may
-stop on a match before inspecting the next cursor. The loop owns the 1,000-page
-bound, missing cursor checks, cycle detection through `CursorHistory`, and the
-page-limit metric. The bound counts page fetches; transport retries can make
-more HTTP requests. The collecting client helper discards accumulated items if
-a request or mapping fails. Keep watch pagination separate because it has its
-own 10-page and 1,000-record limits.
+generated variables and use `paginate_operation_as`. The shared
+`traverse_pages` loop also serves branch PR selection and resolve thread
+lookup. It accepts a page fetcher and a visitor that may stop on a match before
+inspecting the next cursor. The loop owns the 1,000-page bound, missing cursor
+checks, cycle detection through `CursorHistory`, and the page-limit metric. The
+bound counts page fetches; transport retries can make more HTTP requests. The
+collecting client helper discards accumulated items if a request or mapping
+fails. Keep watch pagination separate because it has its own 10-page and
+1,000-record limits.
 
 The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
 and pagination errors stay typed through retry classification;
