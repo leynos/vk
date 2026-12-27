@@ -30,9 +30,21 @@ pub(super) fn response_error_context(response: &HttpResponse, has_data: bool) ->
         format!(
             "HTTP status {} | body snippet: {}",
             response.status,
-            snippet(&response.body, BODY_SNIPPET_LEN)
+            safe_body_snippet(&response.body)
         )
         .boxed()
+    }
+}
+
+/// Preserve snippets only when the body can be checked for discarded data.
+fn safe_body_snippet(body: &str) -> String {
+    let trimmed = body.trim_start();
+    let is_incomplete_json = (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && serde_json::from_str::<Value>(body).is_err();
+    if is_incomplete_json {
+        "response body omitted".to_owned()
+    } else {
+        snippet(body, BODY_SNIPPET_LEN)
     }
 }
 
@@ -77,16 +89,19 @@ pub(super) fn http_status_error(response: &HttpResponse) -> GraphQlError {
         } else {
             format!(
                 "{cause} | GraphQL errors: {problems} | body snippet: {}",
-                snippet(&response.body, BODY_SNIPPET_LEN)
+                safe_body_snippet(&response.body)
             )
         }
+    } else if has_data {
+        format!("{cause} (partial data discarded)")
     } else {
         format!(
             "{cause} | body snippet: {}",
-            snippet(&response.body, BODY_SNIPPET_LEN)
+            safe_body_snippet(&response.body)
         )
     };
-    let details = has_errors.then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
+    let details =
+        (has_errors || has_data).then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
     GraphQlError::HttpStatus {
         status: response.status,
         message: message.boxed(),

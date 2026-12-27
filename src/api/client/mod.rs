@@ -50,6 +50,33 @@ fn server_error_wait(resp: &HttpResponse, observed: SystemTime) -> Option<GraphQ
     })
 }
 
+/// Avoid displaying malformed response bodies that may contain discarded data.
+fn malformed_envelope_error(status: u16, body: &str, error: &serde_json::Error) -> GraphQlError {
+    let is_html = body.trim_start().starts_with('<');
+    let has_data = GraphQLResponse::error_details(body).1;
+    let body_snippet = if is_html {
+        snippet(body, BODY_SNIPPET_LEN)
+    } else if has_data {
+        "partial data discarded".to_owned()
+    } else {
+        "response body omitted".to_owned()
+    };
+    GraphQlError::MalformedEnvelope {
+        status,
+        message: if has_data {
+            "invalid GraphQL envelope".boxed()
+        } else {
+            error.to_string().boxed()
+        },
+        snippet: body_snippet.boxed(),
+        kind: if is_html {
+            EnvelopeKind::Html
+        } else {
+            EnvelopeKind::Other
+        },
+    }
+}
+
 #[cfg(test)]
 mod client_response_tests;
 #[cfg(test)]
@@ -215,20 +242,8 @@ impl GraphQLClient {
     {
         let body = &resp.body;
         let status = resp.status;
-        let mut resp: GraphQLResponse<serde_json::Value> =
-            serde_json::from_str(body).map_err(|e| {
-                let snippet = snippet(body, BODY_SNIPPET_LEN);
-                GraphQlError::MalformedEnvelope {
-                    status,
-                    message: e.to_string().boxed(),
-                    snippet: snippet.boxed(),
-                    kind: if body.trim_start().starts_with('<') {
-                        EnvelopeKind::Html
-                    } else {
-                        EnvelopeKind::Other
-                    },
-                }
-            })?;
+        let mut resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body)
+            .map_err(|error| malformed_envelope_error(status, body, &error))?;
         let errors = resp.take_problems();
         if !errors.is_empty() {
             return Err(GraphQlError::ApiErrors {

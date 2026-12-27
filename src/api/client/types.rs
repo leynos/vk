@@ -107,9 +107,12 @@ impl GraphQLResponse<serde_json::Value> {
 
     /// Error statuses can have an empty or non-GraphQL body.
     pub(super) fn error_details(body: &str) -> (Vec<GraphQlProblem>, bool) {
-        match serde_json::from_str::<Self>(body) {
-            Ok(mut response) => (response.take_problems(), response.data.is_some()),
-            Err(_) => (Vec::new(), false),
+        if let Ok(mut response) = serde_json::from_str::<Self>(body) {
+            (response.take_problems(), response.data.is_some())
+        } else {
+            let has_data = serde_json::from_str::<serde_json::Value>(body)
+                .is_ok_and(|value| value.get("data").is_some_and(|data| !data.is_null()));
+            (Vec::new(), has_data)
         }
     }
 }

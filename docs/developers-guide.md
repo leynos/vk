@@ -472,6 +472,8 @@ loop. A complete body also retains typed GraphQL problems and whether data was
 discarded. `http::response_error_context` is private to completed response
 classification; its two callers build rate-limit and server-wait contexts
 without raw partial data. Other adapters retain their own wait policy.
+Malformed problem lists still preserve the data-presence flag for safe context
+and command diagnostics; malformed JSON omits its raw body excerpt.
 
 The transport rejects non-HTTP schemes before connecting. It reports HTTP 401
 from headers and gives other ordinary 4xx bodies at most 250 ms to supply

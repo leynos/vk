@@ -312,3 +312,75 @@ async fn retry_trace_omits_discarded_rate_limit_data() {
         "retry trace must omit partial data: {diagnostic}"
     );
 }
+
+/// Malformed problem lists must never reveal discarded response data.
+#[rstest]
+#[case::success(StatusCode::OK, false, false)]
+#[case::permanent(StatusCode::BAD_REQUEST, false, false)]
+#[case::server_wait(StatusCode::SERVICE_UNAVAILABLE, true, false)]
+#[case::truncated_permanent(StatusCode::BAD_REQUEST, false, true)]
+#[case::truncated_server_wait(StatusCode::SERVICE_UNAVAILABLE, true, true)]
+#[tokio::test]
+async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
+    #[case] status: StatusCode,
+    #[case] should_retry: bool,
+    #[case] is_truncated: bool,
+) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&requests);
+    *handler.lock().expect("configure responder") = Box::new(move |_request| {
+        let first = hits.fetch_add(1, Ordering::SeqCst) == 0;
+        let response_status = if first {
+            status
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        let body = if first && is_truncated {
+            r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1"#
+        } else if first {
+            r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#
+        } else {
+            "{}"
+        };
+        Response::builder()
+            .status(response_status)
+            .header("retry-after", "0")
+            .body(Full::from(body))
+            .expect("valid scripted response")
+    });
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("RUST_LOG", "warn")
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "malformed response must fail");
+    let notice = if is_truncated {
+        "response body omitted"
+    } else {
+        "partial data discarded"
+    };
+    assert!(
+        diagnostic.contains(notice),
+        "unsafe or missing data notice: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("secret-malformed-marker"),
+        "diagnostic must omit response data: {diagnostic}"
+    );
+    if should_retry {
+        assert!(
+            requests.load(Ordering::SeqCst) >= 2,
+            "server wait must retry"
+        );
+    }
+}
