@@ -243,6 +243,11 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         }
     }
 
+    /// Observe absolute retry dates on the quota settlement clock.
+    pub(crate) fn observed_at(&self) -> std::time::SystemTime {
+        self.budget.observed_at()
+    }
+
     /// Send a REST `GET` of `path`.
     pub(crate) async fn get(
         &self,
@@ -283,9 +288,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             .await
     }
 
-    /// Send `request` if the budget admits it, and report how it ended.
-    ///
-    /// A request that is not admitted is neither sent nor counted.
+    /// Send and count only admitted requests, then report the outcome.
     async fn send(
         &self,
         request: Request<Bytes>,
@@ -304,7 +307,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         let report = outcome
             .as_ref()
             .ok()
-            .map(|response| rate_report_at(response, self.budget.observed_at()));
+            .map(|response| rate_report_at(response, self.observed_at()));
         self.settle(reservation, report.as_ref(), family.as_str());
         Ok(outcome?)
     }
@@ -357,10 +360,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
 }
 
 impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
-    /// Ask for the event stream at `path`.
-    ///
-    /// Opening a stream is one REST request: it is admitted and counted
-    /// like any other. The events that follow cost nothing.
+    /// Open a stream for one REST request. Later events cost nothing.
     pub(crate) async fn open_stream(
         &self,
         path: &str,
@@ -382,7 +382,7 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
         let (report, ended, status) = match &outcome {
             Ok(Opened::Refused(response)) => {
                 let status = Some(response.status().as_u16());
-                let report = rate_report_at(response, self.budget.observed_at());
+                let report = rate_report_at(response, self.observed_at());
                 (Some(report), "response", status)
             }
             Ok(Opened::Stream(_)) => (None, "stream", None),

@@ -5,10 +5,13 @@ mod operations;
 use assert_cmd::prelude::*;
 use rstest::fixture;
 use rstest_bdd_macros::{given, scenario, then, when};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::cell::RefCell;
 use std::process::{Command, Output, Stdio};
-use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use vk::test_utils::scripted_http::ScriptedServer;
+#[path = "command_bdd/script.rs"]
+mod script;
+use script::script;
 
 #[derive(Default)]
 struct Contract {
@@ -29,39 +32,6 @@ fn select(contract: &RefCell<Contract>, command: &str, kind: &str) {
     let mut world = contract.borrow_mut();
     world.command = command.to_owned();
     world.case = kind.to_owned();
-}
-
-fn script(command: &str, kind: &str) -> Vec<ScriptedReply> {
-    let page = json!({"endCursor":null,"hasNextPage":false});
-    let comments = json!({"nodes":[{"fullDatabaseId":"1"}],"pageInfo":page});
-    let nodes = if command == "resolve" {
-        json!([{"id":"t","comments":comments}])
-    } else {
-        json!([])
-    };
-    let nodes = if kind == "missing" { json!([]) } else { nodes };
-    let threads = json!({"nodes":nodes, "pageInfo":page});
-    let repo = json!({"pullRequest":{"reviewThreads":threads},"issue":{"title":"Proof title","body":"Proof body"}});
-    match kind {
-        "forbidden" => vec![ScriptedReply::json(403, r#"{"message":"Forbidden"}"#)],
-        "unknown" => vec![ScriptedReply::json(404, r#"{"message":"Missing"}"#)],
-        "mutation" => vec![
-            ScriptedReply::json(200, json!({"data":{"repository":repo}}).to_string()),
-            ScriptedReply::json(503, r#"{"message":"Unavailable"}"#),
-        ],
-        "api" => vec![ScriptedReply::json(
-            200,
-            r#"{"errors":[{"message":"fixture rejected the operation"}]}"#,
-        )],
-        "http" => vec![ScriptedReply::json(401, r#"{"message":"Unauthorized"}"#)],
-        _ => vec![
-            ScriptedReply::json(200, json!({"data":{"repository":repo}}).to_string()),
-            ScriptedReply::json(
-                200,
-                r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
-            ),
-        ],
-    }
 }
 
 fn reference(command: &str, kind: &str) -> &'static str {
@@ -166,6 +136,28 @@ fn check_transcript(world: &Contract) {
     }
 }
 
+/// A visible PR comment and the empty-state message are mutually exclusive.
+fn check_success_output(world: &Contract, stdout: &str) {
+    let valid = match (world.command.as_str(), world.case.as_str()) {
+        ("resolve", _) => stdout.is_empty(),
+        ("issue", _) => stdout.contains("Proof title") && stdout.contains("Proof body"),
+        ("pr", "success") => {
+            stdout.contains("Please check the retry interval")
+                && !stdout.contains("No unresolved comments.")
+        }
+        ("pr", "empty") => {
+            stdout.contains("No unresolved comments.")
+                && !stdout.contains("Please check the retry interval")
+        }
+        _ => false,
+    };
+    assert!(
+        valid,
+        "unexpected output for {} {}: {stdout:?}",
+        world.command, world.case
+    );
+}
+
 #[then("the command result matches the case")]
 fn check_result(contract: &RefCell<Contract>) -> TestResult {
     let world = contract.borrow();
@@ -173,7 +165,8 @@ fn check_result(contract: &RefCell<Contract>) -> TestResult {
     let stdout = std::str::from_utf8(&output.stdout)?;
     let stderr = std::str::from_utf8(&output.stderr)?;
     let silent = world.command == "resolve";
-    let success = world.case == "success" || (world.case == "output" && silent);
+    let success =
+        matches!(world.case.as_str(), "success" | "empty") || (world.case == "output" && silent);
     assert_eq!(
         output.status.code(),
         Some(if success {
@@ -188,19 +181,7 @@ fn check_result(contract: &RefCell<Contract>) -> TestResult {
     if success {
         assert!(stderr.is_empty(), "success emitted {stderr}");
         check_transcript(&world);
-        let expected = if world.command == "issue" {
-            "Proof title"
-        } else {
-            "No unresolved comments."
-        };
-        assert!(
-            if silent {
-                stdout.is_empty()
-            } else {
-                stdout.contains(expected)
-            },
-            "unexpected output {stdout:?}"
-        );
+        check_success_output(&world, stdout);
     } else {
         assert!(
             stdout.is_empty(),
@@ -230,6 +211,14 @@ fn check_count(contract: &RefCell<Contract>, count: usize) {
     name = "pr records a successful operation"
 )]
 fn pr_success(contract: RefCell<Contract>) {
+    drop(contract);
+}
+
+#[scenario(
+    path = "tests/features/pr.feature",
+    name = "pr reports no unresolved threads"
+)]
+fn pr_empty(contract: RefCell<Contract>) {
     drop(contract);
 }
 

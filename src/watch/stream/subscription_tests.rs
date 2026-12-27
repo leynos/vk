@@ -156,7 +156,7 @@ fn a_final_refusal_is_named_exactly(
     #[case] expected: StreamLoss,
 ) {
     assert_eq!(
-        refusal(&reply(status, &[], &body)),
+        refusal(&reply(status, &[], &body), std::time::UNIX_EPOCH),
         Refusal::Final(expected),
         "HTTP {status} with {body}"
     );
@@ -168,6 +168,7 @@ fn a_final_refusal_is_named_exactly(
 #[case::secondary_limit(403, &[("retry-after", "30")], Some(30))]
 #[case::primary_limit(403, &[("x-ratelimit-remaining", "0")], None)]
 #[case::server_error(502, &[], None)]
+#[case::absolute(503, &[("retry-after", "Thu, 01 Jan 1970 00:02:10 GMT")], Some(30))]
 #[case::unavailable(503, &[("retry-after", "5")], Some(5))]
 fn a_passing_refusal_is_retried(
     #[case] status: u16,
@@ -177,7 +178,10 @@ fn a_passing_refusal_is_retried(
     let body = json!({ "message": "Event subscriptions are not enabled for this account." });
     let after = after.map(Duration::from_secs);
     assert_eq!(
-        refusal(&reply(status, headers, &body)),
+        refusal(
+            &reply(status, headers, &body),
+            std::time::UNIX_EPOCH + Duration::from_secs(100)
+        ),
         Refusal::Retry {
             loss: StreamLoss::Disconnected,
             after

@@ -176,8 +176,8 @@ fn without_token(failure: FetchFailure) -> Ended {
 }
 
 /// How an attempt ends when the stream request got an ordinary reply.
-fn not_a_stream(response: &Response<Bytes>) -> Ended {
-    match refusal(response) {
+fn not_a_stream(response: &Response<Bytes>, observed: std::time::SystemTime) -> Ended {
+    match refusal(response, observed) {
         // The subscription expired while nothing was attached.
         Refusal::Final(StreamLoss::NotFound) => Ended::Resubscribe { was_alive: false },
         // A success that is not a stream is not this protocol.
@@ -308,7 +308,7 @@ where
         *subscription = Some(id);
         match opened.map_err(Refusal::from)? {
             Opened::Stream(body) => Ok(Attached { body, renew_at }),
-            Opened::Refused(response) => Err(not_a_stream(&response)),
+            Opened::Refused(response) => Err(not_a_stream(&response, self.clock.now().into())),
         }
     }
 

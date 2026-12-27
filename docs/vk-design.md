@@ -308,9 +308,13 @@ retries and sleeps; other adapters retain their own retry rules.
 
 Watch uses the clock held by its budget for absolute response dates. Only the
 API adapter calls `Budget::observed_at` to settle HTTP and refused stream
-responses. Refusal checks without a delay use `github_rate_limit::limit_kind`
-to avoid reading a clock. The shared classifier adds timing information only
-when a consumer supplies an observation time.
+responses. Subscription creation obtains that time through
+`ApiClient::observed_at`. The stream listener supplies its injected session
+clock when an attempted connection returns a refusal. Both paths pass the
+observation to `refusal` for absolute retry dates. Refusal checks without a
+delay use `github_rate_limit::limit_kind` to avoid reading a clock. The shared
+classifier adds timing information only when a consumer supplies an observation
+time.
 
 The HTTP transport receives a wall-time function for absolute reset headers.
 Both completed and interrupted bodies use this source. Request deadlines, retry

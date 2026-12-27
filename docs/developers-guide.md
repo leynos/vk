@@ -123,9 +123,11 @@ together when updating the examples.
 The regular suite runs `tests/command_bdd.rs` without that checkout. Its
 `operations::check` helper belongs to the command scenarios. It compares
 captured requests with the expected repository and number, and checks that
-resolution uses the thread ID from the lookup. Keep response scripting
-independent of these assertions so that a repeated lookup cannot stand in for a
-mutation.
+resolution uses the thread ID from the lookup. The PR cases distinguish an
+empty result from a visible comment followed by a review lookup for the same
+pull request. Keep the command-only response fixtures in
+`tests/command_bdd/script.rs` and their response scripting independent of these
+assertions so that a repeated lookup cannot stand in for a mutation.
 
 ## Test expectations
 

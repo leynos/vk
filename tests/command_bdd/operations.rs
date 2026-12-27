@@ -29,7 +29,20 @@ pub(super) fn check(command: &str, requests: &[Value]) {
             "{operation} variable {key}"
         );
     }
-    if let [mutation] = rest {
+    if let ("pr", [reviews]) = (command, rest) {
+        assert_eq!(
+            reviews.get("operationName"),
+            Some(&json!("ReviewsQuery")),
+            "fetch submitted reviews after visible threads"
+        );
+        for key in ["owner", "name", "number"] {
+            assert_eq!(
+                reviews.get("variables").and_then(|values| values.get(key)),
+                first.get("variables").and_then(|values| values.get(key)),
+                "reviews must address the same {key}"
+            );
+        }
+    } else if let [mutation] = rest {
         assert_eq!(command, "resolve", "only resolve has a second operation");
         assert_eq!(
             mutation.get("operationName"),

@@ -4,6 +4,12 @@ Feature: pr command boundary
     Given the "pr" command with a "success" case
     When the client runs against the scripted endpoint
     Then the command result matches the case
+    And the endpoint received 2 operations
+
+  Scenario: pr reports no unresolved threads
+    Given the "pr" command with a "empty" case
+    When the client runs against the scripted endpoint
+    Then the command result matches the case
     And the endpoint received 1 operations
 
   Scenario: pr reports a GraphQL rejection
