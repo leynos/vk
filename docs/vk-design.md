@@ -134,20 +134,24 @@ integration tests share a single source of truth.
 
 <!-- mdformat on -->
 
-`run_pr` fetches the latest review from each reviewer and all unresolved
-threads. When no thread remains after the applicable selection it reports the
-empty state and returns before reading reviews, so those reviews go unshown.
-The selection is the file filters, or, when a `#discussion_r<ID>` fragment is
-present, the single thread owning that comment; because the fragment path also
-asks for resolved threads, it can select one and reach the reviews even when no
-unresolved thread exists. When reviews are read, the listing is taken to
-exhaustion, following `pageInfo` through every page, before the latest review
-per author is selected, so a review GitHub returns on a later page is never
-missed. That selection is per author; it is not the pull request's aggregate
-`reviewDecision`, which `vk` does not request. The helper
-`fetch_review_threads_with_options` accepts a `FetchOptions` struct and skips
-outdated threads before comment pagination unless `--show-outdated` is set,
-avoiding unnecessary requests. After printing a `code review` banner and a
+`run_pr` fetches review threads, then the latest review from each reviewer when
+a selected thread remains. When an unfragmented listing has no thread after
+selection, it reports the empty state and returns before reading reviews, so
+those reviews go unshown. A `#discussion_r<ID>` fragment instead selects the
+thread owning that comment from resolved and unresolved threads. A missing
+comment returns `CommentNotFound`, even when the pull request has no threads. A
+matching outdated thread hidden by the default visibility rule reports that it
+is outdated and names `--show-outdated`. A visible fragment can reach the
+reviews even when no unresolved thread exists. When reviews are read, the
+listing is taken to exhaustion, following `pageInfo` through every page, before
+the latest review per author is selected, so a review GitHub returns on a later
+page is never missed. That selection is per author; it is not the pull
+request's aggregate `reviewDecision`, which `vk` does not request. The helper
+`fetch_review_threads_with_options` accepts a `FetchOptions` struct. For an
+unfragmented listing, it skips outdated threads before comment pagination unless
+`--show-outdated` is set, avoiding unnecessary requests. A fragment includes
+outdated threads before pagination so the comment can be found, then applies
+the visibility rule to the match. After printing a `code review` banner and a
 summary, the reviews are printed, followed by a `review comments` banner and
 the individual threads. If standard output is closed (broken pipe), the run
 terminates early. The comments banner is only emitted when threads will be

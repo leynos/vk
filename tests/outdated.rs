@@ -321,8 +321,41 @@ async fn linked_discussion_reports_its_visibility(#[case] case: LinkedDiscussion
         assertion
             .success()
             .stdout(contains(case.expected_output))
+            .stdout(contains("This discussion is outdated."))
             .stdout(contains("obsolete").not());
     } else {
         assertion.success().stdout(contains(case.expected_output));
     }
+}
+
+#[rstest]
+#[case::without_flag(false)]
+#[case::with_flag(true)]
+#[tokio::test]
+async fn missing_discussion_in_an_empty_pull_request_exits_three(#[case] show_outdated: bool) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    set_sequential_responder(
+        &handler,
+        vec![include_str!("fixtures/review_threads_empty.json").to_owned()],
+    );
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create sandbox");
+        let mut cmd = isolated_vk_cmd(addr);
+        cmd.current_dir(dir.path())
+            .env("HOME", dir.path())
+            .args(["pr", &format!("{PR_URL}#discussion_r7")]);
+        if show_outdated {
+            cmd.arg("-o");
+        }
+        cmd.output().expect("run vk pr")
+    })
+    .await;
+    shutdown.shutdown().await;
+
+    output
+        .expect("join command")
+        .assert()
+        .code(3)
+        .stderr(contains("comment 7 not found"))
+        .stdout(contains("No unresolved comments").not());
 }
