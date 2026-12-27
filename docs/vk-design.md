@@ -198,9 +198,14 @@ The comment renderer uses `pulldown-cmark` source offsets to identify inline,
 indented and fenced code without changing the Markdown passed to Termimad. Only
 HTML preprocessing and spacing normalization share `html::literal_ranges`. The
 former protects autolinks, bracketed inline link and image destinations, and
-literal tags and entities in code. The latter preserves blank lines within
-code. Response snippets retain their original characters for retry decisions
-and transcript storage. Error formatting neutralizes controls for display.
+literal tags and entities in code. It also protects reference definition source
+spans, including duplicate labels and multiline labels, destinations or titles,
+by parsing disjoint candidate regions. The first definition remains the
+effective link target. The private candidate parser stays within HTML
+preprocessing; renderers reuse `html::literal_ranges` rather than parsing
+definitions again. The latter preserves blank lines within code. Response
+snippets retain their original characters for retry decisions and transcript
+storage. Error formatting neutralizes controls for display.
 
 The binary's `sanitize` module owns terminal text filtering. Apply
 `single_line` to external labels and diagnostics and `multiline` to bodies and

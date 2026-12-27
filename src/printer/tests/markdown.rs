@@ -22,6 +22,22 @@ use super::*;
     "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n\nSee [guide].",
     "https://example.com/second"
 )]
+#[case(
+    "[guide]: <https://example.com/first>\n[guide]:\n  <https://example.com/second>\n\nSee [guide].",
+    "https://example.com/second"
+)]
+#[case(
+    "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n  \"a multiline\n  text <title>\"\n\nSee [guide].",
+    "<title>"
+)]
+#[case(
+    "[guide]: <https://example.com/first>\n[guide\n]: <https://example.com/second>\n\nSee [guide].",
+    "https://example.com/second"
+)]
+#[case(
+    "> [guide]: <https://example.com/first>\n> [guide]:\n> <https://example.com/second>\n\nSee [guide].",
+    "https://example.com/second"
+)]
 #[case("[label](<https://example.com>)", "https://example.com")]
 #[case("```\nfirst\n\n\nlast\n```", "first\n\n\nlast")]
 #[case("    first\n\n\n    last", "first\n\n\nlast")]

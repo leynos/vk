@@ -33,21 +33,49 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
 }
 
 /// The document parser indexes only the first definition for each label.
-/// Reparse candidate lines independently to retain later source text without
-/// changing which destination wins. Each byte is scanned a bounded number
-/// of times, even when every line redefines the same label.
-fn definition_lines(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+/// Parse disjoint candidate regions to retain duplicates and multiline syntax.
+/// Blank or bracket-led lines bound regions, preventing repeated suffix scans.
+fn definition_lines(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let mut lines = input.split_inclusive(LINE_FEED).peekable();
     let mut offset = 0;
-    input.split_inclusive(LINE_FEED).filter_map(move |line| {
-        let start = offset;
-        offset += line.len();
-        if !line.contains("]:") {
-            return None;
+    std::iter::from_fn(move || {
+        let start = lines.by_ref().find_map(|line| {
+            let start = offset;
+            offset += line.len();
+            is_definition_candidate(line).then_some(start)
+        })?;
+        while let Some(next) = lines.next_if(|next| {
+            !next.trim_matches([' ', '\t', '\n', '\r']).is_empty() && !is_definition_candidate(next)
+        }) {
+            offset += next.len();
         }
-        let parser = pulldown_cmark::Parser::new(line);
-        let (_, definition) = parser.reference_definitions().iter().next()?;
-        Some(start + definition.span.start..start + definition.span.end)
+        input.get(start..offset).map(|source| (start, source))
     })
+    .filter_map(definition_span)
+}
+
+/// Return a parser-verified span for one independently bounded candidate.
+fn definition_span((start, source): (usize, &str)) -> Option<std::ops::Range<usize>> {
+    let parser = pulldown_cmark::Parser::new(source);
+    let (_, definition) = parser.reference_definitions().iter().next()?;
+    Some(start + definition.span.start..start + definition.span.end)
+}
+
+/// A definition can start after blockquote markers, but not after code indent.
+fn is_definition_candidate(line: &str) -> bool {
+    let mut content = line;
+    loop {
+        let trimmed = content.trim_start_matches(' ');
+        if content.len() - trimmed.len() > 3 {
+            return false;
+        }
+        content = trimmed;
+        if let Some(quoted) = content.strip_prefix('>') {
+            content = quoted;
+        } else {
+            return content.starts_with('[');
+        }
+    }
 }
 
 /// Split Markdown at code and link boundaries without rewriting the source syntax.
@@ -253,6 +281,18 @@ mod tests {
     #[case(
         "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n\nSee [guide]."
     )]
+    #[case(
+        "[guide]: <https://example.com/first>\n[guide]:\n  <https://example.com/second>\n\nSee [guide]."
+    )]
+    #[case(
+        "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n  \"a multiline\n  text <title>\"\n\nSee [guide]."
+    )]
+    #[case(
+        "[guide]: <https://example.com/first>\n[guide\n]: <https://example.com/second>\n\nSee [guide]."
+    )]
+    #[case(
+        "> [guide]: <https://example.com/first>\n> [guide]:\n> <https://example.com/second>\n\nSee [guide]."
+    )]
     #[case("[label](<https://example.com>)")]
     #[case("[`code`](<https://example.com?a=b&c=d>)")]
     #[case("![alt](<https://example.com/logo>)")]
@@ -261,6 +301,41 @@ mod tests {
             collapse_details(input),
             input,
             "link destination must survive HTML preprocessing"
+        );
+    }
+
+    #[test]
+    fn bracketed_lines_inside_html_are_not_link_definitions() {
+        let input = "<div>\n[guide]: <hidden-tag>\n</div>";
+        let output = collapse_details(input);
+        assert!(
+            !output.contains("<hidden-tag>"),
+            "HTML tag inside raw block must not become protected Markdown: {output:?}"
+        );
+    }
+
+    #[test]
+    fn code_with_definition_syntax_remains_literal() {
+        let input = "```markdown\n[guide]: <literal-tag>\n```";
+        assert_eq!(
+            collapse_details(input),
+            input,
+            "code fences must preserve apparent definitions as literal text"
+        );
+    }
+
+    #[test]
+    fn many_adjacent_duplicate_definitions_remain_visible() {
+        use std::fmt::Write as _;
+        let mut input = String::new();
+        for index in 0..512 {
+            writeln!(&mut input, "[guide]: <https://example.com/{index}>")
+                .expect("writing to a String cannot fail");
+        }
+        assert_eq!(
+            collapse_details(&input),
+            input,
+            "each duplicate destination must survive a long definition run"
         );
     }
 
