@@ -1,7 +1,7 @@
 //! Exercise the projection through in-memory loaders, without an HTTP client.
 
 use super::*;
-use crate::review_threads::{CommentConnection, ReviewComment};
+use crate::review_threads::{CommentConnection, ReviewComment, User};
 use rstest::{fixture, rstest};
 use std::future::ready;
 
@@ -20,6 +20,51 @@ fn outdated() -> ReviewThread {
         },
         ..ReviewThread::default()
     }
+}
+
+#[rstest]
+fn pure_projection_keeps_the_grouped_review_contract(outdated: ReviewThread) {
+    let thread = ReviewThread {
+        is_outdated: false,
+        is_resolved: false,
+        ..outdated
+    };
+    let selected = select(
+        Selection {
+            comment: None,
+            files: &["lib.rs".into()],
+            show_outdated: false,
+        },
+        vec![thread],
+    )
+    .expect("in-memory selection");
+    let Selected::Threads(threads) = selected else {
+        panic!("matching file must retain the populated thread")
+    };
+    let author = Some(User {
+        login: "mona".into(),
+    });
+    let reviews = ["earlier", "later"].map(|body| PullRequestReview {
+        body: body.into(),
+        submitted_at: None,
+        state: "COMMENTED".into(),
+        author: author.clone(),
+    });
+    let Report::Selected(review) = project(threads, reviews.into()) else {
+        panic!("populated projection must produce a grouped review")
+    };
+    assert_eq!(
+        review.summary,
+        vec![("lib.rs".into(), 1)],
+        "count selected comments"
+    );
+    assert_eq!(review.threads.len(), 1, "retain selected thread");
+    assert_eq!(review.reviews.len(), 1, "keep one review per author");
+    assert_eq!(
+        review.reviews.first().expect("one retained review").body,
+        "later",
+        "later equal-time review wins"
+    );
 }
 
 #[rstest]
@@ -110,4 +155,56 @@ async fn explicit_discussion_overrides_files(outdated: ReviewThread) {
         "summarize only selected comments"
     );
     assert_eq!(review.threads.len(), 1, "preserve selected thread");
+}
+
+#[rstest]
+#[case("lib.rs", true)]
+#[case("other.rs", false)]
+#[tokio::test]
+async fn file_selection_filters_populated_threads(
+    outdated: ReviewThread,
+    #[case] file: &str,
+    #[case] matches_file: bool,
+) {
+    let thread = ReviewThread {
+        is_outdated: false,
+        is_resolved: false,
+        ..outdated
+    };
+    let report = load(
+        Selection {
+            comment: None,
+            files: &[file.to_owned()],
+            show_outdated: false,
+        },
+        |_| ready(Ok(vec![thread])),
+        || {
+            ready(if matches_file {
+                Ok(vec![])
+            } else {
+                Err(VkError::InvalidRef)
+            })
+        },
+    )
+    .await
+    .expect("filtered-out threads must not trigger a review request");
+    match report {
+        Report::Selected(review) => {
+            assert!(matches_file, "unmatched file must not retain a thread");
+            assert_eq!(review.threads.len(), 1, "the matching thread must survive");
+            assert_eq!(
+                review.summary,
+                vec![(file.to_owned(), 1)],
+                "summary follows selection"
+            );
+        }
+        Report::Empty(reason) => {
+            assert!(!matches_file, "a matching thread must not disappear");
+            assert_eq!(
+                reason,
+                Empty::NoFiles,
+                "file filter removed a populated thread"
+            );
+        }
+    }
 }

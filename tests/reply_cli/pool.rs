@@ -118,6 +118,12 @@ fn assert_safe_diagnostic(error: &Value, code: &str, secrets: &[&str]) {
     2,
     "empty_token_pool"
 )]
+#[case::bad_global_timeout(
+    "http_timeout = 'invalid'\n[reply]\ngithub_token_files = []\n",
+    None,
+    2,
+    "invalid_configuration"
+)]
 #[case::absent(
     "[reply]\nlifecycle_login = 'owner'\napi_origin = 'http://127.0.0.1:9'\n",
     None,

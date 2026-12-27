@@ -80,9 +80,9 @@ identity and explicit token-pool selection.
   calls. Resolution steps emit debug spans via `tracing` to aid diagnostics;
   the binary initializes `tracing_subscriber::fmt()` with an environment
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
-  surfaces the spans on stderr. The resolver constructs its GraphQL client
-  through the shared builder before any REST reply, so `--transcript` records
-  its thread lookup and resolve mutation; the REST reply itself is not
+  surfaces the spans on stderr. The command handler constructs its GraphQL
+  client through the shared builder before any REST reply, so `--transcript`
+  records its thread lookup and resolve mutation; the REST reply itself is not
   recorded. Each transcript entry contains the request payload and up to 500
   characters of the response body, with a trailing `...` appended when
   truncated; a transport failure, including a response-body read failure after
@@ -490,12 +490,14 @@ of a silent fallback.
 ### Review selection and rendering
 
 The command handler resolves the repository and number once and binds them to
-two read operations. The review use case accepts the file and discussion
-selection, requests the required thread visibility and loads reviews only for a
-non-empty result. It returns one of three empty reasons or a report containing
-the file counts, latest reviews and selected threads. Rendering takes that
-report and a writer. Other front ends can consume the same result without
-parsing the terminal output.
+two read operations. The review use case requests the required thread
+visibility, then uses pure `review::select` to apply file and discussion
+selection. It loads reviews only for selected threads and uses pure
+`review::project` to produce the grouped report with file counts, latest
+reviews and selected threads. An empty selection retains one of three reasons.
+Rendering takes the report and a writer. Other crate front ends can reuse the
+selection and projection without parsing terminal output. Library export is
+tracked separately by issue #498.
 
 This result represents the existing grouped review. ADR 0007's proposed
 timeline can project its own chronological events from the underlying reads. It
@@ -514,8 +516,12 @@ changing the raw response or the operation deadline.
 
 ### Resolve sequencing
 
-The resolve handler supplies a lookup future, a lazy optional reply and a
-resolution operation to `resolve::workflow`. The workflow polls them in that
-order. It forwards the identified thread to the mutation and preserves
-partial-write guidance when a reply was acknowledged but resolution failed.
-HTTP configuration, client creation and spans remain in the adapters.
+The resolve handler keeps option validation private to this command, validates
+endpoints and constructs the GraphQL client. It binds lookup and mutation
+operations to that client, then supplies them with a lazy optional reply future
+to `resolve_comment`. The reply future constructs its REST client only after a
+successful lookup. `resolve::workflow` polls lookup, reply and resolution in
+that order and preserves partial-write guidance after an acknowledged reply.
+The resolve use case owns the command and GraphQL stage spans; the reply future
+owns its stage span. Neither use case reads process configuration or constructs
+an adapter.

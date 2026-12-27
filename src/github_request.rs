@@ -46,3 +46,22 @@ where
         .retry_canceled_requests(false)
         .build(connector)
 }
+
+#[cfg(test)]
+mod tests {
+    //! Exercise the header shared by both REST adapters, GraphQL and watch.
+
+    #[test]
+    fn bearer_preserves_wire_value_and_redacts_debug_output() {
+        let header = super::bearer("fixture-value").expect("valid bearer header");
+        assert!(
+            header.is_sensitive(),
+            "authorization must be sensitive before dispatch"
+        );
+        assert_eq!(header, "Bearer fixture-value", "preserve the wire value");
+        assert!(
+            !format!("{header:?}").contains("fixture-value"),
+            "debug output must redact the credential"
+        );
+    }
+}
