@@ -17,7 +17,7 @@
 //!   default; the GraphQL POST target never issues one in practice, so a 3xx
 //!   would surface as a non-2xx error exactly like any other unexpected status.
 
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
@@ -41,7 +41,7 @@ use crate::VkError;
 use crate::boxed::BoxedStr;
 
 /// Maximum response-body size collected for one GraphQL response (one MiB).
-const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
+pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
 /// Owns the pooled hyper client used for GraphQL requests.
 pub(super) struct Transport {
@@ -186,7 +186,23 @@ impl Transport {
                     source: Box::new(source),
                 }
             })?;
-        collect_response_body(response, &context, timeout, started_at).await
+        // A failed body read must not turn a known limit into a retryable error.
+        let status = response.status();
+        let observed = SystemTime::now();
+        let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
+        collect_response_body(response, &context, timeout, started_at)
+            .await
+            .map_err(|error| {
+                let Some(limit) = limit else { return error };
+                VkError::RequestContext {
+                    context: context.with_status(Some(status.as_u16())),
+                    source: Box::new(crate::github_rate_limit::RateLimitError::new(
+                        status.as_u16(),
+                        limit,
+                        observed,
+                    )),
+                }
+            })
     }
 }
 

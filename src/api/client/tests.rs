@@ -206,6 +206,8 @@ fn payload_for(op_name: &str) -> Value {
     r#"{"message":"You have exceeded a secondary rate limit"}"#,
     None
 )]
+#[case::oversized_429(StatusCode::TOO_MANY_REQUESTS, None, "oversized", None)]
+#[case::oversized_403(StatusCode::FORBIDDEN, Some("60"), "oversized", Some(60))]
 #[case::retry_hint(StatusCode::TOO_MANY_REQUESTS, Some("60"), "{}", Some(60))]
 #[tokio::test]
 async fn rate_limit_response_stops_after_one_attempt(
@@ -215,6 +217,11 @@ async fn rate_limit_response_stops_after_one_attempt(
     #[case] expected_delay: Option<u64>,
 ) {
     let (client, join, requests) = create_test_server(move |_| async move {
+        let body = if body == "oversized" {
+            "x".repeat(super::transport::MAX_RESPONSE_BODY_BYTES + 1)
+        } else {
+            body.to_owned()
+        };
         let mut response = Response::builder().status(status);
         if let Some(hint) = hint {
             response = response.header("retry-after", hint);

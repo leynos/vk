@@ -293,8 +293,10 @@ results when a later request or mapping fails, preserving all-or-nothing
 semantics.
 
 A response that names a GitHub rate limit stops the GraphQL request and reports
-the primary or secondary limit and any supplied delay. The reader can retry
-after that delay. Other HTTP status failures follow the retry policy.
+the allowance when known. Only a primary limit uses the reset timestamp. A
+failed body read preserves rate-limit evidence from the status and headers. The
+reader can retry after that delay. Other HTTP status failures follow the retry
+policy.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.

@@ -160,6 +160,7 @@ mod tests {
         let response = http::Response::builder()
             .status(429)
             .header("retry-after", hint)
+            .header("x-ratelimit-remaining", "0")
             .header("x-ratelimit-reset", "180")
             .body(Stalled)
             .expect("valid rate-limit headers");
