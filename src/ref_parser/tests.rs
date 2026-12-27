@@ -113,6 +113,7 @@ async fn absent_directory_uses_the_callers_working_directory() {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env(CHILD_MARKER, "1")
+        .env("GIT_DIR", fixture.path().join("nonexistent-override"))
         .current_dir(fixture.path())
         .output()
         .expect("run discovery test in isolated child cwd");

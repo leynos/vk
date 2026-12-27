@@ -168,16 +168,14 @@ impl Query {
     /// Git uses 128 for many failures. Only an explicit no-repository report
     /// means absence. Older Git also reports a missing origin with status 128.
     fn absent(self, code: Option<i32>, stderr: &[u8]) -> bool {
-        match self {
-            Self::Branch | Self::FetchPath => {
-                code == Some(128) && stderr.starts_with(b"fatal: not a git repository (or any ")
-            }
-            Self::Origin => {
-                code == Some(2)
-                    || (code == Some(128)
-                        && (stderr.starts_with(b"fatal: not a git repository (or any ")
-                            || stderr.trim_ascii_end() == b"fatal: No such remote 'origin'"))
-            }
+        if code == Some(128) && stderr.starts_with(b"fatal: not a git repository (or any ") {
+            return true;
+        }
+        let diagnostic = stderr.trim_ascii_end();
+        match (self, code) {
+            (Self::Origin, Some(2)) => diagnostic == b"error: No such remote 'origin'",
+            (Self::Origin, Some(128)) => diagnostic == b"fatal: No such remote 'origin'",
+            _ => false,
         }
     }
 }
@@ -205,7 +203,14 @@ async fn git(dir: &Path, query: Query) -> io::Result<GitOutput> {
 /// Spawn and drain one fixed Git query; cancellation kills its child.
 async fn git_with_deadline(dir: &Path, query: Query) -> io::Result<GitOutput> {
     let started = tokio::time::Instant::now();
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    // Unit fixtures select their checkout by path. Only the production binary
+    // should respect repository overrides inherited from its caller.
+    #[cfg(test)]
+    command
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+    let mut child = command
         .current_dir(dir)
         .args(query.args())
         .env("LC_ALL", "C")
