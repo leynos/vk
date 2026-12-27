@@ -126,8 +126,13 @@ fn retry_uses_the_response_before_terminal_filtering() {
         super::should_retry(&error),
         "leading whitespace must not hide transient HTML"
     );
+    let diagnostic = error.to_string();
     assert!(
-        error.to_string().contains("�<html>busy�</html>"),
+        !diagnostic.contains(['\r', '\n', '\x1b', '\u{202e}']),
+        "the entire diagnostic must be single-line and free of remote controls: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic.contains("�<html>busy�</html>"),
         "the diagnostic must replace both the newline and escape character: {error:?}"
     );
 }
@@ -140,8 +145,13 @@ fn graphql_errors_do_not_render_decoded_controls() {
     };
     let error = super::GraphQLClient::process_graphql_response::<Value>(&response, "Read")
         .expect_err("a remote error must be reported");
+    let diagnostic = error.to_string();
     assert!(
-        error.to_string().contains("left���right"),
+        !diagnostic.contains(['\r', '\n', '\x1b', '\u{202e}']),
+        "the entire diagnostic must be single-line and free of remote controls: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic.contains("left���right"),
         "replace the newline and both controls in the error"
     );
 }
