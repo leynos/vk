@@ -250,9 +250,11 @@ status labels as the other command adapters.
 `WatchPlan::try_new` checks target, head, required-selection, and display-limit
 invariants independently of CLI spelling. The constructor owns those domain
 rules; `entry/arguments` retains flag parsing, diagnostic names, and the
-pre-authentication rejection order. Production plan construction passes through
-the checked constructor. The post-authentication source factory remains in
-`entry/sources`, and the observer emits metrics from reducer transitions.
+pre-authentication rejection order. Only the checked constructor can wrap
+`PlanInputs` in a `WatchPlan`. Callers can read its fields through `Deref` and
+cannot mutate them through the wrapper. The post-authentication source factory
+remains in `entry/sources`, and the observer emits metrics from reducer
+transitions.
 
 Pull request evidence holds the checks used for both evaluation and display.
 Run evidence bundles the attempt, one authoritative run record, and its jobs.

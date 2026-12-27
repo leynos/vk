@@ -29,7 +29,9 @@ fn domain_constructor_rejects_pull_request_policy_for_runs(
     #[case] is_required: bool,
     #[case] head_policy: HeadPolicy,
 ) {
-    let mut candidate = WatchPlan::from_args(&valid_args(), false).expect("valid baseline");
+    let mut candidate = WatchPlan::from_args(&valid_args(), false)
+        .expect("valid baseline")
+        .0;
     candidate.target = crate::watch::target::parse_target(RUN_URL).expect("valid run");
     candidate.is_required_selection = is_required;
     candidate.head_policy = head_policy;
@@ -44,7 +46,9 @@ fn domain_constructor_rejects_pull_request_policy_for_runs(
 #[case::zero(0)]
 #[case::above_max(MAX_LIMIT + 1)]
 fn domain_constructor_rejects_invalid_limits(#[case] limit: u32) {
-    let mut candidate = WatchPlan::from_args(&valid_args(), false).expect("valid baseline");
+    let mut candidate = WatchPlan::from_args(&valid_args(), false)
+        .expect("valid baseline")
+        .0;
     candidate.limit = limit;
     assert_eq!(
         WatchPlan::try_new(candidate),

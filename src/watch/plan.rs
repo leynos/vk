@@ -79,7 +79,20 @@ impl OutputMode {
 
 /// A validated watch invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct WatchPlan {
+pub(crate) struct WatchPlan(PlanInputs);
+
+/// Expose validated fields for observation without allowing mutation.
+impl std::ops::Deref for WatchPlan {
+    type Target = PlanInputs;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// Parsed options awaiting validation before they can drive a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PlanInputs {
     /// Pull request or workflow run to observe.
     pub(crate) target: Target,
     /// What the observation does when the pull request head moves.
@@ -186,22 +199,26 @@ impl WatchPlan {
     /// # Errors
     ///
     /// Returns [`PlanError`] for incompatible target policy or display limit.
-    pub(crate) fn try_new(candidate: Self) -> Result<Self, PlanError> {
+    pub(crate) fn try_new(candidate: PlanInputs) -> Result<Self, PlanError> {
         if candidate.has_run_policy_conflict() {
             return Err(PlanError::RunPolicy);
         }
         if !(1..=MAX_LIMIT).contains(&candidate.limit) {
             return Err(PlanError::InvalidLimit);
         }
-        Ok(candidate)
+        Ok(Self(candidate))
     }
+}
 
+impl PlanInputs {
     /// Whether a run was given pull-request-only policy.
     fn has_run_policy_conflict(&self) -> bool {
         matches!(self.target, Target::Run(_))
             && (self.is_required_selection || self.head_policy != HeadPolicy::Pin(None))
     }
+}
 
+impl WatchPlan {
     /// What a token must be able to read for this watch.
     ///
     /// Required checks add the one permission that reads classic branch
@@ -243,7 +260,7 @@ impl WatchPlan {
     /// The attempt a workflow run must be on from the first read, when the
     /// target URL names one.
     pub(crate) const fn expected_attempt(&self) -> Option<u64> {
-        match &self.target {
+        match &self.0.target {
             Target::Run(run) => run.attempt,
             Target::PullRequest(_) => None,
         }

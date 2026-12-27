@@ -3,7 +3,8 @@
 //! The named cases follow the design's "attach, then observe" steps. The
 //! property for `INV-dirty` is in `overtaken`.
 
-use proptest::prelude::*;
+#[path = "stream_transitions.rs"]
+mod transitions;
 use rstest::rstest;
 
 use super::{HEAD, fetched, finished, snapshot};
@@ -18,35 +19,6 @@ fn started(policy: StreamPolicy) -> (WatchState, Vec<Effect>) {
     let mut state = WatchState::new(HeadPolicy::Pin(None)).with_stream(policy);
     let effects = state.step(Input::Start);
     (state, effects)
-}
-
-proptest! {
-    #[test]
-    fn generated_stream_transitions_preserve_fallback_and_attachment_counts(
-        signals in prop::collection::vec(0u8..4, 0..80),
-    ) {
-        let (mut state, _) = started(StreamPolicy::Preferred);
-        let mut attachments = 0u32;
-        let mut was_polling = false;
-        for choice in signals {
-            let signal = match choice {
-                0 => StreamSignal::Attached,
-                1 => StreamSignal::Detached(StreamLoss::Disconnected),
-                2 => StreamSignal::Unavailable(StreamLoss::NotEnabled),
-                _ => StreamSignal::Hint,
-            };
-            attachments += u32::from(matches!(signal, StreamSignal::Attached));
-            let (_, fallback) = state.step_with_fallback(Input::Stream(signal));
-            let (transport, total) = state.transport_summary();
-            prop_assert_eq!(total, attachments, "attachments track every accepted attach signal");
-            if let Some((_, count)) = fallback {
-                prop_assert_eq!(transport, Transport::Poll, "fallback enters polling");
-                prop_assert!(!was_polling, "a changed reason while polling is not a new fallback");
-                prop_assert_eq!(count, attachments, "fallback carries the attachment count");
-            }
-            was_polling = transport == Transport::Poll && (was_polling || fallback.is_some());
-        }
-    }
 }
 
 /// Send one stream signal.
