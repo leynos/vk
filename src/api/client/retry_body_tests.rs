@@ -73,12 +73,18 @@ async fn incomplete_permanent_response_stops_after_one_request(
     let _ = join.await;
 }
 
+#[rstest]
+#[case::unauthorized(StatusCode::UNAUTHORIZED, "authentication")]
+#[case::not_found(StatusCode::NOT_FOUND, "GitHub rejected")]
 #[tokio::test]
-async fn stalled_unauthorized_body_reports_authentication_promptly() {
+async fn stalled_permanent_body_reports_status_promptly(
+    #[case] status: StatusCode,
+    #[case] diagnostic: &str,
+) {
     let (mut client, join, requests) = create_test_server(move |_| async move {
         Ok::<_, Infallible>(
             Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
+                .status(status)
                 .body(failed_body(true))
                 .expect("valid response"),
         )
@@ -86,52 +92,63 @@ async fn stalled_unauthorized_body_reports_authentication_promptly() {
     client.retry.request_timeout = Duration::from_secs(2);
     let error = tokio::time::timeout(
         Duration::from_millis(500),
-        client.run_payload::<Value>(&payload_for("Unauthorized"), "Unauthorized"),
+        client.run_payload::<Value>(&payload_for("PermanentFailure"), "PermanentFailure"),
     )
     .await
-    .expect("HTTP 401 must be reported before the body deadline")
-    .expect_err("authentication must fail");
+    .expect("permanent status must be reported before the body deadline")
+    .expect_err("permanent status must fail");
     assert!(
-        matches!(&error, VkError::HttpStatus(401, _)),
-        "authentication must retain the numeric status: {error:?}"
+        matches!(&error, VkError::HttpStatus(code, _) if *code == status.as_u16()),
+        "permanent failure must retain the numeric status: {error:?}"
     );
     assert!(
-        error.to_string().contains("authentication"),
-        "HTTP 401 must name authentication: {error}"
+        error.to_string().contains(diagnostic),
+        "permanent status must retain its diagnostic: {error}"
     );
-    assert_eq!(requests.load(Ordering::SeqCst), 1, "HTTP 401 stops at once");
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "permanent status stops at once"
+    );
     join.abort();
     let _ = join.await;
 }
 
+#[rstest]
+#[case::unauthorized(StatusCode::UNAUTHORIZED, "authentication")]
+#[case::not_found(StatusCode::NOT_FOUND, "GitHub rejected")]
 #[tokio::test]
-async fn advertised_oversized_unauthorized_body_retains_both_diagnostics() {
+async fn advertised_oversized_permanent_body_retains_both_diagnostics(
+    #[case] status: StatusCode,
+    #[case] status_diagnostic: &str,
+) {
     let (client, join, requests) = create_test_server(move |_| async move {
         Ok::<_, Infallible>(
             Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
+                .status(status)
                 .header("content-length", MAX_RESPONSE_BODY_BYTES + 1)
                 .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
                 .expect("valid response"),
         )
     });
     let error = client
-        .run_payload::<Value>(
-            &payload_for("OversizedUnauthorized"),
-            "OversizedUnauthorized",
-        )
+        .run_payload::<Value>(&payload_for("OversizedPermanent"), "OversizedPermanent")
         .await
-        .expect_err("oversized unauthorized response must stop");
+        .expect_err("oversized permanent response must stop");
     assert!(
-        matches!(&error, VkError::HttpStatus(401, _)),
-        "authentication must retain the numeric status: {error:?}"
+        matches!(&error, VkError::HttpStatus(code, _) if *code == status.as_u16()),
+        "permanent failure must retain the numeric status: {error:?}"
     );
     let diagnostic = error.to_string();
     assert!(
-        diagnostic.contains("authentication") && diagnostic.contains("response body exceeds"),
-        "HTTP 401 and advertised body limit must remain visible: {diagnostic}"
+        diagnostic.contains(status_diagnostic) && diagnostic.contains("response body exceeds"),
+        "HTTP status and advertised body limit must remain visible: {diagnostic}"
     );
-    assert_eq!(requests.load(Ordering::SeqCst), 1, "HTTP 401 stops at once");
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "HTTP status stops at once"
+    );
     join.abort();
     let _ = join.await;
 }

@@ -185,28 +185,28 @@ impl<'a> ResponseFailure<'a> {
     }
 }
 
-/// Reject HTTP 401 from headers, without waiting for a stalled body.
-///
-/// An advertised oversized body can be diagnosed without reading it. A
-/// chunked body's eventual size is unknowable without delaying the permanent
-/// authentication failure, so authentication takes precedence in that case.
-fn authentication_failure(response: &Response<Incoming>) -> Option<(VkError, bool)> {
-    if response.status() != http::StatusCode::UNAUTHORIZED {
-        return None;
-    }
+/// Reject permanent statuses from headers without waiting for a stalled body.
+/// Preserve an advertised size violation; a chunked body's size is unknown.
+fn immediate_status_failure(response: &Response<Incoming>) -> Option<(VkError, bool)> {
+    let status = response.status();
+    let diagnostic = match status {
+        http::StatusCode::UNAUTHORIZED => "authentication failed; check the GitHub token",
+        http::StatusCode::NOT_FOUND => "GitHub rejected the request",
+        _ => return None,
+    };
     let is_advertised_oversized = response
         .headers()
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|size| size > bounded_http::MAX_RESPONSE_BODY_BYTES as u64);
-    let mut message = "authentication failed; check the GitHub token".to_owned();
+    let mut message = diagnostic.to_owned();
     if is_advertised_oversized {
         message.push_str(" | ");
         message.push_str(&bounded_http::BodyError::TooLarge.to_string());
     }
     Some((
-        VkError::HttpStatus(401, message.into()),
+        VkError::HttpStatus(status.as_u16(), message.into()),
         is_advertised_oversized,
     ))
 }
@@ -295,11 +295,12 @@ impl Transport {
                     source: Box::new(TransportFailure::Send(Box::new(source))),
                 }
             })?;
-        if let Some((error, is_oversized)) = authentication_failure(&response) {
+        if let Some((error, is_oversized)) = immediate_status_failure(&response) {
+            let status = response.status().as_u16();
             let outcome = if is_oversized {
-                GraphQLAttemptOutcome::BodyLimitFailure { status: 401 }
+                GraphQLAttemptOutcome::BodyLimitFailure { status }
             } else {
-                GraphQLAttemptOutcome::Response { status: 401 }
+                GraphQLAttemptOutcome::Response { status }
             };
             record_transport_attempt(started_at, outcome);
             return Err(error);
@@ -377,6 +378,9 @@ fn build_request(
     payload: &Value,
 ) -> Result<Request<Full<Bytes>>, BoxError> {
     let uri: Uri = endpoint.as_str().parse()?;
+    if uri.scheme().is_none() || uri.authority().is_none() {
+        return Err("GraphQL endpoint requires an absolute URI".into());
+    }
     let body = Bytes::from(serde_json::to_vec(payload)?);
     let mut request = Request::new(Full::new(body));
     *request.method_mut() = Method::POST;

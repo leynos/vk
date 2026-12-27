@@ -187,19 +187,30 @@ async fn an_oversized_response_is_not_retried() {
     let _ = join.await;
 }
 
+#[rstest]
+#[case::unparseable("not a valid URI")]
+#[case::relative("/graphql")]
 #[tokio::test]
-async fn an_invalid_endpoint_is_not_retried() {
+async fn an_invalid_endpoint_is_not_retried(#[case] endpoint: &str) {
     let client = GraphQLClient::with_endpoint_retry(
         "token",
-        "not a valid URI",
+        endpoint,
         None,
-        crate::api::RetryConfig::default(),
+        crate::api::RetryConfig {
+            attempts: 5,
+            base_delay: Duration::from_secs(5),
+            request_timeout: Duration::from_secs(1),
+            jitter: false,
+        },
     )
     .expect("client construction does not parse endpoint");
-    let error = client
-        .run_payload::<Value>(&payload_for("InvalidEndpoint"), "InvalidEndpoint")
-        .await
-        .expect_err("request construction must fail");
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        client.run_payload::<Value>(&payload_for("InvalidEndpoint"), "InvalidEndpoint"),
+    )
+    .await
+    .expect("invalid endpoint must fail without entering retry backoff")
+    .expect_err("request construction must fail");
     let VkError::RequestContext { source, .. } = error else {
         panic!("build failure must have context");
     };

@@ -38,10 +38,10 @@ usable delay within its retry budget. Otherwise it reports whether the limit is
 primary, secondary or unspecified and includes a known delay. `Retry-After`
 applies to any limit; only a primary limit uses the reset timestamp. Wait for
 that delay before repeating the command. A bad token produces an immediate
-authentication error. `vk reply` stops after a rate-limited write and reports
-its retry delay. For a GraphQL read, HTTP 5xx with `Retry-After` observes the
-same wait budget; an excessive wait is shown in the error instead of triggering
-an early retry.
+authentication error; a missing GraphQL resource reports HTTP 404 promptly.
+`vk reply` stops after a rate-limited write and reports its retry delay. For a
+GraphQL read, HTTP 5xx with `Retry-After` observes the same wait budget; an
+excessive wait is shown in the error instead of triggering an early retry.
 
 ## Configure default values
 
@@ -189,9 +189,10 @@ the diagnostic.
 
 The GraphQL client sends requests directly through Hyper and rustls. It does
 not honour the `HTTP_PROXY` or `HTTPS_PROXY` environment variables, and it does
-not follow redirects. Use a directly reachable GraphQL endpoint; this
-deliberate transport boundary is recorded in
-[ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
+not follow redirects. Use an absolute, directly reachable GraphQL endpoint;
+relative paths are rejected before sending. This deliberate transport boundary
+is recorded in [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and
+explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
 ## Reply to a comment (experimental)
