@@ -191,11 +191,12 @@ missing data, data decoding, and cursor failures. Malformed envelopes receive an
 `EnvelopeKind` at the decoder boundary, so retry classification does not
 inspect response text. A GraphQL problem retains GitHub's optional type, path,
 and extensions alongside its message. A completed non-success HTTP response
-retains its status and any structured GraphQL problems in `HttpGraphQlDetails`.
-When GitHub sends both data and errors, the client returns the structured
-errors and records that partial data was discarded; its displayed diagnostic
-omits the raw body excerpt. The retry policy matches typed cases. The command
-layer alone converts `GraphQlError` to `VkError` in
+retains its status and any structured GraphQL problems in `HttpGraphQlDetails`,
+including when an HTTP 5xx response supplies `Retry-After`. When GitHub sends
+both data and errors, the client returns the structured errors and records that
+partial data was discarded; its displayed diagnostic omits the raw body excerpt
+from diagnostics and retry traces. The retry policy matches typed cases. The
+command layer alone converts `GraphQlError` to `VkError` in
 `src/graphql_error_adapter.rs`; `src/error.rs` owns the command error type.
 
 `PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The

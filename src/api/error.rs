@@ -128,7 +128,7 @@ pub enum GraphQlError {
         /// Server-directed delay, when available.
         retry_after_seconds: Option<u64>,
     },
-    /// An HTTP 503 response supplied a bounded retry instruction.
+    /// An HTTP 5xx response supplied a bounded retry instruction.
     #[error("HTTP status {status}; retry after {retry_after:?} for {context}")]
     ServerRetryAfter {
         /// Redacted request or response context.
@@ -137,6 +137,8 @@ pub enum GraphQlError {
         status: u16,
         /// Delay requested by the server.
         retry_after: Duration,
+        /// Structured errors and discarded-data presence from a complete body.
+        details: Option<Box<HttpGraphQlDetails>>,
     },
     /// A completed response had a non-success HTTP status.
     #[error("HTTP status {status}: {message}")]

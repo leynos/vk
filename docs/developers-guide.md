@@ -468,7 +468,10 @@ of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
 and headers before body collection consumes the response; it is used only to
 classify that attempt's incomplete body. `GraphQlError::ServerRetryAfter`
 carries a 5xx status and wait from the response boundary to the GraphQL retry
-loop. Other adapters retain their own wait policy.
+loop. A complete body also retains typed GraphQL problems and whether data was
+discarded. `http::response_error_context` is private to completed response
+classification; its two callers build rate-limit and server-wait contexts
+without raw partial data. Other adapters retain their own wait policy.
 
 The transport rejects non-HTTP schemes before connecting. It reports HTTP 401
 from headers and gives other ordinary 4xx bodies at most 250 ms to supply
@@ -479,6 +482,10 @@ the body is unavailable. For a 401 response, if its `Content-Length` already
 exceeds the collection cap, the diagnostic names both authentication and the
 advertised size limit. An unknown chunked body size cannot be established
 without delaying that permanent status.
+
+`http_error_tests::run_completed_error` is a test-only fixture for complete
+non-success GraphQL responses, with an optional wait header. Client tests use
+it to compare typed and displayed errors; it is not part of transport policy.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
@@ -527,17 +534,19 @@ The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
 and pagination errors stay typed through retry classification;
 `src/graphql_error_adapter.rs` is the sole conversion to command diagnostics.
 Its private `body_error` helper maps only GraphQL body-read and body-limit
-failures into the command's transport source; other adapters do not call it.
-Its private `contextual_error` and `server_wait_error` helpers construct
-request-context diagnostics only; GraphQL policy and retries stay in the
-client, and other adapters keep their own error conversions. The core owns
-`PageInfo`, `CursorHistory`, and `PaginationError` together. Feature adapters
-map nullable repository, pull request, and issue nodes to `MissingResource`
-before domain mapping, so a null node is not presented as a Serde failure. New
-GraphQL callers should preserve each `GraphQlProblem`'s type, message, path,
-and extensions rather than flattening them in the core. Rate-limit responses
-retain the same structured problems and partial-data flag. Only a single
-`NOT_FOUND` problem pointing to an explicitly null requested resource becomes a
+failures into the command's transport source; other adapters do not call it. Its
+`serde_error` helper likewise maps only GraphQL envelope and data decode
+failures into the established command diagnostic. Its private
+`contextual_error` and `server_wait_error` helpers construct request-context
+diagnostics only; GraphQL policy and retries stay in the client, and other
+adapters keep their own error conversions. The core owns `PageInfo`,
+`CursorHistory`, and `PaginationError` together. Feature adapters map nullable
+repository, pull request, and issue nodes to `MissingResource` before domain
+mapping, so a null node is not presented as a Serde failure. New GraphQL
+callers should preserve each `GraphQlProblem`'s type, message, path, and
+extensions rather than flattening them in the core. Rate-limit responses retain
+the same structured problems and partial-data flag. Only a single `NOT_FOUND`
+problem pointing to an explicitly null requested resource becomes a
 missing-resource error. Paginated review adapters use `PageFailure` to keep the
 original error until the adapter can supply the requested pull request number.
 The command reports discarded partial data alongside rate limits and missing

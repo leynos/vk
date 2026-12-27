@@ -22,6 +22,20 @@ pub(super) struct HttpResponse {
     pub(super) body: String,
 }
 
+/// Keep failed-response context bounded without displaying discarded data.
+pub(super) fn response_error_context(response: &HttpResponse, has_data: bool) -> Box<str> {
+    if has_data {
+        format!("HTTP status {} (partial data discarded)", response.status).boxed()
+    } else {
+        format!(
+            "HTTP status {} | body snippet: {}",
+            response.status,
+            snippet(&response.body, BODY_SNIPPET_LEN)
+        )
+        .boxed()
+    }
+}
+
 /// Build a JSON POST while preserving request-construction errors.
 pub(super) fn build_request(
     endpoint: &Endpoint,

@@ -96,7 +96,7 @@ mod tests {
     #[case(GraphQlError::Timeout { context: "op".into(), duration: std::time::Duration::from_secs(1) }, true)]
     #[case(GraphQlError::BodyRead { context: "op".into(), source: Box::new(std::io::Error::other("broken body")) }, true)]
     #[case(GraphQlError::BodyLimit { context: "op".into() }, false)]
-    #[case(GraphQlError::ServerRetryAfter { context: "op".into(), status: 503, retry_after: std::time::Duration::from_secs(1) }, true)]
+    #[case(GraphQlError::ServerRetryAfter { context: "op".into(), status: 503, retry_after: std::time::Duration::from_secs(1), details: None }, true)]
     #[case(GraphQlError::RequestBuild { context: "op".into(), source: Box::new(std::io::Error::other("bad URI")) }, false)]
     #[case(GraphQlError::HttpStatus { status: 401, message: "authentication failed".into(), details: None }, false)]
     #[case(GraphQlError::HttpStatus { status: 500, message: "server failed".into(), details: None }, true)]

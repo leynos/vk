@@ -17,7 +17,7 @@ fn contextual_error(
     }
 }
 
-/// Preserve the command's established typed source for HTTP 503 waits.
+/// Preserve the command's established typed source for HTTP 5xx waits.
 #[derive(Debug, thiserror::Error)]
 #[error("HTTP status {status}; retry after {retry_after:?}")]
 struct ServerRetryAfter {
@@ -27,7 +27,7 @@ struct ServerRetryAfter {
     retry_after: Duration,
 }
 
-/// Keep the 503 wait as a typed source in the command diagnostic.
+/// Keep the 5xx wait as a typed source in the command diagnostic.
 fn server_wait_error(context: Box<str>, status: u16, retry_after: Duration) -> VkError {
     contextual_error(
         context,
@@ -67,6 +67,15 @@ fn body_error(context: Box<str>, cause: crate::bounded_http::BodyError) -> VkErr
     contextual_error(context, TransportFailure::Body(cause))
 }
 
+/// Retain the established command diagnostic for either decode failure.
+fn serde_error(status: u16, message: Box<str>, snippet: Box<str>) -> VkError {
+    VkError::BadResponseSerde {
+        status,
+        message,
+        snippet,
+    }
+}
+
 impl From<GraphQlError> for VkError {
     fn from(error: GraphQlError) -> Self {
         match error {
@@ -104,6 +113,7 @@ impl From<GraphQlError> for VkError {
                 context,
                 status,
                 retry_after,
+                ..
             } => server_wait_error(context, status, retry_after),
             GraphQlError::HttpStatus {
                 status, message, ..
@@ -118,11 +128,7 @@ impl From<GraphQlError> for VkError {
                 status,
                 message,
                 snippet,
-            } => Self::BadResponseSerde {
-                status,
-                message,
-                snippet,
-            },
+            } => serde_error(status, message, snippet),
             GraphQlError::ApiErrors { errors, has_data } => api_errors(errors, has_data),
             GraphQlError::MissingData {
                 status,

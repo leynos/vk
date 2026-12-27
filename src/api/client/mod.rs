@@ -20,13 +20,13 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::warn;
 
-use crate::api::{EnvelopeKind, GraphQlError};
+use crate::api::{EnvelopeKind, GraphQlError, HttpGraphQlDetails};
 use crate::boxed::BoxedStr;
 use crate::github_rate_limit;
 use vk::environment;
 
 use self::helpers::{BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, snippet};
-use self::http::{HttpResponse, http_status_error};
+use self::http::{HttpResponse, http_status_error, response_error_context};
 use self::transport::{PostJsonRequest, Transport};
 use self::types::GraphQLResponse;
 use super::retry::RetryConfig;
@@ -39,15 +39,14 @@ fn server_error_wait(resp: &HttpResponse, observed: SystemTime) -> Option<GraphQ
         return None;
     }
     let retry_after = github_rate_limit::retry_after(&resp.headers, observed)?;
+    let (errors, has_data) = GraphQLResponse::error_details(&resp.body);
+    let details =
+        (!errors.is_empty() || has_data).then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
     Some(GraphQlError::ServerRetryAfter {
-        context: format!(
-            "HTTP status {} | body snippet: {}",
-            resp.status,
-            snippet(&resp.body, BODY_SNIPPET_LEN)
-        )
-        .boxed(),
+        context: response_error_context(resp, has_data),
         status: resp.status,
         retry_after,
+        details,
     })
 }
 
@@ -189,12 +188,7 @@ impl GraphQLClient {
             return Err(GraphQlError::RateLimit {
                 errors,
                 has_data,
-                context: format!(
-                    "HTTP status {} | body snippet: {}",
-                    resp.status,
-                    snippet(&resp.body, BODY_SNIPPET_LEN)
-                )
-                .boxed(),
+                context: response_error_context(&resp, has_data),
                 status: resp.status,
                 kind: limit.kind.as_str(),
                 retry_after_seconds: limit.retry_after_seconds(observed),

@@ -152,6 +152,7 @@ impl<'a> ResponseFailure<'a> {
                 context: self.context.with_status(Some(self.status.as_u16())),
                 status: self.status.as_u16(),
                 retry_after,
+                details: None,
             };
         }
         if self.status.is_client_error() {

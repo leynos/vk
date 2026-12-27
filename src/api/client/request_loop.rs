@@ -13,7 +13,7 @@ use super::operation_kind::is_read_query;
 use crate::api::GraphQlError;
 use crate::api::retry::{build_retry_builder, should_retry};
 
-/// Whether the response supplied a wait for a rate limit or HTTP 503.
+/// Whether the response supplied a wait for a rate limit or HTTP 5xx.
 enum ServerWait {
     /// The failure has no server-directed wait policy.
     NotDirected,
@@ -23,7 +23,7 @@ enum ServerWait {
     Unspecified,
 }
 
-/// Use typed server instructions without treating HTTP 503 as a rate limit.
+/// Use typed server instructions without treating HTTP 5xx as a rate limit.
 fn server_wait(error: &GraphQlError) -> ServerWait {
     match error {
         GraphQlError::ServerRetryAfter { retry_after, .. } => ServerWait::Known(*retry_after),

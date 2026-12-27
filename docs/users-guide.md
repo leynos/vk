@@ -43,10 +43,12 @@ Other HTTP 4xx errors wait at most 250 ms for a completed body. If it contains
 GraphQL errors, `vk` reports their message and whether partial data was
 discarded, without displaying the partial data. HTTP 403 uses that window for a
 body-only rate-limit signal. If the body stalls, the error reports incomplete
-classification and does not guess a retry. `vk reply` stops after a
-rate-limited write and reports its retry delay. For a GraphQL read, HTTP 5xx
-with `Retry-After` observes the same wait budget; an excessive wait is shown in
-the error instead of triggering an early retry.
+classification and does not guess a retry. Completed HTTP 5xx responses with
+`Retry-After` also keep GraphQL errors and omit discarded data from diagnostics
+and retry warnings. `vk reply` stops after a rate-limited write and reports its
+retry delay. For a GraphQL read, HTTP 5xx with `Retry-After` observes the same
+wait budget; an excessive wait is shown in the error instead of triggering an
+early retry.
 
 ## Configure default values
 

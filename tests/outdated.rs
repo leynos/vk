@@ -5,11 +5,17 @@
 //! values, and CLI arguments to exercise precedence at the executable boundary.
 
 use assert_cmd::prelude::*;
+use http_body_util::Full;
+use hyper::{Response, StatusCode};
 use predicates::{prelude::*, str::contains};
 use rstest::rstest;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use tokio::task;
 
 #[path = "support/capfs.rs"]
@@ -245,5 +251,64 @@ async fn partial_response_diagnostics(#[case] kind: &str, #[case] expected: &str
     assert!(
         diagnostic.contains("partial data discarded"),
         "missing partial data notice: {diagnostic}"
+    );
+}
+
+#[tokio::test]
+async fn retry_trace_omits_discarded_rate_limit_data() {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&requests);
+    *handler.lock().expect("configure responder") = Box::new(move |_request| {
+        let first = hits.fetch_add(1, Ordering::SeqCst) == 0;
+        let body = if first {
+            serde_json::json!({
+                "data": {"private": "secret-retry-log-marker"},
+                "errors": [{"type": "RATE_LIMITED", "message": "wait briefly"}]
+            })
+            .to_string()
+        } else {
+            "{}".to_owned()
+        };
+        Response::builder()
+            .status(if first {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_REQUEST
+            })
+            .header("retry-after", "0")
+            .header("Content-Type", "application/json")
+            .body(Full::from(body))
+            .expect("valid scripted response")
+    });
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("RUST_LOG", "warn")
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        requests.load(Ordering::SeqCst) >= 2,
+        "rate limit must trigger a retry"
+    );
+    assert!(
+        diagnostic.contains("retrying GraphQL query"),
+        "retry trace must be captured: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("partial data discarded"),
+        "retry trace must announce discarded data: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains("secret-retry-log-marker"),
+        "retry trace must omit partial data: {diagnostic}"
     );
 }
