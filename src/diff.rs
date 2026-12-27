@@ -145,15 +145,16 @@ mod tests {
 
     #[test]
     fn missing_newline_marker_does_not_advance_file_coordinates() {
-        let lines = parse_diff_lines(
-            ["-old", r"\ No newline at end of file", "+new"].into_iter(),
-            Some(7),
-            Some(9),
-        );
+        let comment = ReviewComment {
+            diff_hunk: "@@ -7 +9 @@\n-old\n\\ No newline at end of file\n+new".into(),
+            original_position: Some(7),
+            position: Some(9),
+            ..ReviewComment::default()
+        };
+        let output = format_comment_diff(&comment).expect("format a replacement at EOF");
         assert_eq!(
-            lines.last().and_then(|(_, new, _)| *new),
-            Some(9),
-            "the marker consumes no file line"
+            output, "    7|-old\n     |\\ No newline at end of file\n    9|+new\n",
+            "the marker has a blank gutter and consumes neither file coordinate"
         );
     }
 
