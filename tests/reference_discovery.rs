@@ -19,6 +19,7 @@ fn invocation(dir: &std::path::Path, stub: &StubServer) -> Command {
         .env("NO_COLOR", "1")
         .env("GITHUB_TOKEN", "test-token")
         .env("GITHUB_GRAPHQL_URL", stub.url())
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .current_dir(dir);
     command
 }
@@ -70,16 +71,36 @@ fn missing_remote_is_a_missing_repository() {
     let dir = tempfile::tempdir().expect("isolated working directory");
     let init = Command::new("git")
         .args(["init", "--quiet"])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .current_dir(dir.path())
         .output()
         .expect("start git init");
     assert!(init.status.success(), "git init must succeed: {init:?}");
+    assert!(
+        dir.path().join(".git/HEAD").is_file(),
+        "Git must initialise the fixture checkout"
+    );
     let stub = StubServer::start();
     let output = invocation(dir.path(), &stub)
+        .env("RUST_LOG", "vk::git_discovery=debug")
         .args(["issue", "1"])
         .output()
         .expect("start vk");
     let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        diagnostic.contains("Git query finished")
+            && diagnostic.contains("Origin")
+            && diagnostic.contains("elapsed")
+            && diagnostic.contains("status"),
+        "the CLI must report safe Git diagnostics: {diagnostic}"
+    );
+    assert!(
+        !diagnostic.contains(dir.path().to_string_lossy().as_ref())
+            && !diagnostic.contains("No such remote")
+            && !diagnostic.contains("test-token"),
+        "Git diagnostics must omit paths, stderr and credentials"
+    );
     assert!(
         diagnostic.contains("unable to determine repository"),
         "missing remote must report absence: {diagnostic}"

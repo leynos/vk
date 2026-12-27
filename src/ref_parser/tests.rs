@@ -73,6 +73,55 @@ async fn repo_from_fetch_head_git_suffix() {
     assert_eq!(repo.name, "bar");
 }
 
+#[tokio::test]
+async fn non_regular_fetch_head_is_an_error_before_origin_fallback() {
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
+        .expect("build checkout with a distinct GitHub origin");
+    crate::fs_access::open_owned_dir(fixture.path())
+        .expect("open checkout")
+        .create_dir(".git/FETCH_HEAD")
+        .expect("create non-regular FETCH_HEAD");
+
+    let error = discover_repository(Some(fixture.path()))
+        .await
+        .expect_err("non-regular FETCH_HEAD must not fall back to origin");
+    assert!(
+        matches!(error, VkError::GitDiscovery { .. }),
+        "FETCH_HEAD read error must propagate: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn absent_directory_uses_the_callers_working_directory() {
+    const CHILD_MARKER: &str = "VK_TEST_DISCOVERY_CWD_CHILD";
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        let repository = discover_repository(None)
+            .await
+            .expect("discover origin from child working directory");
+        assert_eq!(repository.owner, "cwd-owner", "child cwd selects owner");
+        assert_eq!(repository.name, "cwd-repo", "child cwd selects repository");
+        return;
+    }
+
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/cwd-owner/cwd-repo.git"))
+        .expect("build checkout with a cwd origin");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .arg("--exact")
+        .arg("ref_parser::tests::absent_directory_uses_the_callers_working_directory")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(CHILD_MARKER, "1")
+        .current_dir(fixture.path())
+        .output()
+        .expect("run discovery test in isolated child cwd");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "child discovery must use fixture cwd: {output:?}"
+    );
+}
+
 #[path = "tests/discovery_regressions.rs"]
 mod discovery_regressions;
 

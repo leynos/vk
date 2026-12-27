@@ -15,6 +15,8 @@ use std::path::Path;
 /// exit failures as `io::Error` so callers can propagate with `?`.
 fn run_git_in(dir: &Path, args: &[&str]) -> io::Result<()> {
     let output = std::process::Command::new("git")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .args(args)
         .current_dir(dir)
         .output()?;

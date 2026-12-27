@@ -43,6 +43,12 @@ Then integrate the shared async adapter, run focused tests, inspect the diff,
 and run all repository gates. A parser that starts Git or maps a failed spawn
 to absence must fail the regression tests.
 
+The review regression suite runs six properties with 256 cases each. They cover
+arbitrary ref segments, valid segments, complete refs, exact GitHub hosts, and
+canonical and non-canonical quoted fetch descriptions. Named cases exercise
+both byte caps at the limit and one byte either side, process and file-read
+deadlines, non-regular files, and child working directory selection.
+
 ## Progress
 
 - [x] Read issue, repository instructions, #481 design and reply discovery.
@@ -50,7 +56,8 @@ to absence must fail the regression tests.
 - [x] Complete parser, adapter and command integration.
 - [x] Pass focused tests and full gates: `make check-fmt`, `make lint`,
       `make test`, `make markdownlint`, and `make nixie`.
-- [ ] Publish the stacked draft PR.
+- [x] Publish the stacked draft [PR #555](https://github.com/leynos/vk/pull/555)
+      on #539.
 
 ## Surprises and discoveries
 
@@ -83,4 +90,4 @@ Parsing now returns a repository only when the reference or explicit default
 supplies one. Commands use the shared bounded async Git adapter for missing
 context, and reply retains its dedicated failure mapping. A full binary suite
 of 1,310 tests passed, as did five new process regressions and the required
-local gates. Publication follows the milestone commit.
+local gates. The draft was published as #555.

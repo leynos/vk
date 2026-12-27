@@ -92,7 +92,10 @@ pub(crate) async fn resolve_repository(
     discover: impl AsyncFnOnce() -> Result<RepoInfo, VkError>,
 ) -> Result<RepoInfo, VkError> {
     match explicit {
-        Some(repo) => Ok(repo),
+        Some(repo) => {
+            tracing::debug!("using explicit repository");
+            Ok(repo)
+        }
         None => discover().await,
     }
 }

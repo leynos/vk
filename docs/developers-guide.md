@@ -201,6 +201,26 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+### Git discovery
+
+Reference parsers return an optional repository (`Option<RepoInfo>`) alongside
+the parsed identifier. Parser tests need no checkout. Commands call
+`resolve_repository` with a `discover_repository` callback for absent context.
+
+Keep `src/git_discovery.rs` as the sole production Git launcher.
+`repository_in` tries `fetch_repository` before `origin`. `current_branch`
+distinguishes detached HEAD from a missing checkout via `GitOutput`. Only
+genuine absence yields `None` or `Missing`. Propagate failures without
+switching repositories. Each Git invocation has a five-second deadline and a 16
+KiB limit per pipe. The regular `FETCH_HEAD` read has its own five-second wait
+and 1 MiB limit. The private `bounded_read` helper limits the wait for that
+blocking task, which can finish after the caller times out.
+
+For Git-aware tests, pass `GitRepoFixture::path` to the discovery functions. Do
+not add another production launcher. With `RUST_LOG=vk::git_discovery=debug`,
+inspect query names, exit status, elapsed time, fallback and timeout events.
+Keep paths, repository identifiers and pipe contents out of those events.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code

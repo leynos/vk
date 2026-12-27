@@ -15,7 +15,12 @@ use crate::fs_access;
 use crate::ref_parser::{RepoInfo, parse_repo_str};
 
 #[cfg(test)]
+mod property_tests;
+#[cfg(test)]
 mod tests;
+
+/// Maximum wait for one Git invocation or blocking fetch read.
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Maximum bytes per Git pipe, including diagnostic output.
 const MAX_GIT_BYTES: usize = 16 * 1024;
@@ -24,10 +29,11 @@ const MAX_FETCH_BYTES: usize = 1024 * 1024;
 
 /// Discover the fetched upstream or origin in a linked worktree.
 pub(crate) async fn repository_in(dir: &Path) -> io::Result<Option<String>> {
-    let upstream = fetch_repository(dir).await?;
-    let repo = match upstream {
-        Some(repo) => Some(repo),
-        None => origin(dir).await?,
+    let repo = if let Some(upstream) = fetch_repository(dir).await? {
+        Some(upstream)
+    } else {
+        tracing::debug!("no fetched repository, consulting origin");
+        origin(dir).await?
     };
     Ok(repo.map(|repo| format!("{}/{}", repo.owner, repo.name)))
 }
@@ -38,12 +44,15 @@ pub(crate) async fn fetch_repository(dir: &Path) -> io::Result<Option<RepoInfo>>
         return Ok(None);
     };
     let path = dir.join(path);
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        tokio::task::spawn_blocking(move || fetch_head(&path)),
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "FETCH_HEAD read timed out"))??
+    bounded_read(tokio::task::spawn_blocking(move || fetch_head(&path))).await??
+}
+
+/// Limit the caller's wait even when a filesystem operation cannot be cancelled.
+async fn bounded_read<T>(read: impl Future<Output = T>) -> io::Result<T> {
+    tokio::time::timeout(DEADLINE, read).await.map_err(|_| {
+        tracing::debug!(deadline = ?DEADLINE, category = "timeout", "FETCH_HEAD read timed out");
+        io::Error::new(io::ErrorKind::TimedOut, "FETCH_HEAD read timed out")
+    })
 }
 
 /// Only absence or a complete file without a matching remote permits fallback.
@@ -87,7 +96,7 @@ fn fetch_remote(line: &str) -> Option<&str> {
 
 /// Accept a conservative subset of Git ref names in `FETCH_HEAD` descriptions.
 fn valid_fetch_ref(name: &str) -> bool {
-    !name.ends_with('.') && !name.contains("@{") && name.split('/').all(valid_fetch_segment)
+    !name.ends_with('.') && name.split('/').all(valid_fetch_segment)
 }
 
 /// Git reserves a literal lower-case `.lock` suffix on each component.
@@ -95,6 +104,8 @@ fn valid_fetch_ref(name: &str) -> bool {
 fn valid_fetch_segment(segment: &str) -> bool {
     let is_reserved = segment.starts_with('.')
         || segment.contains("..")
+        || segment.contains("@{")
+        || segment.contains('/')
         || segment
             .rsplit_once('.')
             .is_some_and(|(_, suffix)| suffix == "lock");
@@ -134,7 +145,7 @@ fn remote_repository(remote: &str) -> Option<RepoInfo> {
 }
 
 /// Restrict discovery to fixed read-only operations with known absence cases.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Query {
     /// Resolve the active branch without reading the worktree directly.
     Branch,
@@ -183,16 +194,17 @@ pub(crate) enum GitOutput {
 
 /// Drain both pipes concurrently to prevent one full pipe blocking the other.
 async fn git(dir: &Path, query: Query) -> io::Result<GitOutput> {
-    tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        git_with_deadline(dir, query),
-    )
-    .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Git discovery timed out"))?
+    tokio::time::timeout(DEADLINE, git_with_deadline(dir, query))
+        .await
+        .map_err(|_| {
+            tracing::debug!(?query, deadline = ?DEADLINE, category = "timeout", "Git discovery timed out");
+            io::Error::new(io::ErrorKind::TimedOut, "Git discovery timed out")
+        })?
 }
 
 /// Spawn and drain one fixed Git query; cancellation kills its child.
 async fn git_with_deadline(dir: &Path, query: Query) -> io::Result<GitOutput> {
+    let started = tokio::time::Instant::now();
     let mut child = Command::new("git")
         .current_dir(dir)
         .args(query.args())
@@ -206,6 +218,7 @@ async fn git_with_deadline(dir: &Path, query: Query) -> io::Result<GitOutput> {
     let stderr = child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let (output, diagnostic, status) =
         tokio::try_join!(read_stream(stdout), read_stream(stderr), child.wait())?;
+    tracing::debug!(?query, status = ?status.code(), elapsed = ?started.elapsed(), "Git query finished");
     if query.absent(status.code(), &diagnostic) {
         return Ok(GitOutput::Missing);
     }
@@ -215,7 +228,9 @@ async fn git_with_deadline(dir: &Path, query: Query) -> io::Result<GitOutput> {
         return Ok(GitOutput::Detached);
     }
     if !status.success() {
-        return Err(io::Error::other("Git discovery failed"));
+        return Err(io::Error::other(format!(
+            "Git discovery failed for {query:?}"
+        )));
     }
     let text = std::str::from_utf8(&output).map_err(|_| io::ErrorKind::InvalidData)?;
     let value = text.trim_end_matches(['\r', '\n']);

@@ -8,5 +8,8 @@ use super::Failure;
 pub(super) async fn repository() -> Result<Option<String>, Failure> {
     crate::git_discovery::repository_in(Path::new("."))
         .await
-        .map_err(|_| Failure::new("failed", "repository_discovery_failed"))
+        .map_err(|error| {
+            tracing::debug!(kind = ?error.kind(), "reply repository discovery failed");
+            Failure::new("failed", "repository_discovery_failed")
+        })
 }

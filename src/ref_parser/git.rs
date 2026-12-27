@@ -38,13 +38,13 @@ pub(crate) async fn discover_repository(dir: Option<&Path>) -> Result<RepoInfo, 
         source: Box::new(source),
     };
     if let Some(repo) = repo_from_fetch_head(dir).await.map_err(failure)? {
-        tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from FETCH_HEAD");
+        tracing::debug!("resolved repo from FETCH_HEAD");
         return Ok(repo);
     }
     let repo = repo_from_origin(dir)
         .await
         .map_err(failure)?
         .ok_or(VkError::RepoNotFound)?;
-    tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from origin remote");
+    tracing::debug!("resolved repo from origin remote");
     Ok(repo)
 }
