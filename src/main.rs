@@ -16,7 +16,9 @@ mod commands;
 mod config_loader;
 mod diff;
 mod fs_access;
+mod github_request;
 mod html;
+mod http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -123,6 +125,9 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum VkError {
+    /// The selected command has no REST write deadline.
+    #[error("--http-timeout and --connect-timeout require reply or a REST resolve message")]
+    UnsupportedTimeout,
     /// The endpoint is unsuitable for authenticated requests.
     #[error("invalid API endpoint (expected HTTPS or loopback HTTP)")]
     InvalidEndpoint,
@@ -289,7 +294,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
     }
     eprintln!("Error: {error}");
     let code = match error {
-        VkError::MissingAuth | VkError::ReplyUnavailable => 2,
+        VkError::MissingAuth | VkError::ReplyUnavailable | VkError::UnsupportedTimeout => 2,
         VkError::CommentNotFound { .. } => 3,
         _ => 1,
     };
