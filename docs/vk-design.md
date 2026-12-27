@@ -144,10 +144,13 @@ summary, the reviews are printed, followed by a `review comments` banner and
 the individual threads. If standard output is closed (broken pipe), the run
 terminates early. The comments banner is only emitted when threads will be
 printed; otherwise it is omitted. Other errors from `print_thread` and banner
-printing are surfaced via logging. Once all threads have been printed, a final
-banner reading `end of code review` confirms completion. Review threads missing
-the GraphQL `isOutdated` field are treated as current (client-side default) to
-preserve legacy fixture compatibility.
+printing are surfaced via logging. The private `summary` write-error helper is
+used only by the current stdout summary adapter: it ignores a broken pipe and
+emits a structured error trace for other failures. Other printers retain their
+own error policy. Once all threads have been printed, a final banner reading
+`end of code review` confirms completion. Review threads missing the GraphQL
+`isOutdated` field are treated as current (client-side default) to preserve
+legacy fixture compatibility.
 
 ### Watching CI and describing commands
 

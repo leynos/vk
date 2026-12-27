@@ -78,11 +78,15 @@ pub fn write_summary<W: std::io::Write>(
 
 /// Print the summary directly to stdout.
 pub fn print_summary(summary: &[(String, usize)]) {
-    if let Err(e) = write_summary(std::io::stdout().lock(), summary) {
-        if e.kind() == ErrorKind::BrokenPipe {
-            return;
-        }
-        tracing::error!(error = %e, "Failed to write summary");
+    if let Err(error) = write_summary(std::io::stdout().lock(), summary) {
+        report_summary_write_error(&error);
+    }
+}
+
+/// Broken pipes end output quietly; other failures retain a trace diagnostic.
+fn report_summary_write_error(error: &std::io::Error) {
+    if error.kind() != ErrorKind::BrokenPipe {
+        tracing::error!(error = %error, "Failed to write summary");
     }
 }
 
@@ -349,3 +353,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "summary/error_tests.rs"]
+mod error_tests;
