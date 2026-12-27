@@ -80,10 +80,11 @@ integration (CI) pipeline.
 > written around a Man-in-the-Middle (MITM) proxy design, and much of the
 > discussion below still describes that aspirational approach. The implemented
 > harness does not proxy or intercept traffic and performs no TLS
-> interception. Instead, the helpers in `tests/utils/mod.rs` (`start_mitm`,
-> `start_mitm_capture`, and `vk_cmd`) start plain hyper loopback stub servers
-> and point the `vk` binary straight at them through the `GITHUB_GRAPHQL_URL`
-> and `GITHUB_API_URL` environment variables. The `third-wheel` crate is used
+> interception. `start_mitm` in `tests/utils/mod.rs` and `start_mitm_capture`
+> in `tests/utils/capture.rs` start plain hyper loopback stub servers.
+> `vk_cmd` in `tests/utils/command.rs` points the binary at the stub through
+> the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables.
+> The `third-wheel` crate is used
 > only for the hyper types it re-exports in some unit-test helpers; it is not
 > run as a proxy. Treat MITM-proxy passages that follow as background context
 > rather than a description of the current implementation.
@@ -309,11 +310,11 @@ lightweight MITM proxy written in Rust.[^11]
 
 ### What the implemented harness does instead
 
-Rather than proxying traffic, the tests point `vk` directly at a local stub
-server. The helpers in `tests/utils/mod.rs` (`start_mitm` and
-`start_mitm_capture`, whose names are historical) bind a plain hyper server to
-a loopback port and dispatch each request to a shared response handler. The
-`vk_cmd` helper then sets the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL`
+The tests point `vk` directly at a local stub server. Despite their historical
+names, `start_mitm` in `tests/utils/mod.rs` and `start_mitm_capture` in
+`tests/utils/capture.rs` bind a plain hyper server to a loopback port and
+dispatch each request to a shared response handler. The `vk_cmd` helper in
+`tests/utils/command.rs` sets the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL`
 environment variables so the binary sends its requests to that stub server. No
 proxying or TLS interception occurs, and `third-wheel` is present only for the
 hyper types it re-exports in some unit-test helpers.
