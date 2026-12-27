@@ -50,8 +50,12 @@ async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_cl
             .await
             .expect("fetch threads");
     let ids: Vec<_> = threads.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids, ["t1", "t2"]);
-    assert_eq!(hits.load(Ordering::SeqCst), 3);
+    assert_eq!(ids, ["t1", "t2"], "retries bad page and preserves order");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        3,
+        "retries bad page and preserves order"
+    );
     join.shutdown().await;
 }
 
@@ -68,7 +72,10 @@ async fn rejects_out_of_range_number(repo: RepoInfo) {
     )
     .await
     .expect_err("error");
-    assert!(matches!(err, VkError::InvalidNumber));
+    assert!(
+        matches!(err, VkError::InvalidNumber),
+        "rejects out of range number"
+    );
 }
 
 #[rstest]
@@ -93,7 +100,7 @@ async fn accepts_max_i32_number(repo: RepoInfo) {
     )
     .await
     .expect("should accept i32::MAX");
-    assert!(threads.is_empty());
+    assert!(threads.is_empty(), "accepts max i32 number");
     assert_eq!(
         hits.load(Ordering::SeqCst),
         1,
@@ -136,7 +143,11 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
     )
     .await
     .expect("fetch threads");
-    assert_eq!(all.len(), 2);
+    assert_eq!(
+        all.len(),
+        2,
+        "fetch review threads with options can include resolved"
+    );
     join.shutdown().await;
 
     let TestClient { client, join, .. } = start_server(vec![body]);
@@ -151,21 +162,20 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
     )
     .await
     .expect("fetch threads");
-    assert_eq!(unresolved_only.len(), 1);
-    assert!(unresolved_only.first().is_some_and(|t| !t.is_resolved));
+    assert_eq!(
+        unresolved_only.len(),
+        1,
+        "fetch review threads with options can include resolved"
+    );
+    assert!(
+        unresolved_only.first().is_some_and(|t| !t.is_resolved),
+        "fetch review threads with options can include resolved"
+    );
     join.shutdown().await;
 }
 
-#[rstest]
-#[case::skip(false, vec!["t2"], 2)]
-#[case::include(true, vec!["t1", "t2"], 3)]
-#[tokio::test]
-async fn fetch_review_threads_with_options_filters_outdated(
-    repo: RepoInfo,
-    #[case] include_outdated: bool,
-    #[case] expected_ids: Vec<&'static str>,
-    #[case] expected_hits: usize,
-) {
+/// Script comment pages only for the threads that survive the outdated filter.
+fn outdated_pages(include_outdated: bool) -> Vec<String> {
     let threads_body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [
@@ -186,25 +196,35 @@ async fn fetch_review_threads_with_options_filters_outdated(
         }}}}
     })
     .to_string();
-    let comment_body_c1 = serde_json::json!({
-        "data": {"node": {"comments": {
-            "nodes": [comment("c1")],
-            "pageInfo": {"hasNextPage": false, "endCursor": null}
-        }}}
-    })
-    .to_string();
-    let comment_body_c2 = serde_json::json!({
-        "data": {"node": {"comments": {
-            "nodes": [comment("c2")],
-            "pageInfo": {"hasNextPage": false, "endCursor": null}
-        }}}
-    })
-    .to_string();
-    let bodies = if include_outdated {
-        vec![threads_body, comment_body_c1, comment_body_c2]
-    } else {
-        vec![threads_body, comment_body_c2]
-    };
+    let mut bodies = vec![threads_body];
+    for cursor in ["c1", "c2"]
+        .into_iter()
+        .skip(usize::from(!include_outdated))
+    {
+        bodies.push(
+            serde_json::json!({
+                "data": {"node": {"comments": {
+                    "nodes": [comment(cursor)],
+                    "pageInfo": {"hasNextPage": false, "endCursor": null}
+                }}}
+            })
+            .to_string(),
+        );
+    }
+    bodies
+}
+
+#[rstest]
+#[case::skip(false, vec!["t2"], 2)]
+#[case::include(true, vec!["t1", "t2"], 3)]
+#[tokio::test]
+async fn fetch_review_threads_with_options_filters_outdated(
+    repo: RepoInfo,
+    #[case] include_outdated: bool,
+    #[case] expected_ids: Vec<&'static str>,
+    #[case] expected_hits: usize,
+) {
+    let bodies = outdated_pages(include_outdated);
     let TestClient {
         client, join, hits, ..
     } = start_server(bodies);
@@ -219,12 +239,23 @@ async fn fetch_review_threads_with_options_filters_outdated(
     )
     .await
     .expect("fetch threads");
-    assert_eq!(threads.len(), expected_ids.len());
+    assert_eq!(
+        threads.len(),
+        expected_ids.len(),
+        "unexpected thread count for include_outdated={include_outdated}"
+    );
     let ids: Vec<_> = threads.iter().map(|t| t.id.as_ref()).collect();
     for expected in expected_ids {
-        assert!(ids.contains(&expected));
+        assert!(
+            ids.contains(&expected),
+            "missing thread {expected} from {ids:?}"
+        );
     }
-    assert_eq!(hits.load(Ordering::SeqCst), expected_hits);
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        expected_hits,
+        "unexpected page count for include_outdated={include_outdated}"
+    );
     join.shutdown().await;
 }
 
@@ -240,7 +271,11 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
             .await
             .expect("fetch threads");
     let thread = threads.first().expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 101);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        101,
+        "threads with many comments do not duplicate first page"
+    );
     let bodies: Vec<_> = thread
         .comments
         .nodes
@@ -249,7 +284,8 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
         .collect();
     assert_eq!(
         bodies,
-        (0..=100).map(|i| format!("c{i}")).collect::<Vec<_>>()
+        (0..=100).map(|i| format!("c{i}")).collect::<Vec<_>>(),
+        "threads with many comments do not duplicate first page"
     );
     join.shutdown().await;
 }

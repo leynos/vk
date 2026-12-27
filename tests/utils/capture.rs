@@ -21,9 +21,8 @@ pub type CaptureHandler =
 ///
 /// Returns an error if the server fails to bind to a local port.
 ///
-/// # Panics
-///
-/// Panics if the default response cannot be constructed.
+/// Oversized bodies yield HTTP 413 and other read failures yield HTTP 400.
+/// Neither failure invokes the responder.
 pub fn start_mitm_capture()
 -> impl Future<Output = io::Result<(SocketAddr, CaptureHandler, ShutdownHandle)>> {
     let handler: CaptureHandler = Arc::new(Mutex::new(Box::new(|_req| {
@@ -36,10 +35,18 @@ pub fn start_mitm_capture()
         let shared = Arc::clone(&shared);
         async move {
             let (parts, body) = request.into_parts();
-            let bytes = Limited::new(body, 1_048_576)
-                .collect()
-                .await
-                .map_or_else(|_| Bytes::new(), http_body_util::Collected::to_bytes);
+            let bytes = match Limited::new(body, 1_048_576).collect().await {
+                Ok(body) => body.to_bytes(),
+                Err(error) => {
+                    let mut rejection = Response::new(Full::new(Bytes::new()));
+                    *rejection.status_mut() = if error.is::<http_body_util::LengthLimitError>() {
+                        hyper::StatusCode::PAYLOAD_TOO_LARGE
+                    } else {
+                        hyper::StatusCode::BAD_REQUEST
+                    };
+                    return rejection;
+                }
+            };
             let request = Request::from_parts(parts, bytes);
             let responder = shared
                 .lock()

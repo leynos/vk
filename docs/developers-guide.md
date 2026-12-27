@@ -453,11 +453,13 @@ global recorder itself.
 ### Integration test helpers
 
 Each integration binary includes only the helpers it calls. The shared
-`tests/utils/mod.rs` owns the loopback listener and shutdown handle. Include
-`capture.rs` beside it to inspect request bodies, `sequential.rs` to script
-plain responses, and `command.rs` to configure the executable. Request payload
-assertions specific to the end-to-end suite live in `tests/e2e/`. Each binary
-sets `cfg(test)`, so that flag cannot select individual consumers.
+`tests/support/scripted_http.rs` owns the loopback listener, scripted responses
+and shutdown. The wrappers in `tests/utils/mod.rs` adapt the listener for tests
+that install a responder after binding. Include `capture.rs` beside it to
+inspect request bodies, `sequential.rs` to script plain responses, and
+`command.rs` to configure the executable. Request payload assertions specific
+to the end-to-end suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so
+that flag cannot select individual consumers.
 
 ### GraphQL transport
 

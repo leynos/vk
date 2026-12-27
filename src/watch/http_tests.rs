@@ -11,13 +11,11 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::test_utils::scripted_http::{Listener, serve_loopback};
 use futures::stream;
 use http::{Request, Response, StatusCode, header};
 use http_body_util::{Full, StreamBody};
 use hyper::body::{Bytes, Frame};
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioExecutor, TokioIo};
-use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
 
 use super::{
@@ -33,30 +31,13 @@ fn get(address: SocketAddr, path: &str) -> Request<Bytes> {
         .expect("build a loopback request")
 }
 
-/// Start a loopback server answering its first request with `answer`.
-///
-/// The serving task is detached. The pooled client holds the other end of
-/// the connection, so the task ends once the test drops the transport.
-async fn serve<B>(answer: impl Fn() -> Response<B> + Send + 'static) -> SocketAddr
+/// Keep ownership of the serving task until the transport assertions finish.
+fn serve<B>(answer: impl Fn() -> Response<B> + Send + Sync + 'static) -> (SocketAddr, Listener)
 where
     B: hyper::body::Body<Data = Bytes> + Send + 'static,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind the loopback server");
-    let address = listener.local_addr().expect("read the loopback address");
-    let _server = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.expect("accept one connection");
-        let service = service_fn(move |_request| {
-            let response = answer();
-            async move { Ok::<_, Infallible>(response) }
-        });
-        let _ = auto::Builder::new(TokioExecutor::new())
-            .serve_connection(TokioIo::new(stream), service)
-            .await;
-    });
-    address
+    serve_loopback(move |_| std::future::ready(answer())).expect("bind watch server")
 }
 
 /// Start a loopback server that accepts one connection and never answers.
@@ -80,13 +61,12 @@ async fn serve_silently() -> SocketAddr {
 #[tokio::test]
 async fn send_reports_a_body_over_the_collection_bound() {
     let body = vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1];
-    let address = serve(move || {
+    let (address, listener) = serve(move || {
         Response::builder()
             .status(StatusCode::OK)
             .body(Full::new(Bytes::from(body.clone())))
             .expect("build an oversized response")
-    })
-    .await;
+    });
     let hyper = HyperHttp::new();
     let error = hyper
         .send(get(address, "/x"))
@@ -98,6 +78,7 @@ async fn send_reports_a_body_over_the_collection_bound() {
         HttpError::BodyTooLarge,
         "a body of `MAX_RESPONSE_BODY_BYTES + 1` bytes should map to `BodyTooLarge`"
     );
+    listener.shutdown().await;
 }
 
 /// A server that accepts but never answers makes the deadline expire.
@@ -149,14 +130,13 @@ async fn send_reports_a_refused_connection_as_a_transport_failure() {
 /// A declared event stream is streamed even with leading whitespace.
 #[tokio::test]
 async fn open_streams_a_response_whose_type_has_leading_whitespace() {
-    let address = serve(|| {
+    let (address, listener) = serve(|| {
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "  text/event-stream")
             .body(Full::new(Bytes::from_static(b"data: hi\n\n")))
             .expect("build a stream response")
-    })
-    .await;
+    });
 
     let hyper = HyperHttp::new();
     let opened = hyper
@@ -167,19 +147,19 @@ async fn open_streams_a_response_whose_type_has_leading_whitespace() {
     let Opened::Stream(_) = opened else {
         panic!("a 200 response typed `text/event-stream` after spaces should stream");
     };
+    listener.shutdown().await;
 }
 
 /// A non-stream refusal is collected and returned with its status.
 #[tokio::test]
 async fn open_collects_a_refused_response() {
-    let address = serve(|| {
+    let (address, listener) = serve(|| {
         Response::builder()
             .status(StatusCode::NOT_FOUND)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from_static(b"{\"message\":\"no\"}")))
             .expect("build a refusal")
-    })
-    .await;
+    });
 
     let hyper = HyperHttp::new();
     let opened = hyper
@@ -200,13 +180,14 @@ async fn open_collects_a_refused_response() {
         &Bytes::from_static(b"{\"message\":\"no\"}"),
         "the refusal should keep the server's whole body"
     );
+    listener.shutdown().await;
 }
 
 /// A streamed body delivers its data frames and then reports the end.
 #[tokio::test]
 async fn chunks_yields_the_stream_body_then_ends() {
     let payload = "data: one\n\ndata: two\n\n";
-    let address = serve(|| {
+    let (address, listener) = serve(|| {
         let frames = vec![
             Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: one\n\n"))),
             Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"data: two\n\n"))),
@@ -216,8 +197,7 @@ async fn chunks_yields_the_stream_body_then_ends() {
             .header(header::CONTENT_TYPE, "text/event-stream")
             .body(StreamBody::new(stream::iter(frames)))
             .expect("build a chunked stream response")
-    })
-    .await;
+    });
 
     let hyper = HyperHttp::new();
     let opened = hyper
@@ -245,4 +225,5 @@ async fn chunks_yields_the_stream_body_then_ends() {
         payload.as_bytes(),
         "the stream should deliver every data frame before reporting its end"
     );
+    listener.shutdown().await;
 }

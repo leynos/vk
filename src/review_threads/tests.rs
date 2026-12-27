@@ -115,7 +115,10 @@ async fn missing_nodes_are_treated_as_empty(
     let result =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await;
-    assert!(result.expect("missing nodes are empty").is_empty());
+    assert!(
+        result.expect("missing nodes are empty").is_empty(),
+        "missing nodes are treated as empty"
+    );
     join.shutdown().await;
 }
 
@@ -162,7 +165,10 @@ fn thread_for_comment_returns_none_for_missing_id() {
         },
         ..Default::default()
     }];
-    assert!(thread_for_comment(threads, 2).is_none());
+    assert!(
+        thread_for_comment(threads, 2).is_none(),
+        "thread for comment returns none for missing id"
+    );
 }
 
 #[test]
@@ -190,9 +196,17 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
         },
     ];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "thread for comment picks correct thread among multiple"
+    );
     let url = thread.comments.nodes.first().map(|c| c.url.as_str());
-    assert_eq!(url, Some("https://example.com#discussion_r2"));
+    assert_eq!(
+        url,
+        Some("https://example.com#discussion_r2"),
+        "thread for comment picks correct thread among multiple"
+    );
 }
 
 #[rstest]
@@ -213,7 +227,7 @@ async fn comment_path_validation_error(
             .expect_err("expected error");
     match err {
         VkError::EmptyCommentPath { thread_id, index } => {
-            assert_eq!(thread_id.as_ref(), "t");
+            assert_eq!(thread_id.as_ref(), "t", "comment path validation error");
             assert_eq!(index, 0, "unexpected index for {path_value:?}");
         }
         other => panic!("unexpected error: {other}"),
@@ -242,7 +256,7 @@ async fn null_comment_path_is_error(
     else {
         panic!("unexpected error: {err:?}");
     };
-    assert_eq!(status, 200);
+    assert_eq!(status, 200, "null comment path is error");
     assert!(message.contains("comments.nodes[0].path"), "{message}");
     assert!(snippet.contains("reviewThreads"), "{snippet}");
     join.shutdown().await;
@@ -274,12 +288,16 @@ fn filter_threads_by_files_retains_matches() {
     ];
     let files = vec![String::from("README.md")];
     let filtered = filter_threads_by_files(threads, &files);
-    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered.len(), 1, "filter threads by files retains matches");
     let path = filtered
         .first()
         .and_then(|t| t.comments.nodes.first())
         .map(|c| c.path.as_str());
-    assert_eq!(path, Some("README.md"));
+    assert_eq!(
+        path,
+        Some("README.md"),
+        "filter threads by files retains matches"
+    );
 }
 
 #[rstest]
@@ -310,8 +328,15 @@ fn exclude_outdated_threads_filters(
     #[case] expected_len: usize,
 ) {
     let filtered = super::exclude_outdated_threads(threads);
-    assert_eq!(filtered.len(), expected_len);
-    assert!(filtered.iter().all(|t| !t.is_outdated));
+    assert_eq!(
+        filtered.len(),
+        expected_len,
+        "exclude outdated threads filters"
+    );
+    assert!(
+        filtered.iter().all(|t| !t.is_outdated),
+        "exclude outdated threads filters"
+    );
 }
 
 #[rstest]

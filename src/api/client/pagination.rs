@@ -172,9 +172,13 @@ mod tests {
     fn set_cursor_replaces_the_cursor_field() {
         let mut vars = page_test_query::Variables { cursor: None };
         vars.set_cursor(Some("after-1".to_string()));
-        assert_eq!(vars.cursor.as_deref(), Some("after-1"));
+        assert_eq!(
+            vars.cursor.as_deref(),
+            Some("after-1"),
+            "set cursor replaces the cursor field"
+        );
         vars.set_cursor(None);
-        assert_eq!(vars.cursor, None);
+        assert_eq!(vars.cursor, None, "set cursor replaces the cursor field");
     }
 
     #[tokio::test]
@@ -185,8 +189,12 @@ mod tests {
         ])
         .await;
         let items = result.expect("pagination succeeds");
-        assert_eq!(items, vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(hits, 2);
+        assert_eq!(
+            items,
+            vec!["a".to_string(), "b".to_string()],
+            "paginate operation concatenates all pages"
+        );
+        assert_eq!(hits, 2, "paginate operation concatenates all pages");
     }
 
     /// The cursor characterization: the cursor
@@ -260,11 +268,13 @@ mod tests {
             .await;
 
         assert!(
-            matches!(result, Err(VkError::BadResponse(message)) if message.contains("max pages"))
+            matches!(result, Err(VkError::BadResponse(message)) if message.contains("max pages")),
+            "paginate operation stops at the page limit"
         );
         assert_eq!(
             server.hits.load(std::sync::atomic::Ordering::SeqCst),
-            crate::api::MAX_PAGES
+            crate::api::MAX_PAGES,
+            "paginate operation stops at the page limit"
         );
         server.join.shutdown().await;
     }
