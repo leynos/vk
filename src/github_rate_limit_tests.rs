@@ -27,36 +27,36 @@ fn headers(values: &[(&'static str, &'static str)]) -> HeaderMap {
         wait: Some(Wait::Until(UNIX_EPOCH + Duration::from_secs(180))),
     }),
 )]
-#[case::secondary_header(
+#[case::unidentified_header(
     403,
     &[("retry-after", " 60 ")],
     br"{}",
     Some(RateLimit {
-        kind: LimitKind::Secondary,
+        kind: LimitKind::Unknown,
         wait: Some(Wait::For(Duration::from_secs(60))),
     }),
 )]
-#[case::secondary_date(
+#[case::unidentified_date(
     429,
     &[("retry-after", "Thu, 01 Jan 1970 00:02:00 GMT")],
     br"{}",
     Some(RateLimit {
-        kind: LimitKind::Secondary,
+        kind: LimitKind::Unknown,
         wait: Some(Wait::For(Duration::from_secs(60))),
     }),
 )]
-#[case::malformed_hint_uses_reset(
+#[case::malformed_primary_hint_uses_reset(
     429,
-    &[("retry-after", "tomorrow"), ("x-ratelimit-reset", "180")],
+    &[("x-ratelimit-remaining", "0"), ("retry-after", "tomorrow"), ("x-ratelimit-reset", "180")],
     br"{}",
     Some(RateLimit {
-        kind: LimitKind::Secondary,
+        kind: LimitKind::Primary,
         wait: Some(Wait::Until(UNIX_EPOCH + Duration::from_secs(180))),
     }),
 )]
 #[case::secondary_message(
     403,
-    &[],
+    &[("x-ratelimit-reset", "180")],
     br#"{"message":"You have exceeded a secondary rate limit"}"#,
     Some(RateLimit { kind: LimitKind::Secondary, wait: None }),
 )]
@@ -70,13 +70,13 @@ fn headers(values: &[(&'static str, &'static str)]) -> HeaderMap {
     200,
     &[],
     br#"{"errors":[{"type":"RATE_LIMITED","message":"Temporarily limited"}]}"#,
-    Some(RateLimit { kind: LimitKind::Secondary, wait: None }),
+    Some(RateLimit { kind: LimitKind::Unknown, wait: None }),
 )]
 #[case::too_many_requests(
     429,
     &[],
     br"{}",
-    Some(RateLimit { kind: LimitKind::Secondary, wait: None }),
+    Some(RateLimit { kind: LimitKind::Unknown, wait: None }),
 )]
 #[case::forbidden_permission(403, &[], br#"{"message":"Resource not accessible"}"#, None)]
 #[case::nested_message(403, &[], br#"{"details":{"message":"rate limit"}}"#, None)]

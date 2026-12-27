@@ -12,8 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub(crate) enum LimitKind {
     /// The hourly allowance has no points left.
     Primary,
-    /// A secondary or otherwise unspecified rate limit applies.
+    /// A secondary rate limit applies.
     Secondary,
+    /// GitHub did not identify the exhausted allowance.
+    Unknown,
 }
 
 impl LimitKind {
@@ -24,6 +26,7 @@ impl LimitKind {
         match self {
             Self::Primary => "primary",
             Self::Secondary => "secondary",
+            Self::Unknown => "unspecified",
         }
     }
 }
@@ -142,14 +145,17 @@ pub(crate) fn classify(
     if !is_limited {
         return None;
     }
-    let kind = if remaining_is_zero || body_signal == Some(LimitKind::Primary) {
+    let kind = if remaining_is_zero {
         LimitKind::Primary
     } else {
-        LimitKind::Secondary
+        body_signal.unwrap_or(LimitKind::Unknown)
     };
     let wait = retry_after(headers, observed)
         .map(Wait::For)
-        .or_else(|| reset_time(headers).map(Wait::Until));
+        .or_else(|| match kind {
+            LimitKind::Primary => reset_time(headers).map(Wait::Until),
+            LimitKind::Secondary | LimitKind::Unknown => None,
+        });
     Some(RateLimit { kind, wait })
 }
 
@@ -190,7 +196,7 @@ fn graphql_limit_kind(error: &Value) -> Option<LimitKind> {
         .and_then(message_limit_kind)
         .or_else(|| {
             (error.get("type").and_then(Value::as_str) == Some("RATE_LIMITED"))
-                .then_some(LimitKind::Secondary)
+                .then_some(LimitKind::Unknown)
         })
 }
 
@@ -199,8 +205,11 @@ fn message_limit_kind(message: &str) -> Option<LimitKind> {
     let message = message.to_ascii_lowercase();
     if message.contains("secondary rate limit") {
         Some(LimitKind::Secondary)
-    } else if message.contains("rate limit") {
+    } else if message.contains("api rate limit exceeded") || message.contains("primary rate limit")
+    {
         Some(LimitKind::Primary)
+    } else if message.contains("rate limit") {
+        Some(LimitKind::Unknown)
     } else {
         None
     }
