@@ -88,7 +88,7 @@ pub fn assert_diff_lines_not_blank_separated(text: &str, pattern: &str) {
 /// ```
 /// use vk::test_utils::strip_ansi_codes;
 /// let coloured = "\x1b[31mred\x1b[0m";
-/// assert_eq!(strip_ansi_codes(coloured), "red");
+/// assert_eq!(strip_ansi_codes(coloured), "red", "strip ANSI colour without removing text");
 /// ```
 #[must_use]
 pub fn strip_ansi_codes(input: &str) -> String {
