@@ -2,7 +2,6 @@
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
-use rstest::fixture;
 use serde_json::Value;
 use std::path::Path;
 use tempfile::{TempDir, tempdir};
@@ -128,18 +127,6 @@ impl GitRepoWithFetchHead {
     pub fn path(&self) -> &Path {
         self.dir.path()
     }
-}
-
-/// rstest fixture for creating a git repository with configurable HEAD and `FETCH_HEAD`.
-///
-/// Default HEAD is `ref: refs/heads/main\n` (on branch main).
-/// Default `FETCH_HEAD` points to `https://github.com/owner/repo.git`.
-#[fixture]
-pub fn git_repo_with_fetch_head(
-    #[default("ref: refs/heads/main\n")] head: &str,
-    #[default(DEFAULT_FETCH_HEAD)] fetch_head: &str,
-) -> GitRepoWithFetchHead {
-    GitRepoWithFetchHead::new(head, fetch_head)
 }
 
 pub fn load_transcript(path: &str) -> Vec<String> {
