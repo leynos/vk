@@ -123,20 +123,25 @@ pub(super) fn handle_graphql_errors(errors: Vec<GraphQLError>) -> VkError {
 /// Build standard GraphQL headers with an optional authorization token.
 pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static("vk"));
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_static(crate::github_request::USER_AGENT_VALUE),
+    );
     headers.insert(
         ACCEPT,
         HeaderValue::from_static("application/vnd.github+json"),
     );
+    headers.insert(
+        "x-github-api-version",
+        HeaderValue::from_static(crate::github_request::API_VERSION),
+    );
     if !token.is_empty() {
-        let mut value: HeaderValue =
-            format!("Bearer {}", token.as_str())
-                .parse()
-                .map_err(|e| VkError::RequestContext {
-                    context: "parse Authorization header".to_string().boxed(),
-                    source: Box::new(e),
-                })?;
-        value.set_sensitive(true);
+        let value =
+            crate::github_request::bearer(token.as_str()).map_err(|e| VkError::RequestContext {
+                context: "parse Authorization header".to_string().boxed(),
+                source: Box::new(e),
+            })?;
+
         headers.insert(AUTHORIZATION, value);
     }
     Ok(headers)

@@ -170,8 +170,11 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 The resolver first locates the thread through GitHub GraphQL. Default builds
 reject `-m` and `--message` with exit code 2 before sending a request. Use
 `vk reply` first and then `vk resolve`. Only builds with the optional feature
-apply `--http-timeout` and `--connect-timeout` to the REST reply. Both options
-parse in default builds but have no effect on GraphQL.
+apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
+also apply to `vk reply`. Other commands reject explicit timeout options with
+exit code 2. Remove them from shared command aliases and global configuration
+and supply them only for REST writes. Watch and context do not load global
+configuration.
 
 When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
 `--message` posts a reply before resolving:
@@ -194,6 +197,11 @@ with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic. If the reply succeeded but resolution could not be confirmed,
 check the thread and retry resolution without `--message` to avoid a duplicate.
+
+For `vk reply`, set the same request deadlines with `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT` or the top-level `http_timeout` and `connect_timeout`
+settings. Command-line options take precedence over the environment, which
+takes precedence over the file. The overall reply deadline still applies.
 
 The global `--transcript PATH` option, also configurable through
 `VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution

@@ -4,7 +4,8 @@
 //! Its labels deliberately exclude repository, pull-request, comment, route,
 //! and error values so an application recorder has a fixed cardinality.
 
-use super::rest_invariants::{ReplyStatus, status_class};
+use super::rest_invariants::ReplyStatus;
+use crate::http_status::status_class;
 use http::StatusCode;
 use metrics::{Unit, counter, histogram};
 use std::time::Instant;
@@ -38,15 +39,15 @@ impl ReplyAttemptOutcome {
             Self::Response {
                 status,
                 result: ReplyStatus::Success,
-            } => ("success", status_class(*status), "none"),
+            } => ("success", status_class(status.as_u16()), "none"),
             Self::Response {
                 status,
                 result: ReplyStatus::NotFound,
-            } => ("not_found", status_class(*status), "none"),
+            } => ("not_found", status_class(status.as_u16()), "none"),
             Self::Response {
                 status,
                 result: ReplyStatus::Failure,
-            } => ("failure", status_class(*status), "http_status"),
+            } => ("failure", status_class(status.as_u16()), "http_status"),
             Self::Timeout(_) => ("failure", "none", "timeout"),
             Self::TransportFailure(_) => ("failure", "none", "transport"),
         }

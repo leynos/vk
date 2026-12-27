@@ -14,6 +14,9 @@ use super::{
 use crate::{VkError, boxed::BoxedStr};
 use http::header::{ACCEPT, HeaderName};
 use octocrab::Octocrab;
+use octocrab::service::middleware::{
+    auth_header::AuthHeaderLayer, base_uri::BaseUriLayer, extra_headers::ExtraHeadersLayer,
+};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use tracing::warn;
@@ -39,7 +42,7 @@ impl RestClient {
     /// Plain `http://` loopback addresses are accepted so tests can redirect the
     /// client at a local stub server.
     ///
-    /// `personal_token` is only set when `token` is non-empty, preserving
+    /// Authorization is set only when `token` is non-empty, preserving
     /// anonymous access. The `connect_timeout` maps directly onto octocrab's
     /// connect timeout. [`post_reply`] owns the complete reply-operation
     /// deadline, so no competing per-read or per-write timeout can replace its
@@ -54,31 +57,44 @@ impl RestClient {
         connect_timeout: Duration,
     ) -> Result<Self, VkError> {
         let base = api.unwrap_or("https://api.github.com");
-        let mut builder = Octocrab::builder()
-            .base_uri(normalize_api_base_url(base))
+        let base = normalize_api_base_url(base)
+            .parse::<http::Uri>()
             .map_err(|e| VkError::RequestContext {
-                context: format!("parse API base URL from {base}").boxed(),
+                context: "parse API base URL".boxed(),
                 source: Box::new(e),
             })?;
-        if !token.is_empty() {
-            builder = builder.personal_token(token.to_owned());
-        }
-        // Restore the behaviourally meaningful headers the reqwest client
-        // sent: the pinned REST API version and the GitHub JSON media type.
-        // octocrab's default `User-Agent: octocrab` is left alone (decision
-        // recorded in the ExecPlan).
-        let client = builder
-            .add_header(
+        let authorization = (!token.is_empty())
+            .then(|| crate::github_request::bearer(token))
+            .transpose()
+            .map_err(|e| VkError::RequestContext {
+                context: "parse Authorization header".boxed(),
+                source: Box::new(e),
+            })?;
+        // The default builder appends extra user agents after "octocrab".
+        // Supply exactly one through the same middleware on a private pool.
+        let headers = vec![
+            (
+                http::header::USER_AGENT,
+                http::HeaderValue::from_static(crate::github_request::USER_AGENT_VALUE),
+            ),
+            (
                 HeaderName::from_static("x-github-api-version"),
-                "2022-11-28".to_owned(),
-            )
-            .add_header(ACCEPT, "application/vnd.github+json".to_owned())
-            .set_connect_timeout(Some(connect_timeout))
-            .build()
-            .map_err(|e| VkError::RequestContext {
-                context: "build client".boxed(),
-                source: Box::new(e),
-            })?;
+                http::HeaderValue::from_static(crate::github_request::API_VERSION),
+            ),
+            (
+                ACCEPT,
+                http::HeaderValue::from_static("application/vnd.github+json"),
+            ),
+        ];
+        let Ok(client) = octocrab::OctocrabBuilder::new_empty()
+            .with_service(crate::github_request::write_pool::<octocrab::OctoBody>(
+                connect_timeout,
+            ))
+            .with_layer(&ExtraHeadersLayer::new(std::sync::Arc::new(headers)))
+            .with_layer(&BaseUriLayer::new(base.clone()))
+            .with_layer(&AuthHeaderLayer::new(authorization, base.clone(), base))
+            .with_auth(octocrab::AuthState::None)
+            .build();
         Ok(Self { client, timeout })
     }
 }
