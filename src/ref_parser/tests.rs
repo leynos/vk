@@ -282,7 +282,10 @@ fn public_entry_points_use_the_process_working_directory(
             .split_once("::")
             .map_or(module_path!(), |(_, rest)| rest)
     );
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+    let executable = crate::test_process_paths()
+        .executable
+        .expect("test binary path");
+    let output = std::process::Command::new(executable)
         .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
         .env(PUBLIC_ENTRY_POINTS_CHILD, expected_owner)
         .current_dir(fixture.path())

@@ -332,3 +332,19 @@ fn exit_unless_success(code: u8) {
 fn child_environment() -> impl ortho_config::EnvSource {
     ortho_config::ProcessEnv
 }
+
+/// Process paths supplied to tests at the binary composition root.
+#[cfg(test)]
+struct TestProcessPaths {
+    executable: std::io::Result<std::path::PathBuf>,
+    temporary_directory: std::path::PathBuf,
+}
+
+/// Read process paths once for a test that needs to spawn or locate files.
+#[cfg(test)]
+fn test_process_paths() -> TestProcessPaths {
+    TestProcessPaths {
+        executable: std::env::current_exe(),
+        temporary_directory: std::env::temp_dir(),
+    }
+}

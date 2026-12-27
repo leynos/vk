@@ -106,7 +106,8 @@ fn spawn_isolated_child(
     gate: &TcpListener,
     sandbox: &Path,
 ) -> tokio::process::Child {
-    let mut child = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+    let executable = crate::test_process_paths().executable.expect("test binary");
+    let mut child = tokio::process::Command::new(executable);
     child
         .args([
             "--exact",
