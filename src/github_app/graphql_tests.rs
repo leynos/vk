@@ -15,7 +15,7 @@ use crate::github_app::budget::{LedgerStore, Reserves};
 use crate::github_app::clock::Clock;
 use crate::github_app::clock::fake::FakeClock;
 use crate::github_app::host_config::HostConfig;
-use crate::github_app::http::{HttpError, fake::FakeHttp};
+use crate::github_app::http::{HttpError, HttpPort, fake::FakeHttp};
 use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
 
 /// A successful GraphQL response with the given data.
@@ -24,7 +24,7 @@ fn ok_body(data: &Value) -> Value {
 }
 
 /// Build a runtime using `http`, a temporary ledger, and a deterministic clock.
-fn runtime(http: FakeHttp, state_dir: &std::path::Path) -> AppRuntime<FakeHttp, FakeClock> {
+fn runtime<H: HttpPort>(http: H, state_dir: &std::path::Path) -> AppRuntime<H, FakeClock> {
     let env = MapEnv::new().with_var("XDG_STATE_HOME", state_dir);
     AppRuntime::new(AppRuntimeParts {
         host: HostConfig {
@@ -46,10 +46,10 @@ fn runtime(http: FakeHttp, state_dir: &std::path::Path) -> AppRuntime<FakeHttp, 
 }
 
 /// Build a client with a test token for `runtime`.
-fn client(
-    runtime: &AppRuntime<FakeHttp, FakeClock>,
+fn client<H: HttpPort>(
+    runtime: &AppRuntime<H, FakeClock>,
     transcript: Option<Transcript>,
-) -> AppGraphql<'_, FakeHttp, FakeClock> {
+) -> AppGraphql<'_, H, FakeClock> {
     AppGraphql {
         runtime,
         token: Secret::installation_token("ghs_test".to_owned(), 99),
@@ -68,6 +68,8 @@ fn payload() -> Value {
 
 #[path = "graphql_outcome_tests.rs"]
 mod outcome_tests;
+#[path = "graphql_tests/retry_properties.rs"]
+mod retry_properties;
 
 #[tokio::test]
 async fn reads_retry_transient_transport_failure() {

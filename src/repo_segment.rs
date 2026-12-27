@@ -53,3 +53,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "repo_segment/property_tests.rs"]
+mod property_tests;
