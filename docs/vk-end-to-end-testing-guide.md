@@ -85,10 +85,14 @@ integration (CI) pipeline.
 > `vk_cmd` in `tests/utils/command.rs` points the binary at the stub through
 > the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables.
 > The shared listener in `tests/support/scripted_http.rs` accepts handlers
-> supplied by those wrappers. The `third-wheel` crate is used
-> only for the hyper types it re-exports in some unit-test helpers; it is not
-> run as a proxy. Treat MITM-proxy passages that follow as background context
-> rather than a description of the current implementation.
+> supplied by those wrappers. The process tests run the same listener on a
+> dedicated runtime through `ProcessListener`. The watch model supplies event
+> frames and holds pending requests until cancellation. Async tests call
+> `shutdown().await` to drain connections and surface responder assertions.
+> Scripted JSON capture reserves one slot per request before reading the body.
+> Empty bodies use JSON null. Malformed and oversized bodies receive errors.
+> The project no longer depends on `third-wheel`. Treat the proxy examples
+> below as historical context.
 
 To achieve a hermetic and comprehensive E2E testing environment for `vk`, this
 guide employs a carefully selected "testing triad" of Rust crates. Each

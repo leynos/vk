@@ -164,8 +164,7 @@ mod tests {
             )
             .await;
         let hits = server.hits.load(std::sync::atomic::Ordering::SeqCst);
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
         (result, hits)
     }
 
@@ -218,8 +217,7 @@ mod tests {
             )
             .await
             .expect("single page");
-        join.abort();
-        let _ = join.await;
+        join.shutdown().await;
         super::super::tests::assert_cursor_in_request(&captured, "fresh");
     }
 
@@ -242,8 +240,7 @@ mod tests {
             matches!(result, Err(VkError::ApiErrors(_))),
             "expected the second page's GraphQL error to abort the traversal, got {result:?}"
         );
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
     }
 
     #[tokio::test]
@@ -269,36 +266,28 @@ mod tests {
             server.hits.load(std::sync::atomic::Ordering::SeqCst),
             crate::api::MAX_PAGES
         );
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
     }
 
+    #[rstest::rstest]
+    #[case::immediate(&["cursor", "cursor"])]
+    #[case::non_adjacent(&["a", "b", "a"])]
     #[tokio::test]
-    async fn paginate_operation_stops_on_the_first_repeated_cursor() {
-        let (result, hits) = paginate_page_bodies(vec![
-            page_body("first", true, Some("cursor")),
-            page_body("second", true, Some("cursor")),
-        ])
-        .await;
-
+    async fn pagination_stops_at_the_first_repeated_cursor(#[case] cursors: &[&str]) {
+        let pages = cursors
+            .iter()
+            .enumerate()
+            .map(|(index, cursor)| page_body(&format!("page-{index}"), true, Some(cursor)))
+            .collect();
+        let (result, hits) = paginate_page_bodies(pages).await;
         assert!(
-            matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "non-progressing pagination (repeated endCursor)")
+            matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "non-progressing pagination (repeated endCursor)"),
+            "reject the cursor cycle {cursors:?}"
         );
-        assert_eq!(hits, 2);
-    }
-
-    #[tokio::test]
-    async fn paginate_operation_stops_on_a_non_adjacent_cursor_cycle() {
-        let (result, hits) = paginate_page_bodies(vec![
-            page_body("first", true, Some("a")),
-            page_body("second", true, Some("b")),
-            page_body("third", true, Some("a")),
-        ])
-        .await;
-
-        assert!(
-            matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "non-progressing pagination (repeated endCursor)")
+        assert_eq!(
+            hits,
+            cursors.len(),
+            "stop at the first repeat in {cursors:?}"
         );
-        assert_eq!(hits, 3);
     }
 }

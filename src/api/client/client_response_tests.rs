@@ -110,6 +110,5 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
             other => panic!("unexpected error: {other:?}"),
         },
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

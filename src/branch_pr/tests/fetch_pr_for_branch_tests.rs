@@ -12,13 +12,13 @@ use crate::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use tokio::task::JoinHandle;
+
 use tokio::time::Duration;
 
 /// RAII guard for mock server cleanup with request inspection.
 struct MockServer {
     client: GraphQLClient,
-    join: JoinHandle<()>,
+    _listener: vk::test_utils::scripted_http::Listener,
     captured: Arc<Mutex<Vec<Value>>>,
 }
 
@@ -30,12 +30,6 @@ impl MockServer {
     /// Get every captured GraphQL request in arrival order.
     fn requests(&self) -> Vec<Value> {
         self.captured.lock().expect("lock").clone()
-    }
-}
-
-impl Drop for MockServer {
-    fn drop(&mut self) {
-        self.join.abort();
     }
 }
 
@@ -64,7 +58,7 @@ fn start_mock_server_pages(bodies: Vec<String>) -> MockServer {
     let join = server.join;
     MockServer {
         client,
-        join,
+        _listener: join,
         captured,
     }
 }

@@ -4,14 +4,14 @@ use super::scripted_http::{ScriptedReply, ScriptedServer};
 use crate::api::{GraphQLClient, RetryConfig};
 use serde_json::Value;
 use std::sync::{Arc, Mutex, atomic::AtomicUsize};
-use tokio::{task::JoinHandle, time::Duration};
+use tokio::time::Duration;
 
 /// GraphQL client and observables for one loopback server.
 pub struct TestClient {
     /// Client targeting the scripted server.
     pub client: GraphQLClient,
     /// Server task to abort after the test.
-    pub join: JoinHandle<()>,
+    pub join: vk::test_utils::scripted_http::Listener,
     /// Number of received HTTP requests.
     pub hits: Arc<AtomicUsize>,
     /// Parsed JSON request bodies in arrival order.
