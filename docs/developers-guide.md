@@ -191,11 +191,20 @@ rendering belongs under [src/printer/](../src/printer/). Within `commands`,
 `commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
 repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
 review threads, reviews and banners and detecting a closed output pipe. The
-`diff`, `main` and `commands` modules hold their literal patterns as
-`Option<Regex>`, with a test that each compiles, and take the pattern as a
-parameter where a test must exercise the unavailable case. Keep changes within
-the module that owns the behaviour unless a shared abstraction has a clear
-reuse policy.
+`diff` and `main` modules hold their literal patterns as `Option<Regex>`, with
+a test that each compiles, and take the pattern as a parameter where a test
+must exercise the unavailable case. Keep changes within the module that owns
+the behaviour unless a shared abstraction has a clear reuse policy.
+
+The `commands` module consumes `UTF8_RE` from `main`. Keep the pattern there.
+The library's `bool_predicates_lib.rs` supplies `bool_predicates::not` for
+Serde's `skip_serializing_if` on CLI flags. Reuse it when a false parser
+default must leave configuration values intact. Explicit false overrides
+require a representation that distinguishes absence.
+
+Use `boxed::BoxedStr` from `src/boxed.rs` when constructing compact error
+payloads from string-like values. Keep conversions at the point where the error
+takes ownership. Borrow text during parsing and validation.
 
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or

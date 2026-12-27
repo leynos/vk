@@ -43,7 +43,9 @@ vk --version
 configuration. A global `--repo` option or the `VK_REPO` environment variable
 sets the default repository when passing only a pull request number.
 
-The CLI provides three subcommands:
+Run `vk context --json` for the full command descriptions.
+
+<!-- commands -->
 
 - `pr` — show unresolved pull request comments. It begins with a
   `code review` banner (`========== code review ==========`), summarises files
@@ -53,14 +55,19 @@ The CLI provides three subcommands:
   (`========== end of code review ==========`). Pass file paths after the pull
   request to restrict output to those paths. Use `--show-outdated` to include
   outdated threads.
-- `issue` — read a GitHub issue (**to do**)
+- `issue` — read a GitHub issue.
 - `resolve` — resolve a pull request review thread. Accepts a comment
   reference (`#discussion_r<ID>` or full URL). Use `-m, --message <MESSAGE>` to
   post a reply before resolving (only when built with the
   `unstable-rest-resolve` feature).
+- `reply` — post a reply to a pull request.
+- `watch` — wait for a pull request to meet the selected conditions.
+- `context` — describe the commands and their inputs and outputs.
 
-When the feature is disabled, the message flag is ignored and only the GraphQL
-resolution is performed.
+<!-- /commands -->
+
+Without the feature, `resolve` rejects `--message` before sending a request.
+Omit the flag to resolve the thread through GraphQL alone.
 
 `vk` loads default values for subcommands from configuration files and
 environment variables. When these defaults omit the required `reference` field,

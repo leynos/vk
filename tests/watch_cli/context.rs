@@ -82,3 +82,27 @@ fn the_context_needs_no_configuration(mut sandbox: WatchSandbox) {
     let document: Value = serde_json::from_str(&run.stdout).expect("stdout is JSON");
     assert_eq!(field(&document, "package"), "vk", "unexpected document");
 }
+
+#[rstest]
+fn readme_lists_the_commands_reported_by_context(sandbox: WatchSandbox) {
+    let document = context(&sandbox);
+    let mut reported: Vec<_> = field(&document, "commands")
+        .as_array()
+        .expect("context has a command array")
+        .iter()
+        .filter_map(|entry| entry.pointer("/path/1").and_then(Value::as_str))
+        .collect();
+    let mut documented: Vec<_> = include_str!("../../README.md")
+        .split_once("<!-- commands -->")
+        .expect("README marks its command list")
+        .1
+        .split_once("<!-- /commands -->")
+        .expect("README closes its command list")
+        .0
+        .lines()
+        .filter_map(|line| line.strip_prefix("- `")?.split_once('`').map(|pair| pair.0))
+        .collect();
+    reported.sort_unstable();
+    documented.sort_unstable();
+    assert_eq!(documented, reported, "README must list every command once");
+}
