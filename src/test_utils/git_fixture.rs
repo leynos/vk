@@ -45,8 +45,8 @@ fn run_git_in(dir: &Path, args: &[&str]) -> io::Result<()> {
 ///
 /// The fixture intentionally does **not** change the process working
 /// directory. Tests that exercise code paths reading from the current
-/// directory pass [`GitRepoFixture::path`] to the directory-taking variants
-/// (such as `repo_from_fetch_head_impl` / `repo_from_origin_impl`).
+/// directory pass [`GitRepoFixture::path`] to the discovery functions
+/// (such as `fetch_repository` and `origin`).
 pub struct GitRepoFixture {
     dir: tempfile::TempDir,
 }
