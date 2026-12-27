@@ -32,15 +32,25 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
     Cow::Owned(owned)
 }
 
-/// Split Markdown at code and autolink boundaries without rewriting the source syntax.
+/// Split Markdown at code and link boundaries without rewriting the source syntax.
 ///
 /// HTML decoding and whitespace normalization both need these boundaries.
 /// For example, the code in `    Vec<T>` must survive both stages verbatim.
 pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    use pulldown_cmark::{Event, LinkType, Parser, Tag};
+    use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
     Parser::new(input)
         .into_offset_iter()
         .filter_map(|(event, range)| {
+            // Emit the destination after the label so code spans and images
+            // nested in the label are visited in source order.
+            if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
+                let source = input.get(range.clone())?;
+                let (_, suffix) = source.rsplit_once("](")?;
+                let destination = suffix.trim_start();
+                return destination
+                    .starts_with('<')
+                    .then_some(range.end - destination.len()..range.end);
+            }
             matches!(
                 event,
                 Event::Code(_)
@@ -56,12 +66,15 @@ pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Rang
         })
 }
 
-/// Escape code and autolinks before HTML parsing, retaining its Markdown delimiters.
+/// Escape code and link destinations before HTML parsing, retaining its Markdown delimiters.
 fn protect_literals(input: &str) -> String {
     // An explicit body also preserves indentation before the first code block.
     let mut output = String::from("<body>");
     let mut cursor = 0;
     for range in literal_ranges(input) {
+        if range.start < cursor {
+            continue;
+        }
         output.push_str(input.get(cursor..range.start).unwrap_or_default());
         let code = input.get(range.clone()).unwrap_or_default();
         output.push_str(&code.replace('&', "&amp;").replace('<', "&lt;"));
@@ -192,6 +205,18 @@ mod tests {
 
             prop_assert_eq!(collapse_details(&input), expected);
         }
+    }
+
+    #[rstest::rstest]
+    #[case("[label](<https://example.com>)")]
+    #[case("[`code`](<https://example.com?a=b&c=d>)")]
+    #[case("![alt](<https://example.com/logo>)")]
+    fn preserve_link_destinations(#[case] input: &str) {
+        assert_eq!(
+            collapse_details(input),
+            input,
+            "link destination must survive HTML preprocessing"
+        );
     }
 
     #[test]

@@ -371,6 +371,7 @@ fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
 #[rstest]
 #[case("See <https://example.com>.", "<https://example.com>")]
 #[case("Email <mona@example.com>.", "<mona@example.com>")]
+#[case("[label](<https://example.com>)", "https://example.com")]
 #[case("```\nfirst\n\n\nlast\n```", "first\n\n\nlast")]
 #[case("    first\n\n\n    last", "first\n\n\nlast")]
 fn review_preserves_markdown_literals(#[case] body: &str, #[case] expected: &str) {
