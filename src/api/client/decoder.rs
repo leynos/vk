@@ -85,3 +85,39 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Guard both malformed JSON and malformed GraphQL against data disclosure.
+
+    use super::{EnvelopeKind, GraphQlError, HttpResponse, decode_response};
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::truncated(r#"{"data":{"private":"discarded-marker"}"#)]
+    #[case::invalid_errors(r#"{"data":{"private":"discarded-marker"},"errors":42}"#)]
+    fn malformed_json_envelopes_omit_private_data(#[case] body: &str) {
+        let response = HttpResponse {
+            status: 200,
+            headers: http::HeaderMap::new(),
+            body: body.to_owned(),
+            observed: std::time::SystemTime::UNIX_EPOCH,
+        };
+        let error = decode_response::<serde_json::Value>(&response, "Probe")
+            .expect_err("the decoder must reject an invalid envelope");
+        assert!(
+            matches!(
+                &error,
+                GraphQlError::MalformedEnvelope {
+                    kind: EnvelopeKind::Other,
+                    ..
+                }
+            ),
+            "a malformed non-HTML response must preserve its classification"
+        );
+        assert!(
+            !format!("{error:?}").contains("discarded-marker"),
+            "debug output must not include discarded data"
+        );
+    }
+}

@@ -1,8 +1,9 @@
 //! Direct hyper transport for GraphQL requests.
 //!
 //! Uses a pooled Hyper/rustls connector and one total request deadline. It
-//! implements the one-attempt [`GraphQlTransport`] port; classification,
-//! transcripts and retry policy remain outside this adapter.
+//! implements the one-attempt [`GraphQlTransport`] port and classifies prompt
+//! status failures and incomplete bodies. Completed-response classification,
+//! transcript recording and retry policy belong to the caller.
 //! Deliberate behavioural differences from the reqwest client it replaces:
 //!
 //! - System proxies are not honoured. reqwest read `HTTP(S)_PROXY` from the

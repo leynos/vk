@@ -1,9 +1,7 @@
-//! Tests for pagination helpers.
+//! Test cursor invariants and socket-free traversal with scripted pages.
 //!
-//! The traversal behaviours (item concatenation, error discarding, cursor
-//! advancement) are covered by the `paginate_operation` tests in
-//! `crate::api::client::pagination`; this module covers the [`PageInfo`]
-//! cursor invariants those traversals rely on.
+//! These tests cover repeated and missing cursors, early exit, the fetch limit
+//! and its metric. The collecting client tests cover concatenation and errors.
 
 use super::{CursorHistory, MAX_PAGES, traverse_pages};
 use crate::api::{GraphQlError, PageInfo, PaginationError};
