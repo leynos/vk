@@ -90,7 +90,7 @@ fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness)
         !records.is_empty() && !records.iter().any(is_result),
         "progress already written stays valid, and no record claims a verdict: {records:?}"
     );
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "timeout",

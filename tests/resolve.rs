@@ -10,8 +10,7 @@ use hyper::{Response, StatusCode, header::CONTENT_TYPE};
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
-#[path = "utils/capture.rs"]
-mod capture;
+use vk_test_support::capture;
 #[path = "resolve/capture_limits.rs"]
 mod capture_limits;
 #[path = "resolve/partial.rs"]
@@ -19,12 +18,10 @@ mod partial;
 mod resolve_async_mitm;
 #[path = "resolve/spans.rs"]
 mod spans;
-#[path = "support/transcript.rs"]
-mod transcript_support;
-mod utils;
 use capture::start_mitm_capture;
 use transcript_support::isolated_vk_command;
 use utils::start_mitm;
+use vk_test_support::{transcript as transcript_support, utils};
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
@@ -103,7 +100,7 @@ async fn run_script(
     let api_uri = format!("http://{addr}{api_uri_suffix}");
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     let (stdout, stderr, status) = tokio::task::spawn_blocking(move || {
-        let mut cmd = isolated_vk_command(addr, sandbox.path());
+        let mut cmd = isolated_vk_command(addr, sandbox.path()).expect("locate vk");
         cmd.env("GITHUB_API_URL", api_uri);
         if let Some(filter) = rust_log {
             cmd.env("RUST_LOG", filter);
@@ -226,6 +223,7 @@ async fn resolve_reply_not_found_exits_with_code_3() {
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
         isolated_vk_command(addr, sandbox.path())
+            .expect("locate vk")
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -305,6 +303,7 @@ async fn resolve_reply_honours_total_http_timeout() {
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
         isolated_vk_command(addr, sandbox.path())
+            .expect("locate vk")
             .args([
                 "--http-timeout",
                 "1",
@@ -360,6 +359,7 @@ async fn resolve_skips_empty_reply() {
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
         isolated_vk_command(addr, sandbox.path())
+            .expect("locate vk")
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",

@@ -56,7 +56,7 @@ fn github_reports_rerun(world: &RefCell<World>) {
 #[then("the result is for attempt {attempt:u64} of workflow run {run_id:string}")]
 fn result_is_for_attempt(world: &RefCell<World>, attempt: u64, run_id: &str) {
     let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let document = world.last_run().stdout_document().expect("parse stdout");
     assert_eq!(
         (
             document.pointer("/target/type"),

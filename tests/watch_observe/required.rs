@@ -60,7 +60,7 @@ fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: Harness
     let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
 
     assert_eq!(run.code, 0, "the required check passed: {run:?}");
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         (
             document.pointer("/selection"),
@@ -96,7 +96,7 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
         "without --required every check counts: {run:?}"
     );
     assert_eq!(policy_reads(&harness), 0, "and no policy is read");
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         (
             document.pointer("/counts/failed_required"),
@@ -160,7 +160,7 @@ fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harnes
     let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
 
     assert_eq!(run.code, 1, "a failed required check fails: {run:?}");
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         field(&document, "verdict"),
         "failed",
@@ -185,7 +185,7 @@ fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
         "the missing check keeps the watch waiting: {run:?}"
     );
     assert_eq!(run.stdout, "", "a timeout is not a result");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         (
             document.pointer("/last_observation/blocking"),
@@ -211,7 +211,7 @@ fn a_branch_that_requires_nothing_gives_no_verdict(harness: Harness) {
 
     assert_eq!(run.code, 5, "no policy is not success: {run:?}");
     assert_eq!(run.stdout, "", "there is nothing to decide");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "no_required_checks",
@@ -233,7 +233,7 @@ fn an_installation_without_the_permission_gives_no_verdict(harness: Harness) {
 
     assert_eq!(run.code, 5, "an unreadable policy is not success: {run:?}");
     assert_eq!(run.stdout, "", "there is no verdict");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "requirements_unavailable",
@@ -266,7 +266,7 @@ fn protection_that_refuses_the_token_gives_no_verdict(harness: Harness) {
     );
     assert_eq!(run.stdout, "", "there is no verdict");
     assert_eq!(
-        field(&run.stderr_document(), "code"),
+        field(&run.stderr_document().expect("parse stderr"), "code"),
         "requirements_unavailable",
         "unexpected diagnostic: {run:?}"
     );

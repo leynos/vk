@@ -101,7 +101,7 @@ fn github_received_stream_requests(world: &RefCell<World>, count: usize) {
 #[then("the result names the transport {transport:string}")]
 fn result_names_transport(world: &RefCell<World>, transport: &str) {
     let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let document = world.last_run().stdout_document().expect("parse stdout");
     assert_eq!(
         field(&document, "transport"),
         transport,

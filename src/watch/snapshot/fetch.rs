@@ -16,13 +16,13 @@ use super::model::{
 };
 use super::tokens::Tokens;
 use super::wire::{PullRequest, RollupNode, Suite, read_page};
-use crate::api::CursorHistory;
 use crate::watch::api::{ApiClient, RequestCounts, Secret};
 use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
+use vk_graphql::CursorHistory;
 
 /// Most pages read for one snapshot: enough for the record bound at the
 /// hundred records a page holds.

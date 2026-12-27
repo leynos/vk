@@ -53,7 +53,7 @@ async fn resolve_records_graphql_transcript_after_reply() {
         "unexpected request sequence"
     );
 
-    let entries = read_transcript(&transcript);
+    let entries = read_transcript(&transcript).expect("read transcript");
     assert_transcript_operations(&entries, EXPECTED_OPERATIONS);
     let first = entries.first().expect("thread lookup transcript entry");
     assert_eq!(
@@ -122,9 +122,12 @@ async fn resolve_continues_when_transcript_cannot_be_created() {
         EXPECTED_CALLS,
         "resolution must continue without a transcript"
     );
-    assert!(
-        !transcript_exists(&transcript),
-        "an uncreatable transcript must not appear"
+    let error = transcript_exists(&transcript)
+        .expect_err("resolution must leave the missing parent directory absent");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::NotFound,
+        "only the deliberately missing parent may prevent transcript lookup"
     );
 }
 
@@ -163,5 +166,8 @@ async fn resolve_fatal_reply_records_only_the_lookup() {
         LOOKUP_AND_REPLY,
         "GraphQL must not run after a fatal reply"
     );
-    assert_transcript_operations(&read_transcript(&transcript), &["ThreadForCommentQuery"]);
+    assert_transcript_operations(
+        &read_transcript(&transcript).expect("read transcript"),
+        &["ThreadForCommentQuery"],
+    );
 }

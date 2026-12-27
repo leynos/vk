@@ -63,6 +63,8 @@
   retries and leaves mutations as single-attempt operations.
 - [ADR 0010](adrs/adr-0010-report-authentication-and-honour-5xx-waits.md)
   reports authentication promptly and bounds server-directed HTTP 5xx waits.
+- [ADR 0011](adrs/adr-0011-separate-command-and-graphql-crates.md) defines the
+  command, protocol, and test package boundaries.
 
 ## Migration guides
 
@@ -102,6 +104,8 @@
     Records the living plan for explicit pool selection in the reply command.
   - [Project GraphQL feature results into domain values](execplans/issue-496-graphql-feature-adapters.md):
     Records the living plan for feature adapter boundaries and early selection.
+  - [Extract the GraphQL executor](execplans/issue-498-graphql-workspace.md):
+    Explains the workspace split and independent consumer checks.
 
 [execplan-474]: execplans/issue-474-support-comenq-style-token-file-pools-for-vk-reply.md
 

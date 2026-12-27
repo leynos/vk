@@ -13,13 +13,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
-#[path = "support/transcript.rs"]
-mod transcript_support;
-mod utils;
 use transcript_support::{
     assert_transcript_operations, isolated_vk_command, read_transcript, transcript_exists,
 };
 use utils::start_mitm;
+use vk_test_support::transcript as transcript_support;
+use vk_test_support::utils;
 
 const RESOLVE_URL: &str = "https://github.com/o/r/pull/83#discussion_r1";
 const EXPECTED_OPERATIONS: &[&str] = &["ThreadForCommentQuery", "ResolveReviewThreadMutation"];
@@ -104,7 +103,7 @@ async fn run_resolve(
     });
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        let mut command = isolated_vk_command(addr, sandbox.path());
+        let mut command = isolated_vk_command(addr, sandbox.path()).expect("locate vk");
         if let Some(filter) = rust_log {
             command.env("RUST_LOG", filter);
         }
@@ -122,7 +121,7 @@ async fn run_resolve(
 
 /// Assert the recorded transcript has both GraphQL operations and outcomes.
 fn assert_recorded_transcript(path: &Path) {
-    let entries = read_transcript(path);
+    let entries = read_transcript(path).expect("read transcript");
     assert_transcript_operations(&entries, EXPECTED_OPERATIONS);
     let first = entries.first().expect("thread lookup transcript entry");
     assert_eq!(
@@ -239,9 +238,12 @@ async fn resolve_continues_when_transcript_cannot_be_created(
         calls, EXPECTED_CALLS,
         "resolution must continue without a transcript"
     );
-    assert!(
-        !transcript_exists(&transcript),
-        "an uncreatable transcript must not appear"
+    let error = transcript_exists(&transcript)
+        .expect_err("resolution must leave the missing parent directory absent");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::NotFound,
+        "only the deliberately missing parent may prevent transcript lookup"
     );
 }
 

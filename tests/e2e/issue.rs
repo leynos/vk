@@ -38,6 +38,7 @@ async fn issue_prints_title_and_body_from_the_typed_operation() {
 
     tokio::task::spawn_blocking(move || {
         vk_cmd(addr)
+            .expect("locate vk")
             .args(["issue", "https://github.com/owner/repository/issues/42"])
             .assert()
             .success()
@@ -60,6 +61,7 @@ async fn issue_reports_a_missing_issue_node() {
 
     tokio::task::spawn_blocking(move || {
         vk_cmd(addr)
+            .expect("locate vk")
             .args(["issue", "https://github.com/owner/repository/issues/42"])
             .assert()
             .failure()

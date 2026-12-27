@@ -18,7 +18,7 @@ use tokio::time::Duration;
 /// RAII guard for mock server cleanup with request inspection.
 struct MockServer {
     client: GraphQLClient,
-    _listener: vk::test_utils::scripted_http::Listener,
+    _listener: vk_test_support::scripted_http::Listener,
     captured: Arc<Mutex<Vec<Value>>>,
 }
 

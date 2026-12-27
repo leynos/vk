@@ -91,7 +91,8 @@ async fn linked_discussion_reports_its_visibility(#[case] case: LinkedDiscussion
             response.to_string(),
             include_str!("../fixtures/reviews_empty.json").to_owned(),
         ],
-    );
+    )
+    .expect("install sequential response script");
     let output = task::spawn_blocking(move || {
         let dir = tempfile::tempdir().expect("create sandbox");
         let mut cmd = isolated_vk_cmd(addr);
@@ -131,7 +132,8 @@ async fn missing_discussion_in_an_empty_pull_request_exits_three(#[case] show_ou
     set_sequential_responder(
         &handler,
         vec![include_str!("../fixtures/review_threads_empty.json").to_owned()],
-    );
+    )
+    .expect("install sequential response script");
     let output = task::spawn_blocking(move || {
         let dir = tempfile::tempdir().expect("create sandbox");
         let mut cmd = isolated_vk_cmd(addr);

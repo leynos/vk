@@ -70,6 +70,7 @@ async fn pr_auto_detects_from_branch() {
         Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["pr"])
                 .assert()
@@ -123,7 +124,8 @@ async fn pr_fragment_only_auto_detects_pr() {
     })
     .to_string();
     let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
-    set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
+    set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body])
+        .expect("install response script");
 
     let repo = GitRepoWithFetchHead::new(
         "ref: refs/heads/feature\n",
@@ -134,6 +136,7 @@ async fn pr_fragment_only_auto_detects_pr() {
         Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["pr", "#discussion_r99"])
                 .assert()
@@ -164,6 +167,7 @@ async fn pr_no_reference_fails_on_detached_head() {
         Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["pr"])
                 .assert()
@@ -193,7 +197,7 @@ async fn pr_no_reference_fails_when_no_pr_for_branch() {
         }}}
     })
     .to_string();
-    set_sequential_responder(&handler, vec![pr_lookup_body]);
+    set_sequential_responder(&handler, vec![pr_lookup_body]).expect("install response script");
 
     let repo = GitRepoWithFetchHead::with_head("ref: refs/heads/orphan-branch\n");
 
@@ -201,6 +205,7 @@ async fn pr_no_reference_fails_when_no_pr_for_branch() {
         Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["pr"])
                 .assert()
@@ -244,6 +249,7 @@ async fn pr_fork_disambiguation_selects_correct_pr() {
         Duration::from_secs(10),
         tokio::task::spawn_blocking(move || {
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["--repo", "upstream/repo", "pr"])
                 .assert()
@@ -291,7 +297,8 @@ async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
     })
     .to_string();
     let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
-    set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
+    set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body])
+        .expect("install response script");
 
     // Create a repo WITHOUT origin remote - only FETCH_HEAD
     let repo = GitRepoWithFetchHead::new(
@@ -304,6 +311,7 @@ async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
         tokio::task::spawn_blocking(move || {
             // Without origin remote, should fall back to first PR (#100)
             vk_cmd(addr)
+                .expect("locate vk")
                 .current_dir(repo.path())
                 .args(["pr"])
                 .assert()

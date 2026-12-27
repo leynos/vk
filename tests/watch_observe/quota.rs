@@ -65,6 +65,7 @@ fn ledger(harness: &Harness) -> String {
 /// What a timed-out run says was holding it back.
 fn blocking(run: &WatchRun) -> Option<String> {
     run.stderr_document()
+        .expect("parse stderr")
         .pointer("/last_observation/blocking")
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -120,6 +121,7 @@ impl Streaming {
         let mut child = harness
             .sandbox
             .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "1m"])
+            .expect("locate vk")
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

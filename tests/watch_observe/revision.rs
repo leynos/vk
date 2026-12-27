@@ -12,9 +12,9 @@ use super::{HEAD, Harness, OTHER as PUSHED};
 /// whose new head then passes.
 #[fixture]
 fn pushed_while_running() -> Harness {
-    let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
-    github.configure(&sandbox);
+    let sandbox = WatchSandbox::new().expect("create sandbox");
+    let github = StubGitHub::start().expect("start GitHub stub");
+    github.configure(&sandbox).expect("configure host");
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(PUSHED, &[("build", "COMPLETED", Some("SUCCESS"))]);
     Harness { sandbox, github }
@@ -26,7 +26,7 @@ fn a_push_ends_a_pinned_watch(pushed_while_running: Harness) {
 
     assert_eq!(run.code, 4, "a moved head is superseded: {run:?}");
     assert_eq!(run.stdout, "", "a pass on a later head is not reported");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "head_superseded",
@@ -43,7 +43,7 @@ fn a_push_is_followed_on_request(pushed_while_running: Harness) {
         run.stderr, "",
         "a completed observation writes no diagnostic"
     );
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         document.pointer("/target/head_sha"),
         Some(&json!(PUSHED)),
@@ -83,7 +83,7 @@ fn following_and_expecting_a_head_conflict(pushed_while_running: Harness) {
         "contradictory policies are a usage error: {run:?}"
     );
     assert_eq!(run.stdout, "", "a usage error is never a verdict");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "argument_conflict",

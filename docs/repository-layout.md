@@ -33,7 +33,6 @@ listing.
 │   ├── fixtures/
 │   ├── snapshots/
 │   ├── support/
-│   ├── utils/
 │   └── workflow_contracts/
 ├── AGENTS.md
 ├── Cargo.toml
@@ -53,10 +52,16 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `graphql/`: Vendored GitHub GraphQL schema and the operation documents that
   `graphql_client` codegen validates against it at compile time. See
   [graphql/README.md](../graphql/README.md).
+- `crates/vk-test-support/`: Development-only Git, output, and scripted
+  HTTP fixtures shared by unit and integration tests.
 - `src/`: Rust source code for the `vk` library and command-line application.
+  The library owns the argument types and presentation helpers. The binary
+  imports these definitions and owns dispatch and command execution.
 - `src/agent_context.rs`: The `vk context` document, assembled from the
   `clap` grammar and each command's declared metadata.
-- `src/api/`: GitHub API access, pagination, and retry behaviour.
+- `src/api/`: VK client construction, transcripts, and GitHub wire adapters.
+- `crates/vk-graphql/`: GraphQL execution, transport, decoding, retry, and
+  pagination. The standalone example has its own small schema.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
 - `src/commands/review.rs`: Thread selection, empty-state reasons and grouped
@@ -65,8 +70,8 @@ _Figure 1: Compact repository tree for contributor orientation._
   personal configuration after command selection.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
-- `src/github_rate_limit.rs` interprets GitHub rate-limit responses for the
-  GraphQL, reply, and watch adapters.
+- `crates/vk-graphql/src/github_rate_limit.rs` interprets GitHub rate-limit
+  responses for the GraphQL, reply, and watch adapters.
 - `src/printer/`: Terminal output formatting and presentation logic.
 - `src/ref_parser/`: GitHub reference parsing and Git integration helpers.
 - `src/reply/` owns comment validation, composition, the reply use case,
@@ -84,9 +89,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.
-- `tests/support/`: Shared test support, including the scripted HTTP server
-  and Git repository builder used by binary and integration tests.
-- `tests/utils/`: Test utility modules used across the test suite.
+- `tests/support/`: Target-specific merge cases and workflow readers. Shared
+  HTTP and Git fixtures live in `crates/vk-test-support/`.
 - `tests/workflow_contracts/`: Modules of the `tests/workflow_contracts.rs`
   binary, which holds contracts over the repository's own workflow files; the
   reader they share lives in `tests/support/workflows/`.

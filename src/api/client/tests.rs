@@ -23,7 +23,7 @@ pub(super) fn create_test_server<F, Fut, B>(
     respond: F,
 ) -> (
     GraphQLClient,
-    vk::test_utils::scripted_http::Listener,
+    vk_test_support::scripted_http::Listener,
     Arc<AtomicUsize>,
 )
 where
@@ -94,7 +94,7 @@ fn start_server_scripted(
     script: Vec<ScriptedResp>,
 ) -> (
     GraphQLClient,
-    vk::test_utils::scripted_http::Listener,
+    vk_test_support::scripted_http::Listener,
     Arc<AtomicUsize>,
 ) {
     let server = test_utils::test_http::start_scripted(
@@ -114,7 +114,7 @@ fn start_server_scripted(
 pub(super) fn mock_server_with_capture() -> (
     GraphQLClient,
     Arc<Mutex<Vec<Value>>>,
-    vk::test_utils::scripted_http::Listener,
+    vk_test_support::scripted_http::Listener,
 ) {
     let server =
         test_utils::test_http::start_scripted(vec![ScriptedReply::json(200, "{\"data\":{}}")]);

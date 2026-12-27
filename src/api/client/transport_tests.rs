@@ -1,6 +1,5 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
-use crate::api::client::port::{AttemptOutcome, AttemptRecorder};
 use crate::api::client::{ClientRecording, Endpoint, Token};
 use crate::api::{GraphQLClient, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
@@ -19,6 +18,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::time::{Duration, sleep};
+use vk_graphql::{AttemptOutcome, AttemptRecorder};
 
 /// Caller-owned recorder used to prove assembly selects the attempt sink.
 struct RecordingAttempts(Arc<Mutex<Vec<AttemptOutcome>>>);
@@ -75,7 +75,7 @@ pub(in crate::api::client) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
 /// Start a loopback server for the transport edge case under test.
 pub(in crate::api::client) fn start_loopback_server<F, Fut, B>(
     handler: F,
-) -> (SocketAddr, vk::test_utils::scripted_http::Listener)
+) -> (SocketAddr, vk_test_support::scripted_http::Listener)
 where
     F: Fn(Request<Incoming>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
@@ -89,7 +89,7 @@ where
     .expect("bind loopback server")
 }
 /// Stop a loopback stub after the client has completed its assertion path.
-pub(super) async fn stop_loopback_server(task: vk::test_utils::scripted_http::Listener) {
+pub(super) async fn stop_loopback_server(task: vk_test_support::scripted_http::Listener) {
     task.shutdown().await;
 }
 /// Build deterministic retry settings for one loopback scenario.

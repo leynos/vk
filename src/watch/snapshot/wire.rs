@@ -12,16 +12,16 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::response::transport_failure;
-use crate::api::client::port::{
-    GraphQlHttpResponse, GraphQlRequest, GraphQlTransport, GraphQlTransportError, ResponseMetadata,
-};
-use crate::api::client::request_loop::{NoopObserver, SingleAttemptError, run_payload_once};
 use crate::api::scalars::{DateTime, GitObjectID, URI};
 use crate::api::{GraphQlError, PageInfo};
 use crate::watch::api::{ApiClient, Secret};
 use crate::watch::http::{HttpPort, REQUEST_TIMEOUT};
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
+use vk_graphql::{
+    GraphQlHttpResponse, GraphQlRequest, GraphQlTransport, GraphQlTransportError, ResponseMetadata,
+};
+use vk_graphql::{NoopObserver, SingleAttemptError, run_payload_once};
 
 /// Typed `WatchPrChecks` operation: one page of a head commit's checks.
 #[derive(GraphQLQuery)]

@@ -1,10 +1,11 @@
 //! Transcript logging for GraphQL requests.
 
-use super::helpers::{BODY_SNIPPET_LEN, snippet};
-use super::http::HttpResponse;
-use super::metrics::{TranscriptFailure, record_transcript_failure};
+use serde_json::Value;
 use serde_json::json;
 use tracing::warn;
+use vk_graphql::GraphQlHttpResponse;
+use vk_graphql::{BODY_SNIPPET_LEN, snippet};
+use vk_graphql::{TranscriptFailure, record_transcript_failure};
 
 /// Prepared transcript sink owned by a direct-client composition root.
 #[derive(Clone)]
@@ -76,13 +77,13 @@ impl PreparedTranscript {
         &self,
         payload: &serde_json::Value,
         operation: &str,
-        resp: &HttpResponse,
+        resp: &GraphQlHttpResponse,
     ) {
         let entry = serde_json::to_string(&json!({
             "operation": operation,
-            "status": resp.status,
+            "status": resp.status(),
             "request": payload,
-            "response": snippet(&resp.body, BODY_SNIPPET_LEN)
+            "response": snippet(&String::from_utf8_lossy(resp.body()), BODY_SNIPPET_LEN)
         }))
         .map_err(|error| {
             record_transcript_failure(TranscriptFailure::Serialization);
@@ -113,5 +114,12 @@ impl PreparedTranscript {
                 warn!(%operation, stage = "write", %error, "failed to record GraphQL transcript");
             }
         }
+    }
+}
+
+use vk_graphql::ResponseObserver;
+impl ResponseObserver for PreparedTranscript {
+    async fn observe(&self, payload: &Value, operation: &str, response: &GraphQlHttpResponse) {
+        self.log_transcript(payload, operation, response).await;
     }
 }

@@ -1,9 +1,10 @@
 //! Verify every GraphQL-to-command error conversion at the adapter boundary.
 
 use super::*;
-use crate::api::{EnvelopeKind, PaginationError};
+use crate::api::PaginationError;
 use rstest::rstest;
 use std::io;
+use vk_graphql::EnvelopeKind;
 
 #[derive(Clone, Copy, Debug)]
 enum Case {

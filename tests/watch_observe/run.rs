@@ -27,16 +27,16 @@ fn watch_run(harness: &Harness, options: &[&str]) -> WatchRun {
         .into_iter()
         .chain(options.iter().copied())
         .collect();
-    harness.sandbox.run(&arguments)
+    harness.sandbox.run(&arguments).expect("run vk")
 }
 
 /// A stub whose run is seen running once and then passes on attempt 2, with
 /// a `lint` job that fails although the workflow allows it to.
 #[fixture]
 fn passing_run() -> Harness {
-    let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
-    github.configure(&sandbox);
+    let sandbox = WatchSandbox::new().expect("create sandbox");
+    let github = StubGitHub::start().expect("start GitHub stub");
+    github.configure(&sandbox).expect("configure host");
     github.enqueue_run(
         &run_state(2, "in_progress", None),
         &[
@@ -57,9 +57,9 @@ fn passing_run() -> Harness {
 /// A stub whose run is re-run while it is being watched.
 #[fixture]
 fn rerun_while_watched() -> Harness {
-    let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
-    github.configure(&sandbox);
+    let sandbox = WatchSandbox::new().expect("create sandbox");
+    let github = StubGitHub::start().expect("start GitHub stub");
+    github.configure(&sandbox).expect("configure host");
     github.enqueue_run(
         &run_state(1, "in_progress", None),
         &[("build", "in_progress", None)],
@@ -80,7 +80,7 @@ fn a_run_that_passes_exits_zero_and_names_its_attempt(passing_run: Harness) {
         run.stderr, "",
         "a completed observation writes nothing to stderr"
     );
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         (
             document.pointer("/target/run_id"),
@@ -161,7 +161,7 @@ fn a_rerun_ends_the_watch_as_superseded(rerun_while_watched: Harness) {
         run.stdout, "",
         "the pass of a later attempt is not reported"
     );
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "attempt_superseded",
@@ -177,7 +177,7 @@ fn pull_request_options_are_refused_before_any_request(passing_run: Harness, #[c
 
     assert_eq!(run.code, 2, "the option does not apply to a run: {run:?}");
     assert_eq!(run.stdout, "", "a usage error is never a verdict");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "pull_request_only_option",
@@ -195,7 +195,7 @@ fn a_run_cannot_be_watched_over_an_event_stream(passing_run: Harness) {
 
     assert_eq!(run.code, 5, "no stream covers a workflow run: {run:?}");
     assert_eq!(run.stdout, "", "a refusal is never a verdict");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         (field(&document, "code"), field(&document, "accepted")),
         (

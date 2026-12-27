@@ -1,0 +1,13 @@
+query Greeting {
+  greeting
+}
+
+query Catalogue($after: String) {
+  catalogue(after: $after) {
+    name
+    pageInfo {
+      hasNextPage
+      endCursor
+    }
+  }
+}

@@ -1,26 +1,24 @@
 //! CLI grammar, error types, and the command execution entry point.
 
 mod agent_context;
-pub mod api;
+mod api;
 mod auth;
-#[path = "bool_predicates_lib.rs"]
-mod bool_predicates;
-mod bounded_http;
+use vk_graphql::bounded_http;
 mod boxed;
 mod branch_pr;
-mod cli_args;
+use vk::cli_args;
 mod cli_common;
 mod commands;
 mod config_loader;
 mod diff;
 mod error;
-pub use error::VkError;
+use error::VkError;
 mod fs_access;
-mod github_rate_limit;
+use vk_graphql::github_rate_limit;
 mod github_request;
 mod graphql_error_adapter;
-mod html;
-mod http_status;
+use vk::html;
+use vk_graphql::http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -36,10 +34,10 @@ mod summary;
 mod test_utils;
 mod watch;
 
-pub use crate::api::{GraphQLClient, PageInfo};
-pub use issues::{Issue, fetch_issue};
-pub use missing_resource::MissingResource;
-pub use review_threads::{
+use crate::api::{GraphQLClient, PageInfo};
+use issues::{Issue, fetch_issue};
+use missing_resource::MissingResource;
+use review_threads::{
     FetchOptions, ReviewComment, ReviewThread, User, fetch_review_threads_with_options,
 };
 

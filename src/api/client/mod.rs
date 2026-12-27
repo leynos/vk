@@ -1,38 +1,25 @@
 //! GraphQL client implementation and request orchestration.
 
-mod decoder;
 mod helpers;
-mod http;
-pub(in crate::api) mod metrics;
 
-mod operation_kind;
 mod pagination;
-pub(crate) mod port;
-pub(crate) mod request_loop;
+#[cfg(test)]
+mod request_loop;
 mod transcript;
+#[cfg(test)]
 mod transport;
-mod transport_request;
-pub(crate) use transport::TransportFailure;
-mod types;
 
-// `::http` disambiguates the extern crate from this module's own `http`
-// submodule, which would otherwise shadow it.
-use ::http::HeaderMap;
+use http::HeaderMap;
 use serde::de::DeserializeOwned;
 use std::path::Path;
 use tracing::warn;
 
 use crate::api::GraphQlError;
-use crate::boxed::BoxedStr;
 
 use self::helpers::build_headers;
-use self::metrics::MetricsRecorder;
-use self::port::AttemptRecorder;
-use self::transport::Transport;
-use super::retry::RetryConfig;
-
 pub use self::transcript::PreparedTranscript;
-pub use self::types::{Endpoint, Token};
+
+use vk_graphql::{AttemptRecorder, Endpoint, MetricsRecorder, RetryConfig, Token, Transport};
 
 #[cfg(test)]
 mod builder_tests;
@@ -124,6 +111,21 @@ pub struct GraphQLClient {
 }
 
 impl GraphQLClient {
+    /// Assemble a test client with an injected clock for absolute HTTP dates.
+    #[cfg(test)]
+    fn with_wall_time(self, wall_time: fn() -> std::time::SystemTime) -> Self {
+        let Self {
+            transport,
+            transcript,
+            retry,
+        } = self;
+        Self {
+            transport: transport.with_wall_time(wall_time),
+            transcript,
+            retry,
+        }
+    }
+
     /// Create a client using the standard GitHub endpoint.
     ///
     /// A prepared transcript records request and response pairs. Opening the
@@ -132,6 +134,7 @@ impl GraphQLClient {
     /// # Errors
     ///
     /// Returns a [`GraphQlError`] if the authorization header is invalid.
+    #[cfg(test)]
     pub fn new(
         token: impl Into<Token>,
         transcript: Option<PreparedTranscript>,
@@ -141,27 +144,12 @@ impl GraphQLClient {
         Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
     }
 
-    /// Create a client targeting a custom API endpoint.
-    ///
-    /// This is primarily used in tests to point the client at a mock
-    /// server.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`GraphQlError`] if the endpoint or authorization header is invalid.
-    pub fn with_endpoint(
-        token: impl Into<Token>,
-        endpoint: impl AsRef<str>,
-        transcript: Option<PreparedTranscript>,
-    ) -> Result<Self, GraphQlError> {
-        Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
-    }
-
     /// Create a client targeting a custom API endpoint with custom retry settings.
     ///
     /// # Errors
     ///
     /// Returns a [`GraphQlError`] if the endpoint or authorization header is invalid.
+    #[cfg(test)]
     pub fn with_endpoint_retry(
         token: impl Into<Token>,
         endpoint: impl AsRef<str>,
@@ -195,31 +183,14 @@ impl GraphQLClient {
 
     /// Execute a `graphql_client` codegen'd GraphQL operation using this client.
     ///
-    /// The operation's `QueryBody` serializes to the standard
-    /// `{"query", "variables", "operationName"}` envelope, and the request is
-    /// dispatched through the shared POST, retry, transcript, and
-    /// deserialization core ([`run_payload`](Self::run_payload)), so behaviour
-    /// (retries, error text, transcript shape) matches the retired string-based
-    /// path exactly.
+    /// The command supplies its configured transport and transcript observer
+    /// to [`vk_graphql::execute`]. For example, `run_operation::<IssueQuery>`
+    /// returns the issue operation's generated response type.
     ///
     /// # Errors
     ///
-    /// Returns a [`GraphQlError`] if the variables cannot be serialized, the request
-    /// fails, or the response cannot be deserialized.
-    ///
-    /// # Examples
-    /// ```no_run
-    /// use graphql_client::GraphQLQuery;
-    /// use vk::api::GraphQLClient;
-    ///
-    /// # async fn run<Q: GraphQLQuery>(
-    /// #     client: GraphQLClient,
-    /// #     variables: Q::Variables,
-    /// # ) -> Result<Q::ResponseData, vk::api::GraphQlError> {
-    /// let data = client.run_operation::<Q>(variables).await?;
-    /// # Ok(data)
-    /// # }
-    /// ```
+    /// Returns a [`GraphQlError`] if the variables cannot be serialized, the
+    /// request fails, or the response cannot be deserialized.
     pub async fn run_operation<Q>(
         &self,
         variables: Q::Variables,
@@ -257,12 +228,18 @@ impl GraphQLClient {
         Q: graphql_client::GraphQLQuery,
         T: DeserializeOwned,
     {
-        let body = Q::build_query(variables);
-        let operation = body.operation_name.to_string();
-        let payload = serde_json::to_value(&body).map_err(|e| GraphQlError::RequestBuild {
-            context: format!("serializing {operation} variables").boxed(),
-            source: Box::new(e),
-        })?;
-        self.run_payload::<T>(&payload, &operation).await
+        let policy = vk_graphql::RetryPolicy::ReadQueries(self.retry);
+        let (data, _) = if let Some(transcript) = &self.transcript {
+            vk_graphql::execute::<Q, T>(&self.transport, transcript, variables, policy).await?
+        } else {
+            vk_graphql::execute::<Q, T>(
+                &self.transport,
+                &vk_graphql::NoopObserver,
+                variables,
+                policy,
+            )
+            .await?
+        };
+        Ok(data)
     }
 }

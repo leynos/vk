@@ -1,0 +1,43 @@
+[package]
+name = "vk-graphql"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "ISC"
+description = "Typed GraphQL execution, traversal and bounded Hyper transport"
+
+[dependencies]
+backon = "1.5.2"
+graphql_client = "0.16"
+graphql-parser = "0.4.1"
+http = "1"
+http-body-util = "0.1"
+httpdate = "1.0.3"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+# Preserve the ADR 0001 Mozilla roots and ring provider.
+hyper-rustls = { version = "0.27", default-features = false, features = [
+    "ring",
+    "webpki-roots",
+    "http1",
+    "tls12",
+] }
+hyper-timeout = "0.5.2"
+metrics = "0.24.6"
+serde = { version = "1.0.196", features = ["derive"] }
+serde_json = "1.0.113"
+serde_path_to_error = "0.1.17"
+thiserror = "2.0.16"
+tokio = { version = "1.36.0", features = ["time", "rt", "sync"] }
+tracing = "0.1"
+url = "2.5.0"
+
+[dev-dependencies]
+futures = "0.3"
+metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
+proptest = "1.11.0"
+rstest = "0.29.1"
+tokio = { version = "1.36.0", features = ["full", "test-util"] }
+
+[lints]
+workspace = true

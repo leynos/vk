@@ -12,10 +12,10 @@ use super::watch_support::{WatchSandbox, field};
 
 /// The context document the binary writes.
 fn context(sandbox: &WatchSandbox) -> Value {
-    let run = sandbox.run(&["context", "--json"]);
+    let run = sandbox.run(&["context", "--json"]).expect("run vk");
     assert_eq!(run.code, 0, "describing the commands succeeds: {run:?}");
     assert_eq!(run.stderr, "", "nothing is written to stderr");
-    run.stdout_document()
+    run.stdout_document().expect("parse stdout")
 }
 
 /// The description of the command called `name`.
@@ -46,7 +46,7 @@ fn the_context_is_one_json_document(sandbox: WatchSandbox) {
 #[rstest]
 fn every_option_the_context_lists_for_watch_is_one_the_binary_documents(sandbox: WatchSandbox) {
     let document = context(&sandbox);
-    let help = sandbox.run(&["watch", "--help"]);
+    let help = sandbox.run(&["watch", "--help"]).expect("run vk");
     assert_eq!(help.code, 0, "help is printed: {help:?}");
     let inputs = field(command(&document, "watch"), "inputs")
         .as_array()
@@ -69,7 +69,7 @@ fn every_option_the_context_lists_for_watch_is_one_the_binary_documents(sandbox:
 fn the_context_needs_no_configuration(mut sandbox: WatchSandbox) {
     sandbox.set_env("VK_CONFIG_PATH", "/nonexistent/vk/config.toml");
 
-    let run = sandbox.run(&["context"]);
+    let run = sandbox.run(&["context"]).expect("run vk");
 
     assert_eq!(
         run.code, 0,

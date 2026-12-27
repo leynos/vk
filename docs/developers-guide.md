@@ -137,6 +137,11 @@ assertions so that a repeated lookup cannot stand in for a mutation. The private
 `comment_connection` helper only constructs cases for those command fixtures;
 it is not a shared wire decoder.
 
+The executable shares argument types with the `vk` library. GraphQL transport,
+envelope decoding, retry, and pagination live in the unpublished `vk-graphql`
+crate. Command adapters retain credentials and transcript policy. Shared
+fixtures live in the unpublished `vk-test-support` development dependency.
+
 ## Test expectations
 
 Add or update tests whenever behaviour changes. Use the smallest test layer
@@ -153,16 +158,15 @@ that exercises the behaviour:
   what a user of the binary observes, such as an exit code or a document.
 
 The general-purpose scripted HTTP server lives in
-[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
-listener, bounded request capture, and response script are shared by the binary
-unit tests through `vk::test_utils::scripted_http` and by integration tests.
-Use it for ordinary request/response scenarios. Keep a scenario's specialized
-socket or stream helper where a stalled connection, truncated body, or other
-protocol failure is the behaviour under test. The shared Git repository builder
-lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
-`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
-helpers own only fixture setup and observation. Domain assertions remain in the
-test that states the behaviour.
+[`crates/vk-test-support/src/scripted_http.rs`](../crates/vk-test-support/src/scripted_http.rs).
+Its listener, bounded request capture, and response script are shared by
+binary unit and integration tests through `vk_test_support::scripted_http`. Use
+it for ordinary request/response scenarios. Keep a specialized socket or stream
+helper where a stalled connection, truncated body, or other protocol failure is
+the behaviour under test. The shared Git repository builder lives in
+[`crates/vk-test-support/src/git_fixture.rs`](../crates/vk-test-support/src/git_fixture.rs).
+These helpers own fixture setup and observation. Domain assertions remain in
+the test that states the behaviour.
 
 The watch module's `FakeHttp` is a unit-test transport in `src/watch/http.rs`.
 Its collected-response builder serves the ordinary and stream-response script
@@ -455,17 +459,18 @@ A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
 
 _Table 1: Watch metrics and their labels._
 
-Process tests run the real binary against `tests/support/watch/stub_github.rs`,
-a loopback stand-in for the requests a watch makes. Unscripted, it answers as
-an account outside the Event Streams preview does; `stream_events` enrols it
-and scripts when the first stream sends an event or hangs up, counted in checks
-reads so that no test sleeps. A listening watch polls only every few minutes,
-so stream tests set a deadline far shorter than that. Its base branch requires
-nothing until `with_policy` gives it a ruleset or branch protection, or
-withholds the permission to read them. The sandbox in
-`tests/support/watch/mod.rs` clears the environment and uses a temporary home,
-so a developer's token or host configuration cannot leak into a test. The key
-pair under `tests/fixtures/watch/` is a throwaway generated for these tests; it
+Process tests run the real binary against
+`crates/vk-test-support/src/stub_github.rs`, a loopback stand-in for the
+requests a watch makes. Unscripted, it answers as an account outside the Event
+Streams preview does; `stream_events` enrols it and scripts when the first
+stream sends an event or hangs up, counted in checks reads so that no test
+sleeps. A listening watch polls only every few minutes, so stream tests set a
+deadline far shorter than that. Its base branch requires nothing until
+`with_policy` gives it a ruleset or branch protection, or withholds the
+permission to read them. The sandbox in `tests/support/watch/mod.rs` clears the
+environment and uses a temporary home, so a developer's token or host
+configuration cannot leak into a test. The key pair under
+`tests/fixtures/watch/` is a throwaway generated for these tests; it
 authenticates nothing and must never be replaced by a real key. Git does not
 preserve owner-only permissions, so tests copy the private half to a temporary
 file with mode `0600` before loading it.
@@ -534,24 +539,25 @@ global recorder itself.
 ### Integration test helpers
 
 Each integration binary includes only the helpers it calls. The shared
-`tests/support/scripted_http.rs` owns the loopback listener, scripted responses
-and shutdown. The wrappers in `tests/utils/mod.rs` adapt the listener for tests
-that install a responder after binding. Include `capture.rs` beside it to
-inspect request bodies, `sequential.rs` to script plain responses, and
-`command.rs` to configure the executable. Request payload assertions specific
-to the end-to-end suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so
-that flag cannot select individual consumers.
+`crates/vk-test-support/src/scripted_http.rs` owns the loopback listener,
+scripted responses and shutdown. The wrappers in
+`crates/vk-test-support/src/utils.rs` adapt the listener for tests that install
+a responder after binding. Include `capture.rs` beside it to inspect request
+bodies, `sequential.rs` to script plain responses, and `command.rs` to
+configure the executable. Request payload assertions specific to the end-to-end
+suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so that flag cannot
+select individual consumers.
 
 ### GraphQL transport
 
 [ADR 0008](adrs/adr-0008-classify-github-rate-limits-once.md) assigns shared
-rate-limit detection to `src/github_rate_limit.rs`. Its `limit_kind` function
-uses the status, headers and bounded body. Use it when only the presence or
-kind of a refusal matters, including watch body collection failures. The
-`classify` function also takes the observation time to interpret HTTP dates.
-Watch uses its budget clock to settle the response and schedule a pause. The
-reply adapter reports a refusal without replaying the write. The GraphQL
-adapter passes typed failures to its own retry policy.
+rate-limit detection to `crates/vk-graphql/src/github_rate_limit.rs`. Its
+`limit_kind` function uses the status, headers and bounded body. Use it when
+only the presence or kind of a refusal matters, including watch body collection
+failures. The `classify` function also takes the observation time to interpret
+HTTP dates. Watch uses its budget clock to settle the response and schedule a
+pause. The reply adapter reports a refusal without replaying the write. The
+GraphQL adapter passes typed failures to its own retry policy.
 
 [ADR 0009](adrs/adr-0009-bound-graphql-read-retries.md) limits replay to
 eligible reads. The direct `graphql-parser` dependency parses the document so
@@ -561,28 +567,28 @@ allowance. The loop charges late wake-ups against server-directed waits. Use
 Tokio's paused runtime and `advance` to test elapsed time and sleeps together
 without waiting for a real timer.
 
-`src/api/client/port.rs` defines one bounded GraphQL HTTP attempt. An adapter
-receives payload, operation, and deadline, then returns status, original
-headers, bounded bytes, and its wall-clock observation. If headers arrive
-before an attempt fails, the port's typed error retains status, headers, and
-that observation. `run_payload_once` retains the same metadata when
+`crates/vk-graphql/src/port.rs` defines one bounded GraphQL HTTP attempt. An
+adapter receives payload, operation, and deadline, then returns status,
+original headers, bounded bytes, and its wall-clock observation. If headers
+arrive before an attempt fails, the port's typed error retains status, headers,
+and that observation. `run_payload_once` retains the same metadata when
 classification or decoding fails. Quota-aware callers can inspect the metadata
 on either failure path without parsing an error message or logging header
-values. The direct `src/api/client/transport.rs` adapter owns the pooled
-Hyper/rustls client, credential headers, and HTTP body collection. It supports
-HTTPS for production and plain HTTP for loopback tests. Its injected wall clock
-retains the header observation for metadata, then reads the injected clock
-after body collection and response observation to interpret absolute reset and
-`Retry-After` dates. Relative `Retry-After` seconds remain relative to the
-retry decision. Failed body reads use the same decision-time clock without
-losing header metadata. The watch snapshot adapter uses `run_payload_once` with
-a no-op transcript observer. Its port sends through
-`watch::api::ApiClient::graphql`, which authenticates with the installation
-token, admits and counts the attempt, and settles the quota report. The port
-stamps each response with that client's injected quota clock and uses watch's
-30-second request deadline. An admission deferral remains a typed deferral
-across the shared GraphQL boundary. No adapter owns GraphQL retry, transcript,
-or completed-response decoding policy.
+values. The direct `crates/vk-graphql/src/transport.rs` adapter owns the pooled
+Hyper/rustls client and HTTP body collection. The command supplies credential
+headers before constructing it. It supports HTTPS for production and plain HTTP
+for loopback tests. Its injected wall clock retains the header observation for
+metadata, then reads the injected clock after body collection and response
+observation to interpret absolute reset and `Retry-After` dates. Relative
+`Retry-After` seconds remain relative to the retry decision. Failed body reads
+use the same decision-time clock without losing header metadata. The watch
+snapshot adapter uses `run_payload_once` with a no-op transcript observer. Its
+port sends through `watch::api::ApiClient::graphql`, which authenticates with
+the installation token, admits and counts the attempt, and settles the quota
+report. The port stamps each response with that client's injected quota clock
+and uses watch's 30-second request deadline. An admission deferral remains a
+typed deferral across the shared GraphQL boundary. No adapter owns GraphQL
+retry, transcript, or completed-response decoding policy.
 
 On a post-header failure, the watch adapter uses the retained status and
 headers with the shared rate-limit classifier. Server failures and limit
@@ -597,22 +603,22 @@ constructors accept that prepared sink and do not touch the filesystem. The
 response observer receives a bounded response through the port before status
 classification; the direct transcript sink and a caller's quota observer can
 record it without relying on the client's private response wrapper. The direct
-client selects its metrics recorder at assembly. Crate callers can pass a
-prepared transcript and a custom attempt recorder together through
+client selects its metrics recorder at assembly. Internal callers can pass a
+prepared transcript and custom attempt recorder together through
 `ClientRecording` to `GraphQLClient::from_parts`. The recorder uses only fixed
 outcome labels, never original response headers or request data.
 
-`src/api/client/http.rs` classifies completed status and rate failures,
-retaining structured GraphQL problems and discarding partial data from logs.
-`src/api/client/decoder.rs` decodes successful envelopes without transport or
-retry effects. `src/api/client/request_loop.rs` composes the port, optional
-observer, classifier, decoder, and `backon` read retries. The parser in
-`src/api/client/operation_kind.rs` permits retries only for a matched named
-query; unknown operations use a single attempt. Ordinary completed HTTP status
-failures retain a numeric status in `GraphQlError::HttpStatus`. A rate limit or
-HTTP 5xx with a server-directed wait retains the numeric status in a distinct
-typed `GraphQlError` variant. The command adapter preserves its established
-`VkError::RequestContext` diagnostic.
+`crates/vk-graphql/src/response.rs` classifies completed status and rate
+failures, retaining structured GraphQL problems and discarding partial data
+from logs. `crates/vk-graphql/src/decoder.rs` decodes successful envelopes
+without transport or retry effects. `crates/vk-graphql/src/request_loop.rs`
+composes the port, optional observer, classifier, decoder, and `backon` read
+retries. The parser in `crates/vk-graphql/src/operation_kind.rs` permits
+retries only for a matched named query; unknown operations use a single
+attempt. Ordinary completed HTTP status failures retain a numeric status in
+`GraphQlError::HttpStatus`. A rate limit or HTTP 5xx with a server-directed
+wait retains the numeric status in a distinct typed `GraphQlError` variant. The
+command adapter preserves its established `VkError::RequestContext` diagnostic.
 
 The GraphQL pool disables Hyper's implicit cancelled-request replay. The
 client's operation-aware loop is the only owner of GraphQL retries, so a

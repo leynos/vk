@@ -18,17 +18,14 @@ use std::sync::{
 };
 use tokio::task;
 
-#[path = "support/capfs.rs"]
-mod capfs;
+use vk_test_support::capfs;
 #[path = "outdated/linked.rs"]
 mod linked;
 #[path = "outdated/partial.rs"]
 mod partial;
-#[path = "utils/sequential.rs"]
-mod sequential;
-mod utils;
 use sequential::set_sequential_responder;
 use utils::start_mitm;
+use vk_test_support::{sequential, utils};
 
 const PR_URL: &str = "https://github.com/o/r/pull/1";
 const THREADS_BODY: &str = include_str!("fixtures/review_threads_outdated.json");
@@ -98,7 +95,8 @@ async fn run_pr_case(case: PrCase) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let threads_body = case.threads.to_string();
     let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
-    set_sequential_responder(&handler, vec![threads_body, reviews_body]);
+    set_sequential_responder(&handler, vec![threads_body, reviews_body])
+        .expect("install sequential response script");
 
     task::spawn_blocking(move || {
         let dir = tempfile::tempdir().expect("create config sandbox");
