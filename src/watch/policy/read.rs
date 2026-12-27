@@ -36,7 +36,7 @@ struct Rule {
     kind: String,
     /// Its settings, whose shape depends on the type.
     #[serde(default)]
-    parameters: Option<RuleParameters>,
+    parameters: serde_json::Value,
 }
 
 /// Settings of a rule, as far as required checks need them.
@@ -98,7 +98,8 @@ impl Rule {
     fn requirements(self) -> Result<Vec<Requirement>, FetchFailure> {
         match self.kind.as_str() {
             REQUIRED_STATUS_CHECKS => {
-                let parameters = self.parameters.ok_or(FetchFailure::Protocol)?;
+                let parameters: RuleParameters =
+                    serde_json::from_value(self.parameters).map_err(|_| FetchFailure::Protocol)?;
                 let checks = parameters
                     .required_status_checks
                     .ok_or(FetchFailure::Protocol)?;

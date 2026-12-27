@@ -361,3 +361,38 @@ async fn classifies_http_and_transport_failures(
         "unexpected classification of {answer:?}"
     );
 }
+
+#[rstest]
+#[case::absent(false)]
+#[case::null(true)]
+#[tokio::test]
+async fn unreadable_suites_cannot_verify_passing_checks(#[case] is_null: bool) {
+    let http = FakeHttp::default();
+    let checks = json!([check_run("build", "COMPLETED", Some("SUCCESS"))]);
+    let candidate = page(HEAD, HEAD, &checks, None);
+    let mut verification = candidate.clone();
+    let commit = verification
+        .pointer_mut("/data/repository/pullRequest/commits/nodes/0/commit")
+        .and_then(Value::as_object_mut)
+        .expect("fixture carries the commit");
+    assert!(
+        commit.remove("checkSuites").is_some(),
+        "start with known suites"
+    );
+    if is_null {
+        commit.insert("checkSuites".to_owned(), Value::Null);
+    }
+    http.reply(200, &candidate).reply(200, &verification);
+    let first = fetch(&http).await.result.expect("read the candidate");
+    assert_eq!(
+        first.completeness,
+        Completeness::Complete,
+        "candidate has complete evidence"
+    );
+    let next = fetch(&http).await.result.expect("read verification");
+    assert_eq!(
+        next.completeness,
+        Completeness::Incomplete(IncompleteReason::CollectionLimit),
+        "missing first-page suites must invalidate the verification"
+    );
+}
