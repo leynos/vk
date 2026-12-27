@@ -190,3 +190,17 @@ fn a_compiled_locale_pattern_recognises_utf8() {
     assert!(is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.UTF-8"));
     assert!(!is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.ISO-8859-1"));
 }
+
+#[test]
+fn failed_outdated_hint_reports_output_failure() {
+    let mut full = [];
+    let failure = super::output::finish_output(super::output::write_pr(
+        &mut full.as_mut_slice(),
+        &super::review::Report::Empty(super::review::Empty::Outdated),
+    ))
+    .expect_err("a full output sink cannot deliver the outdated hint");
+    assert!(
+        matches!(failure, crate::VkError::Io(ref source) if source.kind() == std::io::ErrorKind::WriteZero),
+        "preserve the failed hint write: {failure:?}"
+    );
+}

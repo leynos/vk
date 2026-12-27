@@ -33,6 +33,20 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+### Choose a trusted API destination
+
+By default, `pr`, `issue`, and `resolve` use GitHub's GraphQL endpoint.
+`GITHUB_GRAPHQL_URL` replaces the full URL. For the optional
+`resolve --message` REST request, `GITHUB_API_URL` replaces the API base. These
+overrides receive the personal token. Set them only in a trusted environment.
+They do not change the destinations for `reply` or `watch`.
+
+HTTPS endpoints may include GitHub Enterprise API paths. Reference parsing
+still uses GitHub.com syntax. For local simulations, HTTP is accepted only with
+a numeric loopback address such as `127.0.0.1` or `[::1]`. Replace remote HTTP
+overrides with HTTPS and remove embedded credentials, queries, and fragments
+before upgrading.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is
@@ -102,14 +116,14 @@ vk pr 191 --show-outdated
 ```
 
 The review summary shows the latest review from each author, read across every
-page GitHub returns. When no thread remains after the applicable selection —
-the file filters, or the single thread picked out by a `#discussion_r<ID>`
-fragment — `vk` reports the empty state and returns before reading reviews. A
-pull request whose threads are all resolved therefore shows no review summary,
-unless you name one of its discussions with a fragment. The summary is not the
-pull request's review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in
-force until that author submits a later decisive review or the review is
-dismissed, so the newest review can be `COMMENTED` while the decision is still
+page GitHub returns. Without a fragment, an empty filtered list makes `vk`
+report the empty state and return before reading reviews. A missing
+`#discussion_r<ID>` target instead exits with status 3. A pull request whose
+threads are all resolved therefore shows no review summary, unless you name one
+of its discussions with a fragment. The summary is not the pull request's
+review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in force until
+that author submits a later decisive review or the review is dismissed, so the
+newest review can be `COMMENTED` while the decision is still
 `CHANGES_REQUESTED`. `vk` does not fetch or display `reviewDecision`, so read
 the per-author states together rather than treating the summary as a merge
 recommendation.
@@ -142,8 +156,13 @@ vk pr 191#discussion_r123456789
 ```
 
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
-both resolved and unresolved threads are searched so the specific discussion
-can be found.
+both resolved and unresolved threads are searched. By default, an outdated
+match prints a hint and exits successfully. With `--show-outdated` (`-o`), `vk`
+displays the discussion.
+
+**Migration for scripts.** A missing discussion now exits with status 3,
+including when the pull request has no threads. Previously it exited with
+status 0. Scripts can use status 3 to detect a stale or incorrect link.
 
 ## Resolve a review thread
 
@@ -153,9 +172,17 @@ Resolve a pull request review thread with:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 ```
 
-The resolver uses GitHub GraphQL. When `vk` is built with the
-`unstable-rest-resolve` feature, `-m` or `--message` posts a reply before
-resolving:
+The resolver first locates the thread through GitHub GraphQL. Default builds
+reject `-m` and `--message` with exit code 2 before sending a request. Use
+`vk reply` first and then `vk resolve`. Only builds with the optional feature
+apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
+also apply to `vk reply`. Other commands reject explicit timeout options with
+exit code 2. Remove them from shared command aliases and global configuration
+and supply them only for REST writes. Watch and context do not load global
+configuration.
+
+When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
+`--message` posts a reply before resolving:
 
 ```bash
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
@@ -173,7 +200,26 @@ including connection, request, and response handling; its default is 10 seconds.
 seconds. A 404 response from the reply endpoint emits a warning and continues
 with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
-the diagnostic.
+the diagnostic. If the reply succeeded but resolution could not be confirmed,
+check the thread and retry resolution without `--message` to avoid a duplicate.
+
+For `vk reply`, set the same request deadlines with `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT` or the top-level `http_timeout` and `connect_timeout`
+settings. Command-line options take precedence over the environment, which
+takes precedence over the file. The overall reply deadline still applies.
+
+The global `--transcript PATH` option, also configurable through
+`VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
+as JSON Lines. Each entry contains the request payload and up to 500 characters
+of the response body, with a trailing `...` appended when truncated; a
+transport failure, including a response-body read failure after headers arrive,
+produces no entry for that attempt. REST reply traffic is not included. The
+transcript file is created or truncated before the GraphQL lookup starts, and
+its entries contain request and response data that may include sensitive
+repository content; protect the file accordingly. If the transcript cannot be
+opened, `vk` emits a `WARN` event and continues without recording, matching the
+other GraphQL commands. The default log filter shows errors only; set
+`RUST_LOG=warn` (or a more specific filter) to see the warning.
 
 ### GraphQL networking limitations
 

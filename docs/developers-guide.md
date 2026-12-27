@@ -202,6 +202,13 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
@@ -409,6 +416,13 @@ declared default is not the one the command uses.
   Replace it when an OrthoConfig release generates the document, including
   positional operands, from the derive alone.
 
+### Resolve tracing
+
+Only the resolve coordinator uses `in_resolve_span`. It instruments the entire
+operation so lookup, reply and resolution inherit the comment span while the
+future is polled. Holding a span guard across an await would also attribute
+unrelated work on the same executor thread to that comment.
+
 ### REST resolve client
 
 REST review-comment replies use octocrab through its raw `_post` route. The
@@ -417,10 +431,12 @@ supplies the header types, while octocrab owns authentication, base-URI
 handling, and request execution. The octocrab `retry` feature remains excluded
 so the reply path stays retry-free.
 
-The connection timeout maps to octocrab's connect timeout. The request timeout
-configures octocrab's read and write timeouts and also wraps the complete
-`_post` operation, preserving a total deadline across connection, write, and
-response-read work.
+The connection timeout maps to octocrab's connect timeout. `post_reply` applies
+one total deadline to the complete `_post` operation, including connection,
+write, and response handling. Separate read and write timeouts would compete
+with that deadline. Each nonblank attempt is classified once. The client
+records that outcome before mapping it to the command result. Blank messages
+cause no request and record no attempt.
 
 Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx
@@ -914,3 +930,27 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+### Authenticated API destinations
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` to each client constructed by the command handler.
+Construct the optional resolve REST client inside a lazy reply future, after
+thread lookup succeeds. The default client has no environment lookup. Keep
+installation credentials and reply account secrets in their existing adapters
+because those credentials have narrower origin and account constraints than
+personal tokens. Box the composed resolve future at the command edge to keep
+the dispatcher's stack footprint bounded.
+
+### HTTP request and metric conventions
+
+GitHub adapters share the release user agent, API version, and REST write
+timeout defaults in `github_request`. Hand-built requests use its sensitive
+bearer header. Octocrab owns authentication for the optional REST reply.
+Adapters retain responsibility for destination policy and deadlines.
+`http_status::status_class` supplies the bounded response labels.
+
+Use dotted names under `vk.<command>` for new command metrics. Preserve
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` for existing
+dashboards until a separate migration is agreed.

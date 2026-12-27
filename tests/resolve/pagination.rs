@@ -16,7 +16,8 @@ use std::borrow::ToOwned;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use crate::utils::{start_mitm_capture, vk_cmd};
+use crate::transcript_support::isolated_vk_command;
+use crate::utils::start_mitm_capture;
 
 /// Scripted GraphQL comment page.
 struct Page {
@@ -143,8 +144,9 @@ async fn run_resolve_flow(pages: Vec<Page>, expected_posts: usize) {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args(["resolve", "https://github.com/o/r/pull/83#discussion_r1"])
             .assert()
             .success()

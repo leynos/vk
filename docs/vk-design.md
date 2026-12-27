@@ -80,7 +80,15 @@ identity and explicit token-pool selection.
   calls. Resolution steps emit debug spans via `tracing` to aid diagnostics;
   the binary initializes `tracing_subscriber::fmt()` with an environment
   filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
-  surfaces the spans on stderr.
+  surfaces the spans on stderr. The command handler constructs its GraphQL
+  client through the shared builder before any REST reply, so `--transcript`
+  records its thread lookup and resolve mutation; the REST reply itself is not
+  recorded. Each transcript entry contains the request payload and up to 500
+  characters of the response body, with a trailing `...` appended when
+  truncated; a transport failure, including a response-body read failure after
+  headers arrive, produces no entry for that attempt. A transcript that cannot
+  be opened emits a `WARN` event, visible when `RUST_LOG` enables warnings, and
+  resolution continues without recording.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.
@@ -126,20 +134,24 @@ integration tests share a single source of truth.
 
 <!-- mdformat on -->
 
-`run_pr` fetches the latest review from each reviewer and all unresolved
-threads. When no thread remains after the applicable selection it reports the
-empty state and returns before reading reviews, so those reviews go unshown.
-The selection is the file filters, or, when a `#discussion_r<ID>` fragment is
-present, the single thread owning that comment; because the fragment path also
-asks for resolved threads, it can select one and reach the reviews even when no
-unresolved thread exists. When reviews are read, the listing is taken to
-exhaustion, following `pageInfo` through every page, before the latest review
-per author is selected, so a review GitHub returns on a later page is never
-missed. That selection is per author; it is not the pull request's aggregate
-`reviewDecision`, which `vk` does not request. The helper
-`fetch_review_threads_with_options` accepts a `FetchOptions` struct and skips
-outdated threads before comment pagination unless `--show-outdated` is set,
-avoiding unnecessary requests. After fetching the data, `write_pr` emits the
+`run_pr` fetches review threads, then the latest review from each reviewer when
+a selected thread remains. When an unfragmented listing has no thread after
+selection, it reports the empty state and returns before reading reviews, so
+those reviews go unshown. A `#discussion_r<ID>` fragment instead selects the
+thread owning that comment from resolved and unresolved threads. A missing
+comment returns `CommentNotFound`, even when the pull request has no threads. A
+matching outdated thread hidden by the default visibility rule reports that it
+is outdated and names `--show-outdated`. A visible fragment can reach the
+reviews even when no unresolved thread exists. When reviews are read, the
+listing is taken to exhaustion, following `pageInfo` through every page, before
+the latest review per author is selected, so a review GitHub returns on a later
+page is never missed. That selection is per author; it is not the pull
+request's aggregate `reviewDecision`, which `vk` does not request. The helper
+`fetch_review_threads_with_options` accepts a `FetchOptions` struct. For an
+unfragmented listing, it skips outdated threads before comment pagination unless
+`--show-outdated` is set, avoiding unnecessary requests. A fragment includes
+outdated threads before pagination so the comment can be found, then applies
+the visibility rule to the match. After fetching the data, `write_pr` emits the
 `code review` banner, summary and reviews. It emits the `review comments`
 banner only when there are threads to render with `write_thread`. The final
 banner reads `end of code review`. Each writer stops at the first error. Both
@@ -303,6 +315,12 @@ sequenceDiagram
 
 ## PR Reference Resolution
 
+For an explicit discussion, the PR command uses `review::select` to first
+locate the comment with `thread_for_comment` across all thread states. Only
+this focused view can distinguish a missing comment (exit 3) from an outdated
+match hidden until `--show-outdated` is passed. Ordinary listings retain their
+early filtering before comment pagination.
+
 When `vk pr` is invoked, it determines the target pull request through a
 flexible resolution process. The following diagram illustrates the three
 supported input modes and their resolution paths.
@@ -433,7 +451,12 @@ formats are enabled through the `json5` and `yaml` features on `ortho_config`,
 which pull in the required parsers as transitive dependencies. The `Cargo.toml`
 forwards for `toml`, `json5`, and `yaml` are kept so callers can select formats
 explicitly. The REST API base URL defaults to `https://api.github.com` but can
-be overridden with `GITHUB_API_URL` for testing.
+be overridden with `GITHUB_API_URL` for testing. The command adapter loads that
+override only for a non-empty resolve reply. The lazy reply operation captures
+the endpoint and passes it to `RestClient::new`. Both that adapter and the
+GraphQL client use `Endpoint` to require HTTPS or numeric loopback HTTP. Watch
+retains its narrower origin policy. Dispatch receives the parsed CLI together
+with the argument list and the environment supplied at startup.
 
 Explicit configuration selectors fail closed. A non-empty `--config-path` or
 `VK_CONFIG_PATH` value must name a readable file in an enabled format, even
@@ -462,3 +485,42 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### Review selection and rendering
+
+The command handler resolves the repository and number once and binds them to
+two read operations. The review use case requests the required thread
+visibility, then uses pure `review::select` to apply file and discussion
+selection. It loads reviews only for selected threads and uses pure
+`review::project` to produce the grouped report with file counts, latest
+reviews and selected threads. An empty selection retains one of three reasons.
+Rendering takes the report and a writer. Other crate front ends can reuse the
+selection and projection without parsing terminal output. Library export is
+tracked separately by issue #498.
+
+This result represents the existing grouped review. ADR 0007's proposed
+timeline can project its own chronological events from the underlying reads. It
+must not reconstruct discarded review history from the latest reviews.
+
+### Outbound GitHub requests
+
+Each REST writer owns its own Hyper pool. The shared `github_request` builder
+configures the connection deadline and disables automatic cancelled-request
+replay. Credentials and destinations remain local to the individual adapters.
+For optional resolve replies, use Octocrab's service builder and its base URI,
+authentication and header layers. Its default builder appends the requested
+user agent after its own and leaves the wrong identity first on the wire. The
+explicit layers send one release identifier and the pinned API version without
+changing the raw response or the operation deadline.
+
+### Resolve sequencing
+
+The resolve handler keeps option validation private to this command, validates
+endpoints and constructs the GraphQL client. It binds lookup and mutation
+operations to that client, then supplies them with a lazy optional reply future
+to `resolve_comment`. The reply future constructs its REST client only after a
+successful lookup. `resolve::workflow` polls lookup, reply and resolution in
+that order and preserves partial-write guidance after an acknowledged reply.
+The resolve use case owns the command and GraphQL stage spans; the reply future
+owns its stage span. Neither use case reads process configuration or constructs
+an adapter.

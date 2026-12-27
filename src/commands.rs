@@ -3,33 +3,29 @@
 //! This module owns the runtime flow for each subcommand, including token
 //! resolution, API client setup, and rendering output to the terminal.
 
-use crate::auth::resolve_github_token;
+use crate::api::{Endpoint, build_graphql_client};
+use crate::auth::resolve_github_token_in;
 use crate::branch_pr::fetch_pr_for_branch;
 use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs};
 use crate::ref_parser::{
     RepoInfo, is_fragment_only, parse_fragment_only, parse_issue_reference,
     parse_pr_thread_reference,
 };
-use crate::review_threads::thread_for_comment;
+
 use crate::reviews::fetch_reviews;
-use crate::{
-    FetchOptions, GraphQLClient, VkError, fetch_issue, fetch_review_threads_with_options,
-    filter_threads_by_files, resolve,
-};
+use crate::{GraphQLClient, VkError, fetch_issue, fetch_review_threads_with_options, resolve};
 use branch::resolve_branch_and_repo;
-use ortho_config::{EnvSource, ProcessEnv};
-use output::{finish_output, write_empty, write_issue, write_pr};
+use ortho_config::EnvSource;
+use output::{finish_output, write_issue, write_pr};
 use tracing::warn;
+#[cfg(feature = "unstable-rest-resolve")]
+use tracing::{Instrument, debug_span};
 
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
 
-/// Default total HTTP timeout for REST comment resolution, in seconds.
 #[cfg(feature = "unstable-rest-resolve")]
-const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 10;
-/// Default connection timeout for REST comment resolution, in seconds.
-#[cfg(feature = "unstable-rest-resolve")]
-const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
+use crate::github_request::{DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_HTTP_TIMEOUT_SECS};
 
 /// Context shared by the pull-request output and fetching stages.
 struct PrContext {
@@ -43,30 +39,19 @@ struct PrContext {
     client: GraphQLClient,
 }
 
-/// Create a [`GraphQLClient`], falling back to no transcript on failure.
-///
-/// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it logs a warning and retries
-/// without one.
-fn build_graphql_client(
-    token: &str,
-    transcript: Option<&std::path::PathBuf>,
-) -> Result<GraphQLClient, VkError> {
-    match GraphQLClient::new(token, transcript.cloned()) {
-        Ok(c) => Ok(c),
-        Err(e) => {
-            warn!("failed to create transcript: {e}");
-            GraphQLClient::new(token, None)
-        }
-    }
+/// Read only the endpoint used by the requested operation.
+fn endpoint(env: &dyn EnvSource, key: &str) -> Result<Option<Endpoint>, VkError> {
+    env.get(key)
+        .map(|raw| Endpoint::new(raw.to_str().ok_or(VkError::InvalidEndpoint)?))
+        .transpose()
 }
 
 /// Warn when authentication or a UTF-8 terminal locale is unavailable.
-fn warn_on_missing_token_and_locale(token: &str) {
+fn warn_on_missing_token_and_locale(token: &str, env: &dyn EnvSource) {
     if token.is_empty() {
         warn!("GitHub token not set, using anonymous API access");
     }
-    if !locale_is_utf8(&ProcessEnv) {
+    if !locale_is_utf8(env) {
         warn!("terminal locale is not UTF-8; emojis may not render correctly");
     }
 }
@@ -85,24 +70,15 @@ async fn resolve_pr_reference(
     default_repo: Option<&str>,
     client: &GraphQLClient,
 ) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
-    match reference {
-        None => {
-            let ctx = resolve_branch_and_repo(default_repo, None)?;
-            let number =
-                fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref())
-                    .await?;
-            Ok((ctx.repo, number, None))
-        }
-        Some(input) if is_fragment_only(input) => {
-            let comment_id = parse_fragment_only(input)?;
-            let ctx = resolve_branch_and_repo(default_repo, None)?;
-            let number =
-                fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref())
-                    .await?;
-            Ok((ctx.repo, number, Some(comment_id)))
-        }
-        Some(input) => parse_pr_thread_reference(input, default_repo),
-    }
+    let comment = match reference {
+        Some(input) if is_fragment_only(input) => Some(parse_fragment_only(input)?),
+        Some(input) => return parse_pr_thread_reference(input, default_repo),
+        None => None,
+    };
+    let ctx = resolve_branch_and_repo(default_repo, None)?;
+    let number =
+        fetch_pr_for_branch(client, &ctx.repo, &ctx.branch, ctx.head_owner.as_deref()).await?;
+    Ok((ctx.repo, number, comment))
 }
 
 /// Resolve the reference before emitting any output.
@@ -110,10 +86,15 @@ async fn setup_pr_output(
     args: &PrArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<PrContext, VkError> {
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
-    warn_on_missing_token_and_locale(&token);
-    let client = build_graphql_client(&token, global.transcript.as_ref())?;
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
+    warn_on_missing_token_and_locale(&token, env);
+    let client = build_graphql_client(
+        &token,
+        global.transcript.as_deref(),
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
+    )?;
     let (repo, number, comment) =
         resolve_pr_reference(args.reference.as_deref(), global.repo.as_deref(), &client).await?;
     Ok(PrContext {
@@ -139,48 +120,27 @@ pub async fn run_pr(
     args: PrArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
     let PrContext {
         repo,
         number,
         comment_id: comment,
         client,
-    } = setup_pr_output(&args, global, cli_token).await?;
+    } = setup_pr_output(&args, global, cli_token, env).await?;
 
-    // When a discussion fragment is given, fetch ALL threads (resolved + unresolved)
-    // and filter to the specific thread. Otherwise, fetch only unresolved threads
-    // and apply file filters.
-    let include_resolved = comment.is_some();
-    let threads = fetch_review_threads_with_options(
-        &client,
-        &repo,
-        number,
-        FetchOptions {
-            include_resolved,
-            include_outdated: args.show_outdated,
-        },
+    let selection = review::Selection {
+        comment,
+        files: &args.files,
+        show_outdated: args.show_outdated,
+    };
+    let report = review::load(
+        selection,
+        |options| fetch_review_threads_with_options(&client, &repo, number, options),
+        || fetch_reviews(&client, &repo, number),
     )
-    .await
-    .map(|threads| {
-        if let Some(comment_id) = comment {
-            thread_for_comment(threads, comment_id)
-                .into_iter()
-                .collect()
-        } else {
-            filter_threads_by_files(threads, &args.files)
-        }
-    })?;
-
-    if threads.is_empty() {
-        return finish_output(write_empty(
-            &mut std::io::stdout().lock(),
-            &args.files,
-            comment,
-        ));
-    }
-
-    let reviews = fetch_reviews(&client, &repo, number).await?;
-    finish_output(write_pr(&mut std::io::stdout().lock(), &threads, reviews))
+    .await?;
+    finish_output(write_pr(&mut std::io::stdout().lock(), &report))
 }
 
 /// Run the `issue` command and print issue details.
@@ -197,23 +157,47 @@ pub async fn run_issue(
     args: IssueArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
     let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
     let (repo, number) = parse_issue_reference(reference, global.repo.as_deref())?;
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
-    warn_on_missing_token_and_locale(&token);
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
+    warn_on_missing_token_and_locale(&token, env);
 
-    let client = build_graphql_client(&token, global.transcript.as_ref())?;
+    let client = build_graphql_client(
+        &token,
+        global.transcript.as_deref(),
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
+    )?;
     let issue = fetch_issue(&client, &repo, number).await?;
 
     finish_output(write_issue(&mut std::io::stdout().lock(), &issue))
+}
+
+/// Reject resolve-only option combinations before parsing or authentication.
+///
+/// Keep this private to the command edge: other commands have different
+/// feature and timeout contracts.
+fn validate_resolve_settings(args: &ResolveArgs, global: &GlobalArgs) -> Result<(), VkError> {
+    if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
+        return Err(VkError::ReplyUnavailable);
+    }
+    if args
+        .message
+        .as_deref()
+        .is_none_or(|body| body.trim().is_empty())
+    {
+        crate::dispatch::reject_timeouts(global)?;
+    }
+    Ok(())
 }
 
 /// Run the `resolve` command to resolve a pull request comment.
 ///
 /// Parameters:
 /// - `args`: CLI arguments containing the discussion reference and message.
-/// - `global`: global CLI options, including repository defaults and timeouts.
+/// - `global`: global CLI options, including repository defaults, transcript
+///   output, and timeouts.
 /// - `cli_token`: optional authentication token from the CLI.
 ///
 /// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
@@ -224,53 +208,69 @@ pub async fn run_resolve(
     args: ResolveArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
+    validate_resolve_settings(&args, global)?;
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
     if token.is_empty() {
         return Err(VkError::MissingAuth);
     }
     #[cfg(feature = "unstable-rest-resolve")]
+    let rest_endpoint = if args
+        .message
+        .as_deref()
+        .is_some_and(|body| !body.trim().is_empty())
     {
-        let http_timeout =
-            Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS));
-        let connect_timeout = Duration::from_secs(
-            global
-                .connect_timeout
-                .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
-        );
-        resolve::resolve_comment(
+        endpoint(env, "GITHUB_API_URL")?
+    } else {
+        None
+    };
+    let gql = build_graphql_client(
+        &token,
+        global.transcript.as_deref(),
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
+    )?;
+    let reference = resolve::CommentRef {
+        repo: &repo,
+        pull_number: number,
+        comment_id,
+    };
+    #[cfg(feature = "unstable-rest-resolve")]
+    let reply = async move {
+        let Some(body) = args
+            .message
+            .as_deref()
+            .filter(|body| !body.trim().is_empty())
+        else {
+            return Ok(false);
+        };
+        let rest_client = resolve::rest::RestClient::new(
             &token,
-            resolve::CommentRef {
-                repo: &repo,
-                pull_number: number,
-                comment_id,
-            },
-            args.message,
-            http_timeout,
-            connect_timeout,
-        )
-        .await
-    }
+            rest_endpoint.as_ref().map(Endpoint::as_str),
+            Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS)),
+            Duration::from_secs(
+                global
+                    .connect_timeout
+                    .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
+            ),
+        )?;
+        resolve::rest::post_reply(&rest_client, reference, body)
+            .instrument(debug_span!("post_reply"))
+            .await
+    };
     #[cfg(not(feature = "unstable-rest-resolve"))]
-    {
-        #[expect(
-            unused_variables,
-            reason = "message is only used with unstable-rest-resolve enabled"
-        )]
-        let message = args.message;
-        resolve::resolve_comment(
-            &token,
-            resolve::CommentRef {
-                repo: &repo,
-                pull_number: number,
-                comment_id,
-            },
-        )
-        .await
-    }
+    let reply = std::future::ready(Ok(false));
+    // Bound the command future's stack footprint after composing three async effects.
+    Box::pin(resolve::resolve_comment(
+        reference,
+        resolve::graphql::get_thread_id(&gql, reference),
+        reply,
+        async |thread| resolve::graphql::resolve_thread(&gql, thread).await,
+    ))
+    .await
 }
 
 /// Return whether `value` names a UTF-8 locale according to `pattern`.
@@ -290,5 +290,6 @@ fn locale_is_utf8(env: &dyn EnvSource) -> bool {
 
 mod branch;
 mod output;
+pub(crate) mod review;
 #[cfg(test)]
 mod tests;

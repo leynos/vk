@@ -10,7 +10,7 @@ mod pagination;
 mod retry;
 pub(crate) mod scalars;
 
-pub(crate) use client::status_class;
+pub(crate) use client::build_graphql_client;
 pub use client::{Endpoint, GraphQLClient, Token};
 #[cfg(test)]
 pub(crate) use pagination::MAX_PAGES;

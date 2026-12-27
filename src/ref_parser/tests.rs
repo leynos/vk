@@ -282,7 +282,10 @@ fn public_entry_points_use_the_process_working_directory(
             .split_once("::")
             .map_or(module_path!(), |(_, rest)| rest)
     );
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+    let executable = crate::test_process_paths()
+        .executable
+        .expect("test binary path");
+    let output = std::process::Command::new(executable)
         .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
         .env(PUBLIC_ENTRY_POINTS_CHILD, expected_owner)
         .current_dir(fixture.path())
@@ -304,7 +307,9 @@ fn public_entry_points_use_the_process_working_directory(
 /// Child half of the test above: runs only when the parent set the variable.
 #[test]
 fn public_entry_points_child() {
-    let Some(expected_owner) = std::env::var_os(PUBLIC_ENTRY_POINTS_CHILD) else {
+    let Some(expected_owner) =
+        ortho_config::EnvSource::get(&crate::child_environment(), PUBLIC_ENTRY_POINTS_CHILD)
+    else {
         return;
     };
     let expected_owner = expected_owner.to_string_lossy();

@@ -41,7 +41,7 @@ pub(crate) mod telemetry {
     use metrics::{counter, histogram};
 
     use super::reducer::{StreamLoss, StreamSignal};
-    use crate::api::status_class;
+    use crate::http_status::status_class;
 
     /// Requests sent, by family, outcome, and status class.
     const REQUEST_COUNT: &str = "vk.watch.requests.total";

@@ -3,48 +3,63 @@
 #![cfg(feature = "unstable-rest-resolve")]
 
 use assert_cmd::prelude::*;
-use bytes::Bytes;
 use futures::FutureExt as _;
 use http_body_util::Full;
-use hyper::{
-    Request, Response, StatusCode,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
-};
+use hyper::{Response, StatusCode, header::CONTENT_TYPE};
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
+#[path = "resolve/partial.rs"]
+mod partial;
 mod resolve_async_mitm;
+#[path = "resolve/spans.rs"]
+mod spans;
+#[path = "support/transcript.rs"]
+mod transcript_support;
 mod utils;
-use utils::{start_mitm, start_mitm_capture, vk_cmd};
+use transcript_support::isolated_vk_command;
+use utils::{start_mitm, start_mitm_capture};
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
-
-fn assert_reply_request(req: &Request<Bytes>) {
-    assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
-    assert_eq!(
-        req.headers().get(AUTHORIZATION).expect("authorization"),
-        "Bearer dummy"
-    );
-    assert_eq!(
-        req.headers().get(ACCEPT).expect("accept"),
-        "application/vnd.github+json"
-    );
-    assert_eq!(
-        req.headers()
-            .get("x-github-api-version")
-            .expect("GitHub API version"),
-        "2022-11-28"
-    );
-    assert_eq!(
-        req.headers().get(CONTENT_TYPE).expect("content type"),
-        "application/json"
-    );
-}
+#[path = "resolve/request.rs"]
+mod request;
+#[path = "resolve/transcript.rs"]
+mod transcript;
+use request::assert_reply_request;
 
 async fn run_reply_flow(
     rest_status: StatusCode,
     api_uri_suffix: &str,
+) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
+    run_reply_flow_with_args(rest_status, api_uri_suffix, Vec::new(), None).await
+}
+
+async fn run_reply_flow_with_args(
+    rest_status: StatusCode,
+    api_uri_suffix: &str,
+    global_args: Vec<String>,
+    rust_log: Option<&'static str>,
+) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
+    let replies = ScriptReplies {
+        rest_status,
+        retry_each_query: false,
+        mutation_response: r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
+    };
+    run_script(replies, api_uri_suffix, global_args, rust_log).await
+}
+
+struct ScriptReplies {
+    rest_status: StatusCode,
+    retry_each_query: bool,
+    mutation_response: &'static str,
+}
+
+async fn run_script(
+    replies: ScriptReplies,
+    api_uri_suffix: &str,
+    global_args: Vec<String>,
+    rust_log: Option<&'static str>,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -57,15 +72,17 @@ async fn run_reply_flow(
             assert_reply_request(req);
         }
         let status = if req.uri().path().ends_with("/replies") {
-            rest_status
+            replies.rest_status
         } else {
             StatusCode::OK
         };
         let body = if req.uri().path() == "/graphql" {
-            if gql_calls == 0 {
+            if replies.retry_each_query && matches!(gql_calls, 0 | 2) {
+                r#"{"data":null}"#
+            } else if gql_calls == usize::from(replies.retry_each_query) {
                 r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
             } else {
-                r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#
+                replies.mutation_response
             }
         } else {
             "{}"
@@ -77,9 +94,15 @@ async fn run_reply_flow(
             .expect("response")
     });
     let api_uri = format!("http://{addr}{api_uri_suffix}");
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let (stdout, stderr, status) = tokio::task::spawn_blocking(move || {
-        let output = vk_cmd(addr)
-            .env("GITHUB_API_URL", api_uri)
+        let mut cmd = isolated_vk_command(addr, sandbox.path());
+        cmd.env("GITHUB_API_URL", api_uri);
+        if let Some(filter) = rust_log {
+            cmd.env("RUST_LOG", filter);
+        }
+        let output = cmd
+            .args(global_args)
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -102,8 +125,8 @@ async fn run_reply_flow(
     StatusCode::OK,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
@@ -111,8 +134,8 @@ async fn run_reply_flow(
     StatusCode::NOT_FOUND,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
@@ -120,25 +143,25 @@ async fn run_reply_flow(
     StatusCode::NO_CONTENT,
     true,
     &[
-        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
+        "POST /repos/o/r/pulls/83/comments/1/replies",
         "POST /graphql",
     ],
 )]
 #[case(
     StatusCode::MULTIPLE_CHOICES,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 #[case(
     StatusCode::FORBIDDEN,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 #[case(
     StatusCode::INTERNAL_SERVER_ERROR,
     false,
-    &["POST /repos/o/r/pulls/83/comments/1/replies"],
+    &["POST /graphql", "POST /repos/o/r/pulls/83/comments/1/replies"],
 )]
 async fn resolve_flows_reply(
     #[case] rest_status: StatusCode,
@@ -165,8 +188,7 @@ async fn resolve_flows_reply(
     assert_eq!(calls.as_slice(), expected);
 }
 
-/// A REST reply 404 is non-fatal, but a complete GraphQL lookup that cannot
-/// find the comment must surface `CommentNotFound` as exit code 3.
+/// Reject an absent comment before attempting either write.
 #[tokio::test]
 async fn resolve_reply_not_found_exits_with_code_3() {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
@@ -194,8 +216,9 @@ async fn resolve_reply_not_found_exits_with_code_3() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -222,11 +245,8 @@ async fn resolve_reply_not_found_exits_with_code_3() {
     );
     assert_eq!(
         calls.lock().expect("lock calls").as_slice(),
-        [
-            "POST /repos/o/r/pulls/83/comments/1/replies",
-            "POST /graphql",
-        ],
-        "expected one reply attempt and one complete thread lookup"
+        ["POST /graphql"],
+        "a missing comment must not trigger a reply or mutation"
     );
 }
 
@@ -243,8 +263,8 @@ async fn resolve_normalizes_api_uri_trailing_slashes(#[case] api_uri_suffix: &st
     assert_eq!(
         calls.as_slice(),
         &[
-            "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
+            "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
         ]
     );
@@ -258,7 +278,7 @@ async fn resolve_reply_honours_total_http_timeout() {
     *handler.lock().expect("lock handler") = Box::new(move |req| {
         let is_reply = req.uri().path().ends_with("/replies");
         let body = if req.uri().path() == "/graphql" {
-            r#"{"data":{"repository":{"pullRequest":{"reviewComments":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"databaseId":1,"pullRequestReviewThread":{"id":"t"}}]}}}}}"#
+            r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
         } else {
             "{}"
         };
@@ -274,8 +294,9 @@ async fn resolve_reply_honours_total_http_timeout() {
         }
         .boxed()
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "--http-timeout",
                 "1",
@@ -328,8 +349,9 @@ async fn resolve_skips_empty_reply() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -345,6 +367,7 @@ async fn resolve_skips_empty_reply() {
     assert_eq!(
         calls.lock().expect("lock").as_slice(),
         ["POST /graphql", "POST /graphql"],
+        "whitespace must skip REST but still look up and resolve the thread",
     );
 }
 
