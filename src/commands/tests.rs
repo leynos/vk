@@ -78,8 +78,8 @@ mod resolve_branch_and_repo_tests {
             Self { repo }
         }
 
-        fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, VkError> {
-            resolve_branch_and_repo(default_repo.into(), Some(self.repo.path()))
+        async fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, VkError> {
+            resolve_branch_and_repo(default_repo.into(), Some(self.repo.path())).await
         }
     }
 
@@ -119,8 +119,14 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn rejects_invalid_default_repo_without_fallback(git_repo_on_feature_branch: ResolverFixture) {
-        let Err(error) = git_repo_on_feature_branch.resolve(Some("owner/repo?x")) else {
+    #[tokio::test]
+    async fn rejects_invalid_default_repo_without_fallback(
+        git_repo_on_feature_branch: ResolverFixture,
+    ) {
+        let Err(error) = git_repo_on_feature_branch
+            .resolve(Some("owner/repo?x"))
+            .await
+        else {
             panic!("an invalid --repo must not fall back to git");
         };
         assert!(
@@ -130,8 +136,11 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn returns_repo_from_default_repo_when_provided(git_repo_on_feature_branch: ResolverFixture) {
-        let result = git_repo_on_feature_branch.resolve(Some("owner/repo"));
+    #[tokio::test]
+    async fn returns_repo_from_default_repo_when_provided(
+        git_repo_on_feature_branch: ResolverFixture,
+    ) {
+        let result = git_repo_on_feature_branch.resolve(Some("owner/repo")).await;
         let ctx = result.expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "owner", "should use provided repo owner");
         assert_eq!(ctx.repo.name, "repo", "should use provided repo name");
@@ -143,8 +152,11 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn falls_back_to_fetch_head_when_no_default_repo(git_repo_on_feature_branch: ResolverFixture) {
-        let result = git_repo_on_feature_branch.resolve(None);
+    #[tokio::test]
+    async fn falls_back_to_fetch_head_when_no_default_repo(
+        git_repo_on_feature_branch: ResolverFixture,
+    ) {
+        let result = git_repo_on_feature_branch.resolve(None).await;
         let ctx = result.expect("should resolve successfully");
         assert_eq!(
             ctx.repo.owner, "fallback",
@@ -158,8 +170,11 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn extracts_head_owner_from_origin_remote(git_repo_with_fork_origin: ResolverFixture) {
-        let result = git_repo_with_fork_origin.resolve(Some("upstream/repo"));
+    #[tokio::test]
+    async fn extracts_head_owner_from_origin_remote(git_repo_with_fork_origin: ResolverFixture) {
+        let result = git_repo_with_fork_origin
+            .resolve(Some("upstream/repo"))
+            .await;
         let ctx = result.expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "upstream", "target repo from --repo flag");
         assert_eq!(ctx.repo.name, "repo", "target repo name");
@@ -172,13 +187,15 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn prefers_fetch_head_over_origin_when_both_present(
+    #[tokio::test]
+    async fn prefers_fetch_head_over_origin_when_both_present(
         git_repo_with_fork_origin: ResolverFixture,
     ) {
         // FETCH_HEAD identifies the upstream in a fork workflow, so it must
         // win over the user's `origin` remote.
         let ctx = git_repo_with_fork_origin
             .resolve(None)
+            .await
             .expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "upstream", "FETCH_HEAD takes precedence");
         assert_eq!(ctx.repo.name, "repo");
@@ -190,9 +207,13 @@ mod resolve_branch_and_repo_tests {
     }
 
     #[rstest]
-    fn falls_back_to_origin_when_fetch_head_missing(git_repo_with_origin_only: ResolverFixture) {
+    #[tokio::test]
+    async fn falls_back_to_origin_when_fetch_head_missing(
+        git_repo_with_origin_only: ResolverFixture,
+    ) {
         let ctx = git_repo_with_origin_only
             .resolve(None)
+            .await
             .expect("origin must be used when FETCH_HEAD is absent");
         assert_eq!(ctx.repo.owner, "leynos", "origin owner");
         assert_eq!(ctx.repo.name, "chutoro", "origin repo name");

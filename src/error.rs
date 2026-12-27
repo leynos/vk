@@ -23,6 +23,13 @@ pub enum VkError {
     /// The repository could not be determined from the available references.
     #[error("unable to determine repository")]
     RepoNotFound,
+    /// Git failed while discovering local repository context.
+    #[error("Git repository discovery failed: {source}")]
+    GitDiscovery {
+        /// Underlying process or file error.
+        #[source]
+        source: Box<std::io::Error>,
+    },
     /// A GitHub request failed while running the named operation.
     #[error("request failed when running {context}: {source}")]
     RequestContext {

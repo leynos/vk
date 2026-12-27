@@ -15,7 +15,8 @@ use crate::branch_pr::fetch_pr_for_branch_with;
 use crate::cli_args::PrArgs;
 use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
 use crate::ref_parser::{
-    DefaultRepo, RepoInfo, is_fragment_only, parse_fragment_only, parse_pr_thread_reference,
+    DefaultRepo, RepoInfo, discover_repository, is_fragment_only, parse_fragment_only,
+    parse_pr_thread_reference, resolve_repository,
 };
 use crate::review_threads::{fetch_review_threads_with_executor, thread_for_comment};
 use crate::reviews::{PullRequestReview, fetch_reviews_with};
@@ -45,21 +46,25 @@ enum PreparedReference {
 }
 
 /// Classify a PR reference without making API requests.
-fn prepare_reference(
+async fn prepare_reference(
     reference: Option<&str>,
     default_repo: DefaultRepo<'_>,
 ) -> Result<PreparedReference, VkError> {
     match reference {
         None => Ok(PreparedReference::FromBranch {
-            context: resolve_branch_and_repo(default_repo, None)?,
+            context: resolve_branch_and_repo(default_repo, None).await?,
             comment: None,
         }),
-        Some(input) if is_fragment_only(input) => Ok(PreparedReference::FromBranch {
-            context: resolve_branch_and_repo(default_repo, None)?,
-            comment: Some(parse_fragment_only(input)?),
-        }),
+        Some(input) if is_fragment_only(input) => {
+            let comment = parse_fragment_only(input)?;
+            Ok(PreparedReference::FromBranch {
+                context: resolve_branch_and_repo(default_repo, None).await?,
+                comment: Some(comment),
+            })
+        }
         Some(input) => {
-            let (repo, number, comment) = parse_pr_thread_reference(input, default_repo)?;
+            let (explicit, number, comment) = parse_pr_thread_reference(input, default_repo)?;
+            let repo = resolve_repository(explicit, || discover_repository(None)).await?;
             Ok(PreparedReference::Resolved {
                 repo,
                 number,
@@ -230,7 +235,7 @@ pub async fn run_pr(args: PrArgs, inputs: RepositoryCommand<'_>) -> Result<(), V
                 return Ok(());
             }
             let client = build_graphql_client(&token, global.transcript.as_ref())?;
-            let prepared = prepare_reference(args.reference.as_deref(), default_repo)?;
+            let prepared = prepare_reference(args.reference.as_deref(), default_repo).await?;
             let resolved = resolve_reference(prepared, &client).await?;
             finish_pr(&args, &resolved, &client).await
         }
@@ -240,7 +245,7 @@ pub async fn run_pr(args: PrArgs, inputs: RepositoryCommand<'_>) -> Result<(), V
                 return Ok(());
             }
             let app = AppCommand::new(host, env, global.transcript.as_ref())?;
-            let prepared = prepare_reference(args.reference.as_deref(), default_repo)?;
+            let prepared = prepare_reference(args.reference.as_deref(), default_repo).await?;
             let scope_repo = prepared_repo(&prepared).clone();
             let client = app
                 .graphql(token_scope(&scope_repo, PR_COMMAND_PERMISSIONS))

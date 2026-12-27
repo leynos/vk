@@ -204,15 +204,15 @@ developer document.
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
-reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
-`open_file`, `read_private_file`, and `open_owned_dir`). The `open_file` helper
-opens through the parent capability and rejects non-regular files. On Unix it
-uses non-blocking and no-controlling-terminal flags. The reply body reader in
-`src/reply/entry.rs` and the `FETCH_HEAD` reader in
-`src/reply/entry/discovery.rs` use `open_file`. The host configuration and
-token reader uses `read_private_file`. Other permitted callers are the GraphQL
-client's transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, the
-shared key loader in `github_app/auth/local_key.rs`, and the quota ledger in
+reaches files through `src/fs_access.rs` (`create_file`, `open_file`,
+`read_private_file`, and `open_owned_dir`). Its `read_to_string` helper serves
+tests only. The `open_file` helper opens through the parent capability and
+rejects non-regular files. On Unix it uses non-blocking and
+no-controlling-terminal flags. The reply body reader in `src/reply/entry.rs`
+and the `FETCH_HEAD` reader in `src/git_discovery.rs` use `open_file`. The host
+configuration and token reader uses `read_private_file`. Other permitted
+callers are the GraphQL client's transcript writer, the shared key loader in
+`github_app/auth/local_key.rs`, and the quota ledger in
 `github_app/budget/store.rs`, which creates and opens its state directory with
 `open_owned_dir`. On Unix, `read_private_file` checks the permission bits on
 the open handle and refuses a file that group or other users can reach, so the

@@ -132,3 +132,17 @@ async fn non_regular_fetch_head_prevents_origin_fallback() -> io::Result<()> {
     );
     Ok(())
 }
+
+#[rstest]
+#[case::legacy(128, "fatal: No such remote 'origin'\n", true)]
+#[case::current(2, "error: No such remote 'origin'\n", true)]
+#[case::other_remote(128, "fatal: No such remote 'other'\n", false)]
+#[case::permission(128, "fatal: permission denied\n", false)]
+#[case::wrong_status(1, "fatal: No such remote 'origin'\n", false)]
+fn origin_absence(#[case] code: i32, #[case] stderr: &str, #[case] absent: bool) {
+    assert_eq!(
+        Query::Origin.absent(Some(code), stderr.as_bytes()),
+        absent,
+        "unexpected absence classification for {code} and {stderr:?}"
+    );
+}

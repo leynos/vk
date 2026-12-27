@@ -333,7 +333,7 @@ flowchart TD
     subgraph branch_detect [Branch-based PR Detection]
         GET_BRANCH[Get current branch<br/>via git symbolic-ref]
         GET_BRANCH --> BRANCH_OK{Symbolic ref<br/>resolved?}
-        BRANCH_OK -->|No| ERR_DETACHED[Error: detached HEAD]
+        BRANCH_OK -->|No| ERR_DETACHED[Report missing repository, detached HEAD or Git failure]
         BRANCH_OK -->|Yes| GET_REPO[Get repo: --repo →<br/>FETCH_HEAD → origin]
         GET_REPO --> REPO_OK{Repo<br/>found?}
         REPO_OK -->|No| ERR_REPO[Error: repo not found]
@@ -379,13 +379,13 @@ sequenceDiagram
 
     User->>Cmd: vk pr (no reference arg)
     Cmd->>Branch: resolve_branch_and_repo(default_repo, None)
-    Branch->>RefParse: current_branch_impl(dir)
-    RefParse->>Git: symbolic-ref HEAD
-    Git-->>RefParse: branch name
-    Branch->>RefParse: repo_from_fetch_head_impl(dir), repo_from_origin_impl(dir)
-    RefParse->>Git: FETCH_HEAD, origin URL
-    Git-->>RefParse: repo context
-    RefParse-->>Branch: branch and repository
+    Branch->>RefParse: current_branch(dir)
+    RefParse->>Git: bounded symbolic-ref HEAD
+    Git-->>RefParse: branch name or error
+    Branch->>RefParse: resolve_repository(explicit, discover)
+    RefParse->>Git: bounded FETCH_HEAD, then origin
+    Git-->>RefParse: repo context or error
+    RefParse-->>Branch: repository
     Branch-->>Cmd: BranchContext (repo, branch, head owner)
     Cmd->>BranchPR: fetch_pr_for_branch(client, repo, branch)
     BranchPR->>API: GraphQL PR_FOR_BRANCH_QUERY
@@ -403,14 +403,25 @@ The command boundary validates the selected default once for `pr`, `issue`, and
 `DefaultRepo` to these three adapters in a borrowed `RepositoryCommand`. It
 keeps the CLI token separate from the merged settings so identity selection
 retains the source of the credential. Only dispatch constructs these inputs.
+
 The configuration loader's `repository_layer` preserves a non-string file value
 as an explicitly invalid empty repository until the highest priority source is
 selected. Its normalization also covers a profile layer if one is supplied,
 although `GlobalArgs` does not currently enable named profiles. This keeps a
 valid override effective and lets the command report a repository usage error
-for a selected non-string value. Both `resolve_branch_and_repo` (in
-`commands/branch.rs`) and `parse_reference` (in `ref_parser/parse.rs`) call
-`resolve_repository` to apply this priority order for bare references:
+for a selected non-string value.
+
+`parse_reference` in `ref_parser/parse.rs` classifies an explicit URL or bare
+number without I/O. For a bare number it returns an optional repository. The
+command validates any required discussion fragment before consulting Git. The
+issue, pull request, resolve and branch command paths supply
+`resolve_repository` with a one-shot asynchronous lookup. Only an absent
+repository invokes the lookup. The `discover_repository` adapter owns the Git
+queries and propagates failures. The shared Git runner returns `GitOutput` only
+for successful values and known absence diagnostics. The branch adapter maps an
+absent checkout to `RepoNotFound` and a detached HEAD to an absent branch.
+Spawn and read failures remain `GitDiscovery` errors. This preserves the
+following priority order:
 
 1. **`--repo` flag or `VK_REPO`** — the configured default, parsed via
    `parse_repo_str`. Highest precedence because the user has stated it
@@ -425,7 +436,7 @@ for a selected non-string value. Both `resolve_branch_and_repo` (in
    target where `git fetch` has not yet been run inside the worktree, so
    `FETCH_HEAD` does not yet exist.
 
-`ref_parser::git::parse_github_remote` owns this Git-detected-remote check. Its
+`git_discovery::remote_repository` owns this Git-detected-remote check. Its
 `fetch_remote` helper removes the object, merge marker and recognized named ref
 description from a fetch record. Bare quoted refs must begin with `refs/`, and
 all names must have safe segments and a single `' of` separator. It keeps the
@@ -436,14 +447,17 @@ parser therefore treats these forms as a discovery heuristic, discards
 ambiguous records and leaves explicit `--repo` as the reliable choice for an
 untrusted checkout. The repository parser checks the URL authority before
 accepting an optional HTTPS username and owner/name path. Call
-`parse_github_remote` only for `FETCH_HEAD` and `origin`; explicit `--repo`
-input continues through the repository parser at the command boundary.
+`remote_repository` only for `FETCH_HEAD` and `origin`; explicit `--repo` input
+continues through the repository parser at the command boundary.
 
-`resolve_branch_and_repo` calls `repo_from_origin_impl` lazily. On the happy
-path, when `--repo` resolves the repository, it spawns `git` twice: once for
+`resolve_branch_and_repo` calls `repo_from_origin` lazily. On the happy path,
+when `--repo` resolves the repository, it spawns `git` twice: once for
 `symbolic-ref` and once for the head-owner lookup. When `FETCH_HEAD` resolves
 the repository, it spawns `git` three times, adding `rev-parse`. The head-owner
-lookup disambiguates same-name branches across forks.
+lookup disambiguates same-name branches across forks. `git_discovery.rs` owns
+the sole production Git launcher. It bounds each pipe, applies a deadline,
+kills a cancelled child, and bounds the regular `FETCH_HEAD` file read. Git
+spawn, read, and output failures propagate separately from absent remotes.
 
 ### Test fixtures for Git-aware code
 
@@ -456,7 +470,7 @@ of a panic.
 
 The fixture never changes the process working directory. The resolution code
 takes the directory to run `git` in
-(`resolve_branch_and_repo(default_repo, dir)` and the `*_impl` helpers in
+(`resolve_branch_and_repo(default_repo, dir)` and the adapters in
 `ref_parser/git.rs`); production passes `None` for the process working
 directory and tests pass the fixture's path.
 
