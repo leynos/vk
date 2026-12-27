@@ -18,6 +18,10 @@ use super::*;
     "[guide]: <https://example.com/docs>\n\nSee [guide] and `X<T>`.",
     "https://example.com/docs"
 )]
+#[case(
+    "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n\nSee [guide].",
+    "https://example.com/second"
+)]
 #[case("[label](<https://example.com>)", "https://example.com")]
 #[case("```\nfirst\n\n\nlast\n```", "first\n\n\nlast")]
 #[case("    first\n\n\n    last", "first\n\n\nlast")]

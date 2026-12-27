@@ -32,6 +32,24 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
     Cow::Owned(owned)
 }
 
+/// The document parser indexes only the first definition for each label.
+/// Reparse candidate lines independently to retain later source text without
+/// changing which destination wins. Each byte is scanned a bounded number
+/// of times, even when every line redefines the same label.
+fn definition_lines(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut offset = 0;
+    input.split_inclusive(LINE_FEED).filter_map(move |line| {
+        let start = offset;
+        offset += line.len();
+        if !line.contains("]:") {
+            return None;
+        }
+        let parser = pulldown_cmark::Parser::new(line);
+        let (_, definition) = parser.reference_definitions().iter().next()?;
+        Some(start + definition.span.start..start + definition.span.end)
+    })
+}
+
 /// Split Markdown at code and link boundaries without rewriting the source syntax.
 ///
 /// HTML decoding and whitespace normalization both need these boundaries.
@@ -47,6 +65,9 @@ pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Rang
         .iter()
         .map(|(_, definition)| definition.span.clone())
         .collect();
+    if !ranges.is_empty() {
+        ranges.extend(definition_lines(input));
+    }
     ranges.extend(parser.into_offset_iter().filter_map(move |(event, range)| {
         // Opening events span the entire link. Only completed children
         // tell us how far the label extends, including nested images.
@@ -77,7 +98,9 @@ pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Rang
         )
         .then_some(range)
     }));
-    ranges.sort_unstable_by_key(|range| range.start);
+    // Prefer a complete multiline definition over its first line.
+    ranges.sort_unstable_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    ranges.dedup();
     ranges.into_iter()
 }
 
@@ -227,6 +250,9 @@ mod tests {
     #[case("[label](<https://example.com/](path>)")]
     #[case("See [the guide][guide].\n\n[guide]: <https://example.com/docs>")]
     #[case("[guide]: <https://example.com/docs>\n\nSee [guide] and `X<T>`.")]
+    #[case(
+        "[guide]: <https://example.com/first>\n[guide]: <https://example.com/second>\n\nSee [guide]."
+    )]
     #[case("[label](<https://example.com>)")]
     #[case("[`code`](<https://example.com?a=b&c=d>)")]
     #[case("![alt](<https://example.com/logo>)")]
