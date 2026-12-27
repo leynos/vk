@@ -5,6 +5,7 @@ use std::fmt::Write;
 use std::sync::LazyLock;
 
 use crate::ReviewComment;
+use crate::review_threads::DiffSide;
 
 /// Width of the line number gutter in diff output
 pub const GUTTER_WIDTH: usize = 5;
@@ -39,6 +40,7 @@ where
     };
     lines
         .map(|line| match line.as_bytes().first() {
+            Some(b'\\') => (None, None, line.to_owned()),
             Some(b'+') => (None, advance(&mut new_line), line.to_owned()),
             Some(b'-') => (advance(&mut old_line), None, line.to_owned()),
             _ => {
@@ -63,13 +65,35 @@ fn num_disp(num: i32) -> String {
     format!("{s:>GUTTER_WIDTH$}")
 }
 
+/// Match a numbered file line on the thread side, never a missing coordinate.
+fn matches_target(
+    comment: &ReviewComment,
+    side: DiffSide,
+    old: Option<i32>,
+    new: Option<i32>,
+) -> bool {
+    let revisions = [comment.original_line, comment.line];
+    let matches = |coordinate: Option<i32>| coordinate.is_some() && revisions.contains(&coordinate);
+    match side {
+        DiffSide::Left => matches(old),
+        DiffSide::Right => matches(new),
+        DiffSide::Unknown => {
+            new.is_some_and(|n| Some(n) == comment.line)
+                || old.is_some_and(|n| Some(n) == comment.original_line)
+        }
+    }
+}
+
 /// Format a diff hunk, annotating line numbers and truncating output.
 ///
 /// Show up to five lines on either side of the target. For example, a
 /// comment on line 539 of a hunk spanning 500–539 shows lines 534–539.
 /// If neither coordinate matches, show the last 20 lines of the hunk.
-pub fn format_comment_diff(comment: &ReviewComment) -> Result<String, std::fmt::Error> {
-    format_diff_with(comment, HUNK_RE.as_ref())
+pub fn format_comment_diff(
+    comment: &ReviewComment,
+    side: DiffSide,
+) -> Result<String, std::fmt::Error> {
+    format_diff_with(comment, side, HUNK_RE.as_ref())
 }
 
 /// Format a diff hunk using `hunk_re` to read the header offsets.
@@ -79,6 +103,7 @@ pub fn format_comment_diff(comment: &ReviewComment) -> Result<String, std::fmt::
 /// pattern as a parameter lets tests exercise that fallback.
 fn format_diff_with(
     comment: &ReviewComment,
+    side: DiffSide,
     hunk_re: Option<&Regex>,
 ) -> Result<String, std::fmt::Error> {
     let diff_lines: Vec<&str> = comment
@@ -95,28 +120,17 @@ fn format_diff_with(
         hunk_re.and_then(|re| re.captures(header)).map_or_else(
             || parse_diff_lines(diff_lines.iter().copied(), None, None),
             |caps| {
-                let old_start: i32 = caps
-                    .name("old")
-                    .and_then(|m| m.as_str().parse().ok())
-                    .unwrap_or(0);
-                let new_start: i32 = caps
-                    .name("new")
-                    .and_then(|m| m.as_str().parse().ok())
-                    .unwrap_or(0);
-                parse_diff_lines(lines_iter, Some(old_start), Some(new_start))
+                let old_start = caps.name("old").and_then(|m| m.as_str().parse().ok());
+                let new_start = caps.name("new").and_then(|m| m.as_str().parse().ok());
+                parse_diff_lines(lines_iter, old_start, new_start)
             },
         );
 
-    // Prefer the current coordinate when the two sides have drifted.
-    // An absent line is common on additions and deletions and cannot match.
-    let target_idx = comment
-        .line
-        .and_then(|line| lines.iter().position(|(_, new, _)| *new == Some(line)))
-        .or_else(|| {
-            comment
-                .original_line
-                .and_then(|line| lines.iter().position(|(old, _, _)| *old == Some(line)))
-        });
+    // A historical hunk ends at the review target. When both revisions
+    // fall inside it, the later candidate is the one closest to that end.
+    let target_idx = lines
+        .iter()
+        .rposition(|(old, new, _)| matches_target(comment, side, *old, *new));
     let (start, end) = target_idx.map_or_else(
         || (lines.len().saturating_sub(20), lines.len()),
         |idx| (idx.saturating_sub(5), std::cmp::min(lines.len(), idx + 6)),
@@ -158,7 +172,7 @@ mod tests {
     fn format_comment_diff_sample() {
         let data = include_str!("../tests/fixtures/review_comment.json");
         let comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
-        let diff = format_comment_diff(&comment).expect("diff");
+        let diff = format_comment_diff(&comment, DiffSide::Unknown).expect("diff");
         assert!(
             diff.contains("97|+        answer = completion"),
             "missing final target: {diff}"
@@ -187,7 +201,7 @@ mod tests {
             author: None,
         };
 
-        let diff = format_diff_with(&comment, None).expect("diff");
+        let diff = format_diff_with(&comment, DiffSide::Unknown, None).expect("diff");
 
         assert!(diff.contains("-old") && diff.contains("+new"));
         assert!(
@@ -233,7 +247,7 @@ mod tests {
             url: String::new(),
             author: None,
         };
-        let out = format_comment_diff(&comment).expect("diff");
+        let out = format_comment_diff(&comment, DiffSide::Unknown).expect("diff");
         assert!(out.contains("-line1"));
         assert!(out.contains("+line1"));
     }
@@ -263,12 +277,49 @@ mod tests {
             line,
             ..ReviewComment::default()
         };
-        let out = format_comment_diff(&comment).expect("format hunk");
+        let out = format_comment_diff(&comment, DiffSide::Unknown).expect("format hunk");
         assert!(out.contains(expected), "expected {expected:?} in {out}");
         assert_eq!(
             out.lines().count(),
             count,
             "unexpected excerpt length: {out}"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::deleted(DiffSide::Left, Some(539), None, "-deleted")]
+    #[case::outdated(DiffSide::Right, None, Some(559), "559|+added")]
+    #[case::moved(DiffSide::Right, Some(535), Some(559), "+added")]
+    fn side_and_revision_select_the_original_hunk(
+        #[case] side: DiffSide,
+        #[case] line: Option<i32>,
+        #[case] original_line: Option<i32>,
+        #[case] target: &str,
+    ) {
+        let comment = ReviewComment {
+            diff_hunk: format!(
+                "@@ -500,40 +520,40 @@\n{}-deleted\n+added",
+                " context\n".repeat(39)
+            ),
+            line,
+            original_line,
+            ..ReviewComment::default()
+        };
+        let out = format_comment_diff(&comment, side).expect("render the historical hunk");
+        assert!(out.contains(target), "missing {target} in {out}");
+    }
+
+    #[test]
+    fn missing_newline_markers_leave_the_file_coordinates_unchanged() {
+        let lines = parse_diff_lines(
+            ["-old", r"\ No newline at end of file", "+new"].into_iter(),
+            Some(7),
+            Some(9),
+        );
+        assert_eq!(
+            lines.last().and_then(|(_, new, _)| *new),
+            Some(9),
+            "the marker consumes no line"
         );
     }
 }

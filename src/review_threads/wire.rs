@@ -118,6 +118,20 @@ pub(super) type ReviewThreadConnection = Connection<ReviewThread>;
 /// The paginated review-comment connection returned by GitHub.
 pub type CommentConnection = Connection<ReviewComment>;
 
+/// Side of the diff on which the review thread was placed.
+#[derive(Debug, Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum DiffSide {
+    /// The old file, including deletions.
+    Left,
+    /// The new file, including additions.
+    Right,
+    /// Older transcripts lack the thread side.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 /// Details of a single review thread.
 #[derive(Debug, Deserialize, Default)]
 pub struct ReviewThread {
@@ -129,6 +143,9 @@ pub struct ReviewThread {
     #[serde(default, rename = "isOutdated")]
     /// Whether the thread refers to an outdated diff.
     pub is_outdated: bool,
+    /// File side shared by the comments, including later pages.
+    #[serde(default, rename = "diffSide")]
+    pub diff_side: DiffSide,
     /// Comments belonging to the thread.
     pub comments: CommentConnection,
 }

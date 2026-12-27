@@ -92,6 +92,8 @@ async fn e2e_missing_nodes_are_treated_as_empty() {
 #[tokio::test]
 async fn pr_discussion_reference_fetches_resolved_thread() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    // The end of a multi-line selection moved from 539 to 512. The
+    // returned hunk still ends at the original revision's coordinate.
     let hunk = format!(
         "@@ -500,40 +500,40 @@\n{} target-end\n",
         " context\n".repeat(39)
@@ -102,10 +104,11 @@ async fn pr_discussion_reference_fetches_resolved_thread() {
                 "id": "t1",
                 "isResolved": true,
                 "isOutdated": false,
+                "diffSide": "RIGHT",
                 "comments": {
                     "nodes": [
                         { "body": "first", "diffHunk": "@@ -1 +1 @@\n-old\n+new\n", "originalLine": null, "line": null, "path": "file.rs", "url": "https://github.com/o/r/pull/1#discussion_r1", "author": null },
-                        { "body": "second", "diffHunk": hunk, "originalLine": null, "startLine": 537, "line": 539, "path": "file.rs", "url": "https://github.com/o/r/pull/1#discussion_r2", "author": null }
+                        { "body": "second", "diffHunk": hunk, "originalLine": 539, "line": 512, "path": "file.rs", "url": "https://github.com/o/r/pull/1#discussion_r2", "author": null }
                     ],
                     "pageInfo": { "hasNextPage": false, "endCursor": null }
                 }

@@ -152,7 +152,7 @@ pub fn write_comment_body<W: std::io::Write>(
 ///
 /// The layout is, in order: a leading blank line, the globe-prefixed URL, a
 /// blank line, the document-prefixed file path and the formatted diff hunk
-/// (only when `include_diff` is true), a blank line, the author banner and
+/// (only for the first comment), a blank line, the author banner and
 /// rendered body, and finally a closing thematic break. The leading blank
 /// line pairs with the previous comment's closing `---` to provide the
 /// required spacing after the opening thematic break; the body's trailing
@@ -161,14 +161,14 @@ fn write_thread_comment<W: std::io::Write>(
     mut out: W,
     skin: &MadSkin,
     comment: &ReviewComment,
-    include_diff: bool,
+    side: Option<crate::review_threads::DiffSide>,
 ) -> anyhow::Result<()> {
     writeln!(out)?;
     writeln!(out, "{ICON_PERMALINK} {}", comment.url)?;
     writeln!(out)?;
-    if include_diff {
+    if let Some(side) = side {
         writeln!(out, "{ICON_FILE} {}:", comment.path)?;
-        let diff = format_comment_diff(comment)?;
+        let diff = format_comment_diff(comment, side)?;
         write!(out, "{diff}")?;
         writeln!(out)?;
     }
@@ -206,9 +206,9 @@ pub fn write_thread<W: std::io::Write>(
     let Some(first) = iter.next() else {
         return Ok(());
     };
-    write_thread_comment(&mut out, skin, first, true)?;
+    write_thread_comment(&mut out, skin, first, Some(thread.diff_side))?;
     for c in iter {
-        write_thread_comment(&mut out, skin, c, false)?;
+        write_thread_comment(&mut out, skin, c, None)?;
     }
     Ok(())
 }

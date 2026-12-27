@@ -25,6 +25,7 @@ query ThreadsQuery($owner: String!, $name: String!, $number: Int!, $cursor: Stri
           id
           isResolved
           isOutdated
+          diffSide
           comments(first: 100) {
             ...ThreadCommentFields
           }

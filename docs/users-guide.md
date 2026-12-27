@@ -114,6 +114,11 @@ dismissed, so the newest review can be `COMMENTED` while the decision is still
 the per-author states together rather than treating the summary as a merge
 recommendation.
 
+Diff excerpts show the end of the commented range with up to five lines of
+context on each side. The thread identifies which side of the diff to read.
+When both the original and current coordinates match, the excerpt uses the one
+nearest the end of the hunk. If neither matches, it shows the last 20 lines.
+
 ## Inspect an issue
 
 Show an issue from the configured repository by number:
@@ -132,10 +137,6 @@ If the repository or issue does not exist, `vk issue` reports
 `issue #N not found`, where `N` is the requested number. Issue numbers must fit
 GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
 the request is sent.
-
-Diff excerpts show the last line of the commented range with up to five lines
-of context on each side. If neither the current nor the original file line
-matches, the excerpt shows the last 20 lines of the hunk.
 
 ## Focus on one discussion
 
