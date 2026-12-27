@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 006: share GitHub App authentication across commands
+# Architectural decision record (ADR) 0012: share GitHub App authentication across commands
 
 ## Status
 
@@ -70,7 +70,7 @@ Adopt option C.
 | ------------------------- | ------------------------------------------------------------------- |
 | `vk pr`                   | `metadata: read`, `pull_requests: read`                             |
 | `vk issue`                | `metadata: read`, `issues: read`                                    |
-| `vk resolve`              | `metadata: read`, `pull_requests: write`                            |
+| `vk resolve`              | `metadata: read`, `pull_requests: read`, `contents: write`          |
 | `vk watch` (pull request) | `metadata`, `contents`, `pull_requests`, `checks`, `statuses`: read |
 | `vk watch --required`     | the pull-request set plus `administration: read`                    |
 | `vk watch` (workflow run) | `metadata`, `actions`: read                                         |
@@ -83,11 +83,14 @@ data it later reads.
   This is accepted for `vk resolve`, including interactions with review bots;
   bots that react to resolution should account for the App identity rather than
   expecting a human account.
-- Approving `issues: read` and `pull_requests: write` widens the App's
-  installation grant. With `pull_requests: write`, anyone holding the private
-  key can mint a token that writes pull requests. The key remains owner-only
-  (`chmod 600`), host configuration remains outside worktrees, and operators
-  should approve the added grants before upgrading App-configured hosts.
+- Approving `issues: read` and `contents: write` widens the App's
+  installation grant. With `contents: write`, anyone holding the private key
+  can mint a token that changes repository contents. The tested GitHub mutation
+  refused a token with `pull_requests: write` alone, so `vk resolve` requests
+  the proven `pull_requests: read` and `contents: write` combination. The key
+  remains owner-only (`chmod 600`), host configuration remains outside
+  worktrees, and operators should approve the added grants before upgrading
+  App-configured hosts.
 - Under the App identity, any supplied `vk resolve --message` value, including
   empty or whitespace-only text, is refused before any credential or request.
   The App adapter does not use the REST reply helper: on the non-App path,
@@ -125,11 +128,11 @@ watch suites. The process tests cover the per-command scopes, identity
 selection, endpoint isolation from environment overrides on both success and
 App failure, shared ledger admission across commands and `vk watch`, paginated
 fork and resolved-discussion lookups, retries, uncertain mutation outcomes, and
-minted-JWT and echoed-token redaction in errors and transcripts. Two
-GitHub-side facts remain acceptance checks for a configured App: that
-`pull_requests: read` covers review threads, reviews, and diff hunks in private
-repositories, and whether `resolveReviewThread` additionally requires
-`contents: write` on the registered App. Community reports indicate some
-installations need `contents: write` for that mutation; if confirmed, the grant
-must be revisited rather than widened silently. A live `vk resolve` run against
-a real pull request is recorded separately when an operator authorizes it.
+minted-JWT and echoed-token redaction in errors and transcripts. Live
+verification on a private repository confirmed that `vk issue` can read issues,
+`vk pr` can read a review thread, and `vk resolve` can resolve that thread with
+`metadata: read`, `pull_requests: read`, and `contents: write`. A token with
+`pull_requests: write` and no `contents: write` was refused for the mutation.
+The wider contents grant is therefore an explicit security cost of App
+resolution. The private test fixture was retired after verification. Full
+private pull request review and diff-hunk read coverage remains a release check.

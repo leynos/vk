@@ -118,5 +118,6 @@ pub(crate) const ISSUE_COMMAND_PERMISSIONS: &[Permission] =
 /// Repository permissions needed by `vk resolve`.
 pub(crate) const RESOLVE_COMMAND_PERMISSIONS: &[Permission] = &[
     Permission::read("metadata"),
-    Permission::write("pull_requests"),
+    Permission::read("pull_requests"),
+    Permission::write("contents"),
 ];

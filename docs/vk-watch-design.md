@@ -171,11 +171,17 @@ request token is requested with Metadata, Contents, Pull requests, Checks, and
 Commit statuses, all read, and Administration: read only under `--required`; a
 workflow run target requests Metadata and Actions alone. A personal token is
 refused. [ADR 003](adrs/adr-0003-watch-app-authentication.md) records the
-decision. [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md)
+decision. [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md)
 moves this host configuration, key provider, and ledger into `src/github_app/`
 so `pr`, `issue`, and `resolve` use the same trust boundary while watch scopes
 stay read-only. The projection has been exercised against a local stand-in for
 GitHub only, so the probe below is still owed.
+
+Default discovery must never resolve a relative configuration root against the
+working directory. Use an absolute XDG configuration directory or an absolute
+home directory. The shared loader reads only the regular file handle it
+checked, rejects group or other write access on Unix, limits TOML to 64 KiB and
+refuses `extends` without opening any referenced file.
 
 Prove the exact GraphQL projection with the proposed permissions before fixing
 the registration contract. GitHub explicitly directs app developers to test
@@ -466,7 +472,7 @@ JWT-authenticated minting necessarily uses the installation's core bucket.
 
 As implemented, `rest_reserve` and `graphql_reserve` in `watch-host.toml` name
 the two reserves, and a deferred request is retried on the next polling tick.
-ADR 006 shares this ledger with the other App-authenticated commands, so they
+ADR 0012 shares this ledger with the other App-authenticated commands, so they
 also count against the same allowance. The lock is a kernel advisory lock,
 taken with `fd-lock` on a file `cap_std` opens and never removes, so a process
 that dies holding it releases it. Two parts of this policy are not built yet:
@@ -676,7 +682,7 @@ Add `Commands::Watch(WatchArgs)` and a small `run_watch` composition entry
 point. Keep watch policy in a feature-owned `src/watch/` tree, with focused
 modules for target resolution, streaming, snapshots, state reduction, and
 output; shared App authentication, host configuration, transport, and budgets
-live in `src/github_app/` (ADR 006). Join `WatchArgs` to the existing
+live in `src/github_app/` (ADR 0012). Join `WatchArgs` to the existing
 subcommand merge adapter. Keep files small and defer a general observer
 framework until there is demonstrated reuse.[^R1][^R16]
 
