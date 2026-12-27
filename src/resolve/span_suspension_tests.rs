@@ -124,22 +124,17 @@ fn spawn_isolated_child(
 
 /// Confirm that the suspended operation sent its lookup request.
 async fn accept_graphql_request(api: &TcpListener) -> TcpStream {
+    const PREFIX: &[u8] = b"POST /graphql ";
     let (mut request, _) = timeout(TEST_BUDGET, api.accept())
         .await
         .expect("real resolution must reach GraphQL stub")
         .expect("accept GraphQL request");
-    let mut received = [0; 1024];
-    let size = timeout(TEST_BUDGET, request.read(&mut received))
+    let mut received = [0; PREFIX.len()];
+    timeout(TEST_BUDGET, request.read_exact(&mut received))
         .await
-        .expect("real resolution must send request bytes")
-        .expect("read GraphQL request");
-    let bytes = received
-        .get(..size)
-        .expect("read count stays within buffer");
-    assert!(
-        bytes.starts_with(b"POST /graphql "),
-        "expected GraphQL POST: {bytes:?}"
-    );
+        .expect("real resolution must send the complete request prefix")
+        .expect("read GraphQL request prefix before EOF");
+    assert_eq!(&received, PREFIX, "expected a GraphQL POST");
     request
 }
 
