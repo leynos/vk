@@ -92,10 +92,11 @@ impl Delivery<'_> {
 fn output_failure(result: ReplyResult) -> Failure {
     let mut failure = Failure::new(FailureClass::Failed, "output_failed");
 
-    if let Some(reply) = result.reply {
-        failure.mark_posted(reply.url);
+    if result.reply.is_some() {
+        failure.mark_posted();
     }
     failure.with_context(RecoveryContext {
+        reply_url: result.reply.map(|reply| reply.url),
         tracking_id: Some(result.tracking.id),
         author_is_reply_author: result.target.author_is_reply_author,
     })

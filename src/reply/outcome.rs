@@ -82,6 +82,8 @@ impl Reconciliation {
 /// Invocation facts attached once at the command boundary.
 #[derive(Debug, Default)]
 pub(crate) struct RecoveryContext {
+    /// Verified or accepted comment URL.
+    pub(crate) reply_url: Option<String>,
     /// Caller-visible correlation identifier.
     pub(crate) tracking_id: Option<String>,
     /// True only after a verified target matches the posting identity.
@@ -112,8 +114,6 @@ pub(crate) struct Details {
     pub(crate) write_state: WriteState,
     /// Recovery information for the command boundary.
     pub(crate) context: RecoveryContext,
-    /// Verified or accepted comment URL.
-    pub(crate) reply_url: Option<String>,
     /// Suggested wait before retrying.
     pub(crate) retry_after_seconds: Option<u64>,
 
@@ -130,7 +130,6 @@ impl Failure {
             retryable: false,
             write_state: WriteState::NotPosted,
             context: RecoveryContext::default(),
-            reply_url: None,
             retry_after_seconds: None,
 
             reconciliation: None,
@@ -161,16 +160,9 @@ impl Failure {
         self
     }
 
-    /// Preserve a known URL when verification fails after acceptance.
-    pub(crate) fn with_url(mut self, url: Option<String>) -> Self {
-        self.0.reply_url = url;
-        self
-    }
-
     /// Mark an accepted reply whose output could not be delivered.
-    pub(crate) fn mark_posted(&mut self, url: String) {
+    pub(crate) fn mark_posted(&mut self) {
         self.0.write_state = WriteState::Posted;
-        self.0.reply_url = Some(url);
     }
 
     /// Only definite refusals can authorize a retry.

@@ -49,7 +49,7 @@ impl<'a> From<&'a Failure> for Diagnostic<'a> {
             message: message(error),
             write_state: error.write_state.as_str(),
             tracking_id: error.context.tracking_id.as_deref(),
-            reply_url: error.reply_url.as_deref(),
+            reply_url: error.context.reply_url.as_deref(),
             run_id: None,
             retry_after_seconds: error.retry_after_seconds,
         }

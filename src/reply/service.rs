@@ -196,7 +196,7 @@ pub(crate) async fn run(
         {
             return Ok(result.verified(found, true, None));
         }
-        let (stored, reconciliation) = intent.publish(api, stages).await?;
+        let (stored, reconciliation) = intent.publish(api, stages, &mut context).await?;
         Ok(result.verified(stored, false, reconciliation))
     }
     .await;

@@ -194,7 +194,13 @@ async fn missing_date_blocks_recent_reconciliation() {
     };
     let cancel = never_cancel();
     let stages = runtime::Stages::for_test(&cancel);
-    let result = intent.publish(&adapter, &stages).await;
+    let result = intent
+        .publish(
+            &adapter,
+            &stages,
+            &mut crate::reply::outcome::RecoveryContext::default(),
+        )
+        .await;
     assert_eq!(
         result.err().map(|e| (
             e.code,
@@ -230,7 +236,11 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
     let cancel = never_cancel();
     let stages = runtime::Stages::for_test(&cancel);
     let failure = intent
-        .publish(&adapter, &stages)
+        .publish(
+            &adapter,
+            &stages,
+            &mut crate::reply::outcome::RecoveryContext::default(),
+        )
         .await
         .err()
         .expect("failed recovery must remain uncertain");

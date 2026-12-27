@@ -277,7 +277,7 @@ impl ReplyApi for ReplyHttpApi {
                     )
                 })??;
             let response = decode_post(response, attempt, deadline, (self.clock.wall)()).await?;
-            let reply_url = recovery_url(&response, reference, target.number);
+            attempt.record_url(recovery_url(&response, reference, target.number));
             stored_comment(&response, reference)
                 .and_then(|stored| {
                     if stored.comment.number == target.number {
@@ -287,11 +287,10 @@ impl ReplyApi for ReplyHttpApi {
                     }
                 })
                 .map_err(|_| {
-                    let failure = Failure::unverified(
+                    Failure::unverified(
                         "post_response_invalid",
                         crate::reply::outcome::WriteState::Posted,
-                    );
-                    failure.with_url(reply_url)
+                    )
                 })
         })
     }

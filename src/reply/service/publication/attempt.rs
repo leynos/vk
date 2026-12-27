@@ -13,6 +13,8 @@ pub(crate) struct PostAttempt<'a> {
     pub(crate) body: &'a str,
     /// Stays available to the caller when cancellation drops the future.
     phase: Cell<PostPhase>,
+    /// Validated link observed before the rest of an accepted response is decoded.
+    pub(super) accepted_url: Cell<Option<String>>,
     /// Definite HTTP refusal received before response-body decoding.
     refusal: RefCell<Option<Failure>>,
 }
@@ -36,6 +38,7 @@ impl<'a> PostAttempt<'a> {
         Self {
             body,
             phase: Cell::new(PostPhase::Idle),
+            accepted_url: Cell::new(None),
             refusal: RefCell::new(None),
         }
     }
@@ -46,6 +49,12 @@ impl<'a> PostAttempt<'a> {
     /// GitHub returned HTTP 201, so a comment is known to exist.
     pub(crate) fn accepted(&self) {
         self.phase.set(PostPhase::Accepted);
+    }
+    /// Retain only a validated link for an accepted write.
+    pub(crate) fn record_url(&self, url: Option<String>) {
+        if matches!(self.phase(), PostPhase::Accepted) {
+            self.accepted_url.set(url);
+        }
     }
     /// Preserve a definite refusal even when decoding or cancellation fails.
     pub(crate) fn rejected(&self, failure: Failure) {

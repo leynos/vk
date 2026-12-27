@@ -11,8 +11,10 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         stages: &impl Stages,
+        context: &mut crate::reply::outcome::RecoveryContext,
     ) -> Result<(ApiComment, Option<crate::reply::outcome::Reconciliation>), Failure> {
-        let (posted, reconciliation) = self.dispatch(api, stages).await?;
+        let (posted, reconciliation) = self.dispatch(api, stages, context).await?;
+        context.reply_url = Some(posted.comment.url.clone());
         self.verify(api, &posted.comment, stages)
             .await
             .map(|stored| (stored, reconciliation))
@@ -27,10 +29,13 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         stages: &impl Stages,
+        context: &mut crate::reply::outcome::RecoveryContext,
     ) -> Result<(ApiComment, Option<crate::reply::outcome::Reconciliation>), Failure> {
         let attempt = PostAttempt::new(self.body);
         let write = api.prepare_post(&self.input.reference, self.target, &attempt)?;
-        match post_stage(stages, &attempt, write).await? {
+        let result = post_stage(stages, &attempt, write).await;
+        context.reply_url = attempt.accepted_url.take();
+        match result? {
             Ok(posted) => Ok((posted, None)),
             Err(error) if error.write_state == crate::reply::outcome::WriteState::Unknown => self
                 .reconcile(api, stages)
@@ -66,7 +71,7 @@ impl Intent<'_> {
             let mut error = Failure::unverified(code, crate::reply::outcome::WriteState::Posted);
 
             error.set_retry_after(cause.and_then(|cause| cause.retry_after_seconds));
-            error.with_url(Some(posted.url.clone()))
+            error
         };
         let stored = stages
             .stage("read_back", read)
