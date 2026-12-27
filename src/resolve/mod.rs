@@ -116,14 +116,7 @@ pub async fn resolve_comment(
     reference: CommentRef<'_>,
     options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
-    let span = debug_span!(
-        "resolve_comment",
-        owner = reference.repo.owner,
-        repo = reference.repo.name,
-        pull_number = reference.pull_number,
-        comment_id = reference.comment_id
-    );
-    async move {
+    in_resolve_span(reference, async move {
         #[cfg(feature = "unstable-rest-resolve")]
         let ResolveOptions {
             transcript,
@@ -162,7 +155,63 @@ pub async fn resolve_comment(
             });
         }
         result
-    }
-    .instrument(span)
+    })
     .await
+}
+
+/// Scope one resolution to its polls so unrelated tasks cannot inherit its span.
+async fn in_resolve_span<T>(reference: CommentRef<'_>, operation: impl Future<Output = T>) -> T {
+    let span = debug_span!(
+        "resolve_comment",
+        owner = reference.repo.owner,
+        repo = reference.repo.name,
+        pull_number = reference.pull_number,
+        comment_id = reference.comment_id
+    );
+    operation.instrument(span).await
+}
+
+#[cfg(test)]
+mod span_tests {
+    //! Interleave two futures to check span isolation at suspension points.
+
+    use super::{CommentRef, RepoInfo, in_resolve_span};
+    use tracing::Span;
+
+    #[tokio::test]
+    async fn suspended_resolution_leaves_the_sibling_outside_its_span() {
+        let _subscriber = tracing::subscriber::set_default(tracing_subscriber::registry());
+        let repo = RepoInfo {
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        let reference = CommentRef {
+            repo: &repo,
+            pull_number: 83,
+            comment_id: 1,
+        };
+        let (release, suspended) = tokio::sync::oneshot::channel();
+        let operation = in_resolve_span(reference, async {
+            let parent = Span::current();
+            assert_eq!(
+                parent.metadata().map(tracing::Metadata::name),
+                Some("resolve_comment"),
+                "resolution must enter its named span"
+            );
+            suspended.await.expect("sibling releases resolution");
+            assert_eq!(
+                Span::current().id(),
+                parent.id(),
+                "resumption must restore the original span"
+            );
+        });
+        let sibling = async {
+            assert!(
+                Span::current().is_none(),
+                "sibling inherited the suspended resolution"
+            );
+            release.send(()).expect("resolution must be waiting");
+        };
+        tokio::join!(biased; operation, sibling);
+    }
 }

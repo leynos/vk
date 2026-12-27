@@ -415,6 +415,13 @@ declared default is not the one the command uses.
   Replace it when an OrthoConfig release generates the document, including
   positional operands, from the derive alone.
 
+### Resolve tracing
+
+Only the resolve coordinator uses `in_resolve_span`. It instruments the entire
+operation so lookup, reply and resolution inherit the comment span while the
+future is polled. Holding a span guard across an await would also attribute
+unrelated work on the same executor thread to that comment.
+
 ### REST resolve client
 
 REST review-comment replies use octocrab through its raw `_post` route. The
