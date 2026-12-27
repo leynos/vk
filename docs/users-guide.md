@@ -197,6 +197,11 @@ checks the stored comment. It leaves the thread open. Support for deleted users
 and mannequins still awaits live verification. An unusable author cannot be
 mentioned.
 
+If the connection drops while reading a successful identity check, `vk reply`
+reports `response_read_failed`. A response body exceeding one MiB at this step
+reports `response_too_large`. A known refusal such as HTTP 403 takes precedence
+over a failed read. In each case the command stops before posting.
+
 Set up a [dedicated credential](github-token.md) and add this table to
 `$XDG_CONFIG_HOME/vk/config.toml` or, when that variable is unset,
 `$HOME/.config/vk/config.toml`. Replace the example login with the account that
