@@ -310,19 +310,28 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::removed(DiffSide::Left, 7, "7|-old")]
-    #[case::added(DiffSide::Right, 9, "9|+new")]
+    #[case::removed(DiffSide::Left, 37, "37|-old", 8)]
+    #[case::added(DiffSide::Right, 39, "39|+new", 6)]
     fn render_lines_adjacent_to_newline_marker(
         #[case] side: DiffSide,
         #[case] line: i32,
         #[case] expected: &str,
+        #[case] rows: usize,
     ) {
         let comment = ReviewComment {
-            diff_hunk: "@@ -7 +9 @@\n-old\n\\ No newline at end of file\n+new".into(),
+            diff_hunk: format!(
+                "@@ -7,31 +9,31 @@\n{}-old\n\\ No newline at end of file\n+new",
+                " context\n".repeat(30)
+            ),
             original_line: Some(line),
             ..ReviewComment::default()
         };
         let rendered = format_comment_diff(&comment, side).expect("render both file endings");
+        assert_eq!(
+            rendered.lines().count(),
+            rows,
+            "expected five lines before {expected}: {rendered}"
+        );
         assert!(
             rendered.contains(expected),
             "missing {expected} in {rendered}"
