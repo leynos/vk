@@ -1,0 +1,35 @@
+//! Regression cases for preserving Markdown through terminal rendering.
+
+use super::*;
+
+#[rstest]
+#[case("See <https://example.com>.", "<https://example.com>")]
+#[case("Email <mona@example.com>.", "<mona@example.com>")]
+#[case(
+    r#"[label](<https://example.com> "example](title")"#,
+    "https://example.com"
+)]
+#[case("[label](<https://example.com/](path>)", "https://example.com/](path")]
+#[case(
+    "See [the guide][guide].\n\n[guide]: <https://example.com/docs>",
+    "https://example.com/docs"
+)]
+#[case(
+    "[guide]: <https://example.com/docs>\n\nSee [guide] and `X<T>`.",
+    "https://example.com/docs"
+)]
+#[case("[label](<https://example.com>)", "https://example.com")]
+#[case("```\nfirst\n\n\nlast\n```", "first\n\n\nlast")]
+#[case("    first\n\n\n    last", "first\n\n\nlast")]
+fn review_preserves_markdown_literals(#[case] body: &str, #[case] expected: &str) {
+    let mut out = Vec::new();
+    let comment = diff_comment(body, "https://example.com/review");
+    write_formattable(&mut out, &MadSkin::default(), &comment).expect("write comment");
+    let plain = strip_ansi_codes(&String::from_utf8(out).expect("UTF-8 review"));
+    let text = plain
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains(expected), "expected {expected:?} in {text:?}");
+}

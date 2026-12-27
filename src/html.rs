@@ -39,38 +39,46 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
 pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
     let mut label_end = 0;
-    Parser::new(input)
-        .into_offset_iter()
-        .filter_map(move |(event, range)| {
-            // Opening events span the entire link. Only completed children
-            // tell us how far the label extends, including nested images.
-            let start = label_end.max(range.start);
-            if !matches!(event, Event::Start(_)) {
-                label_end = range.end;
-            }
-            // Emit the destination after the label so code spans and images
-            // nested in the label are visited in source order.
-            if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
-                let source = input.get(start..range.end)?;
-                let (_, suffix) = source.split_once("](")?;
-                let destination = suffix.trim_start();
-                return destination
-                    .starts_with('<')
-                    .then_some(range.end - destination.len()..range.end);
-            }
-            matches!(
-                event,
-                Event::Code(_)
-                    | Event::Start(
-                        Tag::CodeBlock(_)
-                            | Tag::Link {
-                                link_type: LinkType::Autolink | LinkType::Email,
-                                ..
-                            }
-                    )
-            )
-            .then_some(range)
-        })
+    let parser = Parser::new(input);
+    // Definitions are separate from the event stream and may precede or
+    // follow their references. Both consumers walk the source forwards.
+    let mut ranges: Vec<_> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(_, definition)| definition.span.clone())
+        .collect();
+    ranges.extend(parser.into_offset_iter().filter_map(move |(event, range)| {
+        // Opening events span the entire link. Only completed children
+        // tell us how far the label extends, including nested images.
+        let start = label_end.max(range.start);
+        if !matches!(event, Event::Start(_)) {
+            label_end = range.end;
+        }
+        // Emit the destination after the label so code spans and images
+        // nested in the label are visited in source order.
+        if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
+            let source = input.get(start..range.end)?;
+            let (_, suffix) = source.split_once("](")?;
+            let destination = suffix.trim_start();
+            return destination
+                .starts_with('<')
+                .then_some(range.end - destination.len()..range.end);
+        }
+        matches!(
+            event,
+            Event::Code(_)
+                | Event::Start(
+                    Tag::CodeBlock(_)
+                        | Tag::Link {
+                            link_type: LinkType::Autolink | LinkType::Email,
+                            ..
+                        }
+                )
+        )
+        .then_some(range)
+    }));
+    ranges.sort_unstable_by_key(|range| range.start);
+    ranges.into_iter()
 }
 
 /// Escape code and link destinations before HTML parsing, retaining its Markdown delimiters.
@@ -217,6 +225,8 @@ mod tests {
     #[rstest::rstest]
     #[case(r#"[label](<https://example.com> "example](title")"#)]
     #[case("[label](<https://example.com/](path>)")]
+    #[case("See [the guide][guide].\n\n[guide]: <https://example.com/docs>")]
+    #[case("[guide]: <https://example.com/docs>\n\nSee [guide] and `X<T>`.")]
     #[case("[label](<https://example.com>)")]
     #[case("[`code`](<https://example.com?a=b&c=d>)")]
     #[case("![alt](<https://example.com/logo>)")]
