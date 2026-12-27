@@ -80,11 +80,15 @@ integration (CI) pipeline.
 > written around a Man-in-the-Middle (MITM) proxy design, and much of the
 > discussion below still describes that aspirational approach. The implemented
 > harness does not proxy or intercept traffic and performs no TLS
-> interception. `start_mitm` in `tests/utils/mod.rs` and `start_mitm_capture`
-> in `tests/utils/capture.rs` start plain hyper loopback stub servers.
-> `vk_cmd` in `tests/utils/command.rs` points the binary at the stub through
+> interception. `start_mitm` in `crates/vk-test-support/src/utils.rs` and
+> `start_mitm_capture`
+> in `crates/vk-test-support/src/capture.rs` start plain hyper loopback stub
+> servers.
+> `vk_cmd` in `crates/vk-test-support/src/command.rs` points the binary at the
+> stub through
 > the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables.
-> The shared listener in `tests/support/scripted_http.rs` accepts handlers
+> The shared listener in `crates/vk-test-support/src/scripted_http.rs` accepts
+> handlers
 > supplied by those wrappers. The process tests run the same listener on a
 > dedicated runtime through `ProcessListener`. The watch model supplies event
 > frames and holds pending requests until cancellation. Async tests call
@@ -277,7 +281,7 @@ API mocking.
 > **Note:** The implemented harness uses loopback stub servers, not a MITM
 > proxy. This section preserves the original MITM-proxy design as background;
 > the stub-server approach that the tests actually use is described at the end
-> of the section and in `tests/utils/mod.rs`.
+> of the section and in `crates/vk-test-support/src/utils.rs`.
 
 To create a truly hermetic test suite for a network-dependent application like
 `vk`, it is imperative to isolate it from the actual network. Making live calls
@@ -310,13 +314,13 @@ lightweight MITM proxy written in Rust.[^11]
 ### What the implemented harness does instead
 
 The tests point `vk` directly at a local stub server. Despite their historical
-names, `start_mitm` in `tests/utils/mod.rs` and `start_mitm_capture` in
-`tests/utils/capture.rs` bind a plain hyper server to a loopback port and
-dispatch each request to a shared response handler. The `vk_cmd` helper in
-`tests/utils/command.rs` sets the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL`
-environment variables so the binary sends its requests to that stub server. No
-proxying or TLS interception occurs, and the shared listener uses modern
-`hyper` directly.
+names, `start_mitm` in `crates/vk-test-support/src/utils.rs` and
+`start_mitm_capture` in `crates/vk-test-support/src/capture.rs` bind a plain
+hyper server to a loopback port and dispatch each request to a shared response
+handler. The `vk_cmd` helper in `crates/vk-test-support/src/command.rs` sets the
+`GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables so the binary
+sends its requests to that stub server. No proxying or TLS interception occurs,
+and the shared listener uses modern `hyper` directly.
 
 ### Use the shared scripted server
 
@@ -357,11 +361,12 @@ async fn records_graphql_requests() {
 }
 ```
 
-A command test may use `tests/utils/mod.rs` for a mutable response handler or
-`tests/utils/capture.rs` when it needs a raw request body. Both delegate
-listener lifetime and connection cleanup to the shared server. Stalled,
-truncated, and over-sized responses have separate helpers because those failure
-modes require a particular socket or body behaviour.
+A command test may use `crates/vk-test-support/src/utils.rs` for a mutable
+response handler or `crates/vk-test-support/src/capture.rs` when it needs a raw
+request body. Both delegate listener lifetime and connection cleanup to the
+shared server. Stalled, truncated, and over-sized responses have separate
+helpers because those failure modes require a particular socket or body
+behaviour.
 
 ### Managing and Using Mock API Fixtures
 

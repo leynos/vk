@@ -73,6 +73,16 @@ jobs:
           cranelift: 'true'
       - name: Lint
         run: make lint
+      - name: Build the GraphQL library without the application
+        run: |
+          cargo build --locked --package vk-graphql --lib
+          dependencies=$(cargo tree --locked -p vk-graphql --edges normal --prefix none)
+          if grep -E '^(vk|vk-test-support|clap|ortho_config) ' <<< "$dependencies"; then
+            echo "GraphQL must build independently of the CLI and its test fixtures" >&2
+            exit 1
+          fi
+      - name: Exercise the standalone GraphQL consumer
+        run: cargo run --locked --package vk-graphql --example consumer
       - name: Generate coverage
         uses: leynos/shared-actions/.github/actions/generate-coverage@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         env:

@@ -461,9 +461,9 @@ the ledger is a cooperative admission mechanism, not an exact remote
 transaction counter. Honour primary resets and secondary cooldowns
 separately.[^R4]
 
-The shared classifier in `src/github_rate_limit.rs` interprets GitHub's
-rate-limit status, message, and `Retry-After` header. Watch keeps ownership of
-ledger admission and cooldown decisions.
+The shared classifier in `crates/vk-graphql/src/github_rate_limit.rs`
+interprets GitHub's rate-limit status, message, and `Retry-After` header. Watch
+keeps ownership of ledger admission and cooldown decisions.
 
 Apply the same accounting to startup, subscription control, reconnect
 reconciliation, final checks, and diagnostics. The credential helper accounts
@@ -830,7 +830,7 @@ receiver, event relay, or shared PR-observer service.
 [^R17]: [OrthoConfig released 0.12.0 roadmap](https://github.com/leynos/ortho-config/blob/v0.12.0/docs/roadmap.md)
     and
     [inspected main roadmap](https://github.com/leynos/ortho-config/blob/1acf94fe99d2d6d0cff783b7c247ed256dd20cd9/docs/roadmap.md).
-[^R18]: [VK transport](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/transport.rs)
+[^R18]: [VK transport](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/crates/vk-graphql/src/transport.rs)
     and
     [response wrapper](https://github.com/leynos/vk/blob/38e2328d556823c5d49b186205eae7fe892c060a/src/api/client/http.rs).
 [^R19]: [agent-helper-scripts #339](https://github.com/leynos/agent-helper-scripts/issues/339).

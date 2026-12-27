@@ -14,11 +14,9 @@ use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[path = "utils/command.rs"]
-mod command;
-mod utils;
 use command::vk_cmd;
 use utils::start_mitm;
+use vk_test_support::{command, utils};
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -52,6 +50,7 @@ async fn run_with_stdout(command: &'static str, stdout: Stdio) -> TestResult<(Ou
             _ => unreachable!("the test table names a supported command"),
         };
         vk_cmd(address)
+            .expect("locate vk")
             .arg(command)
             .arg(reference)
             .stdout(stdout)

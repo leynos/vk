@@ -17,7 +17,8 @@ async fn partial_response_diagnostics(
         "data": {"repository": {"pullRequest": null}},
         "errors": [{"type":kind,"path":["repository","pullRequest"],"message":"unavailable"}]
     });
-    set_sequential_responder(&handler, vec![response.to_string(); 6]);
+    set_sequential_responder(&handler, vec![response.to_string(); 6])
+        .expect("install sequential response script");
     let output = task::spawn_blocking(move || {
         let dir = tempfile::tempdir().expect("create config sandbox");
         isolated_vk_cmd(addr)

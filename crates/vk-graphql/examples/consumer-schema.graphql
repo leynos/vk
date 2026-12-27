@@ -1,0 +1,16 @@
+schema { query: Query }
+
+type Query {
+  greeting: String!
+  catalogue(after: String): Entry!
+}
+
+type Entry {
+  name: String!
+  pageInfo: PageInfo!
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}

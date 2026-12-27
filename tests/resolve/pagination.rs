@@ -147,6 +147,7 @@ async fn run_resolve_flow(pages: Vec<Page>, expected_posts: usize) {
     let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
         isolated_vk_command(addr, sandbox.path())
+            .expect("locate vk")
             .args(["resolve", "https://github.com/o/r/pull/83#discussion_r1"])
             .assert()
             .success()

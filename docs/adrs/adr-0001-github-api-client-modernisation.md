@@ -11,6 +11,8 @@ Amended by ADR-0008 (2026-12-26).
 
 Amended by ADR-0009 (2026-12-26).
 
+Amended by ADR-0011 (2026-12-26).
+
 ## Date
 
 2026-07-09.
@@ -195,3 +197,8 @@ transport and code-generation decisions remain in effect.
 ADR-0009 replaces the historical retry classification with typed HTTP and
 transport failures and forbids replay of an ambiguous mutation. The earlier
 behaviour-preservation constraint remains a record of the transport migration.
+
+[ADR 0011](adr-0011-separate-command-and-graphql-crates.md) moves the protocol
+executor, traversal and Hyper adapter into a private workspace package. Query
+documents, schema selection and credential policy remain with the consuming
+application.

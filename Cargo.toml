@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/vk-test-support", "crates/vk-graphql"]
+default-members = [".", "crates/vk-test-support", "crates/vk-graphql"]
+resolver = "3"
+
 [package]
 name = "vk"
 version = "0.5.0"
@@ -9,10 +14,10 @@ readme = "README.md"
 repository = "https://github.com/leynos/vk"
 
 [dependencies]
+vk-graphql = { path = "crates/vk-graphql", version = "0.1.0" }
 clap = { version = "4.5.47", features = ["derive"] }
 serde = { version = "1.0.196", features = ["derive"] }
 serde_json = "1.0.113"
-serde_path_to_error = "0.1.17"
 # `signal` lets `vk watch` turn Ctrl-C and SIGTERM into a cancelled
 # observation with its own exit code instead of an abrupt death.
 tokio = { version = "1.36.0", features = [
@@ -32,22 +37,14 @@ regex = "1.10.3"
 # (see `src/fs_access.rs`); the crate is already in the lock file.
 cap-std = "4.0"
 fd-lock = "4.0.4"
-diffy = "0.5.1"
 chrono = { version = "0.4.42", features = ["serde", "clock"] }
 graphql_client = "0.16"
-# Parse operation documents before deciding whether an ambiguous POST may retry.
-graphql-parser = "0.4.1"
-anyhow = "1.0"
-backon = "1.5.2"
 html5ever = "0.35.0"
 futures = "0.3"
 httpdate = "1.0.3"
 http = "1"
-# GraphQL transport stack (replaces reqwest). `hyper-util`'s legacy pooled
-# client over a `hyper-rustls` connector reproduces the connection pooling and
-# rustls TLS that reqwest supplied. The `server` feature on `hyper-util` and
-# the plain `hyper`/`http-body-util` crates are also exercised by the
-# integration tests, so a single runtime entry covers both uses.
+# The application also uses Hyper for watch and reply, and serves loopback
+# requests in integration tests. The protocol package owns its TLS connector.
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = [
     "client-legacy",
@@ -55,18 +52,7 @@ hyper-util = { version = "0.1", features = [
     "tokio",
     "server",
 ] }
-# webpki-roots + ring matches reqwest's `rustls-tls` feature, which expands to
-# `rustls-tls-webpki-roots` (Mozilla's bundled roots) with the ring provider;
-# see docs/adrs/adr-0001-github-api-client-modernisation.md. Defaults are disabled to
-# keep aws-lc-rs out of the graph so ring remains the sole crypto provider.
-hyper-rustls = { version = "0.27", default-features = false, features = [
-    "ring",
-    "webpki-roots",
-    "http1",
-    "tls12",
-] }
 http-body-util = "0.1"
-hyper-timeout = "0.5.2"
 markup5ever_rcdom = "0.35.0"
 metrics = "0.24.6"
 metrics-util = { version = "0.20.4", default-features = false, features = ["debugging"] }
@@ -81,7 +67,6 @@ octocrab = { version = "~0.54", default-features = false, features = [
     "timeout",
 ] }
 ortho_config = "0.12.0"
-base64 = "0.23.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
@@ -104,6 +89,7 @@ yaml = ["ortho_config/yaml"]
 unstable-rest-resolve = []
 
 [dev-dependencies]
+vk-test-support = { path = "crates/vk-test-support", version = "0.1.0" }
 # Reads the workflow files the workflow contracts assert against. A
 # maintained fork of serde_yaml, and the crate the estate's other Rust
 # workflow contracts already use, so the parse behaves the same here.
@@ -136,7 +122,10 @@ pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }-v{ versio
 bin-dir = "{ name }-{ target }-v{ version }/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 
-[lints.clippy]
+[lints]
+workspace = true
+
+[workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 trivially_copy_pass_by_ref = "warn"
 missing_docs_in_private_items = "deny"
@@ -196,14 +185,14 @@ missing_panics_doc = "deny"
 error_impl_error   = "deny"
 result_large_err   = "deny"
 
-[lints.rust]
+[workspace.lints.rust]
 unknown_lints = "deny"
 renamed_and_removed_lints = "deny"
 unsafe_code = "forbid"
 unexpected_cfgs = "deny"
 missing_docs = "deny"
 
-[lints.rustdoc]
+[workspace.lints.rustdoc]
 missing_crate_level_docs = "deny"
 broken_intra_doc_links = "deny"
 private_intra_doc_links = "deny"

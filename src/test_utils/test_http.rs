@@ -11,7 +11,7 @@ pub struct TestClient {
     /// Client targeting the scripted server.
     pub client: GraphQLClient,
     /// Server task to abort after the test.
-    pub join: vk::test_utils::scripted_http::Listener,
+    pub join: vk_test_support::scripted_http::Listener,
     /// Number of received HTTP requests.
     pub hits: Arc<AtomicUsize>,
     /// Parsed JSON request bodies in arrival order.

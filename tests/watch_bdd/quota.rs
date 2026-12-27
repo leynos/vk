@@ -43,6 +43,7 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
         world
             .sandbox
             .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
+            .expect("locate vk")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -68,7 +69,7 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
         .expect("the watch is still held")
         .wait_with_output()
         .expect("collect vk output");
-    world.run = Some(WatchRun::from_output(output));
+    world.run = Some(WatchRun::from_output(output).expect("decode watch output"));
 }
 
 /// Kills and reaps a watch that a failed step leaves running, which dropping
@@ -101,7 +102,7 @@ fn timed_out_blocked_on(world: &RefCell<World>, reason: &str) {
     let world = world.borrow();
     let run = world.last_run();
     assert_eq!(run.stdout, "", "a timeout is not a result: {run:?}");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         (
             field(&document, "code").as_str(),

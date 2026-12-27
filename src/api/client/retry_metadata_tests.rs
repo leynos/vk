@@ -1,20 +1,19 @@
-//! Metadata retention for a prompt GraphQL authentication failure.
+//! Failed response metadata at the direct GraphQL client boundary.
 
-use super::port::GraphQlRequest;
-use super::request_loop::{NoopObserver, run_payload_once};
 use super::retry_body_tests::failed_body;
 use super::tests::{create_test_server, payload_for};
+use bytes::Bytes;
+use http_body_util::Full;
 use hyper::{Response, StatusCode};
 use serde_json::Value;
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration as StdDuration, SystemTime};
 use tokio::time::Duration;
-
-use super::port::GraphQlHttpResponse;
-use super::request_loop::{ResponseObserver, SingleAttemptError};
-use bytes::Bytes;
-use http_body_util::Full;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use vk_graphql::{
+    GraphQlHttpResponse, GraphQlRequest, NoopObserver, ResponseObserver, SingleAttemptError,
+    run_payload_once,
+};
 
 /// Slow observer that makes retry classification follow a visible wait.
 struct SlowObserver;
@@ -47,7 +46,8 @@ async fn stalled_401_exposes_headers_without_waiting_for_its_body() {
     });
     client.retry.request_timeout = Duration::from_secs(2);
     let observed = SystemTime::UNIX_EPOCH + StdDuration::from_secs(1_700_000_000);
-    client.transport.wall_time = || SystemTime::UNIX_EPOCH + StdDuration::from_secs(1_700_000_000);
+    let client =
+        client.with_wall_time(|| SystemTime::UNIX_EPOCH + StdDuration::from_secs(1_700_000_000));
     let payload = payload_for("PromptAuth");
     let result: Result<(Value, _), _> = tokio::time::timeout(
         Duration::from_millis(500),
@@ -140,8 +140,8 @@ async fn delayed_wait(case: DelayedWaitCase) -> (crate::api::GraphQlError, usize
                 .expect("valid delayed response"),
         )
     });
-    client.transport.wall_time = body_wall_time;
     client.retry.attempts = 0;
+    let client = client.with_wall_time(body_wall_time);
     let error = client
         .run_payload::<Value>(&payload_for("DelayedWait"), "DelayedWait")
         .await
@@ -184,7 +184,7 @@ async fn absolute_wait_uses_clock_after_response_observer() {
     use std::sync::atomic::Ordering;
 
     OBSERVER_CLOCK_READS.store(0, Ordering::SeqCst);
-    let (mut client, listener, requests) = create_test_server(|_| async {
+    let (client, listener, requests) = create_test_server(|_| async {
         Ok::<_, Infallible>(
             Response::builder()
                 .status(StatusCode::TOO_MANY_REQUESTS)
@@ -194,7 +194,7 @@ async fn absolute_wait_uses_clock_after_response_observer() {
                 .expect("valid rate-limited response"),
         )
     });
-    client.transport.wall_time = observer_wall_time;
+    let client = client.with_wall_time(observer_wall_time);
     let payload = payload_for("ObservedWait");
     let error: SingleAttemptError<_> = run_payload_once::<_, _, Value>(
         &client.transport,

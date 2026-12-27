@@ -5,15 +5,8 @@ use cap_std::fs::Dir;
 use serde_json::Value;
 use std::path::Path;
 
-#[path = "../utils/mod.rs"]
-pub mod utils;
-
-#[path = "../utils/capture.rs"]
-pub(super) mod capture;
-#[path = "../utils/command.rs"]
-mod command;
-#[path = "../utils/sequential.rs"]
-mod sequential;
+pub(super) use vk_test_support::capture;
+use vk_test_support::{command, sequential, utils};
 
 pub use super::assert_requests::set_sequential_responder_with_assert;
 pub use capture::start_mitm_capture;
@@ -21,8 +14,7 @@ pub use command::vk_cmd;
 pub use sequential::set_sequential_responder;
 pub use utils::start_mitm;
 
-#[path = "../support/git_fixture.rs"]
-mod git_fixture;
+use vk_test_support::git_fixture;
 
 /// A temporary Git repository with configurable `HEAD` and `FETCH_HEAD`.
 pub struct GitRepoWithFetchHead {

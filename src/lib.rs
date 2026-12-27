@@ -1,15 +1,12 @@
-//! Library exports for integration tests.
+//! Shared CLI types and terminal presentation for the VK executable and its consumers.
 //!
-//! Exposes the CLI argument structures so external tests can
-//! invoke configuration merging helpers.
+//! The executable owns command dispatch and process effects. Consumers of this
+//! library parse the same argument types as the executable.
 
 pub mod banners;
-#[path = "bool_predicates_lib.rs"]
-pub mod bool_predicates;
+mod bool_predicates;
 pub mod cli_args;
 pub mod html;
 pub mod icons;
-#[path = "test_utils_env.rs"]
-pub mod test_utils;
 
 pub use cli_args::{GlobalArgs, IssueArgs, PrArgs};

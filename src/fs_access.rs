@@ -10,7 +10,7 @@
 //! `ambient_authority`, with one exception: `LedgerStore::peek` in
 //! `watch/budget/store.rs` opens the ledger directory directly so a reader
 //! without the lock sees one complete ledger. Integration-test helpers in
-//! `tests/support/capfs.rs` and the quota tests call it too. The helpers do not
+//! `crates/vk-test-support/src/capfs.rs` and the quota tests call it too. The helpers do not
 //! confine a path to a preselected root: each acquires authority over whichever
 //! parent it is given.
 //!

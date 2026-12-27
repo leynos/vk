@@ -198,22 +198,20 @@ When the reference includes a `#discussion_r<ID>` fragment, the command fetches
 all threads, including resolved ones, and selects the one containing the
 specified comment, trimming the thread so printing begins with that entry.
 
-Networking logic resides in [src/api/mod.rs](../src/api/mod.rs). It exports
-`GraphQLClient`, `Endpoint`, `Token`, `PreparedTranscript`, `RetryConfig`,
-`GraphQlError`, and `PageInfo`. `GraphQLClient::new`, `with_endpoint`, and
-`with_endpoint_retry` construct clients with the standard or an explicit
-endpoint and retry settings. They accept a prepared transcript sink and perform
-no file I/O. The command assembly validates credentials before opening the
-optional sink, then injects it and the bounded attempt metrics recorder.
-Internal callers can supply their own attempt recorder through
-`ClientRecording` when assembling a client from validated parts. Its public
-`run_operation` method accepts a `graphql_client::GraphQLQuery` operation and
-its generated variables; named operation documents under `graphql/` are checked
-against the vendored schema at compile time. Internal consumers use the
-`run_operation_as` and `paginate_operation_as` boundaries when a hand-written
-response target or cursor pagination is needed. Paginated operations implement
-`CursorVariables`, and traversal stops at 1,000 pages or on the first error,
-discarding accumulated items when an error occurs.
+The `vk-graphql` workspace crate owns typed GraphQL execution. Networking
+composition resides in [src/api/mod.rs](../src/api/mod.rs). The command
+assembly validates credentials before opening an optional transcript, then
+passes the prepared sink and bounded attempt metrics recorder to
+`GraphQLClient::from_parts`. Internal callers can select a different attempt
+recorder through `ClientRecording` while assembling a client from validated
+inputs. Construction performs no file I/O. The client's `run_operation` method
+accepts a `graphql_client::GraphQLQuery` operation and its generated variables;
+named operation documents under `graphql/` are checked against the vendored
+schema at compile time. Internal consumers use `run_operation_as` and
+`paginate_operation_as` when a hand-written response target or cursor
+pagination is needed. Paginated operations implement `CursorVariables`, and
+traversal stops at 1,000 pages or on the first error, discarding accumulated
+items when an error occurs.
 
 The GraphQL client owns its request, response, and pagination error types.
 `GraphQlError` distinguishes construction, transport, timeout, body limit, HTTP
@@ -228,51 +226,55 @@ both data and errors, the client returns the structured errors and records that
 partial data was discarded; its displayed diagnostic omits the raw body excerpt
 from diagnostics and retry traces, even when the problem list is malformed.
 Data presence is checked independently of problem decoding. HTTP failure
-excerpts are limited to plain text without JSON delimiters and complete GraphQL
-response objects without data. A prefix, including an HTML wrapper, cannot turn
-a malformed envelope into a printable excerpt. The retry policy matches typed
-cases. The command layer alone converts `GraphQlError` to `VkError` in
-`src/graphql_error_adapter.rs`; `src/error.rs` owns the command error type.
+excerpts are limited to plain text without JSON or HTML delimiters and complete
+GraphQL response objects without data. A prefix, including an HTML wrapper,
+cannot turn a malformed envelope into a printable excerpt. The retry policy
+matches typed cases. The command layer alone converts `GraphQlError` to
+`VkError` in `src/graphql_error_adapter.rs`; `src/error.rs` owns the command
+error type.
 
-`PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
-former validates a page's next cursor; the latter rejects repeated cursors.
-`PaginationError` distinguishes a missing cursor, a repeated cursor, and the
-1,000-page bound. `traverse_pages` owns those invariants for collecting
-operations and early-exit branch or thread lookups; the visitor can stop before
-the next cursor is checked. Feature wire adapters treat nullable repository,
-pull request, and issue nodes as `MissingResource` values before mapping their
-response into domain data. These resource fields require a wire key: explicit
-`null` means a missing resource, while an omitted key is malformed response
-data. Review-thread and comment node lists must also be complete before an
-explicit discussion can be reported missing. A null list or entry makes the
-search inconclusive and exits 1. A comment node without `fullDatabaseId` is
-also inconclusive. A complete empty list can establish absence and exits 3 for
-an explicit target. The resolver applies the same rule across all fetched
-pages; it never sends a mutation after an inconclusive lookup.
+`PageInfo` and `CursorHistory` live together under
+`crates/vk-graphql/src/pagination.rs`. The former validates a page's next
+cursor; the latter rejects repeated cursors. `PaginationError` distinguishes a
+missing cursor, a repeated cursor, and the 1,000-page bound. `traverse_pages`
+owns those invariants for collecting operations and early-exit branch or thread
+lookups; the visitor can stop before the next cursor is checked. Feature wire
+adapters treat nullable repository, pull request, and issue nodes as
+`MissingResource` values before mapping their response into domain data. These
+resource fields require a wire key: explicit `null` means a missing resource,
+while an omitted key is malformed response data. Review-thread and comment node
+lists must also be complete before an explicit discussion can be reported
+missing. A null list or entry makes the search inconclusive and exits 1. A
+comment node without `fullDatabaseId` is also inconclusive. A complete empty
+list can establish absence and exits 3 for an explicit target. The resolver
+applies the same rule across all fetched pages; it never sends a mutation after
+an inconclusive lookup.
 
 Requests are sent through a one-attempt transport port
-([src/api/client/port.rs](../src/api/client/port.rs)); the direct Hyper adapter
-([src/api/client/transport.rs](../src/api/client/transport.rs)) uses rustls
-with Mozilla's webpki roots; this replaces the former `reqwest` client. The
-total-request timeout spans both sending the request and collecting the
-response body. Unlike the previous client, this transport supports neither
+([crates/vk-graphql/src/port.rs](../crates/vk-graphql/src/port.rs)); the
+direct Hyper adapter
+([crates/vk-graphql/src/transport.rs](../crates/vk-graphql/src/transport.rs))
+uses rustls with Mozilla's webpki roots; this replaces the former `reqwest`
+client. The total-request timeout spans both sending the request and collecting
+the response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
 
-`src/github_rate_limit.rs` owns GitHub's shared rate-limit interpretation for
-GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
-body, and observation time. It has no transport or credential dependency.
-Adapters may call it after a response arrives, then apply their own policy.
-GraphQL uses a bounded server-directed retry or reports the delay, watch
-updates its allowance and stream pause, and reply stops after a refused write.
-A 403 without a rate-limit signal remains a permission refusal. `Retry-After`
-accepts seconds and HTTP dates, with the reset time as a fallback only for
-primary limits. A primary message also identifies the allowance when the
-remaining header is absent. Watch uses one deadline for the response head and
-bounded body. Its HTTP collector keeps definitive rate-limit headers when the
-body fails. Reply can refine a 429 with an otherwise ambiguous reset before the
-write deadline expires. ADR 0008 records the shared interpretation and amends
-ADR 001's historical retry-preservation constraint for explicit rate limits.
+`crates/vk-graphql/src/github_rate_limit.rs` owns GitHub's shared rate-limit
+interpretation for GraphQL, `vk watch`, and `vk reply`. It accepts a status,
+headers, bounded body, and observation time. It has no transport or credential
+dependency. Adapters may call it after a response arrives, then apply their own
+policy. GraphQL uses a bounded server-directed retry or reports the delay,
+watch updates its allowance and stream pause, and reply stops after a refused
+write. A 403 without a rate-limit signal remains a permission refusal.
+`Retry-After` accepts seconds and HTTP dates, with the reset time as a fallback
+only for primary limits. A primary message also identifies the allowance when
+the remaining header is absent. Watch uses one deadline for the response head
+and bounded body. Its HTTP collector keeps definitive rate-limit headers when
+the body fails. Reply can refine a 429 with an otherwise ambiguous reset before
+the write deadline expires. ADR 0008 records the shared interpretation and
+amends ADR 001's historical retry-preservation constraint for explicit rate
+limits.
 
 ## Utility
 
@@ -347,6 +349,12 @@ classDiagram
         +fetchReviewThreads(client: GraphQLClient, repo: String, number: Int): [ReviewThread!]!
     }
 ```
+
+The GraphQL executor is an unpublished `vk-graphql` workspace crate. It owns
+the bounded transport, response classification, retry, and cursor traversal.
+Command modules own credentials, transcripts, domain projection, and printing.
+The separate `vk-test-support` development crate owns reusable process
+fixtures. ADR 0011 records these package boundaries.
 
 ## GraphQL Error Handling
 

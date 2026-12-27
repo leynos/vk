@@ -9,10 +9,8 @@ use std::cell::RefCell;
 use rstest::fixture;
 use rstest_bdd_macros::{given, scenario, then, when};
 
-#[path = "support/watch/stub_github.rs"]
-mod stub_github;
-#[path = "support/watch/mod.rs"]
-mod watch_support;
+use vk_test_support::stub_github;
+use vk_test_support::watch_support;
 use watch_support::{PR_URL, field};
 
 #[path = "watch_bdd/context.rs"]
@@ -131,7 +129,7 @@ fn stderr_is_empty(world: &RefCell<World>) {
 #[then("stdout is one result document with verdict {verdict:string}")]
 fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
     let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let document = world.last_run().stdout_document().expect("parse stdout");
     assert_eq!(
         field(&document, "kind"),
         "vk.watch.result",
@@ -184,7 +182,7 @@ fn stdout_is_stream_without_result(world: &RefCell<World>) {
 #[then("the result is for head {head:string}")]
 fn result_is_for_head(world: &RefCell<World>, head: &str) {
     let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let document = world.last_run().stdout_document().expect("parse stdout");
     assert_eq!(
         document.pointer("/target/head_sha"),
         Some(&serde_json::json!(head)),
@@ -221,7 +219,7 @@ fn no_checks_were_read(world: &RefCell<World>) {
 #[then("stderr is one diagnostic document with code {code:string}")]
 fn stderr_is_diagnostic(world: &RefCell<World>, code: &str) {
     let world = world.borrow();
-    let document = world.last_run().stderr_document();
+    let document = world.last_run().stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "kind"),
         "vk.watch.diagnostic",
@@ -237,7 +235,7 @@ fn stderr_is_diagnostic(world: &RefCell<World>, code: &str) {
 #[then("the diagnostic accepts {value:string}")]
 fn diagnostic_accepts(world: &RefCell<World>, value: &str) {
     let world = world.borrow();
-    let document = world.last_run().stderr_document();
+    let document = world.last_run().stderr_document().expect("parse stderr");
     let accepted = field(&document, "accepted")
         .as_array()
         .expect("diagnostic lists accepted values");

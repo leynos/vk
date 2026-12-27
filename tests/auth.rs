@@ -13,10 +13,9 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tokio::time::{Duration, timeout};
 
-#[path = "support/capfs.rs"]
-mod capfs;
-mod utils;
 use utils::start_mitm;
+use vk_test_support::capfs;
+use vk_test_support::utils;
 
 /// GraphQL body with empty threads and reviews.
 const EMPTY_REVIEW_BODY: &str = r#"{

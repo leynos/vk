@@ -27,7 +27,7 @@ impl World {
     /// An empty sandbox with nothing run and no GitHub stand-in.
     pub fn new() -> Self {
         Self {
-            sandbox: WatchSandbox::new(),
+            sandbox: WatchSandbox::new().expect("create watch sandbox"),
             run: None,
             github: None,
             described: None,
@@ -38,7 +38,7 @@ impl World {
     /// Run `vk` with whitespace-separated `arguments`.
     pub fn invoke(&mut self, arguments: &[&str]) {
         self.run = Some(self.stream_close_gate.as_ref().map_or_else(
-            || self.sandbox.run(arguments),
+            || self.sandbox.run(arguments).expect("run vk watch"),
             |gate| self.run_until_started(arguments, gate),
         ));
     }
@@ -48,6 +48,7 @@ impl World {
         let mut child = self
             .sandbox
             .command(arguments)
+            .expect("locate vk")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -73,15 +74,15 @@ impl World {
             "the stream remains attached through the first record: {record}"
         );
         output.stdout = bytes;
-        WatchRun::from_output(output)
+        WatchRun::from_output(output).expect("decode watch output")
     }
 
     /// The GitHub stand-in, started and configured on first use.
     pub fn github(&mut self) -> &StubGitHub {
         let sandbox = &self.sandbox;
         self.github.get_or_insert_with(|| {
-            let github = StubGitHub::start();
-            github.configure(sandbox);
+            let github = StubGitHub::start().expect("start GitHub stub");
+            github.configure(sandbox).expect("configure watch host");
             github
         })
     }

@@ -1,7 +1,7 @@
 //! Script the GraphQL responses in the order the command should request them.
 
 use serde_json::{Value, json};
-use vk::test_utils::scripted_http::ScriptedReply;
+use vk_test_support::scripted_http::ScriptedReply;
 
 /// A complete first-page comment that can lead to another comment page.
 fn review_comment() -> Value {

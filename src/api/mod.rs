@@ -1,22 +1,15 @@
-//! GraphQL client utilities and pagination helpers.
-//!
-//! The API module exposes a [`GraphQLClient`] for issuing typed
-//! `graphql_client` operations, with cursor pagination driven through the
-//! [`CursorVariables`] trait.
+//! Application adapters that supply credentials and transcript policy to the executor.
 
 pub(crate) mod client;
 pub(crate) mod deserialize;
-mod error;
-mod pagination;
-mod retry;
 pub(crate) mod scalars;
 
-pub(crate) use client::TransportFailure;
-pub(crate) use client::build_graphql_client;
-pub use client::{Endpoint, GraphQLClient, PreparedTranscript, Token};
-pub use error::{EnvelopeKind, GraphQlError, GraphQlProblem, HttpGraphQlDetails, PaginationError};
 #[cfg(test)]
-pub(crate) use pagination::MAX_PAGES;
-pub use pagination::PageInfo;
-pub(crate) use pagination::{CursorHistory, CursorVariables, traverse_pages};
-pub use retry::RetryConfig;
+pub use client::PreparedTranscript;
+pub(crate) use client::{GraphQLClient, build_graphql_client};
+pub(crate) use vk_graphql::{
+    CursorVariables, Endpoint, GraphQlError, GraphQlProblem, PageInfo, PaginationError,
+    TransportFailure, traverse_pages,
+};
+#[cfg(test)]
+pub(crate) use vk_graphql::{MAX_PAGES, RetryConfig};

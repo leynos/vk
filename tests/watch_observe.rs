@@ -10,11 +10,9 @@ use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 
-#[path = "support/watch/stub_github.rs"]
-mod stub_github;
-#[path = "support/watch/mod.rs"]
-mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub};
+use vk_test_support::stub_github;
+use vk_test_support::watch_support;
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
 #[path = "watch_observe/events.rs"]
@@ -52,15 +50,15 @@ impl Harness {
             .into_iter()
             .chain(options.iter().copied())
             .collect();
-        self.sandbox.run(&arguments)
+        self.sandbox.run(&arguments).expect("run scripted watch")
     }
 }
 
 #[fixture]
 fn harness() -> Harness {
-    let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
-    github.configure(&sandbox);
+    let sandbox = WatchSandbox::new().expect("create sandbox");
+    let github = StubGitHub::start().expect("start GitHub stub");
+    github.configure(&sandbox).expect("configure host");
     Harness { sandbox, github }
 }
 
@@ -94,7 +92,7 @@ fn checks_that_pass_exit_zero_with_one_result_document(harness: Harness) {
     );
     assert_snapshot!(
         "watch_result_satisfied",
-        without_timestamp(run.stdout_document())
+        without_timestamp(run.stdout_document().expect("parse stdout"))
     );
     let requests = harness.github.requests();
     assert!(
@@ -145,7 +143,7 @@ fn a_failure_on_a_later_page_fails_the_verdict(harness: Harness) {
     let run = harness.watch(&["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 1, "failed checks exit with 1: {run:?}");
-    let document = run.stdout_document();
+    let document = run.stdout_document().expect("parse stdout");
     assert_eq!(
         field(&document, "verdict"),
         "failed",
@@ -195,7 +193,8 @@ fn a_moved_head_is_superseded_even_when_it_passes(
     );
     assert_snapshot!(
         "watch_superseded",
-        serde_json::to_string_pretty(&run.stderr_document()).expect("document renders")
+        serde_json::to_string_pretty(&run.stderr_document().expect("parse stderr"))
+            .expect("document renders")
     );
 }
 
@@ -212,7 +211,7 @@ fn a_personal_token_in_the_environment_is_never_sent(mut harness: Harness) {
         "an App that is not installed exits with 3: {run:?}"
     );
     assert_eq!(run.stdout, "", "nothing is written to stdout");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "app_not_installed",
@@ -243,7 +242,7 @@ fn the_deadline_exits_with_the_last_observation(harness: Harness) {
 
     assert_eq!(run.code, 8, "an expired deadline exits with 8: {run:?}");
     assert_eq!(run.stdout, "", "a timeout is not a result");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "timeout",
@@ -288,12 +287,12 @@ fn the_human_transcript_goes_to_stdout(harness: Harness) {
 
 #[test]
 fn missing_host_configuration_is_a_usage_error() {
-    let sandbox = WatchSandbox::new();
+    let sandbox = WatchSandbox::new().expect("create sandbox");
 
-    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+    let run = sandbox.run(&["watch", PR_URL, "--json"]).expect("run vk");
 
     assert_eq!(run.code, 2, "missing configuration exits with 2: {run:?}");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "host_config_missing",
@@ -319,6 +318,7 @@ fn an_interrupt_exits_with_130_and_one_diagnostic(harness: Harness) {
     let child = harness
         .sandbox
         .command(&["watch", PR_URL, "--json", "--timeout", "60s"])
+        .expect("locate vk")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -338,14 +338,15 @@ fn an_interrupt_exits_with_130_and_one_diagnostic(harness: Harness) {
         .expect("run kill");
     assert!(interrupted.success(), "the interrupt is delivered");
 
-    let run = WatchRun::from_output(child.wait_with_output().expect("collect vk output"));
+    let run = WatchRun::from_output(child.wait_with_output().expect("collect vk output"))
+        .expect("decode watch output");
 
     assert_eq!(
         run.code, 130,
         "an interrupted watch exits with 130: {run:?}"
     );
     assert_eq!(run.stdout, "", "an interrupted watch writes no result");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "interrupted",

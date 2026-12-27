@@ -888,8 +888,9 @@ is `0`, or the error message contains "rate limit" in any letter case. The
 diagnostic gives `retry_after_seconds` from a usable `retry-after` header. Only
 a primary limit can fall back to `x-ratelimit-reset`. Secondary and unspecified
 limits omit the delay when `retry-after` is missing or invalid. The raw error
-text is never echoed. The shared classifier in `src/github_rate_limit.rs`
-accepts decimal seconds or an HTTP date, including surrounding whitespace.
+text is never echoed. The shared classifier in
+`crates/vk-graphql/src/github_rate_limit.rs` accepts decimal seconds or an HTTP
+date, including surrounding whitespace.
 
 After a rate limit the command stops. Wait for the indicated delay before
 retrying.

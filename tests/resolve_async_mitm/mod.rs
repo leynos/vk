@@ -10,7 +10,7 @@ use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use vk::test_utils::scripted_http::serve_loopback;
+use vk_test_support::scripted_http::serve_loopback;
 
 /// Shared asynchronous handler type invoked for each incoming request.
 type AsyncHandler = Arc<

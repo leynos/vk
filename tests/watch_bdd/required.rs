@@ -55,7 +55,7 @@ fn github_reports_a_pass_and_a_failure(world: &RefCell<World>, passed: &str, fai
 #[then("the result selects {selection:string} checks")]
 fn result_selects(world: &RefCell<World>, selection: &str) {
     let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let document = world.last_run().stdout_document().expect("parse stdout");
     assert_eq!(
         field(&document, "selection"),
         selection,

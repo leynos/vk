@@ -16,15 +16,13 @@ use std::{
 };
 use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
 use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK};
-use vk::test_utils::{
+use vk_test_support::{
     assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
 };
 
-#[path = "utils/command.rs"]
-mod command;
-mod utils;
 use command::vk_cmd;
 use utils::{ShutdownHandle as MitmShutdown, start_mitm};
+use vk_test_support::{command, utils};
 
 type RequestHandler = Box<dyn FnMut(&Request<Incoming>) -> Response<Full<Bytes>> + Send>;
 
@@ -76,7 +74,7 @@ async fn pr_empty_state(#[case] extra_args: Vec<&'static str>, #[case] expected_
     let output = expected_output;
 
     tokio::task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = vk_cmd(addr).expect("locate vk");
         cmd.args(["pr", "https://github.com/leynos/shared-actions/pull/42"]);
         for arg in extra_args {
             cmd.arg(arg);
@@ -133,7 +131,7 @@ async fn pr_outputs_banner_when_threads_present() {
     });
 
     tokio::task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = vk_cmd(addr).expect("locate vk");
         cmd.args(["pr", "https://github.com/leynos/shared-actions/pull/42"]);
         let output = cmd.assert().success().get_output().stdout.clone();
         let output_str = String::from_utf8_lossy(&output);
@@ -210,7 +208,7 @@ async fn pr_summarises_multiple_files() {
     });
 
     let stdout = tokio::task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = vk_cmd(addr).expect("locate vk");
         cmd.args(["pr", "https://github.com/leynos/shared-actions/pull/42"]);
         let output = cmd.output().expect("run command");
         assert!(
@@ -271,7 +269,7 @@ async fn setup_mock_server_for_coderabbit_test()
 
 async fn run_cli_and_capture_output(addr: SocketAddr) -> String {
     tokio::task::spawn_blocking(move || {
-        let mut cmd = vk_cmd(addr);
+        let mut cmd = vk_cmd(addr).expect("locate vk");
         cmd.args(["pr", "https://github.com/leynos/netsuke/pull/177"]);
         let output = cmd.output().expect("run command");
         assert!(
@@ -371,7 +369,7 @@ fn extract_coderabbit_comment_section(stdout: &str) -> String {
 
 #[rstest]
 fn invalid_reference_has_no_opening_banner() {
-    let mut command = vk_cmd(SocketAddr::from(([127, 0, 0, 1], 1)));
+    let mut command = vk_cmd(SocketAddr::from(([127, 0, 0, 1], 1))).expect("locate vk");
     let assertion = command
         .args(["pr", "not-a-ref"])
         .assert()

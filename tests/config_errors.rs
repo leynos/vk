@@ -10,8 +10,7 @@ use rstest::{fixture, rstest};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[path = "support/capfs.rs"]
-mod capfs;
+use vk_test_support::capfs;
 
 /// Build a `vk` command whose discovery roots all point at `dir`.
 fn isolated_vk(dir: &Path) -> Command {

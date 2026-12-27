@@ -8,7 +8,7 @@ use rstest_bdd_macros::{given, scenario, then, when};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::process::{Command, Output, Stdio};
-use vk::test_utils::scripted_http::ScriptedServer;
+use vk_test_support::scripted_http::ScriptedServer;
 #[path = "command_bdd/script.rs"]
 mod script;
 use script::script;

@@ -9,8 +9,7 @@ use rstest::rstest;
 use std::net::TcpListener;
 use std::process::Command;
 
-#[path = "support/capfs.rs"]
-mod capfs;
+use vk_test_support::capfs;
 
 /// A value that must never appear in process output.
 const SENTINEL: &str = "credential-sentinel-7f3a";

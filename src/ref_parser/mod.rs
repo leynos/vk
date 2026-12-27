@@ -90,12 +90,7 @@ impl<'a> From<&'a str> for DefaultRepo<'a> {
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::parse_repo_str;
-/// let repo = parse_repo_str("owner/repo").expect("valid owner/repo string");
-/// assert_eq!(repo.owner, "owner");
-/// assert_eq!(repo.name, "repo");
-/// ```
+/// For example, `owner/repo` selects repository `repo` under `owner`.
 pub fn parse_repo_str(repo: &str) -> Option<RepoInfo> {
     let re = GITHUB_RE.as_ref().ok()?;
     let Some(caps) = re.captures(repo) else {
@@ -135,16 +130,7 @@ fn parse_short_repo(repo: &str) -> Option<RepoInfo> {
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::parse_issue_reference;
-/// let (repo, number) = parse_issue_reference(
-///     "https://github.com/owner/repo/issues/42",
-///     None,
-/// ).expect("valid issue URL");
-/// assert_eq!(repo.owner, "owner");
-/// assert_eq!(repo.name, "repo");
-/// assert_eq!(number, 42);
-/// ```
+/// An issue URL supplies the repository and issue number.
 ///
 /// # Errors
 ///
@@ -173,16 +159,7 @@ pub fn parse_issue_reference<'a>(
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::parse_pr_reference;
-/// let (repo, number) = parse_pr_reference(
-///     "https://github.com/owner/repo/pull/42",
-///     None,
-/// ).expect("valid PR URL");
-/// assert_eq!(repo.owner, "owner");
-/// assert_eq!(repo.name, "repo");
-/// assert_eq!(number, 42);
-/// ```
+/// A pull request URL supplies the repository and pull request number.
 ///
 /// # Errors
 ///
@@ -221,15 +198,7 @@ fn parse_discussion_fragment(input: &str) -> Result<(&str, Option<u64>), Referen
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::parse_pr_thread_reference;
-/// let (repo, number, comment) = parse_pr_thread_reference("https://github.com/o/r/pull/1#discussion_r2", None)
-///     .expect("valid reference");
-/// assert_eq!(repo.owner, "o");
-/// assert_eq!(repo.name, "r");
-/// assert_eq!(number, 1);
-/// assert_eq!(comment, Some(2));
-/// ```
+/// A discussion link additionally supplies its comment identifier.
 ///
 /// # Errors
 ///
@@ -251,12 +220,7 @@ pub fn parse_pr_thread_reference<'a>(
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::is_fragment_only;
-/// assert!(is_fragment_only("#discussion_r123"));
-/// assert!(!is_fragment_only("42#discussion_r123"));
-/// assert!(!is_fragment_only("https://github.com/o/r/pull/1#discussion_r123"));
-/// ```
+/// For example, `#discussion_r123` is a fragment without a repository.
 pub fn is_fragment_only(input: &str) -> bool {
     input.starts_with(DISCUSSION_FRAGMENT)
 }
@@ -265,10 +229,7 @@ pub fn is_fragment_only(input: &str) -> bool {
 ///
 /// # Examples
 ///
-/// ```
-/// # use vk::ref_parser::parse_fragment_only;
-/// assert_eq!(parse_fragment_only("#discussion_r123").expect("valid fragment"), 123);
-/// ```
+/// For example, `#discussion_r123` yields comment number 123.
 ///
 /// # Errors
 ///

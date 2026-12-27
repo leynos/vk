@@ -8,8 +8,7 @@
 use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 
-#[path = "support/watch/mod.rs"]
-mod watch_support;
+use vk_test_support::watch_support;
 use watch_support::{PR_URL, WatchSandbox, field};
 
 #[path = "watch_cli/context.rs"]
@@ -17,7 +16,7 @@ mod context;
 
 #[fixture]
 fn sandbox() -> WatchSandbox {
-    WatchSandbox::new()
+    WatchSandbox::new().expect("create sandbox")
 }
 
 #[rstest]
@@ -42,10 +41,10 @@ fn usage_errors_are_machine_framed(
     #[case] name: &str,
     #[case] arguments: &[&str],
 ) {
-    let run = sandbox.run(arguments);
+    let run = sandbox.run(arguments).expect("run vk");
     assert_eq!(run.code, 2, "usage errors exit 2: {run:?}");
     assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "class"),
         "usage",
@@ -70,16 +69,18 @@ fn usage_errors_are_machine_framed(
 #[rstest]
 fn a_conflict_names_both_options_and_no_value(sandbox: WatchSandbox) {
     let sha = "1234567890abcdef1234567890abcdef12345678";
-    let run = sandbox.run(&[
-        "watch",
-        PR_URL,
-        "--json",
-        "--follow-head",
-        "--expect-head",
-        sha,
-    ]);
+    let run = sandbox
+        .run(&[
+            "watch",
+            PR_URL,
+            "--json",
+            "--follow-head",
+            "--expect-head",
+            sha,
+        ])
+        .expect("run vk");
     assert_eq!(run.code, 2, "a conflict is a usage error: {run:?}");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     let message = field(&document, "message").as_str().unwrap_or_default();
     assert_eq!(
         field(&document, "code"),
@@ -99,7 +100,9 @@ fn a_conflict_names_both_options_and_no_value(sandbox: WatchSandbox) {
 
 #[rstest]
 fn human_usage_errors_keep_exit_code_two(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
+    let run = sandbox
+        .run(&["watch", PR_URL, "--timeout", "0s"])
+        .expect("run vk");
     assert_eq!(run.code, 2, "usage errors exit 2 without --json: {run:?}");
     assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
     assert_snapshot!("watch_usage_human_invalid_timeout", run.stderr);
@@ -107,7 +110,9 @@ fn human_usage_errors_keep_exit_code_two(sandbox: WatchSandbox) {
 
 #[rstest]
 fn human_parse_errors_are_reported_by_clap(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", PR_URL, "--transport", "carrier-pigeon"]);
+    let run = sandbox
+        .run(&["watch", PR_URL, "--transport", "carrier-pigeon"])
+        .expect("run vk");
     assert_eq!(run.code, 2, "clap usage errors exit 2: {run:?}");
     assert!(
         run.stderr.contains("possible values: auto, sse, poll"),
@@ -118,7 +123,7 @@ fn human_parse_errors_are_reported_by_clap(sandbox: WatchSandbox) {
 
 #[rstest]
 fn help_is_not_machine_framed(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", "--json", "--help"]);
+    let run = sandbox.run(&["watch", "--json", "--help"]).expect("run vk");
     assert_eq!(run.code, 0, "help exits successfully: {run:?}");
     assert!(
         run.stdout.contains("--expect-head"),
@@ -133,10 +138,10 @@ fn a_broken_configuration_file_is_a_usage_error(mut sandbox: WatchSandbox) {
     // The selector names a file that does not exist, which configuration
     // discovery treats as a required candidate.
     sandbox.set_env("VK_CONFIG_PATH", "missing-config.toml");
-    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+    let run = sandbox.run(&["watch", PR_URL, "--json"]).expect("run vk");
     assert_eq!(run.code, 2, "configuration failures exit 2: {run:?}");
     assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "invalid_configuration",
@@ -151,7 +156,7 @@ fn a_broken_configuration_file_is_a_usage_error(mut sandbox: WatchSandbox) {
 
 #[rstest]
 fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
-    let without = sandbox.run(&["watch", PR_URL, "--json"]);
+    let without = sandbox.run(&["watch", PR_URL, "--json"]).expect("run vk");
     // A value no other command would accept: reading it at all is an error.
     cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
         .expect("open the sandbox home")
@@ -159,7 +164,7 @@ fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
         .expect("write the configuration file");
     sandbox.set_env("VK_CONFIG_PATH", "vk.toml");
 
-    let with = sandbox.run(&["watch", PR_URL, "--json"]);
+    let with = sandbox.run(&["watch", PR_URL, "--json"]).expect("run vk");
 
     assert_eq!(
         (with.code, &with.stderr),
@@ -167,7 +172,7 @@ fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
         "the watch ends as it does when no personal token is configured"
     );
     assert_eq!(
-        field(&with.stderr_document(), "code"),
+        field(&with.stderr_document().expect("parse stderr"), "code"),
         "host_config_missing",
         "the file is read for this command's settings, and has none: {with:?}"
     );
@@ -176,7 +181,9 @@ fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
 #[rstest]
 fn configuration_cannot_change_the_framing(mut sandbox: WatchSandbox) {
     sandbox.set_env("VK_CMDS_WATCH_JSON", "true");
-    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
+    let run = sandbox
+        .run(&["watch", PR_URL, "--timeout", "0s"])
+        .expect("run vk");
     assert_eq!(
         run.code, 2,
         "the invocation is still a usage error: {run:?}"
@@ -190,7 +197,7 @@ fn configuration_cannot_change_the_framing(mut sandbox: WatchSandbox) {
 
 #[rstest]
 fn other_commands_keep_their_parse_errors(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["pr", "--no-such-flag"]);
+    let run = sandbox.run(&["pr", "--no-such-flag"]).expect("run vk");
     assert_eq!(run.code, 2, "clap usage errors exit 2: {run:?}");
     assert!(
         run.stderr.contains("unexpected argument"),
@@ -204,12 +211,14 @@ fn unused_rest_timeout_is_a_json_usage_conflict(
     sandbox: WatchSandbox,
     #[values("--http-timeout", "--connect-timeout")] option: &str,
 ) {
-    let run = sandbox.run(&[option, "1234567", "watch", PR_URL, "--json"]);
+    let run = sandbox
+        .run(&[option, "1234567", "watch", PR_URL, "--json"])
+        .expect("run vk");
     assert_eq!(
         run.code, 2,
         "unsupported timeout must be a usage error: {run:?}"
     );
-    let document = run.stderr_document();
+    let document = run.stderr_document().expect("parse stderr");
     assert_eq!(
         field(&document, "code"),
         "argument_conflict",
