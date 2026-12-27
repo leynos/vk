@@ -35,14 +35,19 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
 /// The document parser indexes only the first definition for each label.
 /// Parse disjoint candidate regions to retain duplicates and multiline syntax.
 /// Blank or bracket-led lines bound regions, preventing repeated suffix scans.
-fn definition_lines(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> {
+fn definition_lines(
+    input: &str,
+    html_blocks: &[std::ops::Range<usize>],
+) -> impl Iterator<Item = std::ops::Range<usize>> {
     let mut lines = input.split_inclusive(LINE_FEED).peekable();
     let mut offset = 0;
     std::iter::from_fn(move || {
         let start = lines.by_ref().find_map(|line| {
             let start = offset;
             offset += line.len();
-            is_definition_candidate(line).then_some(start)
+            is_definition_candidate(line)
+                .then_some(start)
+                .filter(|start| !html_blocks.iter().any(|block| block.contains(start)))
         })?;
         while let Some(next) = lines.next_if(|next| {
             !next.trim_matches([' ', '\t', '\n', '\r']).is_empty() && !is_definition_candidate(next)
@@ -86,6 +91,10 @@ pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Rang
     use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
     let mut label_end = 0;
     let parser = Parser::new(input);
+    let html_blocks: Vec<_> = Parser::new(input)
+        .into_offset_iter()
+        .filter_map(|(event, range)| matches!(event, Event::Start(Tag::HtmlBlock)).then_some(range))
+        .collect();
     // Definitions are separate from the event stream and may precede or
     // follow their references. Both consumers walk the source forwards.
     let mut ranges: Vec<_> = parser
@@ -94,7 +103,7 @@ pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Rang
         .map(|(_, definition)| definition.span.clone())
         .collect();
     if !ranges.is_empty() {
-        ranges.extend(definition_lines(input));
+        ranges.extend(definition_lines(input, &html_blocks));
     }
     ranges.extend(parser.into_offset_iter().filter_map(move |(event, range)| {
         // Opening events span the entire link. Only completed children

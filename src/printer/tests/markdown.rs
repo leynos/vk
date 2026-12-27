@@ -53,3 +53,25 @@ fn review_preserves_markdown_literals(#[case] body: &str, #[case] expected: &str
         .join("\n");
     assert!(text.contains(expected), "expected {expected:?} in {text:?}");
 }
+
+#[test]
+fn review_collapses_details_inside_html_after_a_reference_definition() {
+    let body = concat!(
+        "[guide]: /guide\n\n",
+        "<div>\n[aside]: <details>\n",
+        "<summary>Summary</summary>\n",
+        "hidden content\n</details>\n</div>\n",
+    );
+    let mut out = Vec::new();
+    let comment = diff_comment(body, "https://example.com/review");
+    write_formattable(&mut out, &MadSkin::default(), &comment).expect("write comment");
+    let plain = strip_ansi_codes(&String::from_utf8(out).expect("UTF-8 review"));
+    assert!(
+        plain.contains("Summary"),
+        "summary must stay visible: {plain:?}"
+    );
+    assert!(
+        !plain.contains("hidden content"),
+        "details body must stay hidden: {plain:?}"
+    );
+}
