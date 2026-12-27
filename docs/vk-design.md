@@ -73,7 +73,7 @@ identity and explicit token-pool selection.
   detects repeated or non-advancing cursors and aborts with an error rather
   than looping indefinitely. On a host with `watch-host.toml` it authenticates
   as the GitHub App unless an explicit `--github-token` selects the personal
-  path; under the App, `--message` is refused before any request (ADR 006).
+  path; under the App, `--message` is refused before any request (ADR 0012).
   Otherwise it requires `GITHUB_TOKEN` with sufficient scopes. A REST reply
   needs only `Pull requests` repository permission set to write on a
   fine-grained token. Separately, resolving the GraphQL thread requires an
@@ -158,7 +158,7 @@ contract; [VK watch design](vk-watch-design.md) describes it and
 [ADR 003](adrs/adr-0003-watch-app-authentication.md) records why it
 authenticates as a GitHub App. `vk pr`, `vk issue`, and `vk resolve` share the
 App sign-in, `watch-host.toml` loader, and request ledger under
-[src/github_app/](../src/github_app/); [ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md)
+[src/github_app/](../src/github_app/); [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md)
 records that boundary and the per-command permissions. The App GraphQL adapter
 keeps response text out of diagnostics and transcripts, retries transient read
 failures within a fixed bound, classifies rate-limited 403 replies as rate

@@ -185,7 +185,7 @@ fn resolve_uses_app_token_and_never_posts_a_reply() {
     assert_eq!(run.stderr, "", "no warning or error is written");
     assert_scope(
         &harness,
-        &json!({ "metadata": "read", "pull_requests": "write" }),
+        &json!({ "metadata": "read", "pull_requests": "read", "contents": "write" }),
     );
     assert_graphql_used_installation_token(&harness);
     assert_resolve_mutation_sent(&harness, "PRRT_1");

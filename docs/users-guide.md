@@ -506,10 +506,16 @@ refuses the token and the watch exits 3. Set `RUST_LOG=vk=debug` to see why a
 response could not be interpreted.
 
 Operators upgrading a host that already has `watch-host.toml` should approve
-the additional `issues: read` and `pull_requests: write` grants on the App and
-its installation before upgrading `vk`; the next `vk issue` or `vk resolve`
-reports the withheld grant rather than falling back. Hosts without this file do
-not change identity. The file name stays `watch-host.toml` for compatibility.
+the additional `issues: read` and `contents: write` grants on the App and its
+installation before upgrading `vk`; the next `vk issue` or `vk resolve` reports
+the withheld grant rather than falling back. Hosts without this file do not
+change identity. The file name stays `watch-host.toml` for compatibility.
+
+Use an absolute `XDG_CONFIG_HOME` for default discovery. If it is missing,
+empty or relative, VK uses an absolute `HOME` and its `.config` directory. With
+neither absolute path available, set `VK_WATCH_HOST_CONFIG` explicitly. The
+host file must be a regular UTF-8 TOML file of at most 64 KiB. On Unix, remove
+write access for the group and other users before upgrading.
 
 Create `~/.config/vk/watch-host.toml` (or
 `$XDG_CONFIG_HOME/vk/watch-host.toml`):
@@ -554,15 +560,17 @@ Each command mints an installation token for one repository:
 | ------------------------- | ------------------------------------------------------------------- |
 | `vk pr`                   | `metadata: read`, `pull_requests: read`                             |
 | `vk issue`                | `metadata: read`, `issues: read`                                    |
-| `vk resolve`              | `metadata: read`, `pull_requests: write`                            |
+| `vk resolve`              | `metadata: read`, `pull_requests: read`, `contents: write`          |
 | `vk watch` (pull request) | `metadata`, `contents`, `pull_requests`, `checks`, `statuses`: read |
 | `vk watch --required`     | the pull-request grants plus `administration: read`                 |
 | `vk watch` (workflow run) | `metadata`, `actions`: read                                         |
 
 The `vk pr` grant also covers finding the pull request for the current branch
 when no reference is given. Watch grants remain read-only. Approving
-`pull_requests: write` means a holder of the App private key can mint a token
-that can modify pull requests; keep the key readable by its owner only.
+`contents: write` means a holder of the App private key can mint a token that
+can change repository contents; keep the key readable by its owner only. A
+private-repository check confirmed that `resolveReviewThread` needs this
+contents grant even when pull request write access is available.
 
 ### Shared request allowance
 

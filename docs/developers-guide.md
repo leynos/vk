@@ -250,7 +250,7 @@ the private-key token provider, the metered HTTP and API adapters, the
 permission types and per-command scopes, and the host-local request ledger. It
 does not depend on watch diagnostics or stream policy;
 `src/watch/diagnostic.rs` maps its errors into watch diagnostics.
-[ADR 006](adrs/adr-0006-shared-app-authentication-for-commands.md) records the
+[ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md) records the
 boundary and identity-selection rules.
 
 Table: Ownership within `src/github_app/`.
@@ -275,6 +275,13 @@ missing or invalid is reported, and App failures never fall back. The App
 adapter keeps the installation token inside the metered client and never routes
 it through the personal client's environment-selected endpoint or the REST
 reply helper.
+
+The shared `github_app::host_config` loader uses an explicit non-empty
+`VK_WATCH_HOST_CONFIG` first. Otherwise it considers only absolute values for
+`XDG_CONFIG_HOME` and then `HOME`. Open a regular file once, check that handle
+for group or other write access on Unix, and read at most 64 KiB of UTF-8 TOML.
+Reject `extends` before deserializing the host settings. Keep this
+credential-bearing configuration separate from project discovery.
 
 ### Watch observer
 

@@ -26,14 +26,15 @@ the App keep their previous personal-token behaviour, and an explicit
 
 ## Decisions
 
-- ADR 006 records the shared `src/github_app/` boundary, per-command scopes,
+- ADR 0012 records the shared `src/github_app/` boundary, per-command scopes,
   identity selection, attribution, wider access risk, and `--message` refusal.
 - `vk pr` requests `metadata: read` and `pull_requests: read`; the same scope
   covers branch lookup.
 - `vk issue` requests `metadata: read` and `issues: read`.
-- `vk resolve` requests `metadata: read` and `pull_requests: write`.
+- `vk resolve` requests `metadata: read`, `pull_requests: read`, and
+  `contents: write`, as the live private-repository test established.
 - Watch scopes keep their existing read-only permission sets.
-- Operators should approve `issues: read` and `pull_requests: write` before
+- Operators should approve `issues: read` and `contents: write` before
   upgrading an existing App-configured host.
 - A `VK_WATCH_HOST_CONFIG` path that names no file is reported as an App
   configuration error; only a missing default `watch-host.toml` keeps the
@@ -79,8 +80,10 @@ the App keep their previous personal-token behaviour, and an explicit
       listener and competing credentials, including the failure path,
       process-boundary JWT redaction, and an empty configured `--message`
       value.
-- [ ] Live permission and mutation verification observed (pending operator
-      authorization).
+- [x] Live private-repository issue and thread reads, and a successful App
+      resolution, observed with the tested grant; the fixture was retired.
+- [x] Verified private review reads with `ReviewsQuery` and confirmed that
+  `vk pr` displayed the expected review comment and diff hunk.
 
 ## Acceptance commands
 
@@ -138,8 +141,10 @@ requests. `tests/app_auth_cli/endpoints.rs` now includes that failure-path test
 alongside the success case, and the assessment again deferred live GitHub
 verification to separate authorization.
 
-Community reports indicate `resolveReviewThread` may require `contents: write`
-on some installations even when `pull_requests: write` is granted. The
-implementation follows the issue's proposed scope; if live verification shows
-the extra grant is required, revisit the permission decision explicitly rather
-than widening silently.
+Live verification established that a token with `pull_requests: write` and no
+`contents: write` was refused for `resolveReviewThread`, while the same private
+thread resolved with `metadata: read`, `pull_requests: read`, and
+`contents: write`. The user authorized the broader grant for this test. The
+grant allows a holder of the App private key to mint a token that can change
+repository contents; this risk is recorded in ADR 0012. The private fixture was
+retired after verification.

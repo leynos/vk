@@ -158,7 +158,8 @@ async fn requests_each_permission_at_its_scope_access_level() {
             "repositories": ["widgets"],
             "permissions": {
                 "metadata": "read",
-                "pull_requests": "write"
+                "pull_requests": "read",
+                "contents": "write"
             }
         }),
         "each permission carries its own access level"
