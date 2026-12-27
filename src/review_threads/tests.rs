@@ -125,9 +125,9 @@ async fn missing_nodes_are_treated_as_empty(
     let _ = join.await;
 }
 
-#[test]
-fn thread_for_comment_returns_slice_starting_at_id() {
-    let threads = vec![ReviewThread {
+#[fixture]
+fn two_comment_threads() -> Vec<ReviewThread> {
+    vec![ReviewThread {
         comments: CommentConnection {
             nodes: vec![
                 ReviewComment {
@@ -143,11 +143,24 @@ fn thread_for_comment_returns_slice_starting_at_id() {
             ..Default::default()
         },
         ..Default::default()
-    }];
+    }]
+}
+
+#[rstest]
+fn thread_for_comment_returns_slice_starting_at_id(two_comment_threads: Vec<ReviewThread>) {
+    let threads = two_comment_threads;
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "only the selected comment should remain"
+    );
     let body = thread.comments.nodes.first().map(|c| c.body.as_str());
-    assert_eq!(body, Some("second"));
+    assert_eq!(
+        body,
+        Some("second"),
+        "the selected comment must lead the suffix"
+    );
 }
 
 #[test]
@@ -190,7 +203,11 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
         },
     ];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "only the selected comment should remain"
+    );
     let url = thread.comments.nodes.first().map(|c| c.url.as_str());
     assert_eq!(url, Some("https://example.com#discussion_r2"));
 }
@@ -198,25 +215,18 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 #[rstest]
 #[case(1, 2)]
 #[case(2, 1)]
-fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
-    let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    }];
+fn thread_for_comment_handles_position(
+    two_comment_threads: Vec<ReviewThread>,
+    #[case] id: u64,
+    #[case] expected: usize,
+) {
+    let threads = two_comment_threads;
     let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        expected,
+        "wrong suffix for comment {id}"
+    );
 }
 
 #[rstest]
