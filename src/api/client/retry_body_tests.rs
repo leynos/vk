@@ -79,7 +79,7 @@ async fn incomplete_permanent_response_stops_after_one_request(
 #[rstest]
 #[case::unauthorized(StatusCode::UNAUTHORIZED, "authentication")]
 #[case::not_found(StatusCode::NOT_FOUND, "GitHub rejected")]
-#[case::forbidden(StatusCode::FORBIDDEN, "GitHub rejected")]
+#[case::forbidden(StatusCode::FORBIDDEN, "rate-limit classification incomplete")]
 #[case::bad_request(StatusCode::BAD_REQUEST, "GitHub rejected")]
 #[case::unprocessable(StatusCode::UNPROCESSABLE_ENTITY, "GitHub rejected")]
 #[tokio::test]
@@ -111,6 +111,12 @@ async fn stalled_permanent_body_reports_status_promptly(
         error.to_string().contains(diagnostic),
         "permanent status must retain its diagnostic: {error}"
     );
+    if status == StatusCode::FORBIDDEN {
+        assert!(
+            !error.to_string().contains("timed out after 2s"),
+            "403 classification must not claim the full request deadline: {error}"
+        );
+    }
     assert_eq!(
         requests.load(Ordering::SeqCst),
         1,

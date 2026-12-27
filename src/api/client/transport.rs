@@ -1,15 +1,11 @@
 //! Direct hyper transport for GraphQL requests.
 //!
-//! The pooled hyper client owns TLS, request deadlines and bounded body
-//! collection. [`super::GraphQLClient`] owns retries and transcripts.
-//! The following behaviours differ from the former reqwest transport.
-//!
-//! - System proxies are not honoured. The former reqwest transport used
-//!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
-//! - Redirects are not followed. A GraphQL POST receiving 3xx surfaces as an
-//!   unexpected status instead of following reqwest's former redirect policy.
+//! The pooled client owns TLS, deadlines and bounded bodies. The GraphQL client
+//! owns retries and transcripts. Unlike the former reqwest transport, this
+//! client neither uses system proxies nor follows redirects.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+use tokio::time::Instant;
 
 use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
@@ -56,6 +52,8 @@ pub(crate) enum TransportFailure {
 pub(super) struct Transport {
     /// Pooled client shared by every GraphQL request.
     client: Pool,
+    /// Read wall time only at the HTTP boundary to interpret absolute reset times.
+    pub(super) wall_time: fn() -> SystemTime,
 }
 
 /// Inputs for one JSON POST through the GraphQL transport.
@@ -121,9 +119,12 @@ struct ResponseFailure<'a> {
 
 impl<'a> ResponseFailure<'a> {
     /// Capture facts needed if collection later stalls or fails.
-    fn from_response(response: &Response<Incoming>, context: &'a RequestErrorContext) -> Self {
+    fn from_response(
+        response: &Response<Incoming>,
+        context: &'a RequestErrorContext,
+        observed: SystemTime,
+    ) -> Self {
         let status = response.status();
-        let observed = SystemTime::now();
         let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
         let server_retry_after = status
             .is_server_error()
@@ -167,10 +168,10 @@ impl<'a> ResponseFailure<'a> {
             };
         }
         if self.status.is_client_error() {
-            let cause = if self.status.as_u16() == 401 {
-                "authentication failed; check the GitHub token"
-            } else {
-                "GitHub rejected the request"
+            let cause = match self.status.as_u16() {
+                401 => "authentication failed; check the GitHub token",
+                403 => "rate-limit classification incomplete",
+                _ => "GitHub rejected the request",
             };
             return VkError::HttpStatus(
                 self.status.as_u16(),
@@ -211,24 +212,15 @@ fn immediate_status_failure(response: &Response<Incoming>) -> Option<(VkError, b
 impl Transport {
     /// Build a transport with a pooled client over an HTTPS/HTTP connector.
     ///
-    /// The connector serves both `https://` (production) and `http://` (the
-    /// loopback stub servers used by the test suite) URLs. Its root store is
-    /// Mozilla's webpki roots with the ring crypto provider, matching reqwest's
-    /// former `rustls-tls` feature.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`VkError`] to preserve a fallible construction contract for a
-    /// future extraction into a shared crate, where TLS provider selection may
-    /// become fallible; the current webpki/ring setup cannot fail.
+    /// The connector uses webpki roots and ring for HTTPS and supports
+    /// loopback HTTP fixtures. The result reserves fallible TLS setup.
     #[expect(
         clippy::unnecessary_wraps,
-        reason = "fallible signature is part of the documented transport contract; \
-                  webpki-roots setup happens to be infallible today"
+        reason = "the current TLS provider is infallible"
     )]
-    pub(super) fn new() -> Result<Self, VkError> {
+    pub(super) fn new(wall_time: fn() -> SystemTime) -> Result<Self, VkError> {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
-        Ok(Self { client })
+        Ok(Self { client, wall_time })
     }
 
     /// Send the supplied `request` as a JSON POST and return its status and body.
@@ -298,7 +290,7 @@ impl Transport {
             record_transport_attempt(started_at, outcome);
             return Err(error);
         }
-        let failure = ResponseFailure::from_response(&response, &context);
+        let failure = ResponseFailure::from_response(&response, &context, (self.wall_time)());
         collect_response_body(response, &context, timeout, started_at)
             .await
             .map_err(|error| failure.classify(error))
@@ -322,6 +314,11 @@ async fn collect_response_body(
     } else {
         remaining
     };
+    let reported_timeout = if status == http::StatusCode::FORBIDDEN.as_u16() {
+        remaining
+    } else {
+        timeout
+    };
     let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
         .await
         .map_err(|_| {
@@ -331,7 +328,7 @@ async fn collect_response_body(
                     status: Some(status),
                 },
             );
-            request_timeout_error(context.with_status(Some(status)), timeout)
+            request_timeout_error(context.with_status(Some(status)), reported_timeout)
         })?
         .map_err(|source| {
             let outcome = if matches!(source, bounded_http::BodyError::TooLarge) {

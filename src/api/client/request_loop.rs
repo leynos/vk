@@ -128,3 +128,6 @@ impl GraphQLClient {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

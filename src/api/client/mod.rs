@@ -185,7 +185,7 @@ impl GraphQLClient {
             .map_err(|e| VkError::Io(Box::new(e)))?;
         let headers = build_headers(&token)?;
         Ok(Self {
-            transport: Transport::new()?,
+            transport: Transport::new(SystemTime::now)?,
             headers,
             endpoint,
             transcript,
@@ -215,7 +215,7 @@ impl GraphQLClient {
             })
             .await?;
         self.log_transcript(payload, operation, &resp).await;
-        let observed = SystemTime::now();
+        let observed = (self.transport.wall_time)();
         if let Some(limit) = github_rate_limit::classify(
             ::http::StatusCode::from_u16(resp.status)
                 .map_err(|_| VkError::BadResponse("invalid HTTP status".into()))?,

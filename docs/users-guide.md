@@ -41,10 +41,11 @@ that delay before repeating the command. A bad token produces an immediate
 authentication error; ordinary HTTP 4xx responses report promptly from their
 headers, except 403 and 429, whose bodies may identify a rate limit. An
 ordinary 403 waits at most 250 ms for body-only rate-limit evidence before
-reporting permission failure; a later signal cannot enable a retry. `vk reply`
-stops after a rate-limited write and reports its retry delay. For a GraphQL
-read, HTTP 5xx with `Retry-After` observes the same wait budget; an excessive
-wait is shown in the error instead of triggering an early retry.
+reporting incomplete classification if the body stalls. A later signal cannot
+enable a retry. `vk reply` stops after a rate-limited write and reports its
+retry delay. For a GraphQL read, HTTP 5xx with `Retry-After` observes the same
+wait budget; an excessive wait is shown in the error instead of triggering an
+early retry.
 
 ### Choose a trusted API destination
 

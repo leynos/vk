@@ -6,7 +6,7 @@
 //! operation names, and response content out of metric cardinality.
 
 use metrics::{Unit, counter, histogram};
-use std::time::Instant;
+use tokio::time::Instant;
 use tracing::Span;
 
 /// Metric counting GraphQL transport attempts.

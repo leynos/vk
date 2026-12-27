@@ -110,6 +110,23 @@ To debug, set `CARGO_PROFILE_DEV_DEBUG=true`; to rebuild incrementally, set
 `[unstable] embed-metadata = false`, the native Cargo key for nightlies from
 2026-07-31.
 
+### Verify the pinned command simulator
+
+The optional `make test-rentaneko RENTANEKO_DIR=/absolute/path/to/rentaneko`
+target runs the issue and reply examples against a clean Rentaneko checkout at
+`RENTANEKO_REV` in the Makefile. Follow the
+[checkout and dependency preparation steps](vk-end-to-end-testing-guide.md#check-the-pinned-simulator-integration)
+before running the offline builds. They use each project's own target
+directory. Keep the Rentaneko revision and its Simulacat Core lockfile pin
+together when updating the examples.
+
+The regular suite runs `tests/command_bdd.rs` without that checkout. Its
+`operations::check` helper belongs to the command scenarios. It compares
+captured requests with the expected repository and number, and checks that
+resolution uses the thread ID from the lookup. Keep response scripting
+independent of these assertions so that a repeated lookup cannot stand in for a
+mutation.
+
 ## Test expectations
 
 Add or update tests whenever behaviour changes. Use the smallest test layer

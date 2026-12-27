@@ -86,25 +86,24 @@ async fn counted_http_failure(case: FailureCase) -> (VkError, usize) {
     let (mut client, join, requests) =
         create_test_server(move |_| async move { Ok::<_, Infallible>(response(case)) });
     client.retry = retry_config();
-    let error = if matches!(case, FailureCase::Build) {
-        GraphQLClient::with_endpoint_retry("token", "ftp://invalid/graphql", None, retry_config())
-            .err()
-            .expect("invalid endpoint must be rejected before a request")
+    let payload = if matches!(case, FailureCase::Mutation) {
+        serde_json::json!({
+            "query": "mutation ResolveReviewThreadMutation { __typename }",
+            "operationName": "ResolveReviewThreadMutation",
+            "variables": {}
+        })
     } else {
-        let payload = if matches!(case, FailureCase::Mutation) {
-            serde_json::json!({
-                "query": "mutation ResolveReviewThreadMutation { __typename }",
-                "operationName": "ResolveReviewThreadMutation",
-                "variables": {}
-            })
-        } else {
-            payload_for("CountedFailure")
-        };
-        client
-            .run_payload::<Value>(&payload, "CountedFailure")
-            .await
-            .expect_err("failure case must stop")
+        payload_for("CountedFailure")
     };
+    let operation = if matches!(case, FailureCase::Mutation) {
+        "ResolveReviewThreadMutation"
+    } else {
+        "CountedFailure"
+    };
+    let error = client
+        .run_payload::<Value>(&payload, operation)
+        .await
+        .expect_err("failure case must stop");
     let count = requests.load(Ordering::SeqCst);
     join.shutdown().await;
     (error, count)
@@ -159,6 +158,20 @@ async fn failure_class_has_expected_request_count(
     #[case] case: FailureCase,
     #[case] expected_requests: usize,
 ) {
+    if matches!(case, FailureCase::Build) {
+        // Invalid destinations are rejected before a client or a listener exists.
+        let result = GraphQLClient::with_endpoint_retry(
+            "token",
+            "ftp://invalid/graphql",
+            None,
+            retry_config(),
+        );
+        assert!(
+            matches!(result, Err(VkError::InvalidEndpoint)),
+            "invalid endpoint must fail during construction"
+        );
+        return;
+    }
     let (error, requests) = if matches!(case, FailureCase::Connection) {
         counted_connection_failure().await
     } else {
@@ -172,12 +185,6 @@ async fn failure_class_has_expected_request_count(
         assert!(
             error.to_string().contains("authentication"),
             "401 must name authentication: {error}"
-        );
-    }
-    if matches!(case, FailureCase::Build) {
-        assert!(
-            matches!(error, VkError::InvalidEndpoint),
-            "invalid endpoint must fail during typed construction: {error:?}"
         );
     }
 }

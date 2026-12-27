@@ -83,6 +83,38 @@ If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set
 `RUST_LOG=warn` to see the warning.
 
+## Update scripts that select discussions
+
+A missing discussion now exits with status 3 instead of succeeding with empty
+output. Handle a stale link separately from an outdated discussion. See
+[Focus on one discussion](users-guide.md#focus-on-one-discussion).
+
+## Check command output failures
+
+Check the exit status of `vk pr` and `vk issue` before using redirected output.
+A full destination now fails the command. An early pipe closure still succeeds.
+Wait for the exit status instead of treating a banner as evidence that the pull
+request was found. See
+[Troubleshoot terminal output](users-guide.md#troubleshoot-terminal-output).
+
+## Separate replies from resolution
+
+Default builds reject `vk resolve --message` with status 2. Use `vk reply` and
+then `vk resolve`. Remove REST timeouts from global configuration and pass them
+only to REST writes. See
+[Resolve a review thread](users-guide.md#resolve-a-review-thread).
+
+## Check API destinations and retry handling
+
+Use HTTPS for remote API overrides. Plain HTTP is restricted to numeric
+loopback addresses. See
+[Choose a trusted API destination](users-guide.md#choose-a-trusted-api-destination).
+
+A failed mutation is sent once. Check the thread on GitHub before trying again.
+For a rate-limited read, follow the reported delay if the command could not
+retry within its budget. See
+[Authenticate with GitHub](users-guide.md#authenticate-with-github).
+
 ## Verification
 
 Run the repository gates after upgrading:
