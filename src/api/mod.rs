@@ -11,8 +11,9 @@ mod pagination;
 mod retry;
 pub(crate) mod scalars;
 
+pub(crate) use client::TransportFailure;
+pub(crate) use client::build_graphql_client;
 pub use client::{Endpoint, GraphQLClient, Token};
-pub(crate) use client::{TransportFailure, status_class};
 pub use error::{EnvelopeKind, GraphQlError, GraphQlProblem, HttpGraphQlDetails, PaginationError};
 #[cfg(test)]
 pub(crate) use pagination::MAX_PAGES;

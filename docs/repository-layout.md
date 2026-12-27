@@ -19,6 +19,8 @@ listing.
 │   ├── branch_pr/
 │   ├── cli_common/
 │   ├── commands/
+│   │   └── review.rs
+│   ├── dispatch.rs
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── reply/
@@ -57,6 +59,10 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
+- `src/commands/review.rs`: Thread selection, empty-state reasons and grouped
+  review projection, separate from network adapters and terminal output.
+- `src/dispatch.rs`: Exhaustive command routing and deferred loading of
+  personal configuration after command selection.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
 - `src/github_rate_limit.rs` interprets GitHub rate-limit responses for the
@@ -78,7 +84,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.
-- `tests/support/`: Shared integration-test support code.
+- `tests/support/`: Shared test support, including the scripted HTTP server
+  and Git repository builder used by binary and integration tests.
 - `tests/utils/`: Test utility modules used across the test suite.
 - `tests/workflow_contracts/`: Modules of the `tests/workflow_contracts.rs`
   binary, which holds contracts over the repository's own workflow files; the

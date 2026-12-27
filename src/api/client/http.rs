@@ -120,30 +120,7 @@ mod tests {
 
     use super::*;
     use proptest::prelude::*;
-    use rstest::rstest;
     use serde_json::json;
-
-    #[rstest]
-    #[case::relative("/graphql", false)]
-    #[case::non_http("ftp://example.com/graphql", false)]
-    #[case::absolute_http("http://example.com/graphql", true)]
-    fn request_requires_an_absolute_http_endpoint(#[case] url: &str, #[case] valid: bool) {
-        let result = build_request(&Endpoint::new(url), &HeaderMap::new(), &json!({}));
-        assert_eq!(
-            result.is_ok(),
-            valid,
-            "endpoint {url} acceptance changed: {result:?}"
-        );
-        if !valid {
-            assert!(
-                result
-                    .expect_err("invalid endpoint must fail")
-                    .to_string()
-                    .contains("absolute HTTP or HTTPS URI"),
-                "invalid endpoint {url} must explain its scheme and authority requirement"
-            );
-        }
-    }
 
     proptest! {
         #[test]

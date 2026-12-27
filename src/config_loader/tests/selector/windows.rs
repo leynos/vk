@@ -70,6 +70,15 @@ fn drive_relative_selectors_are_rejected() {
     let cli_error = selected_config_path_with_env(Some(Path::new(r"C:selected.toml")), &env)
         .expect_err("a drive-relative CLI selector must fail");
 
+    for error in [&environment_error, &cli_error] {
+        assert!(
+            matches!(
+                error.as_ref(),
+                ortho_config::OrthoError::Validation { key, .. } if key == "config-path"
+            ),
+            "drive-relative refusal must identify config-path validation: {error:?}",
+        );
+    }
     for rendered in [format!("{environment_error}"), format!("{cli_error}")] {
         assert!(
             rendered.contains("drive-relative"),
@@ -87,6 +96,13 @@ fn a_drive_less_injected_directory_rejects_a_rooted_selector() {
     let error = selected_config_path_with_env(None, &env)
         .expect_err("a drive-less root cannot be anchored");
 
+    assert!(
+        matches!(
+            error.as_ref(),
+            ortho_config::OrthoError::Validation { key, .. } if key == "config-path"
+        ),
+        "the rooted selector must identify config-path validation: {error:?}",
+    );
     assert!(
         format!("{error}").contains("absolute"),
         "the diagnostic must explain the incomplete anchor: {error}",

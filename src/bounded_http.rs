@@ -18,7 +18,7 @@ use thiserror::Error;
 pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 
 /// Each call to the builder returns a separate connection pool.
-pub(crate) type Pool = Client<TimeoutConnector<HttpsConnector<HttpConnector>>, Full<Bytes>>;
+pub(crate) type Pool<B = Full<Bytes>> = Client<TimeoutConnector<HttpsConnector<HttpConnector>>, B>;
 
 /// Whether Hyper may retry a cancelled request on a stale pooled connection.
 #[derive(Clone, Copy)]
@@ -30,7 +30,12 @@ pub(crate) enum RetryCancelled {
 }
 
 /// Build one pool with the caller's connection deadline and retry policy.
-pub(crate) fn client(timeout: Option<Duration>, retries: RetryCancelled) -> Pool {
+pub(crate) fn client<B>(timeout: Option<Duration>, retries: RetryCancelled) -> Pool<B>
+where
+    B: Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let https = hyper_rustls::HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()

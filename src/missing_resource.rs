@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// A requested GraphQL resource was absent from an otherwise valid response.
+/// A requested resource was absent from an otherwise valid response.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum MissingResource {
     /// GitHub also returned partial data, which the caller must not use.
@@ -17,6 +17,12 @@ pub enum MissingResource {
     /// The repository exists but the numbered issue is absent.
     #[error("issue #{0} not found")]
     Issue(u64),
+    /// No pull request matches the requested branch.
+    #[error("no pull request found for branch '{0}'")]
+    Branch(Box<str>),
+    /// The complete discussion contained no matching comment.
+    #[error("comment {0} not found")]
+    Comment(u64),
 }
 
 use crate::{VkError, api::GraphQlError};
@@ -61,7 +67,7 @@ impl MissingResource {
         match self {
             Self::Issue(_) => field == "issue",
             Self::PullRequest(_) => field == "pullRequest",
-            Self::Repository | Self::Partial(_) => false,
+            Self::Repository | Self::Branch(_) | Self::Comment(_) | Self::Partial(_) => false,
         }
     }
 }

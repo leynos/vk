@@ -2,190 +2,132 @@
 
 use super::*;
 use crate::api::RetryConfig;
+pub(super) use crate::test_utils::TestClient;
+use crate::test_utils::scripted_http::ScriptedReply;
+use crate::test_utils::scripted_http::serve_loopback;
+use crate::test_utils::{self};
+use ::http::StatusCode;
 use bytes::Bytes;
+use http_body_util::StreamBody;
+use hyper::{Response, body::Frame};
 use serde_json::Value;
-use std::{
-    convert::Infallible,
-    future::Future,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+use std::convert::Infallible;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
 };
-use third_wheel::hyper::{
-    Body, Request, Response, Server, StatusCode,
-    service::{make_service_fn, service_fn},
-};
-use tokio::{task::JoinHandle, time::Duration};
+use tokio::time::Duration;
 
-pub(super) struct TestClient {
-    pub(super) client: GraphQLClient,
-    pub(super) join: JoinHandle<()>,
-}
-pub(super) fn create_test_server<F, Fut>(
-    response_handler: F,
-) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>)
+/// Add an attempt index to the shared listener for retry policy tests.
+pub(super) fn create_test_server<F, Fut, B>(
+    respond: F,
+) -> (
+    GraphQLClient,
+    vk::test_utils::scripted_http::Listener,
+    Arc<AtomicUsize>,
+)
 where
     F: Fn(usize) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<Response<Body>, Infallible>> + Send + 'static,
+    Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
+    B: hyper::body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let counter = Arc::new(AtomicUsize::new(0));
-    let counter_clone = Arc::clone(&counter);
-    let handler = Arc::new(response_handler);
-    let svc = make_service_fn(move |_conn| {
-        let counter = Arc::clone(&counter_clone);
-        let handler = Arc::clone(&handler);
-        async move {
-            Ok::<_, Infallible>(service_fn(move |_req: Request<Body>| {
-                let handler = Arc::clone(&handler);
-                let idx = counter.fetch_add(1, Ordering::SeqCst);
-                (*handler)(idx)
-            }))
-        }
-    });
-    let server = Server::bind(&"127.0.0.1:0".parse().expect("parse addr")).serve(svc);
-    let addr = server.local_addr();
-    let join = tokio::spawn(async move {
-        let _ = server.await;
+    let count = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&count);
+    let (address, join) = super::transport::tests::start_loopback_server(move |_| {
+        respond(hits.fetch_add(1, Ordering::SeqCst))
     });
     let retry = RetryConfig {
         base_delay: Duration::from_millis(1),
         jitter: false,
         ..RetryConfig::default()
     };
-    let client = GraphQLClient::with_endpoint_retry("token", format!("http://{addr}"), None, retry)
-        .expect("create client");
-    (client, join, counter)
+    let client =
+        GraphQLClient::with_endpoint_retry("token", format!("http://{address}"), None, retry)
+            .expect("create client");
+    (client, join, count)
 }
-fn start_server_generic<F>(handler: F) -> TestClient
-where
-    F: Fn(usize) -> (StatusCode, String) + Send + Sync + 'static,
-{
-    let handler = Arc::new(handler);
-    let svc = move |idx: usize| {
-        let handler = Arc::clone(&handler);
-        async move {
-            let (status, body) = handler(idx);
-            let content_type = if body.trim_start().starts_with('<') {
-                "text/html; charset=utf-8"
-            } else {
-                "application/json; charset=utf-8"
-            };
-            Ok::<_, Infallible>(
-                Response::builder()
-                    .status(status)
-                    .header("Content-Type", content_type)
-                    .body(Body::from(body))
-                    .expect("response"),
-            )
-        }
-    };
-    let (client, join, _) = create_test_server(svc);
-    TestClient { client, join }
-}
+
 fn start_server(responses: Vec<String>) -> TestClient {
-    start_server_with_status(responses, StatusCode::OK)
+    test_utils::start_server(responses)
 }
+
 pub(super) fn start_server_with_status(responses: Vec<String>, status: StatusCode) -> TestClient {
-    let responses = Arc::new(responses);
-    start_server_generic(move |idx| {
-        let body = responses
-            .get(idx)
-            .cloned()
-            .unwrap_or_else(|| "{}".to_string());
-        (status, body)
-    })
+    test_utils::test_http::start_scripted_with_fallback(
+        responses
+            .into_iter()
+            .map(|body| ScriptedReply::json(status.as_u16(), body))
+            .collect(),
+        ScriptedReply::json(status.as_u16(), "{}"),
+    )
 }
+
 #[derive(Clone, Debug)]
 struct RespSpec {
     status: StatusCode,
     body: String,
 }
+
 fn start_server_sequence(specs: Vec<RespSpec>) -> TestClient {
-    let specs = Arc::new(specs);
-    start_server_generic(move |idx| {
-        let RespSpec { status, body } = specs.get(idx).cloned().unwrap_or_else(|| RespSpec {
-            status: StatusCode::OK,
-            body: "{}".into(),
-        });
-        (status, body)
-    })
+    test_utils::test_http::start_scripted(
+        specs
+            .into_iter()
+            .map(|spec| {
+                let mut reply = ScriptedReply::json(spec.status.as_u16(), spec.body);
+                if reply.body.trim_start().starts_with('<') {
+                    reply.content_type = "text/html; charset=utf-8";
+                }
+                reply
+            })
+            .collect(),
+    )
 }
+
 #[derive(Clone, Debug)]
 struct ScriptedResp {
     status: StatusCode,
     body: String,
     content_type: &'static str,
 }
+
 fn start_server_scripted(
     script: Vec<ScriptedResp>,
-) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>) {
-    let responses = Arc::new(script);
-    let handler = move |idx: usize| {
-        let responses = Arc::clone(&responses);
-        async move {
-            let resp = responses.get(idx).cloned().unwrap_or_else(|| ScriptedResp {
-                status: StatusCode::OK,
-                body: "{}".to_string(),
-                content_type: "application/json; charset=utf-8",
-            });
-            Ok::<_, Infallible>(
-                Response::builder()
-                    .status(resp.status)
-                    .header("Content-Type", resp.content_type)
-                    .body(Body::from(resp.body))
-                    .expect("response"),
-            )
-        }
-    };
-    create_test_server(handler)
+) -> (
+    GraphQLClient,
+    vk::test_utils::scripted_http::Listener,
+    Arc<AtomicUsize>,
+) {
+    let server = test_utils::test_http::start_scripted(
+        script
+            .into_iter()
+            .map(|spec| ScriptedReply {
+                status: spec.status,
+                body: spec.body,
+                content_type: spec.content_type,
+            })
+            .collect(),
+    );
+    (server.client, server.join, server.hits)
 }
-/// Start a stub server that captures the last request body and replies with
-/// an empty `data` object. Shared with the pagination test module, which uses
-/// it to assert the cursor a typed operation sends on the wire.
-pub(super) fn mock_server_with_capture() -> (GraphQLClient, Arc<Mutex<String>>, JoinHandle<()>) {
-    use third_wheel::hyper::body::to_bytes;
 
-    let captured = Arc::new(Mutex::new(String::new()));
-    let cap_clone = Arc::clone(&captured);
-    let svc = make_service_fn(move |_conn| {
-        let cap_inner = Arc::clone(&cap_clone);
-        async move {
-            Ok::<_, std::convert::Infallible>(service_fn(move |req: Request<Body>| {
-                let cap = Arc::clone(&cap_inner);
-                async move {
-                    let bytes = to_bytes(req.into_body()).await.expect("body");
-                    *cap.lock().expect("lock") = String::from_utf8(bytes.to_vec()).expect("utf8");
-                    Ok::<_, std::convert::Infallible>(
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header("Content-Type", "application/json; charset=utf-8")
-                            .body(Body::from("{\"data\":{}}"))
-                            .expect("response"),
-                    )
-                }
-            }))
-        }
-    });
-    let server = Server::bind(&"127.0.0.1:0".parse().expect("addr")).serve(svc);
-    let addr = server.local_addr();
-    let join = tokio::spawn(async move {
-        let _ = server.await;
-    });
-    let client =
-        GraphQLClient::with_endpoint("token", format!("http://{addr}"), None).expect("client");
-
-    (client, captured, join)
+/// Capture the body sent by a typed pagination operation.
+pub(super) fn mock_server_with_capture() -> (
+    GraphQLClient,
+    Arc<Mutex<Vec<Value>>>,
+    vk::test_utils::scripted_http::Listener,
+) {
+    let server =
+        test_utils::test_http::start_scripted(vec![ScriptedReply::json(200, "{\"data\":{}}")]);
+    (server.client, server.requests, server.join)
 }
 /// Assert the captured request body carries `variables.cursor == expected`.
-pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<String>>, expected: &str) {
-    let body = captured.lock().expect("lock").to_string();
-    let v: Value = serde_json::from_str(&body).expect("json body");
-    let cur = v
-        .get("variables")
-        .and_then(|vars| vars.get("cursor"))
+pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<Vec<Value>>>, expected: &str) {
+    let recorded = captured.lock().expect("lock request history");
+    let cursor = recorded
+        .last()
+        .and_then(|value| value.pointer("/variables/cursor"))
         .and_then(Value::as_str);
-    assert_eq!(cur, Some(expected));
+    assert_eq!(cursor, Some(expected), "cursor sent in GraphQL request");
 }
 /// Build the `{"query", "variables", "operationName"}` envelope the retired
 /// string-based `run_query` produced, for driving [`GraphQLClient::run_payload`]
@@ -220,7 +162,7 @@ async fn rate_limit_response_stops_after_one_attempt(
         }
         Ok::<_, Infallible>(
             response
-                .body(Body::from(body))
+                .body(super::transport::tests::body(body))
                 .expect("build rate response"),
         )
     });
@@ -250,8 +192,7 @@ async fn rate_limit_response_stops_after_one_attempt(
         1,
         "a rate limit is not retried blindly"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 #[tokio::test]
 async fn run_payload_retries_missing_data() {
@@ -259,14 +200,17 @@ async fn run_payload_retries_missing_data() {
         "{}".to_string(),
         serde_json::json!({"data": {"x": 1}}).to_string(),
     ];
-    let TestClient { client, join } = start_server(responses);
+    let TestClient { client, join, .. } = start_server(responses);
     let result: serde_json::Value = client
         .run_payload(&payload_for("RetryOp"), "RetryOp")
         .await
         .expect("success");
-    assert_eq!(result, serde_json::json!({"x": 1}));
-    join.abort();
-    let _ = join.await;
+    assert_eq!(
+        result,
+        serde_json::json!({"x": 1}),
+        "retry should return successful data"
+    );
+    join.shutdown().await;
 }
 #[tokio::test]
 async fn run_payload_retries_on_5xx_then_succeeds() {
@@ -280,14 +224,17 @@ async fn run_payload_retries_on_5xx_then_succeeds() {
             body: serde_json::json!({"data": {"x": 1}}).to_string(),
         },
     ];
-    let TestClient { client, join } = start_server_sequence(specs);
+    let TestClient { client, join, .. } = start_server_sequence(specs);
     let result: Value = client
         .run_payload(&payload_for("OkAfter"), "OkAfter")
         .await
         .expect("ok");
-    assert_eq!(result, serde_json::json!({"x": 1}));
-    join.abort();
-    let _ = join.await;
+    assert_eq!(
+        result,
+        serde_json::json!({"x": 1}),
+        "retry should return successful data"
+    );
+    join.shutdown().await;
 }
 #[tokio::test]
 async fn run_payload_retries_html_5xx_then_succeeds() {
@@ -308,10 +255,13 @@ async fn run_payload_retries_html_5xx_then_succeeds() {
         .run_payload(&payload_for("HtmlRetry"), "HtmlRetry")
         .await
         .expect("success after retry");
-    assert_eq!(result, serde_json::json!({"x": 1}));
+    assert_eq!(
+        result,
+        serde_json::json!({"x": 1}),
+        "retry should return successful data"
+    );
     assert!(hits.load(Ordering::SeqCst) >= 2, "expected at least 2 hits");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 // NOTE: the string-based `fetch_page` and its non-object-variables guard were
 // removed with the `run_query` surface; typed `Variables` structs are objects
@@ -325,32 +275,21 @@ async fn run_payload_retries_html_5xx_then_succeeds() {
 async fn run_payload_retains_status_when_response_body_times_out() {
     let requests = Arc::new(AtomicUsize::new(0));
     let server_requests = Arc::clone(&requests);
-    let service = make_service_fn(move |_connection| {
+    let (address, server_task) = serve_loopback(move |_request| {
         let requests = Arc::clone(&server_requests);
         async move {
-            Ok::<_, Infallible>(service_fn(move |_request| {
-                let requests = Arc::clone(&requests);
-                async move {
-                    requests.fetch_add(1, Ordering::SeqCst);
-                    let body = Body::wrap_stream(futures::stream::once(async {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                        Ok::<_, Infallible>(Bytes::from_static(b"{}"))
-                    }));
-                    Ok::<_, Infallible>(
-                        Response::builder()
-                            .status(StatusCode::SERVICE_UNAVAILABLE)
-                            .body(body)
-                            .expect("response"),
-                    )
-                }
-            }))
+            requests.fetch_add(1, Ordering::SeqCst);
+            let delayed = futures::stream::once(async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"{}")))
+            });
+            Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .body(StreamBody::new(delayed))
+                .expect("build delayed response")
         }
-    });
-    let server = Server::bind(&"127.0.0.1:0".parse().expect("parse address")).serve(service);
-    let address = server.local_addr();
-    let server_task = tokio::spawn(async move {
-        let _ = server.await;
-    });
+    })
+    .expect("bind response body fixture");
     let retry = RetryConfig {
         attempts: 1,
         base_delay: Duration::from_millis(1),
@@ -374,7 +313,10 @@ async fn run_payload_retains_status_when_response_body_times_out() {
     for expected in ["SlowBody", "status 503", "request timed out after"] {
         assert!(diagnostic.contains(expected), "{diagnostic}");
     }
-    assert_eq!(requests.load(Ordering::SeqCst), 2);
-    server_task.abort();
-    let _ = server_task.await;
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        2,
+        "one retry should follow the timed-out body"
+    );
+    server_task.shutdown().await;
 }

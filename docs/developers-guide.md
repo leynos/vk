@@ -110,6 +110,33 @@ To debug, set `CARGO_PROFILE_DEV_DEBUG=true`; to rebuild incrementally, set
 `[unstable] embed-metadata = false`, the native Cargo key for nightlies from
 2026-07-31.
 
+### Verify the pinned command simulator
+
+The optional `make test-rentaneko RENTANEKO_DIR=/absolute/path/to/rentaneko`
+target runs the issue and reply examples against a clean Rentaneko checkout at
+`RENTANEKO_REV` in the Makefile. Follow the
+[checkout and dependency preparation steps](vk-end-to-end-testing-guide.md#check-the-pinned-simulator-integration)
+before running the offline builds. They use each project's own target
+directory. The target uses `jq` to select the executable from Cargo's JSON
+build messages. This honours the configured target directory and target triple
+without guessing a binary path. A failed build or missing or ambiguous
+executable stops the simulation. Run `bash tests/rentaneko-target.sh` to
+exercise the recipe with a stand-in Cargo and a custom target directory.
+
+Keep the Rentaneko revision and its Simulacat Core lockfile pin together when
+updating the examples.
+
+The regular suite runs `tests/command_bdd.rs` without that checkout. Its
+`operations::check` helper belongs to the command scenarios. It compares
+captured requests with the expected repository and number, and checks that
+resolution uses the thread ID from the lookup. The PR cases distinguish an
+empty result from a visible comment followed by a review lookup for the same
+pull request. Keep the command-only response fixtures in
+`tests/command_bdd/script.rs` and their response scripting independent of these
+assertions so that a repeated lookup cannot stand in for a mutation. The private
+`comment_connection` helper only constructs cases for those command fixtures;
+it is not a shared wire decoder.
+
 ## Test expectations
 
 Add or update tests whenever behaviour changes. Use the smallest test layer
@@ -124,6 +151,23 @@ that exercises the behaviour:
   bound by `rstest-bdd` and `rstest-bdd-macros` step definitions in
   `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
   what a user of the binary observes, such as an exit code or a document.
+
+The general-purpose scripted HTTP server lives in
+[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
+listener, bounded request capture, and response script are shared by the binary
+unit tests through `vk::test_utils::scripted_http` and by integration tests.
+Use it for ordinary request/response scenarios. Keep a scenario's specialized
+socket or stream helper where a stalled connection, truncated body, or other
+protocol failure is the behaviour under test. The shared Git repository builder
+lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
+`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
+helpers own only fixture setup and observation. Domain assertions remain in the
+test that states the behaviour.
+
+The watch module's `FakeHttp` is a unit-test transport in `src/watch/http.rs`.
+Its collected-response builder serves the ordinary and stream-response script
+queues only; keep clock and budget assertions in the watch tests that own those
+contracts. Use the shared scripted HTTP server for binary integration tests.
 
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
@@ -149,13 +193,14 @@ When adding a user-facing option:
    is imported byte-for-byte and must not be edited in place; send upstream
    corrections to `leynos/ortho-config` instead.
 
-Typed subcommand loaders such as `config_loader::load_subcommand_args` and
-`load_subcommand_args_with_env` require `ortho_config::RequiredConfigSchema` in
-addition to `OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`.
-Deriving `OrthoConfig` supplies the schema; a hand-written implementation must
-derive or implement `RequiredConfigSchema` before it can use the typed loaders.
-The generic test helper in `tests/support/subcommand.rs` carries the same
-bound, and `tests/ui/missing_required_schema.rs` pins the compile-time failure.
+The crate-visible `config_loader::load_subcommand_args` alias names
+`load_subcommand_args_with_env` in `src/config_loader/subcommand.rs`. Typed
+subcommand loaders require `ortho_config::RequiredConfigSchema` in addition to
+`OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`. Deriving
+`OrthoConfig` supplies the schema; a hand-written implementation must derive or
+implement `RequiredConfigSchema` before it can use the typed loaders. The
+generic test helper in `tests/support/subcommand.rs` carries the same bound, and
+`tests/ui/missing_required_schema.rs` pins the compile-time failure.
 
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
@@ -183,23 +228,57 @@ or a child process configured with `Command::env`. Format-specific tests are
 gated with `#[cfg(feature = "json5")]` or `#[cfg(feature = "yaml")]` so the
 default, no-default, and individual format feature builds keep compiling.
 
+`src/reply/entry/preferences.rs` owns the private `RequestTimeouts` loader.
+`request_timeouts` reads only `http_timeout` and `connect_timeout` through the
+injected `EnvSource`, without importing personal credentials. CLI values take
+precedence over environment values, which take precedence over file values.
+
 ## API and command boundaries
 
 GitHub API behaviour belongs under [src/api/](../src/api/). Command
 orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
 `commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
-repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
-review threads, reviews and banners and detecting a closed output pipe. The
-`diff`, `main` and `commands` modules hold their literal patterns as
-`Option<Regex>`, with a test that each compiles, and take the pattern as a
-parameter where a test must exercise the unavailable case. Keep changes within
-the module that owns the behaviour unless a shared abstraction has a clear
-reuse policy.
+repository auto-detection for `vk pr`, and `commands/review.rs` owns review
+selection. `review::load` performs the thread and review reads;
+`review::select` and `review::project` are pure. Its `Report` and `Empty` types
+retain the selected data and the reason for an empty result. See
+[Review selection and rendering](vk-design.md#review-selection-and-rendering).
+`commands/output.rs` owns printing review threads, reviews and banners. Its
+writers propagate I/O failures to `finish_output`, which treats a closed pipe
+as success only at the output boundary. The `diff`, `main` and `commands`
+modules hold their literal patterns as `Option<Regex>`, with a test that each
+compiles, and take the pattern as a parameter where a test must exercise the
+unavailable case. Keep changes within the module that owns the behaviour unless
+a shared abstraction has a clear reuse policy.
+
+The command handler supplies lookup, optional reply and resolution effects to
+`resolve_comment` in [src/resolve/mod.rs](../src/resolve/mod.rs).
+`resolve::workflow::execute` in [workflow.rs](../src/resolve/workflow.rs) runs
+them in that order. A failed lookup prevents both writes. A failed reply
+prevents resolution. If resolution fails after GitHub acknowledges the reply,
+`VkError::RequestContext` advises checking the thread before retrying without
+`--message` to avoid a duplicate reply. See
+[Resolve sequencing](vk-design.md#resolve-sequencing).
+
+`ref_parser::ReferenceError` owns reference and Git-state failures; `VkError` in
+`src/error.rs` owns command-boundary failures. The GraphQL client returns typed
+`GraphQlError` values, and `src/graphql_error_adapter.rs` converts them to
+`VkError` for commands. `main::exit_code` assigns the `pr`, `issue` and
+`resolve` exit classes: 2 for usage, configuration and credentials, 3 for a
+confirmed missing target, and 1 for provider or execution failures. The
+exhaustive match requires an explicit mapping when `VkError` gains a variant.
 
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
+
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
 
 ### Filesystem access
 
@@ -279,6 +358,10 @@ Rules that hold across these modules:
   logs, diagnostics, or snapshots.
 - Time comes from `clock::Clock`. Tests use `clock::fake::FakeClock`, which
   advances only when something sleeps on it, so no watch unit test waits.
+- `Budget::observed_at()` supplies the clock for interpreting absolute rate
+  limits. `budget::rate_report_at` and the stream subscription's `refusal`
+  receive that observation time; tests inject the clock to check deadline
+  interpretation without waiting.
 - Unknown values from GitHub become `CheckState::Unknown`, which can never
   contribute to a passing verdict. The GraphQL response is decoded into the
   hand-written shapes in `snapshot/wire.rs` for that reason; the
@@ -408,6 +491,13 @@ declared default is not the one the command uses.
   Replace it when an OrthoConfig release generates the document, including
   positional operands, from the derive alone.
 
+### Resolve tracing
+
+Only the resolve coordinator uses `in_resolve_span`. It instruments the entire
+operation so lookup, reply and resolution inherit the comment span while the
+future is polled. Holding a span guard across an await would also attribute
+unrelated work on the same executor thread to that comment.
+
 ### REST resolve client
 
 REST review-comment replies use octocrab through its raw `_post` route. The
@@ -416,10 +506,12 @@ supplies the header types, while octocrab owns authentication, base-URI
 handling, and request execution. The octocrab `retry` feature remains excluded
 so the reply path stays retry-free.
 
-The connection timeout maps to octocrab's connect timeout. The request timeout
-configures octocrab's read and write timeouts and also wraps the complete
-`_post` operation, preserving a total deadline across connection, write, and
-response-read work.
+The connection timeout maps to octocrab's connect timeout. `post_reply` applies
+one total deadline to the complete `_post` operation, including connection,
+write, and response handling. Separate read and write timeouts would compete
+with that deadline. Each nonblank attempt is classified once. The client
+records that outcome before mapping it to the command result. Blank messages
+cause no request and record no attempt.
 
 Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx
@@ -438,7 +530,35 @@ repository, comment, route, or raw-error values to metric cardinality. The
 module records metrics through the configured recorder and does not install a
 global recorder itself.
 
+### Integration test helpers
+
+Each integration binary includes only the helpers it calls. The shared
+`tests/support/scripted_http.rs` owns the loopback listener, scripted responses
+and shutdown. The wrappers in `tests/utils/mod.rs` adapt the listener for tests
+that install a responder after binding. Include `capture.rs` beside it to
+inspect request bodies, `sequential.rs` to script plain responses, and
+`command.rs` to configure the executable. Request payload assertions specific
+to the end-to-end suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so
+that flag cannot select individual consumers.
+
 ### GraphQL transport
+
+[ADR 0008](adrs/adr-0008-classify-github-rate-limits-once.md) assigns shared
+rate-limit detection to `src/github_rate_limit.rs`. Its `limit_kind` function
+uses the status, headers and bounded body. Use it when only the presence or
+kind of a refusal matters, including watch body collection failures. The
+`classify` function also takes the observation time to interpret HTTP dates.
+Watch uses its budget clock to settle the response and schedule a pause. The
+reply adapter reports a refusal without replaying the write. The GraphQL
+adapter passes typed failures to its own retry policy.
+
+[ADR 0009](adrs/adr-0009-bound-graphql-read-retries.md) limits replay to
+eligible reads. The direct `graphql-parser` dependency parses the document so
+that operation selection can distinguish a named query from a mutation.
+`request_loop::next_delay` decides whether the delay fits the remaining
+allowance. The loop charges late wake-ups against server-directed waits. Use
+Tokio's paused runtime and `advance` to test elapsed time and sleeps together
+without waiting for a real timer.
 
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
@@ -475,15 +595,15 @@ without raw partial data. Other adapters retain their own wait policy.
 Malformed problem lists still preserve the data-presence flag for safe context
 and command diagnostics; malformed JSON omits its raw body excerpt.
 
-The transport rejects non-HTTP schemes before connecting. It reports HTTP 401
-from headers and gives other ordinary 4xx bodies at most 250 ms to supply
-structured GraphQL problems. A completed 4xx response keeps its status; the
-client omits the raw body excerpt if partial data was discarded. HTTP 403 uses
-the same window to classify a body-only limit, without guessing a retry when
-the body is unavailable. For a 401 response, if its `Content-Length` already
-exceeds the collection cap, the diagnostic names both authentication and the
-advertised size limit. An unknown chunked body size cannot be established
-without delaying that permanent status.
+The typed `Endpoint` rejects unsupported schemes before client construction.
+The transport reports HTTP 401 from headers and gives other ordinary 4xx bodies
+at most 250 ms to supply structured GraphQL problems. A completed 4xx response
+keeps its status; the client omits the raw body excerpt if partial data was
+discarded. HTTP 403 uses the same window to classify a body-only limit, without
+guessing a retry when the body is unavailable. For a 401 response, if its
+`Content-Length` already exceeds the collection cap, the diagnostic names both
+authentication and the advertised size limit. An unknown chunked body size
+cannot be established without delaying that permanent status.
 
 `http_error_tests::run_completed_error` is a test-only fixture for complete
 non-success GraphQL responses, with an optional wait header. Client tests use
@@ -569,15 +689,17 @@ that trait's signature, or the mock would reintroduce exactly the coupling the
 submodule exists to remove. `src/branch_pr/wire.rs`'s `PrForBranchFetcher` is
 the worked example.
 
-Hand-written wire envelopes that model GraphQL connection `nodes` use the
-internal `api::deserialize::nullable_nodes` deserializer. It is limited to
-connection nodes: an absent or null list becomes empty and null entries are
-discarded, matching the established domain representation. Do not apply it to
-fields where null has a distinct business meaning. The adjacent
-`present_or_null` deserializer belongs only on required nullable resource
-fields in hand-written GraphQL envelopes. It accepts explicit `null` as a
-missing resource while rejecting an omitted key as malformed data; do not add
-`default` to those fields or use it for optional connection metadata.
+Most hand-written wire envelopes that model GraphQL connection `nodes` use the
+internal `api::deserialize::nullable_nodes` deserializer when absent or null
+items have the established meaning of an empty list. Review-thread and
+review-comment selection is stricter: `review_threads::wire::complete_nodes`
+requires the field and rejects a null list or entry. A comment search cannot
+report a target missing when a discarded node might contain it. Keep this
+decoder local to review selection; other connections retain their own domain
+semantics. The adjacent `present_or_null` deserializer belongs only on required
+nullable resource fields in hand-written GraphQL envelopes. It accepts explicit
+`null` as a missing resource while rejecting an omitted key as malformed data;
+do not add `default` to those fields or use it for optional connection metadata.
 
 GitHub custom scalars are mapped in
 [`src/api/scalars.rs`](../src/api/scalars.rs) with aliases named after the
@@ -993,3 +1115,35 @@ The shared collector checks the advertised length before reading and bounds the
 received bytes to one MiB even without a length. Adapters must keep body read
 errors distinct from size violations. A watch event stream remains an
 incremental reader with its own frame limits.
+
+### Authenticated API destinations
+
+`src/dispatch.rs` is the command composition boundary. Its exhaustive match
+selects each command once, so adding a `Commands` variant requires an explicit
+runner arm. The `personal` closure loads personal configuration only after a
+command that uses it is selected; `context`, `watch`, and `reply` follow their
+own credential paths. Keep endpoint selection and command-specific validation
+inside the selected arm or its runner so unrelated commands do not read those
+settings.
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` to each client constructed by the command handler.
+Construct the optional resolve REST client inside a lazy reply future, after
+thread lookup succeeds. The default client has no environment lookup. Keep
+installation credentials and reply account secrets in their existing adapters
+because those credentials have narrower origin and account constraints than
+personal tokens. Box the composed resolve future at the command edge to keep
+the dispatcher's stack footprint bounded.
+
+### HTTP request and metric conventions
+
+GitHub adapters share the release user agent, API version, and REST write
+timeout defaults in `github_request`. Hand-built requests use its sensitive
+bearer header. Octocrab owns authentication for the optional REST reply.
+Adapters retain responsibility for destination policy and deadlines.
+`http_status::status_class` supplies the bounded response labels.
+
+Use dotted names under `vk.<command>` for new command metrics. Preserve
+`vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` for existing
+dashboards until a separate migration is agreed.

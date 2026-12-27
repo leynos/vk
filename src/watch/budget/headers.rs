@@ -44,13 +44,7 @@ fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
 /// or its message says so, because GitHub also answers 403 for a missing
 /// permission. GraphQL reports a limit in an answer whose status is 200.
 pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
-    github_rate_limit::classify(
-        response.status(),
-        response.headers(),
-        response.body(),
-        SystemTime::now(),
-    )
-    .is_some()
+    github_rate_limit::limit_kind(response.status(), response.headers(), response.body()).is_some()
 }
 
 /// The pause a rate-limited response asks for.
@@ -70,12 +64,7 @@ fn pause(limit: RateLimit, report: &RateReport) -> Pause {
 ///
 /// Headers that are absent or malformed are reported as unknown; they are
 /// never guessed at.
-pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
-    rate_report_at(response, SystemTime::now())
-}
-
-/// Read a report with an explicit observation time for date-form hints.
-fn rate_report_at(response: &Response<Bytes>, observed: SystemTime) -> RateReport {
+pub(crate) fn rate_report_at(response: &Response<Bytes>, observed: SystemTime) -> RateReport {
     let headers = response.headers();
     let report = RateReport {
         limit: number(headers, "x-ratelimit-limit"),
@@ -103,7 +92,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
-    use super::{Pause, RateReport, is_rate_limited, rate_report, rate_report_at};
+    use super::{Pause, RateReport, is_rate_limited, rate_report_at};
 
     /// A response with `status` and the given headers.
     fn response(status: u16, headers: &[(&str, &str)]) -> Response<Bytes> {
@@ -116,14 +105,17 @@ mod tests {
 
     #[test]
     fn reads_the_window_from_an_ordinary_response() {
-        let report = rate_report(&response(
-            200,
-            &[
-                ("x-ratelimit-limit", "5000"),
-                ("x-ratelimit-remaining", "4321"),
-                ("x-ratelimit-reset", "3600"),
-            ],
-        ));
+        let report = rate_report_at(
+            &response(
+                200,
+                &[
+                    ("x-ratelimit-limit", "5000"),
+                    ("x-ratelimit-remaining", "4321"),
+                    ("x-ratelimit-reset", "3600"),
+                ],
+            ),
+            UNIX_EPOCH,
+        );
         assert_eq!(
             report,
             RateReport {
@@ -142,7 +134,7 @@ mod tests {
     #[case::negative(&[("x-ratelimit-remaining", "-1")])]
     fn missing_or_malformed_headers_are_unknown(#[case] headers: &[(&str, &str)]) {
         assert_eq!(
-            rate_report(&response(200, headers)),
+            rate_report_at(&response(200, headers), UNIX_EPOCH),
             RateReport::default(),
             "nothing is guessed from {headers:?}"
         );
@@ -151,7 +143,7 @@ mod tests {
     /// Header and body evidence must agree with the shared limit classifier.
     fn assert_pause(response: &Response<Bytes>, expected: Option<Pause>) {
         assert_eq!(
-            rate_report(response).pause,
+            rate_report_at(response, UNIX_EPOCH).pause,
             expected,
             "unexpected pause for {response:?}"
         );

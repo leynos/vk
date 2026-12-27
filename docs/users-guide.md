@@ -51,6 +51,20 @@ write and reports its retry delay. For a GraphQL read, HTTP 5xx with
 `Retry-After` observes the same wait budget; an excessive wait is shown in the
 error instead of triggering an early retry.
 
+### Choose a trusted API destination
+
+By default, `pr`, `issue`, and `resolve` use GitHub's GraphQL endpoint.
+`GITHUB_GRAPHQL_URL` replaces the full URL. For the optional
+`resolve --message` REST request, `GITHUB_API_URL` replaces the API base. These
+overrides receive the personal token. Set them only in a trusted environment.
+They do not change the destinations for `reply` or `watch`.
+
+HTTPS endpoints may include GitHub Enterprise API paths. Reference parsing
+still uses GitHub.com syntax. For local simulations, HTTP is accepted only with
+a numeric loopback address such as `127.0.0.1` or `[::1]`. Replace remote HTTP
+overrides with HTTPS and remove embedded credentials, queries, and fragments
+before upgrading.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is
@@ -120,14 +134,14 @@ vk pr 191 --show-outdated
 ```
 
 The review summary shows the latest review from each author, read across every
-page GitHub returns. When no thread remains after the applicable selection —
-the file filters, or the single thread picked out by a `#discussion_r<ID>`
-fragment — `vk` reports the empty state and returns before reading reviews. A
-pull request whose threads are all resolved therefore shows no review summary,
-unless you name one of its discussions with a fragment. The summary is not the
-pull request's review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in
-force until that author submits a later decisive review or the review is
-dismissed, so the newest review can be `COMMENTED` while the decision is still
+page GitHub returns. Without a fragment, an empty filtered list makes `vk`
+report the empty state and return before reading reviews. A missing
+`#discussion_r<ID>` target instead exits with status 3. A pull request whose
+threads are all resolved therefore shows no review summary, unless a fragment
+selects one of its discussions. The summary is not the pull request's review
+decision: GitHub keeps an earlier `CHANGES_REQUESTED` in force until that
+author submits a later decisive review or the review is dismissed, so the
+newest review can be `COMMENTED` while the decision is still
 `CHANGES_REQUESTED`. `vk` does not fetch or display `reviewDecision`, so read
 the per-author states together rather than treating the summary as a merge
 recommendation.
@@ -146,12 +160,11 @@ You can also provide a full GitHub issue URL:
 vk issue https://github.com/leynos/vk/issues/42
 ```
 
-If the repository does not exist or is not visible, `vk issue` reports
-`repository not found`. If the issue is absent, it reports
-`issue #N not found`, where `N` is the requested number. Pull request commands
-similarly report `pull request #N not found` for an absent pull request. Issue
-numbers must fit GraphQL's signed 32-bit `Int` range; an out-of-range number is
-rejected before the request is sent.
+If the repository does not exist, `vk issue` reports `repository not found`. If
+the repository exists but the issue is absent, it reports `issue #N not found`,
+where `N` is the requested number. Issue numbers must fit GraphQL's signed
+32-bit `Int` range; an out-of-range number is rejected before the request is
+sent.
 
 ## Focus on one discussion
 
@@ -162,8 +175,15 @@ vk pr 191#discussion_r123456789
 ```
 
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
-both resolved and unresolved threads are searched so the specific discussion
-can be found.
+both resolved and unresolved threads are searched. By default, an outdated
+match prints a hint and exits successfully. With `--show-outdated` (`-o`), `vk`
+displays the discussion.
+
+**Migration for scripts.** A missing discussion now exits with status 3,
+including when the pull request has no threads. Previously it exited with
+status 0. An incomplete thread or comment list exits with status 1 because `vk`
+cannot confirm that the discussion is absent. Scripts can use status 3 only for
+a complete search that found no target.
 
 ## Resolve a review thread
 
@@ -173,9 +193,20 @@ Resolve a pull request review thread with:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 ```
 
-The resolver uses GitHub GraphQL. When `vk` is built with the
-`unstable-rest-resolve` feature, `-m` or `--message` posts a reply before
-resolving:
+The resolver first locates the thread through GitHub GraphQL. If no target is
+found and a comment in that search has a null `fullDatabaseId`, the lookup is
+incomplete and exits 1 without a mutation. A match elsewhere can still succeed.
+
+Default builds reject `-m` and `--message` with exit code 2 before sending a
+request. Use `vk reply` first and then `vk resolve`. Only builds with the
+optional feature apply `--http-timeout` and `--connect-timeout` to the REST
+reply. These options also apply to `vk reply`. Other commands reject explicit
+timeout options with exit code 2. Remove them from shared command aliases and
+global configuration and supply them only for REST writes. Watch and context do
+not load global configuration.
+
+When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
+`--message` posts a reply before resolving:
 
 ```bash
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
@@ -184,8 +215,10 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested
-`fullDatabaseId`. A comment beyond the first 100 comments of a thread is not
-found.
+`fullDatabaseId`. If a thread has more than 100 comments and no match is found,
+the search is inconclusive and exits with status 1. A null thread or comment
+node has the same exit status. Resolution is never attempted after an
+incomplete lookup.
 
 `--http-timeout SECS` sets the total deadline for the REST reply request,
 including connection, request, and response handling; its default is 10 seconds.
@@ -193,7 +226,26 @@ including connection, request, and response handling; its default is 10 seconds.
 seconds. A 404 response from the reply endpoint emits a warning and continues
 with GraphQL resolution. Any other non-2xx response or a timeout aborts before
 GraphQL resolution, retaining the reply route and status or deadline details in
-the diagnostic.
+the diagnostic. If the reply succeeded but resolution could not be confirmed,
+check the thread and retry resolution without `--message` to avoid a duplicate.
+
+For `vk reply`, set the same request deadlines with `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT` or the top-level `http_timeout` and `connect_timeout`
+settings. Command-line options take precedence over the environment, which
+takes precedence over the file. The overall reply deadline still applies.
+
+The global `--transcript PATH` option, also configurable through
+`VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
+as JSON Lines. Each entry contains the request payload and up to 500 characters
+of the response body, with a trailing `...` appended when truncated; a
+transport failure, including a response-body read failure after headers arrive,
+produces no entry for that attempt. REST reply traffic is not included. The
+transcript file is created or truncated before the GraphQL lookup starts, and
+its entries contain request and response data that may include sensitive
+repository content; protect the file accordingly. If the transcript cannot be
+opened, `vk` emits a `WARN` event and continues without recording, matching the
+other GraphQL commands. The default log filter shows errors only; set
+`RUST_LOG=warn` (or a more specific filter) to see the warning.
 
 ### GraphQL networking limitations
 
@@ -204,6 +256,31 @@ relative paths are rejected before sending. This deliberate transport boundary
 is recorded in [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and
 explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
+
+### Exit codes for review, issue, resolve and context
+
+`pr`, `issue` and `resolve` use the same command failure classes. `context`
+uses the same usage and operational codes, but makes no API request and has no
+missing-target case. [Watch](#exit-codes) and `reply` have their own contracts.
+
+| Code | Meaning for `pr`, `issue` and `resolve`                                  | Meaning for `context`          |
+| ---- | ------------------------------------------------------------------------ | ------------------------------ |
+| 0    | Success, including a complete empty review                               | Description written            |
+| 1    | API, local Git, incomplete search, pagination or output failure          | Construction or output failure |
+| 2    | Invalid reference or option, configuration error, or missing credentials | Invalid option                 |
+| 3    | Repository, pull request, issue, branch or discussion confirmed missing  | Not used                       |
+
+An omitted required GraphQL field is malformed data (exit 1), while an explicit
+null resource can establish a missing target (exit 3). Null entries in a
+discussion search prevent a confirmed miss (exit 1). A provider rejection of a
+supplied token is an API failure (exit 1), not missing credentials.
+
+**Migration for scripts.** Invalid references and configuration errors
+previously exited 1 and now exit 2. An absent repository, pull request or issue
+previously exited 1 and now exits 3 after a complete response. A missing
+credential stays at 2. For `pr`, the missing-discussion change is described
+[above](#focus-on-one-discussion). Do not interpret exit 3 as an incomplete
+search or retry it as a transport failure.
 
 ## Reply to a comment (experimental)
 
@@ -770,6 +847,10 @@ Ignore fields that are not described here, and use `schema_version`, not
 `kind`, to detect a change of format.
 
 ## Troubleshoot terminal output
+
+For `pr` and `issue`, a reader closing a pipe early ends output quietly and
+successfully. Other output failures, including a full disk, cause a non-zero
+exit. A pull request reference must resolve before the opening banner appears.
 
 `vk` renders comments with terminal Markdown and uses emoji to make output
 easier to scan. If these render as unexpected characters, use a UTF-8 locale:

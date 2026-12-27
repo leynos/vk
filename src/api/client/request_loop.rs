@@ -61,6 +61,16 @@ fn next_delay(
     }
 }
 
+/// Charge scheduling overshoot against the same allowance as the requested wait.
+/// For example, a two-second wait waking after three consumes one extra second.
+async fn wait_for_retry(delay: Duration, is_server_wait: bool, used: &mut Duration) {
+    let started = Instant::now();
+    sleep(delay).await;
+    if is_server_wait {
+        *used = used.saturating_add(started.elapsed().saturating_sub(delay));
+    }
+}
+
 impl GraphQLClient {
     /// Send a typed operation and retry only failures safe for a read.
     ///
@@ -112,12 +122,10 @@ impl GraphQLClient {
                 error = %error,
                 "retrying GraphQL query"
             );
-            let started = Instant::now();
-            sleep(delay).await;
-            if is_server_wait {
-                server_wait_used =
-                    server_wait_used.saturating_add(started.elapsed().saturating_sub(delay));
-            }
+            wait_for_retry(delay, is_server_wait, &mut server_wait_used).await;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

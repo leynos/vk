@@ -42,7 +42,7 @@ pub(crate) const CONTEXT_COMMAND: &str = "context";
 
 /// Why the context could not be assembled.
 #[derive(Debug, Error)]
-pub(crate) enum ContextError {
+pub enum ContextError {
     /// The parser has a command that declares nothing about itself.
     #[error("the command `{0}` has no declaration for the agent context")]
     Undeclared(String),
@@ -354,13 +354,12 @@ pub(crate) fn write_context(
     out: &mut dyn std::io::Write,
 ) -> Result<(), crate::VkError> {
     use clap::CommandFactory;
-    let context = agent_context(crate::Cli::command(), &declarations())
-        .map_err(|error| crate::VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    let context = agent_context(crate::Cli::command(), &declarations())?;
     let document = if arguments.json {
         serde_json::to_string(&context)
     } else {
         serde_json::to_string_pretty(&context)
     }
-    .map_err(|error| crate::VkError::BadResponse(error.to_string().into_boxed_str()))?;
+    .map_err(crate::VkError::ContextEncoding)?;
     writeln!(out, "{document}").map_err(|error| crate::VkError::Io(Box::new(error)))
 }

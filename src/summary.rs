@@ -1,10 +1,10 @@
 //! Utilities for generating and printing review summaries and banners.
 //!
 //! Functions here collate review comments by file path and render a summary to any writer
-//! or to stdout. Banner helpers frame output with start and end markers.
+//! including stdout. Banner helpers frame output with start and end markers.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 
 use crate::review_threads::ReviewThread;
 use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
@@ -76,16 +76,6 @@ pub fn write_summary<W: std::io::Write>(
     Ok(())
 }
 
-/// Print the summary directly to stdout.
-pub fn print_summary(summary: &[(String, usize)]) {
-    if let Err(e) = write_summary(std::io::stdout().lock(), summary) {
-        if e.kind() == ErrorKind::BrokenPipe {
-            return;
-        }
-        eprintln!("Failed to write summary: {e}");
-    }
-}
-
 /// Write one banner line to the provided writer.
 fn write_banner<W: Write>(mut out: W, text: &str) -> std::io::Result<()> {
     writeln!(out, "{text}")
@@ -108,22 +98,6 @@ pub fn write_start_banner<W: Write>(out: W) -> std::io::Result<()> {
     write_banner(out, START_BANNER)
 }
 
-/// Print a banner marking the start of code review output.
-///
-/// # Errors
-///
-/// Returns an error if writing to stdout fails.
-///
-/// # Examples
-///
-/// ```
-/// use vk::summary::print_start_banner;
-/// print_start_banner().expect("print start banner");
-/// ```
-pub fn print_start_banner() -> std::io::Result<()> {
-    write_start_banner(std::io::stdout().lock())
-}
-
 /// Write a banner marking the start of review comments to any writer.
 ///
 /// # Errors
@@ -139,22 +113,6 @@ pub fn print_start_banner() -> std::io::Result<()> {
 /// ```
 pub fn write_comments_banner<W: Write>(out: &mut W) -> std::io::Result<()> {
     write_banner(out, COMMENTS_BANNER)
-}
-
-/// Print a banner marking the start of review comments.
-///
-/// # Errors
-///
-/// Returns an error if writing to stdout fails.
-///
-/// # Examples
-///
-/// ```
-/// use vk::summary::print_comments_banner;
-/// print_comments_banner().expect("print comments banner");
-/// ```
-pub fn print_comments_banner() -> std::io::Result<()> {
-    write_comments_banner(&mut std::io::stdout().lock())
 }
 
 /// Write a closing banner once all review threads have been displayed to any
@@ -173,22 +131,6 @@ pub fn print_comments_banner() -> std::io::Result<()> {
 /// ```
 pub fn write_end_banner<W: Write>(out: W) -> std::io::Result<()> {
     write_banner(out, END_BANNER)
-}
-
-/// Print a closing banner once all review threads have been displayed.
-///
-/// # Errors
-///
-/// Returns an error if writing to stdout fails.
-///
-/// # Examples
-///
-/// ```
-/// use vk::summary::print_end_banner;
-/// print_end_banner().expect("print end banner");
-/// ```
-pub fn print_end_banner() -> std::io::Result<()> {
-    write_end_banner(std::io::stdout().lock())
 }
 
 #[cfg(test)]

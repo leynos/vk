@@ -8,7 +8,8 @@
 //!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
 //! - Redirects are not followed; a GraphQL POST receiving 3xx surfaces as an unexpected status.
 
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+use tokio::time::Instant;
 
 use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::HeaderMap;
@@ -50,6 +51,8 @@ pub(crate) enum TransportFailure {
 pub(super) struct Transport {
     /// Pooled client shared by every GraphQL request.
     client: Pool,
+    /// Read wall time only at the HTTP boundary to interpret absolute reset times.
+    pub(super) wall_time: fn() -> SystemTime,
 }
 
 /// Inputs for one JSON POST through the GraphQL transport.
@@ -115,9 +118,12 @@ struct ResponseFailure<'a> {
 
 impl<'a> ResponseFailure<'a> {
     /// Capture facts needed if collection later stalls or fails.
-    fn from_response(response: &Response<Incoming>, context: &'a RequestErrorContext) -> Self {
+    fn from_response(
+        response: &Response<Incoming>,
+        context: &'a RequestErrorContext,
+        observed: SystemTime,
+    ) -> Self {
         let status = response.status();
-        let observed = SystemTime::now();
         let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
         let server_retry_after = status
             .is_server_error()
@@ -217,12 +223,11 @@ impl Transport {
     /// become fallible; the current webpki/ring setup cannot fail.
     #[expect(
         clippy::unnecessary_wraps,
-        reason = "fallible signature is part of the documented transport contract; \
-                  webpki-roots setup happens to be infallible today"
+        reason = "the current TLS provider is infallible"
     )]
-    pub(super) fn new() -> Result<Self, GraphQlError> {
+    pub(super) fn new(wall_time: fn() -> SystemTime) -> Result<Self, GraphQlError> {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
-        Ok(Self { client })
+        Ok(Self { client, wall_time })
     }
 
     /// Send the supplied `request` as a JSON POST and return its status and body.
@@ -292,7 +297,7 @@ impl Transport {
             record_transport_attempt(started_at, outcome);
             return Err(error);
         }
-        let failure = ResponseFailure::from_response(&response, &context);
+        let failure = ResponseFailure::from_response(&response, &context, (self.wall_time)());
         collect_response_body(response, &context, timeout, started_at)
             .await
             .map_err(|error| failure.classify(error))
@@ -371,7 +376,7 @@ fn request_timeout_error(context: Box<str>, timeout: Duration) -> GraphQlError {
 
 #[cfg(test)]
 #[path = "transport_tests.rs"]
-mod tests;
+pub(in crate::api::client) mod tests;
 
 #[cfg(test)]
 #[path = "transport_contract_tests.rs"]

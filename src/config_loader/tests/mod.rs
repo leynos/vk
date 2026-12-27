@@ -10,7 +10,7 @@ use super::{
 };
 use crate::cli_args::GlobalArgs;
 use ortho_config::MapEnv;
-use ortho_config::{EnvSource, ScanEnvSource};
+use ortho_config::{EnvSource, OrthoError, ScanEnvSource};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -180,6 +180,16 @@ fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads(
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &missing);
 
     let err = load_bare_vk(env).expect_err("a missing explicit selector must fail the load");
+    assert!(
+        matches!(
+            err.as_ref(),
+            OrthoError::File { path, source }
+                if path == missing.as_path()
+                    && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
+                        == Some(std::io::ErrorKind::NotFound)
+        ),
+        "a missing explicit selector must retain its path and typed not-found cause: {err:?}"
+    );
     let rendered = format!("{err}");
     assert!(
         rendered.contains("missing.toml"),
@@ -247,6 +257,16 @@ fn a_relative_selector_fails_when_the_working_directory_is_unreadable() {
 
     let err = load_bare_vk(env)
         .expect_err("an unanchorable explicit selector must fail instead of being dropped");
+    assert!(
+        matches!(
+            err.as_ref(),
+            OrthoError::File { path, source }
+                if path == Path::new("vk.toml")
+                    && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
+                        == Some(std::io::ErrorKind::InvalidInput)
+        ),
+        "an unanchorable selector must retain its path and typed input failure: {err:?}"
+    );
     let rendered = format!("{err}");
     assert!(
         rendered.contains("cannot report a working directory"),
@@ -280,6 +300,14 @@ fn an_empty_cli_selector_fails_closed() {
         &env,
     )
     .expect_err("an empty CLI selector must fail the load");
+    assert!(
+        matches!(
+            err.as_ref(),
+            OrthoError::CliParsing(error)
+                if error.kind() == clap::error::ErrorKind::InvalidValue
+        ),
+        "an empty selector must retain its typed CLI value failure: {err:?}"
+    );
     let rendered = format!("{err}");
     assert!(
         rendered.contains("config-path") || rendered.contains("configuration path is empty"),
@@ -330,29 +358,6 @@ fn joined_and_separate_selectors_preserve_non_unicode_paths() {
         separate_args,
         vec![OsString::from("vk"), OsString::from("--config-path"), path,],
         "the separate selector must preserve its non-Unicode value",
-    );
-}
-
-#[test]
-fn config_path_forms_survive_global_argument_extraction() {
-    let filtered = global_discovery_args_from_iter([
-        OsString::from("vk"),
-        OsString::from("--config-path"),
-        OsString::from("first.toml"),
-        OsString::from("--config-path=second.toml"),
-        OsString::from("pr"),
-        OsString::from("1"),
-    ]);
-
-    assert_eq!(
-        filtered,
-        vec![
-            OsString::from("vk"),
-            OsString::from("--config-path"),
-            OsString::from("first.toml"),
-            OsString::from("--config-path=second.toml"),
-        ],
-        "both selector spellings must survive while subcommand tokens are dropped",
     );
 }
 

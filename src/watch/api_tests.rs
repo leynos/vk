@@ -394,3 +394,6 @@ async fn a_rate_limited_response_is_counted() {
         "a response that asks the watch to stay away is counted"
     );
 }
+
+#[path = "api_date_tests.rs"]
+mod dates;

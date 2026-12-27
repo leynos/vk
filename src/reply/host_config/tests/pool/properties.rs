@@ -26,20 +26,9 @@ fn unique_names() -> impl Strategy<Value = Vec<String>> {
     })
 }
 
-/// Platform-absolute home directory for path resolution.
-fn home() -> PathBuf {
-    std::env::temp_dir().join("vk-properties-home")
-}
-
-/// Platform-absolute systemd credentials directory for path resolution.
-fn credentials() -> PathBuf {
-    std::env::temp_dir().join("vk-properties-credentials")
-}
-
 /// Resolve a pool using temporary directories that are absolute on every host.
 fn resolve_with(files: &[String], selector: Option<&str>) -> Result<Source, HostError> {
-    let home = home();
-    let credentials = credentials();
+    let (home, credentials) = paths();
     pool::resolve(
         Request {
             file: None,
@@ -55,7 +44,11 @@ fn resolve_with(files: &[String], selector: Option<&str>) -> Result<Source, Host
 
 /// Platform-absolute paths for path expectations.
 fn paths() -> (PathBuf, PathBuf) {
-    (home(), credentials())
+    let temporary_directory = crate::test_process_paths().temporary_directory;
+    (
+        temporary_directory.join("vk-properties-home"),
+        temporary_directory.join("vk-properties-credentials"),
+    )
 }
 
 /// Render distinct home-relative pool paths for `names`.

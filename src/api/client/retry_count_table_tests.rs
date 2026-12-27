@@ -5,17 +5,12 @@ use super::tests::{create_test_server, payload_for};
 use crate::api::{GraphQlError, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use bytes::Bytes;
-use futures::FutureExt as _;
-use metrics::{Key, Label, with_local_recorder};
-use metrics_util::{
-    MetricKind,
-    debugging::{DebugValue, DebuggingRecorder},
-};
+use http_body_util::{BodyExt as _, Full, StreamBody, combinators::UnsyncBoxBody};
+use hyper::{Response, StatusCode, body::Frame};
 use rstest::rstest;
 use serde_json::Value;
 use std::convert::Infallible;
 use std::sync::atomic::Ordering;
-use third_wheel::hyper::{Body, Response, StatusCode};
 use tokio::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -33,26 +28,35 @@ enum FailureCase {
     Mutation,
 }
 
-fn response(case: FailureCase) -> Response<Body> {
+fn full_body(data: impl Into<Bytes>) -> UnsyncBoxBody<Bytes, std::io::Error> {
+    Full::new(data.into())
+        .map_err(|never| match never {})
+        .boxed_unsync()
+}
+
+fn response(case: FailureCase) -> Response<UnsyncBoxBody<Bytes, std::io::Error>> {
     let (status, body) = match case {
-        FailureCase::Unauthorized => (StatusCode::UNAUTHORIZED, Body::from("{}")),
-        FailureCase::Forbidden => (StatusCode::FORBIDDEN, Body::from("{}")),
-        FailureCase::NotFound => (StatusCode::NOT_FOUND, Body::from("{}")),
-        FailureCase::Server | FailureCase::Mutation => (StatusCode::BAD_GATEWAY, Body::from("{}")),
-        FailureCase::Limited429 => (StatusCode::TOO_MANY_REQUESTS, Body::from("{}")),
+        FailureCase::Unauthorized => (StatusCode::UNAUTHORIZED, full_body("{}")),
+        FailureCase::Forbidden => (StatusCode::FORBIDDEN, full_body("{}")),
+        FailureCase::NotFound => (StatusCode::NOT_FOUND, full_body("{}")),
+        FailureCase::Server | FailureCase::Mutation => (StatusCode::BAD_GATEWAY, full_body("{}")),
+        FailureCase::Limited429 => (StatusCode::TOO_MANY_REQUESTS, full_body("{}")),
         FailureCase::Limited403 => (
             StatusCode::FORBIDDEN,
-            Body::from(r#"{"message":"You have exceeded a secondary rate limit"}"#),
+            full_body(r#"{"message":"You have exceeded a secondary rate limit"}"#),
         ),
         FailureCase::Oversized => (
             StatusCode::OK,
-            Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]),
+            full_body(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]),
         ),
         FailureCase::Timeout => (
             StatusCode::OK,
-            Body::wrap_stream(futures::stream::pending::<Result<Bytes, std::io::Error>>()),
+            StreamBody::new(futures::stream::pending::<
+                Result<Frame<Bytes>, std::io::Error>,
+            >())
+            .boxed_unsync(),
         ),
-        FailureCase::Build | FailureCase::Connection => (StatusCode::OK, Body::from("{}")),
+        FailureCase::Build | FailureCase::Connection => (StatusCode::OK, full_body("{}")),
     };
     Response::builder()
         .status(status)
@@ -69,50 +73,23 @@ fn retry_config() -> RetryConfig {
     }
 }
 
-/// A local build failure emits one transport-attempt metric and sends nothing.
-fn counted_build_failure() -> (GraphQlError, usize) {
-    let client =
-        GraphQLClient::with_endpoint_retry("token", "ftp://invalid/graphql", None, retry_config())
-            .expect("client stores endpoint until request construction");
-    let recorder = DebuggingRecorder::new();
-    let snapshotter = recorder.snapshotter();
-    let payload = payload_for("InvalidEndpoint");
-    let error = with_local_recorder(&recorder, || {
-        client
-            .run_payload::<Value>(&payload, "InvalidEndpoint")
-            .now_or_never()
-    })
-    .expect("local build failure must finish before any network wait")
-    .expect_err("unsupported endpoint must fail");
-    let attempt = metrics_util::CompositeKey::new(
-        MetricKind::Counter,
-        Key::from_parts(
-            "vk.api.graphql_transport.requests.total",
-            vec![
-                Label::new("outcome", "failure"),
-                Label::new("status_class", "none"),
-                Label::new("failure_category", "transport"),
-            ],
-        ),
-    );
-    assert!(
-        snapshotter
-            .snapshot()
-            .into_vec()
-            .iter()
-            .any(|(key, _, _, value)| { *key == attempt && *value == DebugValue::Counter(1) }),
-        "one local request-construction attempt must be recorded"
-    );
-    (error, 0)
-}
-
 async fn counted_http_failure(case: FailureCase) -> (GraphQlError, usize) {
-    if matches!(case, FailureCase::Build) {
-        return counted_build_failure();
-    }
     let (mut client, join, requests) =
         create_test_server(move |_| async move { Ok::<_, Infallible>(response(case)) });
     client.retry = retry_config();
+    if matches!(case, FailureCase::Build) {
+        let error = GraphQLClient::with_endpoint_retry(
+            "token",
+            "ftp://invalid/graphql",
+            None,
+            retry_config(),
+        )
+        .err()
+        .expect("invalid endpoint must fail before client construction");
+        let count = requests.load(Ordering::SeqCst);
+        join.shutdown().await;
+        return (error, count);
+    }
     let payload = if matches!(case, FailureCase::Mutation) {
         serde_json::json!({
             "query": "mutation ResolveReviewThreadMutation { __typename }",
@@ -132,8 +109,7 @@ async fn counted_http_failure(case: FailureCase) -> (GraphQlError, usize) {
         .await
         .expect_err("failure case must stop");
     let count = requests.load(Ordering::SeqCst);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
     (error, count)
 }
 
@@ -199,12 +175,6 @@ async fn failure_class_has_expected_request_count(
         assert!(
             error.to_string().contains("authentication"),
             "401 must name authentication: {error}"
-        );
-    }
-    if matches!(case, FailureCase::Build) {
-        assert!(
-            matches!(error, GraphQlError::RequestBuild { .. }),
-            "invalid endpoint must fail during local construction"
         );
     }
 }

@@ -1,6 +1,6 @@
-//! Command error variants and conversions from non-GraphQL services.
+//! Command failures and conversions at the binary boundary.
 
-use crate::MissingResource;
+use crate::{MissingResource, agent_context, ref_parser};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -16,12 +16,27 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum VkError {
-    /// The repository could not be determined from the available references.
-    #[error("unable to determine repository")]
-    RepoNotFound,
+    /// The selected command has no REST write deadline.
+    #[error("--http-timeout and --connect-timeout require reply or a REST resolve message")]
+    UnsupportedTimeout,
+    /// The endpoint is unsuitable for authenticated requests.
+    #[error("invalid API endpoint (expected HTTPS or loopback HTTP)")]
+    InvalidEndpoint,
+    /// This build cannot honour a requested reply.
+    #[error("resolve --message unavailable in this build. Use vk reply first")]
+    ReplyUnavailable,
     /// A nullable GitHub resource was absent in an otherwise valid response.
     #[error("{0}")]
     ResourceNotFound(#[from] MissingResource),
+    /// User input or local Git resolution failed.
+    #[error(transparent)]
+    Reference(#[from] ref_parser::ReferenceError),
+    /// Context declarations and the command tree disagree.
+    #[error(transparent)]
+    Context(#[from] agent_context::ContextError),
+    /// Serializing the command description failed.
+    #[error("cannot encode command description: {0}")]
+    ContextEncoding(#[source] serde_json::Error),
     /// A GitHub request failed while running the named operation.
     #[error("request failed when running {context}: {source}")]
     RequestContext {
@@ -34,26 +49,12 @@ pub enum VkError {
     /// A completed GraphQL request failed with an HTTP status.
     #[error("HTTP status {0}: {1}")]
     HttpStatus(u16, Box<str>),
-    /// A supplied repository or pull-request reference is invalid.
-    #[error("invalid reference")]
-    InvalidRef,
-    /// The repository is in detached HEAD state and has no branch to inspect.
-    #[error("cannot auto-detect PR: repository is in detached HEAD state")]
-    DetachedHead,
     /// No GitHub token was supplied for an operation that requires one.
     #[error("GitHub token not set")]
     MissingAuth,
     /// A pull-request number could not be parsed or is outside the valid range.
     #[error("pull request number out of range")]
     InvalidNumber,
-    /// A URL contained an unexpected resource segment.
-    #[error("expected URL path segment in {expected:?}, found '{found}'")]
-    WrongResourceType {
-        /// Resource segments accepted at this location.
-        expected: &'static [&'static str],
-        /// Resource segment found in the supplied URL.
-        found: Box<str>,
-    },
     /// A review thread did not contain the expected comment path.
     #[error("missing comment path at index {index} in thread {thread_id}")]
     EmptyCommentPath {
@@ -62,24 +63,35 @@ pub enum VkError {
         /// Position at which the path segment was expected.
         index: usize,
     },
-    /// A requested review comment was not found.
-    #[error("comment {comment_id} not found")]
-    CommentNotFound {
-        /// Identifier of the missing comment.
+    /// The cursor chain could not be followed to completion.
+    #[error("bad response: {0}")]
+    Pagination(#[from] crate::api::PaginationError),
+    /// The query only covers the first hundred comments of each thread.
+    #[error(
+        "bad response: comment {comment_id} was not found in the fetched first 100 comments of a review thread"
+    )]
+    TruncatedDiscussion {
+        /// Comment whose absence cannot be established.
         comment_id: u64,
     },
-    /// No pull request was found for the supplied branch.
-    #[error("no pull request found for branch '{branch}'")]
-    NoPrForBranch {
-        /// Branch for which no pull request exists.
-        branch: Box<str>,
+    /// A nullable GraphQL node made the discussion search inconclusive.
+    #[error("bad response: incomplete discussion search for comment {comment_id}")]
+    IncompleteDiscussion {
+        /// Comment whose absence cannot be established.
+        comment_id: u64,
     },
-    /// An API request or local processing step failed with a textual diagnostic.
-    ///
-    /// This includes unsuccessful API responses and local failures such as
-    /// request serialization errors or pagination exceeding its page limit.
-    #[error("bad response: {0}")]
-    BadResponse(Box<str>),
+    /// The follow-up response omitted the node for a known thread.
+    #[error("bad response: Missing comment node in response for thread {thread_id}")]
+    MissingThreadNode {
+        /// Thread selected by the preceding request.
+        thread_id: Box<str>,
+    },
+    /// The resolve mutation omitted its result for the selected thread.
+    #[error("bad response: missing resolveReviewThread for thread {thread_id}")]
+    MissingResolveResult {
+        /// Thread submitted to the resolve mutation.
+        thread_id: Box<str>,
+    },
     /// The API returned no data for a successful GraphQL operation.
     #[error("empty GraphQL response (status {status}) for {operation}: {snippet}")]
     EmptyResponse {

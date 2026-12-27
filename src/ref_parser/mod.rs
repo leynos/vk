@@ -1,6 +1,26 @@
 //! Parse pull request and issue references into repository and number pairs, optionally including discussion comment IDs.
 
-use crate::VkError;
+/// Invalid user input or an unavailable local Git reference.
+#[derive(Debug, thiserror::Error)]
+pub enum ReferenceError {
+    /// Neither the reference nor Git supplies a repository.
+    #[error("unable to determine repository")]
+    RepoNotFound,
+    /// Resource number or fragment cannot be parsed.
+    #[error("invalid reference")]
+    InvalidRef,
+    /// Branch detection requires an attached head.
+    #[error("cannot auto-detect PR: repository is in detached HEAD state")]
+    DetachedHead,
+    /// The supplied URL names a different resource.
+    #[error("expected URL path segment in {expected:?}, found '{found}'")]
+    WrongResourceType {
+        /// Supported resource path segments.
+        expected: &'static [&'static str],
+        /// Segment present in the reference.
+        found: Box<str>,
+    },
+}
 
 mod git;
 mod parse;
@@ -128,14 +148,14 @@ fn parse_short_repo(repo: &str) -> Option<RepoInfo> {
 ///
 /// # Errors
 ///
-/// Returns [`VkError::InvalidRef`] for malformed input,
-/// [`VkError::RepoNotFound`] when a bare number is provided without a
-/// resolvable repository, or [`VkError::WrongResourceType`] when the URL
+/// Returns [`ReferenceError::InvalidRef`] for malformed input,
+/// [`ReferenceError::RepoNotFound`] when a bare number is provided without a
+/// resolvable repository, or [`ReferenceError::WrongResourceType`] when the URL
 /// points to a pull request instead of an issue.
 pub fn parse_issue_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(RepoInfo, u64), ReferenceError> {
     parse_reference(input, default_repo.into(), ResourceType::Issues, None)
 }
 
@@ -166,14 +186,14 @@ pub fn parse_issue_reference<'a>(
 ///
 /// # Errors
 ///
-/// Returns [`VkError::InvalidRef`] for malformed input,
-/// [`VkError::RepoNotFound`] when a bare number is provided without a
-/// resolvable repository, or [`VkError::WrongResourceType`] when the URL
+/// Returns [`ReferenceError::InvalidRef`] for malformed input,
+/// [`ReferenceError::RepoNotFound`] when a bare number is provided without a
+/// resolvable repository, or [`ReferenceError::WrongResourceType`] when the URL
 /// points to an issue instead of a pull request.
 pub fn parse_pr_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(RepoInfo, u64), ReferenceError> {
     parse_reference(input, default_repo.into(), ResourceType::PullRequest, None)
 }
 
@@ -182,13 +202,13 @@ pub fn parse_pr_reference<'a>(
 /// If the input contains `#discussion_r`, splits at that point and parses the numeric ID.
 /// Returns the base URL/reference and `Some(comment_id)` when a valid fragment is present,
 /// or the original input and `None` when no fragment exists.
-fn parse_discussion_fragment(input: &str) -> Result<(&str, Option<u64>), VkError> {
+fn parse_discussion_fragment(input: &str) -> Result<(&str, Option<u64>), ReferenceError> {
     match input.split_once(DISCUSSION_FRAGMENT) {
         Some((base, id)) if !id.is_empty() => {
-            let cid = id.parse().map_err(|_| VkError::InvalidRef)?;
+            let cid = id.parse().map_err(|_| ReferenceError::InvalidRef)?;
             Ok((base, Some(cid)))
         }
-        Some(_) => Err(VkError::InvalidRef),
+        Some(_) => Err(ReferenceError::InvalidRef),
         None => Ok((input, None)),
     }
 }
@@ -213,12 +233,12 @@ fn parse_discussion_fragment(input: &str) -> Result<(&str, Option<u64>), VkError
 ///
 /// # Errors
 ///
-/// Returns [`VkError::InvalidRef`] when the fragment is present but empty or
+/// Returns [`ReferenceError::InvalidRef`] when the fragment is present but empty or
 /// non-numeric, or when the input is not a valid pull request reference.
 pub fn parse_pr_thread_reference<'a>(
     input: &str,
     default_repo: impl Into<DefaultRepo<'a>>,
-) -> Result<(RepoInfo, u64, Option<u64>), VkError> {
+) -> Result<(RepoInfo, u64, Option<u64>), ReferenceError> {
     let (base, comment) = parse_discussion_fragment(input)?;
     let (repo, number) = parse_pr_reference(base, default_repo)?;
     Ok((repo, number, comment))
@@ -252,14 +272,14 @@ pub fn is_fragment_only(input: &str) -> bool {
 ///
 /// # Errors
 ///
-/// Returns [`VkError::InvalidRef`] if the fragment is malformed or the ID is
+/// Returns [`ReferenceError::InvalidRef`] if the fragment is malformed or the ID is
 /// not a valid number.
-pub fn parse_fragment_only(input: &str) -> Result<u64, VkError> {
+pub fn parse_fragment_only(input: &str) -> Result<u64, ReferenceError> {
     let id_str = input
         .strip_prefix(DISCUSSION_FRAGMENT)
-        .ok_or(VkError::InvalidRef)?;
+        .ok_or(ReferenceError::InvalidRef)?;
     if id_str.is_empty() {
-        return Err(VkError::InvalidRef);
+        return Err(ReferenceError::InvalidRef);
     }
-    id_str.parse().map_err(|_| VkError::InvalidRef)
+    id_str.parse().map_err(|_| ReferenceError::InvalidRef)
 }
