@@ -110,21 +110,26 @@ impl Default for Ledger {
 impl Ledger {
     /// Drop allowances that hold no information about the present.
     pub(crate) fn prune(&mut self, now: DateTime<Utc>) {
+        // Keep a bounded cache of hints in stable key order. Active leases,
+        // balances and cooldowns never compete with hints for these slots.
+        let mut idle_slots = 64_usize;
         self.allowances.retain(|_, allowance| {
             allowance.refresh(now);
-            !allowance.is_blank()
+            if allowance.has_active_state() {
+                return true;
+            }
+            let keep = allowance.estimated_points.is_some() && idle_slots > 0;
+            idle_slots -= usize::from(keep);
+            keep
         });
         self.streams_disabled_until.retain(|_, until| *until > now);
     }
 }
 
 impl Allowance {
-    /// Whether nothing is known and nothing is in flight.
-    fn is_blank(&self) -> bool {
-        self.estimated_points.is_none()
-            && self.remaining.is_none()
-            && self.cooldown_until.is_none()
-            && self.leases.is_empty()
+    /// Whether eviction would lose quota information needed for admission.
+    fn has_active_state(&self) -> bool {
+        self.remaining.is_some() || self.cooldown_until.is_some() || !self.leases.is_empty()
     }
 
     /// Units reserved by requests in flight.

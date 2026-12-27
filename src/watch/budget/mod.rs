@@ -20,7 +20,6 @@ use chrono::{DateTime, Utc};
 
 pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
-#[cfg(test)]
 pub(crate) use headers::Pause;
 pub(crate) use headers::{RateReport, is_rate_limited, rate_report};
 pub(crate) use store::{LedgerStore, StoreError};

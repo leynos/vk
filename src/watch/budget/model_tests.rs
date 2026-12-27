@@ -351,3 +351,36 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn pruning_bounds_idle_estimates_without_losing_live_state() {
+    let mut ledger = Ledger::default();
+    for index in 0..100 {
+        ledger.allowances.insert(
+            index.to_string(),
+            Allowance {
+                estimated_points: Some(6),
+                ..Allowance::default()
+            },
+        );
+    }
+    let active = Allowance {
+        remaining: Some(54),
+        reset_at: Some(at(3600)),
+        estimated_points: Some(6),
+        leases: vec![lease("pending", 45)],
+        ..Allowance::default()
+    };
+    ledger.allowances.insert("live".into(), active.clone());
+    ledger.prune(at(1));
+    assert_eq!(
+        ledger.allowances.get("live"),
+        Some(&active),
+        "pruning must preserve live quota state"
+    );
+    assert_eq!(
+        ledger.allowances.len(),
+        65,
+        "retain at most 64 idle estimates alongside active state"
+    );
+}

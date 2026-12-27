@@ -15,6 +15,8 @@ use crate::fs_access::{read_to_string, write_string};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenProvider};
 use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::{Deferral, DeferralReason};
+use crate::watch::clock::Clock as _;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -51,6 +53,13 @@ struct Claims {
     exp: i64,
 }
 
+/// Use the same issuance time for the provider and the expected retry deadline.
+fn issuance_clock() -> FakeClock {
+    let clock = FakeClock::new();
+    clock.advance(std::time::Duration::from_hours(500_000));
+    clock
+}
+
 /// Mint a token against `http` and return the result.
 async fn mint(
     http: &FakeHttp,
@@ -59,8 +68,7 @@ async fn mint(
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let budget = OpenBudget::default();
-    let clock = FakeClock::new();
-    clock.advance(std::time::Duration::from_hours(500_000));
+    let clock = issuance_clock();
     let (_directory, key_path) = owner_only_key_copy(0o600);
     let key = load_signing_key(&key_path).expect("fixture key loads");
     let provider = LocalKeyProvider::new(
@@ -200,7 +208,10 @@ async fn classifies_installation_lookup_failures(
     &[],
     AuthError::PermissionsUnavailable { permissions: PULL_REQUEST_PERMISSIONS }
 )]
-#[case::rate_limited_forbidden(403, &[("retry-after", "60")], AuthError::Unavailable)]
+#[case::rate_limited_forbidden(403, &[("retry-after", "60")], AuthError::Deferred(Deferral {
+    reason: DeferralReason::Cooldown,
+    until: Some(issuance_clock().now() + chrono::Duration::seconds(60)),
+}))]
 #[case::exhausted_forbidden(403, &[("x-ratelimit-remaining", "0")], AuthError::Unavailable)]
 #[case::installation_gone(404, &[], AuthError::AppRejected)]
 #[tokio::test]
@@ -362,6 +373,7 @@ fn local_construction_failure_is_not_a_remote_error(target: PullRequestTarget) {
     let error = super::classify(
         Err(crate::watch::api::ApiError::InvalidRequest),
         target.token_scope(),
+        FakeClock::new().now(),
         || AuthError::AppRejected,
     )
     .expect_err("a malformed request fails locally");

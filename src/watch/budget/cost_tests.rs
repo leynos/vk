@@ -126,3 +126,35 @@ async fn a_late_graphql_report_charges_only_the_unreserved_difference(state_home
         "settlement charges the four-point difference"
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn expired_probe_without_a_balance_cannot_claim_a_prior_charge(state_home: TempDir) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    let probe = admitted(&first, GRAPHQL).await;
+    clock.advance(Duration::from_secs(46));
+    let second = budget(&state_home, &clock);
+    answered(&second, GRAPHQL, &reporting(56)).await;
+    first.settle(
+        probe,
+        Some(&RateReport {
+            points: Some(6),
+            ..RateReport::default()
+        }),
+    );
+    let balance = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|a| a.remaining)
+        })
+        .expect("read the probe balance");
+    assert_eq!(
+        balance,
+        Some(50),
+        "the expired probe paid nothing before the allowance was known"
+    );
+}

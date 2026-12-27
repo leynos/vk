@@ -130,7 +130,13 @@ impl<'a, C: Clock> FileBudget<'a, C> {
             if bucket.family == Family::Graphql {
                 lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
             }
-            reserved_cost = lease.cost;
+            // A probe admitted before a balance exists cannot have paid
+            // anything if it expires before the next successful probe.
+            reserved_cost = if allowance.remaining.is_some() {
+                lease.cost
+            } else {
+                0
+            };
             allowance.admit(lease, now, policy)
         });
         match admitted {

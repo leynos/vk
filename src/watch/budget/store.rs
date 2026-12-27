@@ -173,6 +173,10 @@ fn read(directory: &Dir) -> Result<Ledger, StoreError> {
 /// Replace the ledger atomically.
 fn write(directory: &Dir, ledger: &Ledger) -> Result<(), StoreError> {
     let text = serde_json::to_string(ledger).map_err(|_| StoreError::Unreadable)?;
+    // Never replace a readable ledger with one our own reader rejects.
+    if text.len() as u64 > MAX_LEDGER_BYTES {
+        return Err(StoreError::Unreadable);
+    }
     // The lock makes this process the only writer, so one temporary name
     // is enough; a leftover from a crash is simply overwritten.
     let temporary = format!("{LEDGER_FILE}.tmp");
