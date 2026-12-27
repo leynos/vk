@@ -45,17 +45,39 @@ pub(crate) fn current_branch_impl(dir: Option<&Path>) -> Option<String> {
 ///
 /// For example, a branch description followed by `./local github.com:a/b`
 /// names a local path. A fetch of HEAD can omit the ref description entirely;
-/// other refs use a quoted name without a `branch` or `tag` prefix.
+/// a pull ref uses a canonical quoted `refs/` name. Ambiguous local paths are
+/// ignored so `origin` can be consulted instead.
 fn fetch_remote(line: &str) -> Option<&str> {
     let description = line.splitn(3, '\t').nth(2)?;
-    let named_ref = ["branch '", "tag '", "remote-tracking branch '", "'"]
-        .iter()
-        .any(|prefix| description.starts_with(prefix));
-    if named_ref {
-        description.split_once("' of ").map(|(_, remote)| remote)
-    } else {
-        Some(description)
+    for prefix in ["branch '", "tag '", "remote-tracking branch '", "'"] {
+        if let Some(quoted) = description.strip_prefix(prefix) {
+            let (name, remote) = quoted.split_once("' of ")?;
+            let is_canonical_ref = prefix != "'" || name.starts_with("refs/");
+            return (is_canonical_ref && valid_fetch_ref(name) && !remote.contains("' of "))
+                .then_some(remote);
+        }
     }
+    Some(description)
+}
+
+/// Accept a conservative subset of Git ref names in `FETCH_HEAD` descriptions.
+fn valid_fetch_ref(name: &str) -> bool {
+    name.split('/').all(valid_fetch_segment)
+}
+
+/// Reject path separators and Git-reserved spelling inside one ref segment.
+fn valid_fetch_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.contains("..")
+        && !segment.ends_with('.')
+        && segment
+            .rsplit_once('.')
+            .is_none_or(|(_, suffix)| !suffix.eq_ignore_ascii_case("lock"))
+        && segment.chars().all(|c| {
+            !c.is_control()
+                && !c.is_whitespace()
+                && !matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '\'')
+        })
 }
 
 /// Extract repository information from `FETCH_HEAD`.

@@ -426,13 +426,18 @@ for a selected non-string value. Both `resolve_branch_and_repo` (in
    `FETCH_HEAD` does not yet exist.
 
 `ref_parser::git::parse_github_remote` owns this Git-detected-remote check. Its
-`fetch_remote` helper removes the object, merge marker and optional named ref
-description from a fetch record, including quoted refs outside branch and tag
-namespaces. It keeps the whole remote field so a local directory containing
-spaces cannot supply a GitHub-looking suffix. The repository parser checks the
-URL authority before accepting an optional HTTPS username and owner/name path.
-Call `parse_github_remote` only for `FETCH_HEAD` and `origin`; explicit
-`--repo` input continues through the repository parser at the command boundary.
+`fetch_remote` helper removes the object, merge marker and recognized named ref
+description from a fetch record. Bare quoted refs must begin with `refs/`, and
+all names must have safe segments and a single `' of` separator. It keeps the
+whole remote field so a local directory containing spaces cannot supply a
+GitHub-looking suffix. `FETCH_HEAD` does not encode whether a description is a
+ref or a local path: a path can copy even a canonical description exactly. The
+parser therefore treats these forms as a discovery heuristic, discards
+ambiguous records and leaves explicit `--repo` as the reliable choice for an
+untrusted checkout. The repository parser checks the URL authority before
+accepting an optional HTTPS username and owner/name path. Call
+`parse_github_remote` only for `FETCH_HEAD` and `origin`; explicit `--repo`
+input continues through the repository parser at the command boundary.
 
 `resolve_branch_and_repo` calls `repo_from_origin_impl` lazily. On the happy
 path, when `--repo` resolves the repository, it spawns `git` twice: once for

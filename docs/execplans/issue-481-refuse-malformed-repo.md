@@ -58,6 +58,9 @@ implementation that still falls back to `origin` must fail the process test.
 - [x] Rejoin the unpublished repair on #525 head `33bb1e0`. The ordered gates,
       including `make test-unstable-rest-resolve`, pass on the staged tree.
 - [ ] Publish the rejoined milestone through the parent PR workflow.
+- [x] Validate the subsequent ambiguous local-fetch repair. The focused
+      discovery cases and full ordered gates pass on the staged tree.
+- [ ] Publish the ambiguous local-fetch repair through the parent PR workflow.
 
 ## Surprises and discoveries
 
@@ -81,6 +84,11 @@ actual GraphQL owner and repository selected by a valid CLI override. The
 configuration merger has a direct profile-layer test; the current `GlobalArgs`
 does not enable an end-user profile selector.
 
+The next assessment exposed a local `HEAD` fetch path whose quoted text looks
+like a named ref. Such a record can select a different GitHub repository. A
+failing regression reproduced it; discovery now accepts only canonical quoted
+`refs/` names and rejects malformed names or multiple separators.
+
 ## Decision log
 
 Keep the wider identifier unification assigned to #502. This change only
@@ -92,6 +100,9 @@ validates and carries the parsed `RepoInfo`. Public library parsers still
 accept raw text and reject an invalid default when it is needed for a bare
 reference. Keep the URL authority check in repository parsing, then apply the
 same validated repository interpretation to explicit defaults and Git remotes.
+`FETCH_HEAD` cannot distinguish a path that exactly impersonates a ref
+description. Keep the documented pull-ref heuristic, reject detectable
+ambiguity, and recommend explicit `--repo` for untrusted fetch history.
 
 ## Risks
 
@@ -110,4 +121,9 @@ gate passes with CPU affinity and one test thread. The earlier unpinned
 baseline failure is recorded above and was not reproduced by that final gate.
 The rejoined tree passes 23 repository process cases, 12 existing subcommand
 precedence cases, the full ordered gates, and the optional REST gate. The
-CodeScene staged delta reports no new issues.
+CodeScene staged delta reports no new issues. The later local-fetch repair adds
+five ambiguous-path cases and two extended branch-name cases. Its focused
+14-case discovery suite passes. The full test gate passed on repeat after one
+existing, host-sensitive `reply_bdd` case failed under contention and then
+passed in isolation; lint, optional REST, Markdown and CodeScene checks passed
+on the same staged code tree.

@@ -2,21 +2,45 @@
 
 use super::*;
 
-#[test]
-fn fetched_pull_ref_takes_precedence_over_distinct_origin() {
+#[rstest]
+#[case::pull("'refs/pull/123/head'")]
+#[case::plus("branch 'feature+fix'")]
+#[case::unicode("branch 'révision'")]
+fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &str) {
     let fixture = GitRepoFixture::on_branch("main")
         .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
         .and_then(|repo| {
-            repo.with_fetch_head(
-                "deadbeef\t\t'refs/pull/123/head' of https://github.com/upstream/repo.git",
-            )
+            repo.with_fetch_head(&format!(
+                "deadbeef\t\t{named_ref} of https://github.com/upstream/repo.git"
+            ))
         })
-        .expect("build checkout with a pull ref and distinct origin");
+        .expect("build checkout with a fetched ref and distinct origin");
 
     let repository = resolve_repository(DefaultRepo::from(None), Some(fixture.path()))
-        .expect("fetched pull ref should select upstream");
+        .expect("fetched ref should select upstream");
     assert_eq!(repository.owner, "upstream", "FETCH_HEAD owner must win");
     assert_eq!(repository.name, "repo", "FETCH_HEAD name must win");
+}
+
+#[rstest]
+#[case::unnamed("'local'/target' of github.com:wrong/repo")]
+#[case::pull_lookalike("'refs/pull/123/head' of local' of github.com:wrong/repo")]
+#[case::branch_lookalike("branch 'main' of 'local'/target' of github.com:wrong/repo")]
+#[case::tag_lookalike("tag 'v1' of 'local'/target' of github.com:wrong/repo")]
+#[case::malformed_ref("'refs/pull/../head' of github.com:wrong/repo")]
+fn ambiguous_local_fetch_falls_back_to_origin(#[case] description: &str) {
+    let fixture = GitRepoFixture::on_branch("main")
+        .and_then(|repo| repo.with_origin("https://github.com/origin-owner/origin-repo.git"))
+        .and_then(|repo| repo.with_fetch_head(&format!("deadbeef\t\t{description}")))
+        .expect("build checkout with ambiguous local fetch");
+
+    let repository = resolve_repository(DefaultRepo::from(None), Some(fixture.path()))
+        .expect("ambiguous fetch must give way to origin");
+    assert_eq!(
+        repository.owner, "origin-owner",
+        "origin must win ambiguity"
+    );
+    assert_eq!(repository.name, "origin-repo", "origin must win ambiguity");
 }
 
 #[test]

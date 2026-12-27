@@ -65,9 +65,10 @@ invalid `--repo`, `VK_REPO`, or configured `repo` value is reported as a usage
 error before `vk pr`, `vk issue`, or `vk resolve` runs Git or contacts GitHub.
 The error names the setting. This applies even when the reference is a full
 URL. Only an absent default repository uses `FETCH_HEAD` or `origin`. GitHub
-HTTPS remotes with a username still identify their owner and repository; an
-unnamed fetched ref, such as a pull-request ref, keeps precedence over a
-different `origin`.
+HTTPS remotes with a username still identify their owner and repository; a
+canonical quoted `refs/` fetch, such as a pull-request ref, keeps precedence
+over a different `origin`. An ambiguous fetch description falls back to
+`origin`; use `--repo` when the checkout's fetch history is untrusted.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's
