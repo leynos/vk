@@ -136,11 +136,8 @@ impl Rule {
             | "update" => Ok(Vec::new()),
             kind => {
                 // Only bounded rule identifiers may enter the diagnostic.
-                let name = if (1..=64).contains(&kind.len())
-                    && kind
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                {
+                let identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+                let name = if (1..=64).contains(&kind.len()) && kind.bytes().all(identifier_byte) {
                     kind
                 } else {
                     "unrecognized"
