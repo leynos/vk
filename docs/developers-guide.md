@@ -931,10 +931,20 @@ runtime adapter enforces one deadline and observes each operation. The entry
 adapter handles same-author warnings and records the final write state. Keep
 permission bits in the host diagnostic path.
 
-The service owns `PostAttempt` for the lifetime of one attempted write. The
-adapter records dispatch, HTTP 201 or a definite refusal before reading the
-response body. Cancellation consults this state even when the transport future
-is dropped. Keep it local to the invocation. For tracing, use
+The service owns `PostAttempt` for the lifetime of one attempted write. Its
+`ReplyApi::prepare_post` port builds a future without sending bytes; the
+service marks dispatch inside the bounded stage immediately before polling that
+future. The adapter records HTTP 201 or a definite refusal before reading the
+response body, and retains only a validated reply URL. Cancellation consults
+this state even when the transport future is dropped. Keep it local to the
+invocation. Represent failures, remote write state and recovery results with
+the typed `FailureClass`, `WriteState` and `Reconciliation` enums in
+`src/reply/outcome.rs`. Attach `RecoveryContext` once when the command
+completes. Produce string labels only at diagnostic and telemetry boundaries;
+let `entry::diagnostic` own the exhaustive exit-code match. Translate REST
+account types, the bot login suffix and deleted authors in `api/parse.rs`; pass
+author facts and the normalized mention name to `core.rs`. The former REST
+adapter module and test-only re-export do not exist. For tracing, use
 `VK_REPLY_TRACE=1` in human mode. Only the reply entry point installs the
 `metrics-util` debugging recorder for this mode. Inspect
 `vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` on stderr. The

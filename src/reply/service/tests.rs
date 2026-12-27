@@ -43,6 +43,7 @@ impl ReplyApi for PreviewApi {
                 number: 12,
                 url: "https://github.com/acme/tool/issues/12#issuecomment-42".into(),
                 author: self.author.into(),
+                mention_name: self.author.into(),
                 author_id: Some(17),
                 author_type: super::super::core::AuthorKind::User,
                 kind: CommentKind::Issue,
@@ -206,6 +207,7 @@ async fn existing_reply_skips_publication() {
     api.existing = Some(Comment {
         id: 99,
         author: "writer".into(),
+        mention_name: "writer".into(),
         url: "https://github.com/acme/tool/issues/12#issuecomment-99".into(),
         body: preview.preview.expect("composed body"),
         ..preview.target

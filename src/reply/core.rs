@@ -15,11 +15,9 @@ pub(crate) enum AuthorKind {
     UnmentionableBot,
 }
 
-/// A bot suffix can establish automation but cannot prove mentionability.
-pub(crate) fn author_kind(login: &str, account_type: &str) -> AuthorKind {
-    let bot = account_type == "Bot" || login.ends_with("[bot]");
-    let supported = matches!(account_type, "User" | "Bot") && login != "ghost";
-    match (supported, bot) {
+/// A bot signal alone cannot prove mentionability.
+pub(crate) fn author_kind(is_supported: bool, is_bot: bool) -> AuthorKind {
+    match (is_supported, is_bot) {
         (true, true) => AuthorKind::Bot,
         (true, false) => AuthorKind::User,
         (false, false) => AuthorKind::Unmentionable,
@@ -38,6 +36,8 @@ pub(crate) struct Comment {
     pub(crate) url: String,
     /// Comment author login.
     pub(crate) author: String,
+    /// Adapter-normalized login used only when composing a mention.
+    pub(crate) mention_name: String,
     /// Stable GitHub author identifier.
     pub(crate) author_id: Option<u64>,
     /// Capabilities for mentions and correlation.
@@ -136,10 +136,7 @@ pub(crate) fn compose_message(
 
 /// Add the validated mention and canonical target URL when required.
 fn append_mention(message: &mut String, comment: &Comment) -> Result<(), Failure> {
-    let login = comment
-        .author
-        .strip_suffix("[bot]")
-        .unwrap_or(&comment.author);
+    let login = &comment.mention_name;
     if !matches!(comment.author_type, AuthorKind::User | AuthorKind::Bot) || !valid_login(login) {
         return Err(Failure::target("target_author_unmentionable"));
     }

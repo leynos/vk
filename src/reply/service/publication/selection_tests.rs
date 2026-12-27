@@ -1,4 +1,8 @@
-//! Listing selection under conflicting and missing tracking facts.
+//! Check listing selection when tracking facts conflict or are missing.
+//! Guard the preference for an eligible original over echoes and copies, and
+//! the conflict result when no original exists. Reuse the publication fixtures
+//! through `use super::*` when `publication/tests.rs` includes this file with
+//! `#[path = "selection_tests.rs"] mod selection`.
 use super::*;
 /// Build a complete listing with echoes, copied text and another thread.
 fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
@@ -23,6 +27,7 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
                 number: 12,
                 url: format!("https://github.com/acme/tool/pull/12#issuecomment-{id}"),
                 author: author.into(),
+                mention_name: author.into(),
                 author_id: Some(19),
                 author_type: crate::reply::core::AuthorKind::User,
                 kind: if is_inline {
@@ -43,6 +48,7 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
                 number: 12,
                 url: "https://github.com/acme/tool/pull/12#issuecomment-99".into(),
                 author: "writer".into(),
+                mention_name: "writer".into(),
                 author_id: Some(17),
                 author_type: crate::reply::core::AuthorKind::User,
                 kind: if is_inline {

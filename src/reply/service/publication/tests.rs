@@ -147,6 +147,7 @@ fn intent_target(is_inline: bool) -> Comment {
         number: 12,
         url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
         author: "mona".into(),
+        mention_name: "mona".into(),
         author_id: Some(20),
         author_type: crate::reply::core::AuthorKind::User,
         kind: if is_inline {
