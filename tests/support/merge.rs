@@ -5,11 +5,8 @@
 /// Convert string slices to owned [`String`] values so expectations can be compared.
 ///
 /// # Examples
-/// ```rust,ignore
-/// use crate::merge_support::to_owned_vec;
-/// let owned = to_owned_vec(&["first", "second"]);
-/// assert_eq!(owned, vec![String::from("first"), String::from("second")]);
-/// ```
+/// `to_owned_vec_converts_all_entries` below passes `alpha` and `beta` and
+/// checks that both become owned strings in the same order.
 pub fn to_owned_vec(values: &[&str]) -> Vec<String> {
     values.iter().map(|&value| value.to_owned()).collect()
 }

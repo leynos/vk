@@ -31,10 +31,9 @@ pub(crate) const HOSTED_LABELS: [&str; 4] = [
 
 /// Return the labels `directory`'s actionlint configuration registers.
 ///
-/// ```ignore
-/// let labels = registered_labels(&github_directory)?;
-/// assert!(labels.contains("ubicloud-standard-2"));
-/// ```
+/// `every_label_in_use_is_registered_and_every_registration_is_in_use` in
+/// `tests/workflow_contracts/placement.rs` loads the repository registry and
+/// checks that it exactly matches the non-hosted runner labels in use.
 ///
 /// # Errors
 ///

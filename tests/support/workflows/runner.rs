@@ -80,10 +80,10 @@ const DEPENDABOT_LOGIN: &str = "dependabot[bot]";
 /// that is correctly placed but merely wrapped differently still passes, while
 /// a lane whose fallback names the wrong label does not.
 ///
-/// ```ignore
-/// assert_eq!(arms_of("${{ fork && 'a' || 'b' }}"), vec!["a", "b"]);
-/// assert_eq!(arms_of("'a' || 'b"), vec!["a"]);
-/// ```
+/// `arms_are_exactly_the_quoted_runs` and
+/// `a_dangling_quote_contributes_no_arm` in
+/// `tests/workflow_contracts/placement_tests.rs` check complete quoted arms
+/// and exclude text after an unmatched quote.
 pub(crate) fn arms_of(raw: &str) -> Vec<String> {
     // Splitting on the quote leaves the quoted runs at the odd positions,
     // which avoids slicing the string: `indexing_slicing` and `string_slice`
@@ -138,10 +138,9 @@ fn labels_field_of(value: &Value) -> Vec<String> {
 /// it as a job without a runner, which is how the sequence and mapping forms
 /// once went unseen.
 ///
-/// ```ignore
-/// let job: Value = serde_norway::from_str("runs-on: [self-hosted, paid]")?;
-/// assert_eq!(selection_of(&job), Some(RunnerSelection::Labels(vec!["self-hosted".into(), "paid".into()])));
-/// ```
+/// `every_runner_form_is_read` in
+/// `tests/workflow_contracts/placement_tests.rs` checks that a sequence
+/// containing `self-hosted` and `paid` becomes `RunnerSelection::Labels`.
 pub(crate) fn selection_of(job: &Value) -> Option<RunnerSelection> {
     let Some(value) = job.get("runs-on") else {
         return Some(RunnerSelection::Delegated);

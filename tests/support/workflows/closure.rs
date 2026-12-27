@@ -20,10 +20,9 @@ const WORKFLOW_DIRECTORY: &str = ".github/workflows/";
 /// workflow directory. A call into another repository starts with its owner
 /// and so never matches.
 ///
-/// ```ignore
-/// assert_eq!(local_call_target("./.github/workflows/probe.yml"), Some("probe.yml"));
-/// assert_eq!(local_call_target("leynos/shared-actions/.github/workflows/x.yml@abc"), None);
-/// ```
+/// `local_calls_are_recognized_by_shape` in
+/// `tests/workflow_contracts/reader_tests.rs` accepts a path under
+/// `./.github/workflows/` and rejects a call into another repository.
 pub(crate) fn local_call_target(uses: &str) -> Option<&str> {
     uses.strip_prefix("./")
         .unwrap_or(uses)
@@ -66,10 +65,9 @@ fn local_callees<'a>(
 /// A call to a workflow file that does not exist is an error rather than a
 /// dead end, since the contract cannot vouch for a workflow it cannot read.
 ///
-/// ```ignore
-/// let lanes = pull_request_closure(&workflows)?;
-/// assert!(lanes.iter().any(|workflow| workflow.file == "probe.yml"));
-/// ```
+/// `the_closure_follows_local_calls_transitively` in
+/// `tests/workflow_contracts/reader_tests.rs` reaches a locally called
+/// workflow. `a_call_to_a_missing_workflow_is_an_error` checks rejection.
 ///
 /// # Errors
 ///
