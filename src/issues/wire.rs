@@ -137,10 +137,13 @@ mod tests {
 
         let error = issue_from_response(data, 42).expect_err("missing issue");
 
-        assert!(matches!(
-            error,
-            VkError::ResourceNotFound(MissingResource::Repository)
-        ));
+        assert!(
+            matches!(
+                &error,
+                VkError::ResourceNotFound(MissingResource::Repository)
+            ),
+            "absent repository must produce MissingResource::Repository: {error:?}"
+        );
     }
 
     #[test]
@@ -151,9 +154,12 @@ mod tests {
 
         let error = issue_from_response(data, 42).expect_err("missing issue node");
 
-        assert!(matches!(
-            error,
-            VkError::ResourceNotFound(MissingResource::Issue(42))
-        ));
+        assert!(
+            matches!(
+                &error,
+                VkError::ResourceNotFound(MissingResource::Issue(42))
+            ),
+            "absent issue must produce MissingResource::Issue(42): {error:?}"
+        );
     }
 }

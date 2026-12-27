@@ -69,6 +69,7 @@ pub struct PullRequestReview {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ReviewData {
     /// Repository that owns the requested pull request.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
     pub(super) repository: Option<RepositoryReviews>,
 }
 
@@ -78,6 +79,7 @@ pub(super) struct ReviewData {
 pub(super) struct RepositoryReviews {
     /// Pull request whose reviews were requested.
     #[serde(rename = "pullRequest")]
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
     pub(super) pull_request: Option<PullRequestReviews>,
 }
 

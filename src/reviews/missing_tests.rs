@@ -29,3 +29,28 @@ async fn missing_review_parent_is_typed(
     join.abort();
     let _ = join.await;
 }
+
+#[rstest]
+#[case::repository(serde_json::json!({}), "repository")]
+#[case::pull_request(serde_json::json!({"repository": {}}), "pullRequest")]
+#[tokio::test]
+async fn omitted_review_parent_is_a_decode_error(
+    #[case] data: serde_json::Value,
+    #[case] field: &str,
+) {
+    let TestClient { client, join, .. } =
+        start_server(vec![serde_json::json!({"data": data}).to_string()]);
+    let repo = RepoInfo {
+        owner: "o".into(),
+        name: "r".into(),
+    };
+    let error = fetch_reviews(&client, &repo, 42)
+        .await
+        .expect_err("omitted resource field must fail decoding");
+    assert!(
+        matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains(field)),
+        "omitted {field} must be a decode failure: {error:?}"
+    );
+    join.abort();
+    let _ = join.await;
+}

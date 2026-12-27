@@ -144,3 +144,7 @@ impl From<GraphQlError> for VkError {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "graphql_error_adapter/tests.rs"]
+mod tests;

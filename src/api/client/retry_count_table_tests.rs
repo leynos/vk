@@ -122,8 +122,13 @@ async fn counted_http_failure(case: FailureCase) -> (GraphQlError, usize) {
     } else {
         payload_for("CountedFailure")
     };
+    let operation = if matches!(case, FailureCase::Mutation) {
+        "ResolveReviewThreadMutation"
+    } else {
+        "CountedFailure"
+    };
     let error = client
-        .run_payload::<Value>(&payload, "CountedFailure")
+        .run_payload::<Value>(&payload, operation)
         .await
         .expect_err("failure case must stop");
     let count = requests.load(Ordering::SeqCst);

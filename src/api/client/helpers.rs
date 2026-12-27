@@ -134,9 +134,34 @@ mod tests {
     //! Tests for the GraphQL client helpers.
 
     use super::{Token, build_headers, operation_name, payload_snippet, snippet};
+    use crate::api::GraphQlError;
     use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+    use proptest::prelude::*;
     use rstest::rstest;
     use serde_json::json;
+
+    #[test]
+    fn invalid_authorization_value_retains_request_build_context() {
+        let error = build_headers(&Token::new("invalid\nheader"))
+            .expect_err("a newline in a token must reject Authorization");
+        assert!(
+            matches!(&error, GraphQlError::RequestBuild { context, .. } if context.as_ref() == "parse Authorization header"),
+            "invalid header must retain RequestBuild and its context: {error:?}"
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn snippets_are_character_bounded_for_unicode(text in any::<String>(), max in 0_usize..600) {
+            let result = snippet(&text, max);
+            let expected_max = if max == 0 { 0 } else { max + 3 };
+            prop_assert!(result.chars().count() <= expected_max,
+                "snippet exceeds {expected_max} characters for max {max}");
+            if text.chars().count() <= max {
+                prop_assert_eq!(result, text, "short text must remain unchanged");
+            }
+        }
+    }
 
     #[rstest]
     #[case("", 3, "")]

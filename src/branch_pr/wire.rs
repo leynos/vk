@@ -41,6 +41,7 @@ pub(super) struct PrForBranchQuery;
 #[derive(Debug, Deserialize)]
 struct PrForBranchData {
     /// Repository containing the matching pull requests.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
     repository: Option<PrForBranchRepository>,
 }
 
@@ -254,7 +255,8 @@ mod tests {
                 .expect("repository")
                 .pull_requests
                 .nodes
-                .is_empty()
+                .is_empty(),
+            "an empty pull-request connection must contain no nodes"
         );
     }
 

@@ -208,7 +208,9 @@ former validates a page's next cursor; the latter rejects repeated cursors.
 `PaginationError` distinguishes a missing cursor, a repeated cursor, and the
 1,000-page bound. Feature wire adapters treat nullable repository, pull
 request, and issue nodes as `MissingResource` values before mapping their
-response into domain data.
+response into domain data. These resource fields require a wire key: explicit
+`null` means a missing resource, while an omitted key is malformed response
+data.
 
 Requests are sent by a private hyper-based transport
 ([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses
@@ -326,28 +328,28 @@ body-read failures, HTTP 5xx, and a response lacking data. A request that
 cannot be built, including a relative endpoint URI, fails before sending. An
 oversized body or an ordinary HTTP 4xx is permanent. Completed HTTP failures
 retain their numeric status. HTTP 401 reports from headers without waiting for
-the body, as ADR 0010 requires. Other ordinary 4xx responses use at most 250 ms
-of the remaining request deadline to retain completed body details without
-delaying stalled failures. An advertised oversized early 4xx names both the
-status and the body limit. For HTTP 403, that window can identify a body-only
-limit. If its body takes longer, the failure names the incomplete
-classification and elapsed classification window, rather than claiming a
-confirmed permission denial or the full request timeout. Rate-limit evidence
-already present in headers remains typed. This bound favours prompt permission
-failures over late body-only limit diagnostics; it never permits a guessed
-retry. HTML-looking malformed successful responses retain the historical
-transient treatment. When an explicitly identified GitHub rate limit has a
-usable delay within the remaining `request_timeout` wait budget, the query may
-retry. `Retry-After` applies to any limit, while only a primary limit uses the
-reset timestamp. Otherwise the client reports the primary, secondary or
-unspecified limit and any known delay. A failed body read preserves rate-limit
-evidence from the status and headers. An incomplete ordinary 4xx body retains
-the permanent HTTP status and any authentication diagnostic. An oversized body
-remains a size-limit failure even with rate-limit headers. HTTP 5xx with
-`Retry-After` retains its status and server-directed wait, using the same wait
-budget without being called a rate limit; a 5xx without a usable hint follows
-ordinary backoff. Unknown chunked 401 body sizes are not measured, because
-authentication is reported from the headers.
+the body, as ADR 0010 requires. Other ordinary 4xx responses, except HTTP 429,
+use at most 250 ms of the remaining request deadline to retain completed body
+details without delaying stalled failures. An advertised oversized early 4xx
+names both the status and the body limit. For HTTP 403, that window can
+identify a body-only limit. If its body takes longer, the failure names the
+incomplete classification and elapsed classification window, rather than
+claiming a confirmed permission denial or the full request timeout. Rate-limit
+evidence already present in headers remains typed. This bound favours prompt
+permission failures over late body-only limit diagnostics; it never permits a
+guessed retry. HTML-looking malformed successful responses retain the
+historical transient treatment. When an explicitly identified GitHub rate limit
+has a usable delay within the remaining `request_timeout` wait budget, the
+query may retry. `Retry-After` applies to any limit, while only a primary limit
+uses the reset timestamp. Otherwise the client reports the primary, secondary
+or unspecified limit and any known delay. A failed body read preserves
+rate-limit evidence from the status and headers. An incomplete ordinary 4xx
+body retains the permanent HTTP status and any authentication diagnostic. An
+oversized body remains a size-limit failure even with rate-limit headers. HTTP
+5xx with `Retry-After` retains its status and server-directed wait, using the
+same wait budget without being called a rate limit; a 5xx without a usable hint
+follows ordinary backoff. Unknown chunked 401 body sizes are not measured,
+because authentication is reported from the headers.
 
 `RetryConfig` controls the number of retries, the base exponential delay,
 jitter and the timeout of each HTTP attempt. By default, a query can retry five

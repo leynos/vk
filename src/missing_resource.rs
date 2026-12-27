@@ -79,3 +79,89 @@ fn missing_path(error: &GraphQlError) -> Option<&[serde_json::Value]> {
         .as_deref()
         .filter(|_| problem.path_is_null && problem.kind.as_deref() == Some("NOT_FOUND"))
 }
+
+#[cfg(test)]
+mod tests {
+    //! Exercise partial resource classification at the command boundary.
+
+    use super::*;
+    use crate::api::GraphQlProblem;
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    fn not_found() -> GraphQlProblem {
+        GraphQlProblem {
+            path_is_null: true,
+            kind: Some("NOT_FOUND".into()),
+            message: "repository unavailable".into(),
+            path: Some(vec![json!("repository")]),
+            extensions: None,
+        }
+    }
+
+    #[test]
+    fn single_null_repository_problem_reports_partial_resource() {
+        let error = GraphQlError::ApiErrors {
+            errors: vec![not_found()],
+            has_data: true,
+        };
+        let result = MissingResource::PullRequest(42).classify(error);
+        assert!(
+            matches!(result, VkError::ResourceNotFound(MissingResource::Partial(inner)) if *inner == MissingResource::Repository),
+            "one NOT_FOUND at a null repository must report discarded partial data"
+        );
+    }
+
+    #[test]
+    fn mixed_problems_keep_the_original_api_error() {
+        let error = GraphQlError::ApiErrors {
+            errors: vec![not_found(), not_found()],
+            has_data: true,
+        };
+        let result = MissingResource::PullRequest(42).classify(error);
+        assert!(
+            matches!(&result, VkError::ApiErrors(message) if message.contains("partial data discarded")),
+            "multiple problems must retain ApiErrors: {result:?}"
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn classification_requires_one_exact_null_not_found(
+            resource_kind in 0_u8..3,
+            problem_count in 1_usize..4,
+            is_not_found in any::<bool>(),
+            is_null in any::<bool>(),
+            path_case in 0_u8..7,
+        ) {
+            let resource = match resource_kind {
+                0 => MissingResource::Repository,
+                1 => MissingResource::Issue(42),
+                _ => MissingResource::PullRequest(42),
+            };
+            let path = match path_case {
+                0 => vec![json!("repository")],
+                1 => vec![json!("repository"), json!("issue")],
+                2 => vec![json!("repository"), json!("pullRequest")],
+                3 => vec![json!("absent")],
+                4 => vec![json!("repository"), json!("other")],
+                5 => vec![json!("repository"), json!("issue"), json!("extra")],
+                _ => vec![json!(0)],
+            };
+            let errors = (0..problem_count).map(|_| GraphQlProblem {
+                path_is_null: is_null,
+                kind: Some(if is_not_found { "NOT_FOUND" } else { "FORBIDDEN" }.into()),
+                message: "controlled".into(),
+                path: Some(path.clone()),
+                extensions: None,
+            }).collect();
+            let result = resource.classify(GraphQlError::ApiErrors { errors, has_data: true });
+            let should_classify = problem_count == 1 && is_not_found && is_null
+                && (path_case == 0 || (resource_kind == 1 && path_case == 1)
+                    || (resource_kind == 2 && path_case == 2));
+            let did_classify = matches!(result, VkError::ResourceNotFound(MissingResource::Partial(_)));
+            prop_assert_eq!(did_classify, should_classify,
+                "resource {}, path {}, count {} classified incorrectly", resource_kind, path_case, problem_count);
+        }
+    }
+}

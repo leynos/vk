@@ -366,7 +366,10 @@ async fn run_payload_retains_status_when_response_body_times_out() {
         .await
         .expect_err("body collection times out");
 
-    assert!(matches!(error, GraphQlError::Timeout { .. }));
+    assert!(
+        matches!(error, GraphQlError::Timeout { .. }),
+        "stalled response body must produce GraphQlError::Timeout: {error:?}"
+    );
     let diagnostic = error.to_string();
     for expected in ["SlowBody", "status 503", "request timed out after"] {
         assert!(diagnostic.contains(expected), "{diagnostic}");

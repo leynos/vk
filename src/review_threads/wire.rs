@@ -66,6 +66,7 @@ impl CursorVariables for comment_query::Variables {
 #[derive(Debug, Deserialize, Default)]
 pub(super) struct ThreadData {
     /// Repository that owns the requested pull request.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
     pub(super) repository: Option<Repository>,
 }
 
@@ -74,6 +75,7 @@ pub(super) struct ThreadData {
 pub(super) struct Repository {
     /// Pull request containing the review threads.
     #[serde(rename = "pullRequest")]
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
     pub(super) pull_request: Option<PullRequest>,
 }
 

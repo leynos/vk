@@ -58,10 +58,13 @@ async fn missing_issue_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(matches!(
-        result,
-        Err(VkError::ResourceNotFound(MissingResource::Repository))
-    ));
+    assert!(
+        matches!(
+            &result,
+            Err(VkError::ResourceNotFound(MissingResource::Repository))
+        ),
+        "absent repository must report MissingResource::Repository: {result:?}"
+    );
     join.abort();
     let _ = join.await;
 }
@@ -77,10 +80,13 @@ async fn missing_issue_node_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(matches!(
-        result,
-        Err(VkError::ResourceNotFound(MissingResource::Issue(42)))
-    ));
+    assert!(
+        matches!(
+            &result,
+            Err(VkError::ResourceNotFound(MissingResource::Issue(42)))
+        ),
+        "absent issue must report MissingResource::Issue(42): {result:?}"
+    );
     join.abort();
     let _ = join.await;
 }

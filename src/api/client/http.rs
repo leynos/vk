@@ -113,3 +113,47 @@ pub(super) fn http_status_error(response: &HttpResponse) -> GraphQlError {
         details,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Check the HTTP request boundary independently of network transport.
+
+    use super::*;
+    use proptest::prelude::*;
+    use rstest::rstest;
+    use serde_json::json;
+
+    #[rstest]
+    #[case::relative("/graphql", false)]
+    #[case::non_http("ftp://example.com/graphql", false)]
+    #[case::absolute_http("http://example.com/graphql", true)]
+    fn request_requires_an_absolute_http_endpoint(#[case] url: &str, #[case] valid: bool) {
+        let result = build_request(&Endpoint::new(url), &HeaderMap::new(), &json!({}));
+        assert_eq!(
+            result.is_ok(),
+            valid,
+            "endpoint {url} acceptance changed: {result:?}"
+        );
+        if !valid {
+            assert!(
+                result
+                    .expect_err("invalid endpoint must fail")
+                    .to_string()
+                    .contains("absolute HTTP or HTTPS URI"),
+                "invalid endpoint {url} must explain its scheme and authority requirement"
+            );
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn response_data_never_enters_a_safe_snippet(secret in any::<String>()) {
+            let body = json!({"data": {"private": secret}, "errors": [{"message": "failed"}]}).to_string();
+            prop_assert_eq!(safe_body_snippet(&body), "response body omitted",
+                "a valid envelope with data must not reveal its payload");
+            let prefixed = format!("proxy preface: {body}");
+            prop_assert_eq!(safe_body_snippet(&prefixed), "response body omitted",
+                "a prefixed envelope must not reveal its payload");
+        }
+    }
+}

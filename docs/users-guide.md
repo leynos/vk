@@ -39,16 +39,17 @@ primary, secondary or unspecified and includes a known delay. `Retry-After`
 applies to any limit; only a primary limit uses the reset timestamp. Wait for
 that delay before repeating the command. A bad token produces an immediate
 authentication error; a missing GraphQL resource reports HTTP 404 promptly.
-Other HTTP 4xx errors wait at most 250 ms for a completed body. If it contains
-GraphQL errors, `vk` reports their message and whether partial data was
-discarded, without displaying the partial data. HTTP 403 uses that window for a
-body-only rate-limit signal. If the body stalls, the error reports incomplete
-classification and does not guess a retry. Completed HTTP 5xx responses with
-`Retry-After` also keep GraphQL errors and omit discarded data from diagnostics
-and retry warnings. `vk reply` stops after a rate-limited write and reports its
-retry delay. For a GraphQL read, HTTP 5xx with `Retry-After` observes the same
-wait budget; an excessive wait is shown in the error instead of triggering an
-early retry.
+Other HTTP 4xx errors, except HTTP 429, wait at most 250 ms for a completed
+body. A stalled HTTP 429 body can use the remaining request deadline. If a
+completed body contains GraphQL errors, `vk` reports their message and whether
+partial data was discarded, without displaying the partial data. HTTP 403 uses
+that window for a body-only rate-limit signal. If the body stalls, the error
+reports incomplete classification and does not guess a retry. Completed HTTP
+5xx responses with `Retry-After` also keep GraphQL errors and omit discarded
+data from diagnostics and retry warnings. `vk reply` stops after a rate-limited
+write and reports its retry delay. For a GraphQL read, HTTP 5xx with
+`Retry-After` observes the same wait budget; an excessive wait is shown in the
+error instead of triggering an early retry.
 
 ## Configure default values
 

@@ -116,3 +116,54 @@ impl GraphQLResponse<serde_json::Value> {
         }
     }
 }
+
+#[cfg(test)]
+mod property_tests {
+    //! Check null-path detection across varied values and path segments.
+
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::{Value, json};
+
+    fn problem(path: Vec<Value>) -> GraphQlProblem {
+        GraphQlProblem {
+            path_is_null: false,
+            kind: Some("NOT_FOUND".into()),
+            message: "missing".into(),
+            path: Some(path),
+            extensions: None,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn take_problems_marks_only_existing_null_nodes(
+            key in "[a-z]{1,8}",
+            value in prop_oneof![
+                Just(Value::Null),
+                any::<i64>().prop_map(Value::from),
+                any::<bool>().prop_map(Value::from),
+                "[a-z]{0,12}".prop_map(Value::from),
+            ],
+            path_case in 0_u8..5,
+        ) {
+            let path = match path_case {
+                0 => vec![json!(key.clone()), json!(0)],
+                1 => vec![json!(key.clone()), json!(1)],
+                2 => vec![json!(format!("{key}_absent")), json!(0)],
+                3 => vec![json!(key.clone()), json!("0")],
+                _ => vec![json!(key.clone()), json!(1000)],
+            };
+            let expected = path_case == 0 && value.is_null();
+            let mut fields = serde_json::Map::new();
+            fields.insert(key, json!([value]));
+            let data = Value::Object(fields);
+            let mut response = GraphQLResponse {
+                data: Some(data),
+                errors: Some(vec![problem(path)]),
+            };
+            let actual = response.take_problems().first().expect("generated response has one problem").path_is_null;
+            prop_assert_eq!(actual, expected, "path case {} resolved incorrectly", path_case);
+        }
+    }
+}

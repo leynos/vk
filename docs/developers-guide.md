@@ -567,7 +567,11 @@ Hand-written wire envelopes that model GraphQL connection `nodes` use the
 internal `api::deserialize::nullable_nodes` deserializer. It is limited to
 connection nodes: an absent or null list becomes empty and null entries are
 discarded, matching the established domain representation. Do not apply it to
-fields where null has a distinct business meaning.
+fields where null has a distinct business meaning. The adjacent
+`present_or_null` deserializer belongs only on required nullable resource
+fields in hand-written GraphQL envelopes. It accepts explicit `null` as a
+missing resource while rejecting an omitted key as malformed data; do not add
+`default` to those fields or use it for optional connection metadata.
 
 GitHub custom scalars are mapped in
 [`src/api/scalars.rs`](../src/api/scalars.rs) with aliases named after the
