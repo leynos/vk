@@ -22,6 +22,20 @@ fn pull_request_only_flag(args: &WatchArgs) -> Option<&'static str> {
     .find_map(|(flag, is_given)| is_given.then_some(flag))
 }
 
+/// Resolve revision flags after rejecting pull-request options on run targets.
+fn head_policy(args: &WatchArgs) -> Result<HeadPolicy, UsageError> {
+    let expected = args
+        .expect_head
+        .as_deref()
+        .map(|sha| CommitSha::parse(sha).ok_or(UsageError::InvalidExpectHead))
+        .transpose()?;
+    match (args.follow_head, expected) {
+        (true, Some(_)) => Err(UsageError::HeadPolicyConflict),
+        (true, None) => Ok(HeadPolicy::Follow),
+        (false, expected) => Ok(HeadPolicy::Pin(expected.map(CommitSha::into_inner))),
+    }
+}
+
 impl WatchPlan {
     /// Validate merged arguments.
     ///
@@ -39,16 +53,7 @@ impl WatchPlan {
         if let (Target::Run(_), Some(flag)) = (&target, pull_request_only_flag(args)) {
             return Err(UsageError::PullRequestOnly { flag });
         }
-        let expected_head = args
-            .expect_head
-            .as_deref()
-            .map(|sha| CommitSha::parse(sha).ok_or(UsageError::InvalidExpectHead))
-            .transpose()?;
-        let head_policy = match (args.follow_head, expected_head) {
-            (true, Some(_)) => return Err(UsageError::HeadPolicyConflict),
-            (true, None) => HeadPolicy::Follow,
-            (false, expected) => HeadPolicy::Pin(expected.map(CommitSha::into_inner)),
-        };
+        let head_policy = head_policy(args)?;
         if args.stream && !args.json {
             return Err(UsageError::StreamWithoutJson);
         }

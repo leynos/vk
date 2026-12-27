@@ -127,6 +127,11 @@ seen at a read of the run record before the verdict; it never silently follows
 a rerun. The verification read's run record is the last observation: the jobs
 read after it, and the time before publication, are not covered.
 
+The command adapter in `src/watch/entry/arguments.rs` rejects run-incompatible
+options before its private `head_policy` function validates the revision flags.
+Only plan construction interprets these flags. The reducer receives the
+resulting pin or follow policy without depending on command-line types.
+
 ### Human output
 
 Print the target and revision, an initial summary, meaningful changes, and a
