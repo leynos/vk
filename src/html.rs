@@ -38,14 +38,21 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
 /// For example, the code in `    Vec<T>` must survive both stages verbatim.
 pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
     use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
+    let mut label_end = 0;
     Parser::new(input)
         .into_offset_iter()
-        .filter_map(|(event, range)| {
+        .filter_map(move |(event, range)| {
+            // Opening events span the entire link. Only completed children
+            // tell us how far the label extends, including nested images.
+            let start = label_end.max(range.start);
+            if !matches!(event, Event::Start(_)) {
+                label_end = range.end;
+            }
             // Emit the destination after the label so code spans and images
             // nested in the label are visited in source order.
             if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) {
-                let source = input.get(range.clone())?;
-                let (_, suffix) = source.rsplit_once("](")?;
+                let source = input.get(start..range.end)?;
+                let (_, suffix) = source.split_once("](")?;
                 let destination = suffix.trim_start();
                 return destination
                     .starts_with('<')
@@ -208,6 +215,8 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case(r#"[label](<https://example.com> "example](title")"#)]
+    #[case("[label](<https://example.com/](path>)")]
     #[case("[label](<https://example.com>)")]
     #[case("[`code`](<https://example.com?a=b&c=d>)")]
     #[case("![alt](<https://example.com/logo>)")]
