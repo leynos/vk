@@ -202,32 +202,46 @@ async fn an_expired_lease_crossing_reset_pays_its_full_reported_cost(state_home:
 }
 
 #[rstest]
+#[case::clock_reset(26, true)]
+#[case::server_reset(10, true)]
+#[case::lost_response(26, false)]
 #[tokio::test]
-async fn a_live_old_window_lease_does_not_charge_the_new_window(state_home: TempDir) {
+async fn live_reservations_survive_a_reset(
+    state_home: TempDir,
+    #[case] elapsed: u64,
+    #[case] reported: bool,
+) {
     let clock = FakeClock::new();
     let first = budget(&state_home, &clock);
-    answered(&first, GRAPHQL, &reporting(60)).await;
-    clock.advance(Duration::from_secs(3575));
-    let old_window = admitted(&first, GRAPHQL).await;
-    clock.advance(Duration::from_secs(26));
-
     let second = budget(&state_home, &clock);
     answered(
-        &second,
+        &first,
         GRAPHQL,
         &RateReport {
-            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
-            ..reporting(56)
+            points: Some(6),
+            ..reporting(80)
         },
     )
     .await;
-    first.settle(
-        old_window,
+    clock.advance(Duration::from_secs(3575));
+    let pending = admitted(&first, GRAPHQL).await;
+    let observer = admitted(&second, GRAPHQL).await;
+    clock.advance(Duration::from_secs(elapsed));
+
+    // A second request already in flight is first to report the new window.
+    second.settle(
+        observer,
         Some(&RateReport {
-            points: Some(6),
-            ..RateReport::default()
+            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+            ..reporting(56)
         }),
     );
+    let refused = deferral(&second, GRAPHQL).await;
+    let response = RateReport {
+        points: Some(6),
+        ..RateReport::default()
+    };
+    first.settle(pending, reported.then_some(&response));
     let balance = second
         .store()
         .update(|ledger| {
@@ -240,6 +254,11 @@ async fn a_live_old_window_lease_does_not_charge_the_new_window(state_home: Temp
     assert_eq!(
         balance,
         Some(50),
-        "an old in-flight lease must not shield six points in the new window"
+        "charge the reported or reserved cost once"
+    );
+    assert_eq!(
+        refused,
+        Some(DeferralReason::Reserve),
+        "the live request still holds six points"
     );
 }

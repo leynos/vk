@@ -443,12 +443,14 @@ that would exceed the reader's size limit before replacing the ledger. A probe
 that expires without a known balance pays its full reported cost when a balance
 becomes available before settlement. For a known balance, settlement charges
 only the difference above an estimate actually charged at expiry. A reset
-retires leases from the old window; a late response without a usable remaining
-header pays its full reported cost against any new balance. A rate-limited read
-or installation token exchange carries its cooldown into timeout diagnostics,
-using a 60-second local pause when GitHub gives no usable delay. The lease
-receipt, checks-page specification, and policy branch are local inputs to one
-operation each, not shared ports or persistence formats.
+clears the old balance. Live leases still count towards concurrency and reserve
+limits until settlement or expiry. A lost response costs the reserved estimate.
+A late response without a usable remaining header pays its full reported cost
+if the prior estimate was charged against an earlier balance. A rate-limited
+read or installation token exchange carries its cooldown into timeout
+diagnostics, using a 60-second local pause when GitHub gives no usable delay.
+The lease receipt, checks-page specification, and policy branch are local
+inputs to one operation each, not shared ports or persistence formats.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining

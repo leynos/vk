@@ -154,10 +154,8 @@ impl Allowance {
     /// the rest of the window.
     fn refresh(&mut self, now: DateTime<Utc>) {
         if self.reset_at.is_some_and(|reset_at| reset_at <= now) {
-            // In-flight requests began in the old window. Their late replies
-            // will be reconciled against the new one; do not charge their
-            // estimates to a balance discovered after this reset.
-            self.leases.clear();
+            // A reset replaces the balance, but requests may still be in
+            // flight. Keep them against the concurrency and reserve limits.
             self.reset_at = None;
             self.remaining = None;
         }
@@ -272,9 +270,8 @@ impl Allowance {
             (_, None) => false,
         };
         if is_new_window {
-            // Outstanding leases belong to the preceding window. A late
-            // report will pay its full cost against this new balance.
-            self.leases.clear();
+            // A server-reported reset can precede our local clock. Other
+            // live requests still reserve capacity until they settle.
             self.reset_at = observed.reset_at;
             self.remaining = observed.remaining;
         } else {
