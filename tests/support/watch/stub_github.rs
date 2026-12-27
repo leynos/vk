@@ -93,16 +93,14 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 impl StubGitHub {
     /// Start a stub on an unused loopback port.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the listener cannot be bound.
-    #[must_use]
-    pub fn start() -> Self {
+    /// Returns listener startup errors.
+    pub fn start() -> std::io::Result<Self> {
         let state = Arc::new(Mutex::new(State::default()));
         let shared = Arc::clone(&state);
-        let listener = ProcessListener::start(move |request| serve(request, Arc::clone(&shared)))
-            .expect("start watch stub");
-        Self { listener, state }
+        let listener = ProcessListener::start(move |request| serve(request, Arc::clone(&shared)))?;
+        Ok(Self { listener, state })
     }
 
     /// The origin to put in host configuration.

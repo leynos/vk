@@ -31,31 +31,34 @@ fn assert_request_count(
 }
 
 #[given("GitHub streams an event after the first checks read")]
-fn github_streams_an_event(world: &RefCell<World>) {
+fn github_streams_an_event(world: &RefCell<World>) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .stream_events(&[StreamStep::EventAfterReads(1)]);
+    Ok(())
 }
 
 #[given("GitHub reports a check that is pending twice and then succeeds")]
-fn github_reports_pending_twice_then_success(world: &RefCell<World>) {
+fn github_reports_pending_twice_then_success(world: &RefCell<World>) -> std::io::Result<()> {
     let mut scenario = world.borrow_mut();
-    let github = scenario.github();
+    let github = scenario.github()?;
     // Running on two reads, so the watch is in its long pause when the
     // stream hangs up; only the loss can cause the third read.
     for _ in 0..2 {
         github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     }
     github.enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    Ok(())
 }
 
 #[given("GitHub streams an event after the first checks read and hangs up after the second")]
-fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) {
-    world.borrow_mut().github().stream_events(&[
+fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.stream_events(&[
         StreamStep::EventAfterReads(1),
         StreamStep::CloseAfterReads(2),
     ]);
+    Ok(())
 }
 
 #[then("the stream reports the transport became {transport:string} because {reason:string}")]
@@ -77,8 +80,9 @@ fn stream_reports_transport_change(world: &RefCell<World>, transport: &str, reas
 }
 
 #[given("GitHub answers the event stream request with a JSON document")]
-fn github_answers_stream_with_json(world: &RefCell<World>) {
-    world.borrow_mut().github().answer_streams_with_json();
+fn github_answers_stream_with_json(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.answer_streams_with_json();
+    Ok(())
 }
 
 #[then("GitHub received {count:usize} event stream request")]
@@ -116,54 +120,68 @@ fn github_was_asked_for_subscriptions(world: &RefCell<World>, count: usize) {
     path = "tests/features/watch_events.feature",
     name = "An event ends the wait"
 )]
-fn an_event_ends_the_wait(world: RefCell<World>) {
-    drop(world);
+fn an_event_ends_the_wait(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "A lost stream is reported and the watch goes on by polling"
 )]
-fn a_lost_stream_is_reported(world: RefCell<World>) {
-    drop(world);
+fn a_lost_stream_is_reported(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "A reply that is not a stream is polled around"
 )]
-fn a_reply_that_is_not_a_stream_is_polled_around(world: RefCell<World>) {
-    drop(world);
+fn a_reply_that_is_not_a_stream_is_polled_around(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "An account without event streams is polled"
 )]
-fn an_account_without_event_streams_is_polled(world: RefCell<World>) {
-    drop(world);
+fn an_account_without_event_streams_is_polled(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "The next watch does not ask again"
 )]
-fn the_next_watch_does_not_ask_again(world: RefCell<World>) {
-    drop(world);
+fn the_next_watch_does_not_ask_again(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "A required stream that is refused gives no verdict"
 )]
-fn a_required_stream_that_is_refused_gives_no_verdict(world: RefCell<World>) {
-    drop(world);
+fn a_required_stream_that_is_refused_gives_no_verdict(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_events.feature",
     name = "A workflow run is never watched over an event stream"
 )]
-fn a_workflow_run_is_never_watched_over_an_event_stream(world: RefCell<World>) {
-    drop(world);
+fn a_workflow_run_is_never_watched_over_an_event_stream(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }

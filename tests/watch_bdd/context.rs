@@ -96,14 +96,18 @@ fn command_is_promised_no_machine_output(world: &RefCell<World>) {
     path = "tests/features/context.feature",
     name = "The watch command is described with its real operand"
 )]
-fn the_watch_command_is_described_with_its_real_operand(world: RefCell<World>) {
-    drop(world);
+fn the_watch_command_is_described_with_its_real_operand(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/context.feature",
     name = "A command that promises no machine output is given none"
 )]
-fn a_command_that_promises_no_machine_output_is_given_none(world: RefCell<World>) {
-    drop(world);
+fn a_command_that_promises_no_machine_output_is_given_none(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }

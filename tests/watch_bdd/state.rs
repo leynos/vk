@@ -17,28 +17,29 @@ pub struct World {
 
 impl World {
     /// An empty sandbox with nothing run and no GitHub stand-in.
-    pub fn new() -> Self {
-        Self {
-            sandbox: WatchSandbox::new(),
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            sandbox: WatchSandbox::new()?,
             run: None,
             github: None,
             described: None,
-        }
+        })
     }
 
     /// Run `vk` with whitespace-separated `arguments`.
-    pub fn invoke(&mut self, arguments: &[&str]) {
-        self.run = Some(self.sandbox.run(arguments));
+    pub fn invoke(&mut self, arguments: &[&str]) -> std::io::Result<()> {
+        self.run = Some(self.sandbox.run(arguments)?);
+        Ok(())
     }
 
     /// The GitHub stand-in, started and configured on first use.
-    pub fn github(&mut self) -> &StubGitHub {
-        let sandbox = &self.sandbox;
-        self.github.get_or_insert_with(|| {
-            let github = StubGitHub::start();
-            github.configure(sandbox);
-            github
-        })
+    pub fn github(&mut self) -> std::io::Result<&StubGitHub> {
+        if let Some(ref github) = self.github {
+            return Ok(github);
+        }
+        let github = StubGitHub::start()?;
+        github.configure(&self.sandbox)?;
+        Ok(self.github.insert(github))
     }
 
     /// The GitHub stand-in a Given step started.

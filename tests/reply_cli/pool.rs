@@ -32,7 +32,7 @@ fn home(
     config: &str,
     files: &[(&str, &str)],
 ) -> Result<(TempDir, StubServer), Box<dyn std::error::Error>> {
-    let stub = StubServer::start();
+    let stub = StubServer::start()?;
     let rewritten_config = config.replace("http://127.0.0.1:9", stub.url());
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
@@ -238,29 +238,26 @@ fn rejects_invalid_unselected_pool_members(
 
 #[cfg(unix)]
 #[test]
-fn rejects_permissive_unselected_pool_member() {
+fn rejects_permissive_unselected_pool_member() -> Result<(), Box<dyn std::error::Error>> {
     use cap_std::fs::{Permissions, PermissionsExt};
 
-    let (home, stub) = home(POOL, &SECRETS).expect("prepare the test fixture");
-    let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())
-        .expect("prepare the test fixture");
-    dir.set_permissions("reply-b", Permissions::from_mode(0o640))
-        .expect("prepare the test fixture");
+    let (home, stub) = home(POOL, &SECRETS)?;
+    let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
+    dir.set_permissions("reply-b", Permissions::from_mode(0o640))?;
     let output = command(&home)
         .args(["--posting-credential", "reply-a", "-m", "hello"])
-        .output()
-        .expect("capture command output");
-    let error = diagnostic(&output, 3).expect("prepare the test fixture");
+        .output()?;
+    let error = diagnostic(&output, 3)?;
     assert_safe_diagnostic(&error, "token_file_too_permissive", &["synthetic-secret-a"]);
     let message = error
         .get("message")
         .and_then(Value::as_str)
         .expect("missing message");
-    assert!(
-        message.contains("640") && message.contains("chmod 600"),
-        "missing safe permissions remedy: {message}"
-    );
+    if !message.contains("640") || !message.contains("chmod 600") {
+        return Err(format!("missing safe permissions remedy: {message}").into());
+    }
     assert_no_requests(&stub);
+    Ok(())
 }
 
 #[test]

@@ -26,10 +26,14 @@ use ortho_config::SubcmdConfigMerge;
 ///     "[cmds.pr]\nreference = \"ref\"",
 ///     &[("VK_CMDS_PR_REFERENCE", Some("env_ref"))],
 ///     &cli,
-/// );
+/// )?;
 /// assert_eq!(merged.reference.as_deref(), Some("env_ref"));
 /// ```
-pub fn merge_with_sources<T>(config: &str, env: &[(&str, Option<&str>)], cli: &T) -> T
+pub fn merge_with_sources<T>(
+    config: &str,
+    env: &[(&str, Option<&str>)],
+    cli: &T,
+) -> std::io::Result<T>
 where
     T: SubcmdConfigMerge
         + ortho_config::OrthoConfig
@@ -37,9 +41,8 @@ where
         + serde::Serialize,
     T: Default,
 {
-    let merge_env = MergeEnv::new(config, env);
+    let merge_env = MergeEnv::new(config, env)?;
 
-    let context = format!("merge {} args", std::any::type_name::<T>());
     cli.load_and_merge_with_env(merge_env.env())
-        .expect(&context)
+        .map_err(|error| std::io::Error::other(error.to_string()))
 }

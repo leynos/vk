@@ -8,7 +8,6 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use assert_cmd::cargo::CommandCargoExt;
 use tempfile::TempDir;
 
 /// A valid watch target used across the suites.
@@ -95,15 +94,14 @@ impl WatchRun {
 impl WatchSandbox {
     /// Create an empty sandbox.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the temporary directory cannot be created.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            home: tempfile::tempdir().expect("create sandbox home"),
+    /// Returns the temporary directory creation error.
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            home: tempfile::tempdir()?,
             env: Vec::new(),
-        }
+        })
     }
 
     /// Set an environment variable for later invocations.
@@ -118,13 +116,9 @@ impl WatchSandbox {
     }
 
     /// Build the `vk` command for `arguments` inside the sandbox.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the binary cannot be located.
     #[must_use]
     pub fn command(&self, arguments: &[&str]) -> Command {
-        let mut command = Command::cargo_bin("vk").expect("locate vk binary");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
         command
             .env_clear()
             .env("HOME", self.home())
@@ -139,15 +133,12 @@ impl WatchSandbox {
     ///
     /// # Panics
     ///
-    /// Panics when the binary cannot be started or is killed by a signal.
-    #[must_use]
-    pub fn run(&self, arguments: &[&str]) -> WatchRun {
-        WatchRun::from_output(self.command(arguments).output().expect("run vk"))
-    }
-}
-
-impl Default for WatchSandbox {
-    fn default() -> Self {
-        Self::new()
+    /// Panics for a signal exit or invalid UTF-8 output.
+    ///
+    /// # Errors
+    ///
+    /// Returns process launch and output collection errors.
+    pub fn run(&self, arguments: &[&str]) -> std::io::Result<WatchRun> {
+        Ok(WatchRun::from_output(self.command(arguments).output()?))
     }
 }

@@ -51,61 +51,65 @@ fn build_passes_and_an_optional_check_fails(harness: &Harness) {
 }
 
 #[rstest]
-fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: Harness) {
+fn a_failing_check_that_is_not_required_does_not_fail_the_watch(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
     build_passes_and_an_optional_check_fails(&harness);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND])?;
 
-    assert_eq!(run.code, 0, "the required check passed: {run:?}");
+    anyhow::ensure!(run.code == 0, "the required check passed: {run:?}");
     let document = run.stdout_document();
-    assert_eq!(
+    anyhow::ensure!(
         (
             document.pointer("/selection"),
             document.pointer("/requirements_complete"),
             document.pointer("/counts/failed"),
-        ),
-        (
+        ) == (
             Some(&json!("required")),
             Some(&json!(true)),
             Some(&json!(0))
         ),
         "the verdict is over the required checks only: {document}"
     );
-    assert_eq!(
-        policy_reads(&harness),
-        2,
+    anyhow::ensure!(
+        policy_reads(&harness) == 2,
         "the policy is read for the candidate and again for its verification"
     );
     assert_snapshot!("watch_required_result", without_timestamp(document));
+    Ok(())
 }
 
 #[rstest]
-fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
+fn the_same_checks_fail_a_watch_of_everything_observed(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
     build_passes_and_an_optional_check_fails(&harness);
 
-    let run = harness.watch(&["--json"]);
+    let run = harness.watch(&["--json"])?;
 
-    assert_eq!(
-        run.code, 1,
+    anyhow::ensure!(
+        run.code == 1,
         "without --required every check counts: {run:?}"
     );
-    assert_eq!(policy_reads(&harness), 0, "and no policy is read");
+    anyhow::ensure!(policy_reads(&harness) == 0, "and no policy is read");
     let document = run.stdout_document();
-    assert_eq!(
+    anyhow::ensure!(
         (
             document.pointer("/counts/failed_required"),
             document.pointer("/check_items/items/0/name"),
             document.pointer("/check_items/items/0/required"),
             document.pointer("/check_items/items/1/required"),
             document.pointer("/target/state"),
-        ),
-        (
+        ) == (
             Some(&json!(0)),
             Some(&json!("optional")),
             Some(&json!(false)),
@@ -114,6 +118,7 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
         ),
         "the result says the failure is not a required one: {document}"
     );
+    Ok(())
 }
 
 #[rstest]
@@ -128,28 +133,33 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
     "1 satisfied, 0 failed, 0 pending (required checks;"
 )]
 fn a_human_reader_is_told_what_the_verdict_covers(
-    harness: Harness,
+    #[from(harness)] harness_result: std::io::Result<Harness>,
     #[case] arguments: &[&str],
     #[case] exit_code: i32,
     #[case] sentence: &str,
-) {
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
     build_passes_and_an_optional_check_fails(&harness);
 
-    let run = harness.watch(arguments);
+    let run = harness.watch(arguments)?;
 
-    assert_eq!(run.code, exit_code, "unexpected exit code: {run:?}");
-    assert!(
+    anyhow::ensure!(run.code == exit_code, "unexpected exit code: {run:?}");
+    anyhow::ensure!(
         run.stdout.contains(sentence),
         "the summary says what the verdict covers: {}",
         run.stdout
     );
+    Ok(())
 }
 
 #[rstest]
-fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harness) {
+fn a_required_failure_under_classic_protection_fails_the_verdict(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .with_policy(|policy| policy.require_by_protection("build"));
@@ -157,19 +167,22 @@ fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harnes
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("FAILURE"))]);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND])?;
 
-    assert_eq!(run.code, 1, "a failed required check fails: {run:?}");
+    anyhow::ensure!(run.code == 1, "a failed required check fails: {run:?}");
     let document = run.stdout_document();
-    assert_eq!(
-        field(&document, "verdict"),
-        "failed",
+    anyhow::ensure!(
+        field(&document, "verdict") == "failed",
         "unexpected: {document}"
     );
+    Ok(())
 }
 
 #[rstest]
-fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
+fn a_required_check_that_never_reports_is_never_success(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.require_by_protection("deploy");
@@ -178,49 +191,55 @@ fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", "3s"]);
+    let run = harness.watch(&["--required", "--json", "--timeout", "3s"])?;
 
-    assert_eq!(
-        run.code, 8,
+    anyhow::ensure!(
+        run.code == 8,
         "the missing check keeps the watch waiting: {run:?}"
     );
-    assert_eq!(run.stdout, "", "a timeout is not a result");
+    anyhow::ensure!(run.stdout.is_empty(), "a timeout is not a result");
     let document = run.stderr_document();
-    assert_eq!(
+    anyhow::ensure!(
         (
             document.pointer("/last_observation/blocking"),
             document.pointer("/last_observation/counts/pending"),
             document.pointer("/last_observation/counts/satisfied"),
-        ),
-        (
+        ) == (
             Some(&json!("checks_pending")),
             Some(&json!(1)),
             Some(&json!(1))
         ),
         "the missing requirement is counted as pending: {document}"
     );
+    Ok(())
 }
 
 #[rstest]
-fn a_branch_that_requires_nothing_gives_no_verdict(harness: Harness) {
+fn a_branch_that_requires_nothing_gives_no_verdict(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND])?;
 
-    assert_eq!(run.code, 5, "no policy is not success: {run:?}");
-    assert_eq!(run.stdout, "", "there is nothing to decide");
+    anyhow::ensure!(run.code == 5, "no policy is not success: {run:?}");
+    anyhow::ensure!(run.stdout.is_empty(), "there is nothing to decide");
     let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "code"),
-        "no_required_checks",
+    anyhow::ensure!(
+        field(&document, "code") == "no_required_checks",
         "unexpected diagnostic: {document}"
     );
+    Ok(())
 }
 
 #[rstest]
-fn an_installation_without_the_permission_gives_no_verdict(harness: Harness) {
+fn an_installation_without_the_permission_gives_no_verdict(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.withhold_administration();
@@ -229,27 +248,33 @@ fn an_installation_without_the_permission_gives_no_verdict(harness: Harness) {
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND])?;
 
-    assert_eq!(run.code, 5, "an unreadable policy is not success: {run:?}");
-    assert_eq!(run.stdout, "", "there is no verdict");
+    anyhow::ensure!(
+        run.code == 5,
+        "an unreadable policy is not success: {run:?}"
+    );
+    anyhow::ensure!(run.stdout.is_empty(), "there is no verdict");
     let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "code"),
-        "requirements_unavailable",
+    anyhow::ensure!(
+        field(&document, "code") == "requirements_unavailable",
         "unexpected diagnostic: {document}"
     );
-    assert!(
+    anyhow::ensure!(
         field(&document, "message")
             .as_str()
             .is_some_and(|message| message.contains("branch_protection_inaccessible")),
         "the reason is stable and named: {document}"
     );
-    assert_eq!(harness.github.graphql_requests(), 0, "no checks are read");
+    anyhow::ensure!(harness.github.graphql_requests() == 0, "no checks are read");
+    Ok(())
 }
 
 #[rstest]
-fn protection_that_refuses_the_token_gives_no_verdict(harness: Harness) {
+fn protection_that_refuses_the_token_gives_no_verdict(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.refuse_protection();
@@ -258,28 +283,29 @@ fn protection_that_refuses_the_token_gives_no_verdict(harness: Harness) {
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(&["--required", "--json", "--timeout", BOUND]);
+    let run = harness.watch(&["--required", "--json", "--timeout", BOUND])?;
 
-    assert_eq!(
-        run.code, 5,
+    anyhow::ensure!(
+        run.code == 5,
         "the ruleset alone is not the whole policy: {run:?}"
     );
-    assert_eq!(run.stdout, "", "there is no verdict");
-    assert_eq!(
-        field(&run.stderr_document(), "code"),
-        "requirements_unavailable",
+    anyhow::ensure!(run.stdout.is_empty(), "there is no verdict");
+    anyhow::ensure!(
+        field(&run.stderr_document(), "code") == "requirements_unavailable",
         "unexpected diagnostic: {run:?}"
     );
+    Ok(())
 }
 
 #[rstest]
 #[case::required(&["--required", "--json", "--timeout", BOUND], true)]
 #[case::all_observed(&["--json"], false)]
 fn only_a_watch_of_required_checks_asks_to_read_branch_protection(
-    harness: Harness,
+    #[from(harness)] harness_result: std::io::Result<Harness>,
     #[case] options: &[&str],
     #[case] asks_for_administration: bool,
-) {
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
@@ -287,19 +313,19 @@ fn only_a_watch_of_required_checks_asks_to_read_branch_protection(
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(options);
+    let run = harness.watch(options)?;
 
-    assert_eq!(run.code, 0, "the watch passes: {run:?}");
+    anyhow::ensure!(run.code == 0, "the watch passes: {run:?}");
     let permissions = requested_permissions(&harness);
-    assert_eq!(
-        permissions.pointer("/administration") == Some(&json!("read")),
-        asks_for_administration,
+    anyhow::ensure!(
+        (permissions.pointer("/administration") == Some(&json!("read"))) == asks_for_administration,
         "unexpected permissions: {permissions}"
     );
-    assert!(
+    anyhow::ensure!(
         permissions
             .as_object()
             .is_some_and(|all| all.values().all(|level| level == "read")),
         "every permission is read-only: {permissions}"
     );
+    Ok(())
 }

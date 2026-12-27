@@ -16,7 +16,7 @@ use watch_support::{PR_URL, WatchSandbox, field};
 mod context;
 
 #[fixture]
-fn sandbox() -> WatchSandbox {
+fn sandbox() -> std::io::Result<WatchSandbox> {
     WatchSandbox::new()
 }
 
@@ -38,25 +38,24 @@ fn sandbox() -> WatchSandbox {
 #[case::unknown_flag("unknown_argument", &["watch", PR_URL, "--json", "--frobnicate"])]
 #[case::missing_target("missing_target", &["watch", "--json"])]
 fn usage_errors_are_machine_framed(
-    sandbox: WatchSandbox,
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
     #[case] name: &str,
     #[case] arguments: &[&str],
-) {
-    let run = sandbox.run(arguments);
-    assert_eq!(run.code, 2, "usage errors exit 2: {run:?}");
-    assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
+) -> anyhow::Result<()> {
+    let sandbox = sandbox_result?;
+    let run = sandbox.run(arguments)?;
+    anyhow::ensure!(run.code == 2, "usage errors exit 2: {run:?}");
+    anyhow::ensure!(run.stdout.is_empty(), "a failure writes nothing to stdout");
     let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "class"),
-        "usage",
+    anyhow::ensure!(
+        field(&document, "class") == "usage",
         "unexpected class: {document}"
     );
-    assert_eq!(
-        field(&document, "exit_code"),
-        2,
+    anyhow::ensure!(
+        field(&document, "exit_code") == 2,
         "document repeats the exit code"
     );
-    assert!(
+    anyhow::ensure!(
         ["not-a-real-token", "carrier-pigeon", "frobnicate"]
             .iter()
             .all(|rejected| !run.stderr.contains(rejected)),
@@ -65,10 +64,14 @@ fn usage_errors_are_machine_framed(
     );
     let pretty = serde_json::to_string_pretty(&document).expect("document re-serializes");
     assert_snapshot!(format!("watch_usage_{name}"), pretty);
+    Ok(())
 }
 
 #[rstest]
-fn a_conflict_names_both_options_and_no_value(sandbox: WatchSandbox) {
+fn a_conflict_names_both_options_and_no_value(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let sandbox = sandbox_result?;
     let sha = "1234567890abcdef1234567890abcdef12345678";
     let run = sandbox.run(&[
         "watch",
@@ -77,124 +80,135 @@ fn a_conflict_names_both_options_and_no_value(sandbox: WatchSandbox) {
         "--follow-head",
         "--expect-head",
         sha,
-    ]);
-    assert_eq!(run.code, 2, "a conflict is a usage error: {run:?}");
+    ])?;
+    anyhow::ensure!(run.code == 2, "a conflict is a usage error: {run:?}");
     let document = run.stderr_document();
     let message = field(&document, "message").as_str().unwrap_or_default();
-    assert_eq!(
-        field(&document, "code"),
-        "argument_conflict",
+    anyhow::ensure!(
+        field(&document, "code") == "argument_conflict",
         "unexpected code: {document}"
     );
-    assert!(
+    anyhow::ensure!(
         message.contains("--follow-head") && message.contains("--expect-head"),
         "both options are named: {message}"
     );
-    assert!(
+    anyhow::ensure!(
         !run.stderr.contains(sha),
         "the value is not echoed: {}",
         run.stderr
     );
+    Ok(())
 }
 
 #[rstest]
-fn human_usage_errors_keep_exit_code_two(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
-    assert_eq!(run.code, 2, "usage errors exit 2 without --json: {run:?}");
-    assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
+fn human_usage_errors_keep_exit_code_two(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let sandbox = sandbox_result?;
+    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"])?;
+    anyhow::ensure!(run.code == 2, "usage errors exit 2 without --json: {run:?}");
+    anyhow::ensure!(run.stdout.is_empty(), "a failure writes nothing to stdout");
     assert_snapshot!("watch_usage_human_invalid_timeout", run.stderr);
+    Ok(())
 }
 
 #[rstest]
-fn human_parse_errors_are_reported_by_clap(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", PR_URL, "--transport", "carrier-pigeon"]);
-    assert_eq!(run.code, 2, "clap usage errors exit 2: {run:?}");
-    assert!(
-        run.stderr.contains("possible values: auto, sse, poll"),
-        "the human error enumerates accepted values: {}",
+#[case::watch(&["watch", PR_URL, "--transport", "carrier-pigeon"], "possible values: auto, sse, poll")]
+#[case::other_command(&["pr", "--no-such-flag"], "unexpected argument")]
+fn human_parse_errors_are_reported_by_clap(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+    #[case] arguments: &[&str],
+    #[case] expected: &str,
+) -> anyhow::Result<()> {
+    let run = sandbox_result?.run(arguments)?;
+    anyhow::ensure!(run.code == 2, "clap usage errors exit 2: {run:?}");
+    anyhow::ensure!(
+        run.stderr.contains(expected),
+        "expected clap diagnostic {expected:?} in {}",
         run.stderr
     );
+    Ok(())
 }
 
 #[rstest]
-fn help_is_not_machine_framed(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["watch", "--json", "--help"]);
-    assert_eq!(run.code, 0, "help exits successfully: {run:?}");
-    assert!(
+fn help_is_not_machine_framed(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let sandbox = sandbox_result?;
+    let run = sandbox.run(&["watch", "--json", "--help"])?;
+    anyhow::ensure!(run.code == 0, "help exits successfully: {run:?}");
+    anyhow::ensure!(
         run.stdout.contains("--expect-head"),
         "help text is printed to stdout: {}",
         run.stdout
     );
-    assert_eq!(run.stderr, "", "help writes nothing to stderr");
+    anyhow::ensure!(run.stderr.is_empty(), "help writes nothing to stderr");
+    Ok(())
 }
 
 #[rstest]
-fn a_broken_configuration_file_is_a_usage_error(mut sandbox: WatchSandbox) {
+fn a_broken_configuration_file_is_a_usage_error(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let mut sandbox = sandbox_result?;
     // The selector names a file that does not exist, which configuration
     // discovery treats as a required candidate.
     sandbox.set_env("VK_CONFIG_PATH", "missing-config.toml");
-    let run = sandbox.run(&["watch", PR_URL, "--json"]);
-    assert_eq!(run.code, 2, "configuration failures exit 2: {run:?}");
-    assert_eq!(run.stdout, "", "a failure writes nothing to stdout");
+    let run = sandbox.run(&["watch", PR_URL, "--json"])?;
+    anyhow::ensure!(run.code == 2, "configuration failures exit 2: {run:?}");
+    anyhow::ensure!(run.stdout.is_empty(), "a failure writes nothing to stdout");
     let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "code"),
-        "invalid_configuration",
+    anyhow::ensure!(
+        field(&document, "code") == "invalid_configuration",
         "unexpected code: {document}"
     );
-    assert!(
+    anyhow::ensure!(
         !run.stderr.contains("missing-config.toml"),
         "machine output must not quote configuration detail: {}",
         run.stderr
     );
+    Ok(())
 }
 
 #[rstest]
-fn the_personal_token_setting_is_never_interpreted(mut sandbox: WatchSandbox) {
-    let without = sandbox.run(&["watch", PR_URL, "--json"]);
+fn the_personal_token_setting_is_never_interpreted(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let mut sandbox = sandbox_result?;
+    let without = sandbox.run(&["watch", PR_URL, "--json"])?;
     // A value no other command would accept: reading it at all is an error.
-    cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
-        .expect("open the sandbox home")
-        .write("vk.toml", "github_token = [\"ghp_personal\"]\n")
-        .expect("write the configuration file");
+    cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())?
+        .write("vk.toml", "github_token = [\"ghp_personal\"]\n")?;
     sandbox.set_env("VK_CONFIG_PATH", "vk.toml");
 
-    let with = sandbox.run(&["watch", PR_URL, "--json"]);
+    let with = sandbox.run(&["watch", PR_URL, "--json"])?;
 
-    assert_eq!(
-        (with.code, &with.stderr),
-        (without.code, &without.stderr),
+    anyhow::ensure!(
+        (with.code, &with.stderr) == (without.code, &without.stderr),
         "the watch ends as it does when no personal token is configured"
     );
-    assert_eq!(
-        field(&with.stderr_document(), "code"),
-        "host_config_missing",
+    anyhow::ensure!(
+        field(&with.stderr_document(), "code") == "host_config_missing",
         "the file is read for this command's settings, and has none: {with:?}"
     );
+    Ok(())
 }
 
 #[rstest]
-fn configuration_cannot_change_the_framing(mut sandbox: WatchSandbox) {
+fn configuration_cannot_change_the_framing(
+    #[from(sandbox)] sandbox_result: std::io::Result<WatchSandbox>,
+) -> anyhow::Result<()> {
+    let mut sandbox = sandbox_result?;
     sandbox.set_env("VK_CMDS_WATCH_JSON", "true");
-    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"]);
-    assert_eq!(
-        run.code, 2,
+    let run = sandbox.run(&["watch", PR_URL, "--timeout", "0s"])?;
+    anyhow::ensure!(
+        run.code == 2,
         "the invocation is still a usage error: {run:?}"
     );
-    assert!(
+    anyhow::ensure!(
         run.stderr.starts_with("vk watch: "),
         "an environment variable must not switch on machine framing: {}",
         run.stderr
     );
-}
-
-#[rstest]
-fn other_commands_keep_their_parse_errors(sandbox: WatchSandbox) {
-    let run = sandbox.run(&["pr", "--no-such-flag"]);
-    assert_eq!(run.code, 2, "clap usage errors exit 2: {run:?}");
-    assert!(
-        run.stderr.contains("unexpected argument"),
-        "other commands keep clap's own message: {}",
-        run.stderr
-    );
+    Ok(())
 }
