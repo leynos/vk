@@ -28,7 +28,7 @@ use output::{
 };
 use std::io::Write;
 use termimad::MadSkin;
-use tracing::{error, warn};
+use tracing::warn;
 
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
@@ -135,21 +135,21 @@ fn select_discussion(
 }
 
 /// Print an appropriate message when no threads match and append the end banner.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "returns Result for interface symmetry"
-)]
-fn handle_empty_threads(files: &[String], comment: Option<u64>) -> Result<(), VkError> {
+fn handle_empty_threads(
+    mut out: impl Write,
+    files: &[String],
+    comment: Option<u64>,
+) -> Result<(), VkError> {
     let msg = match (comment.is_some(), files.is_empty()) {
         (true, _) => "This discussion is outdated. Use --show-outdated to display it.",
         (false, true) => "No unresolved comments.",
         (false, false) => "No unresolved comments for the specified files.",
     };
-    if let Err(e) = writeln!(std::io::stdout().lock(), "{msg}") {
+    if let Err(e) = writeln!(out, "{msg}").and_then(|()| out.flush()) {
         if is_broken_pipe_kind(e.kind()) {
             return Ok(());
         }
-        error!("error writing empty state: {e}");
+        return Err(e.into());
     }
     if handle_banner(print_end_banner, "end") {
         return Ok(());
@@ -229,7 +229,7 @@ pub async fn run_pr(
     };
 
     if threads.is_empty() {
-        handle_empty_threads(&args.files, comment)?;
+        handle_empty_threads(std::io::stdout().lock(), &args.files, comment)?;
         return Ok(());
     }
 

@@ -292,3 +292,14 @@ fn a_missing_discussion_is_an_error(#[case] show_outdated: bool) {
         "an empty pull request must report the missing comment ID: {result:?}"
     );
 }
+
+#[test]
+fn failed_outdated_hint_reports_output_failure() {
+    let mut full = [];
+    let failure = super::handle_empty_threads(full.as_mut_slice(), &[], Some(7))
+        .expect_err("a full output sink cannot deliver the outdated hint");
+    assert!(
+        matches!(failure, crate::VkError::Io(ref source) if source.kind() == std::io::ErrorKind::WriteZero),
+        "preserve the failed hint write: {failure:?}"
+    );
+}
