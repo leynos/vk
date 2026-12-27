@@ -62,22 +62,23 @@ async fn run_reply_flow_with_args(
     global_args: Vec<String>,
     rust_log: Option<&'static str>,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
-    run_script(
+    let replies = ScriptReplies {
         rest_status,
-        api_uri_suffix,
-        global_args,
-        rust_log,
-        r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
-    )
-    .await
+        mutation_response: r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
+    };
+    run_script(replies, api_uri_suffix, global_args, rust_log).await
+}
+
+struct ScriptReplies {
+    rest_status: StatusCode,
+    mutation_response: &'static str,
 }
 
 async fn run_script(
-    rest_status: StatusCode,
+    replies: ScriptReplies,
     api_uri_suffix: &str,
     global_args: Vec<String>,
     rust_log: Option<&'static str>,
-    mutation_response: &'static str,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -90,7 +91,7 @@ async fn run_script(
             assert_reply_request(req);
         }
         let status = if req.uri().path().ends_with("/replies") {
-            rest_status
+            replies.rest_status
         } else {
             StatusCode::OK
         };
@@ -98,7 +99,7 @@ async fn run_script(
             if gql_calls == 0 {
                 r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
             } else {
-                mutation_response
+                replies.mutation_response
             }
         } else {
             "{}"
