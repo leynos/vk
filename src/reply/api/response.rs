@@ -37,11 +37,13 @@ pub(super) fn refusal(
 }
 
 /// Only collect refusal bodies that can change the diagnosis or delay.
-/// A 429 with a reset but no Retry-After may describe a primary limit.
+/// A 403 or 429 with no usable Retry-After may describe a primary limit.
 pub(super) fn can_refine(status: StatusCode, headers: &http::HeaderMap, failure: &Failure) -> bool {
     (status == StatusCode::FORBIDDEN && !failure.retryable)
-        || (status == StatusCode::TOO_MANY_REQUESTS
-            && failure.retry_after_seconds.is_none()
+        || (matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && failure.retry_after_seconds.is_none()
             && headers.contains_key("x-ratelimit-reset"))
 }
 
@@ -222,10 +224,14 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case(403, "tomorrow")]
+    #[case(429, "invalid")]
     #[tokio::test]
-    async fn reply_refines_primary_reset_from_body() {
+    async fn reply_refines_primary_reset_from_body(#[case] status: u16, #[case] delay: &str) {
         let response = http::Response::builder()
-            .status(429)
+            .status(status)
+            .header("retry-after", delay)
             .header("x-ratelimit-reset", "180")
             .body(Full::new(Bytes::from_static(
                 br#"{"message":"API rate limit exceeded"}"#,
@@ -233,7 +239,7 @@ mod tests {
             .expect("valid response");
         let failure = parse_response(response, UNIX_EPOCH)
             .await
-            .expect_err("429 is a refusal");
+            .expect_err("primary rate limit is a refusal");
         assert_eq!(
             failure.retry_after_seconds,
             Some(180),
