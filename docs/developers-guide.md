@@ -448,7 +448,7 @@ the transport only executes one HTTP attempt and maps typed transport failures
 into `VkError::RequestContext`. The parser in
 `src/api/client/operation_kind.rs` permits retries only for a matched named
 query; unknown operations use a single attempt. Ordinary completed HTTP status
-failures use numeric `VkError::HttpStatus`. A rate limit or HTTP 503 with a
+failures use numeric `VkError::HttpStatus`. A rate limit or HTTP 5xx with a
 server-directed wait retains the numeric status in a typed source under
 `VkError::RequestContext`; the latter is a server refusal, not a rate limit.
 
@@ -466,9 +466,15 @@ The transport's private context and collection helpers are only composed by one
 transport attempt. Do not call them from `GraphQLClient`: it retains ownership
 of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
 and headers before body collection consumes the response; it is used only to
-classify that attempt's incomplete body. `ServerRetryAfter` carries a 503
+classify that attempt's incomplete body. `ServerRetryAfter` carries a 5xx
 status and wait from the response boundary to the GraphQL retry loop. Other
 adapters retain their own wait policy.
+
+The transport reports HTTP 401 as soon as response headers arrive. This avoids
+waiting for an unbounded or stalled authentication-error body. If its
+`Content-Length` already exceeds the collection cap, the diagnostic names both
+authentication and the advertised size limit. An unknown chunked body size
+cannot be established without delaying that permanent status.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),

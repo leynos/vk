@@ -39,7 +39,7 @@ primary, secondary or unspecified and includes a known delay. `Retry-After`
 applies to any limit; only a primary limit uses the reset timestamp. Wait for
 that delay before repeating the command. A bad token produces an immediate
 authentication error. `vk reply` stops after a rate-limited write and reports
-its retry delay. For a GraphQL read, HTTP 503 with `Retry-After` observes the
+its retry delay. For a GraphQL read, HTTP 5xx with `Retry-After` observes the
 same wait budget; an excessive wait is shown in the error instead of triggering
 an early retry.
 

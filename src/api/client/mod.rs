@@ -45,9 +45,9 @@ pub(super) struct ServerRetryAfter {
     pub(super) retry_after: Duration,
 }
 
-/// Retain a bounded server-directed wait on an HTTP 503 refusal.
-fn service_unavailable_wait(resp: &HttpResponse, observed: SystemTime) -> Option<VkError> {
-    if resp.status != 503 {
+/// Retain a bounded server-directed wait on an HTTP 5xx refusal.
+fn server_error_wait(resp: &HttpResponse, observed: SystemTime) -> Option<VkError> {
+    if !(500..600).contains(&resp.status) {
         return None;
     }
     let retry_after = github_rate_limit::retry_after(&resp.headers, observed)?;
@@ -203,7 +203,7 @@ impl GraphQLClient {
                 )),
             });
         }
-        if let Some(error) = service_unavailable_wait(&resp, observed) {
+        if let Some(error) = server_error_wait(&resp, observed) {
             return Err(error);
         }
         if !(200..300).contains(&resp.status) {

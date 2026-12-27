@@ -5,6 +5,8 @@
 Accepted (2026-12-26). Retry only typed transient failures of a parsed named
 query, and honour server-directed rate waits within the request timeout budget.
 
+Amended by ADR 0010 (2026-12-27).
+
 ## Date
 
 2026-12-26.
@@ -75,3 +77,9 @@ can therefore take longer than one `request_timeout` interval.
 Operation classification and retry eligibility are pure decisions. The GraphQL
 client owns sleeps, request attempts and telemetry. Transport code retains
 typed causes without deciding whether an operation may be replayed.
+
+## Amendments
+
+ADR 0010 extends the bounded server wait from HTTP 503 to any retryable HTTP
+5xx with `Retry-After`. It also reports HTTP 401 from response headers before
+body collection; an advertised oversized body retains both diagnostics.

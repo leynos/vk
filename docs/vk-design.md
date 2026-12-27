@@ -287,7 +287,8 @@ Only a parsed, named GraphQL query may retry. `graphql-parser`, already used
 transitively by query code generation, is a direct runtime dependency for this
 decision. A mutation, subscription, malformed document or unmatched operation
 is sent once so an ambiguous write cannot be replayed. ADR 0009 records the
-policy and amends ADR 001 and ADR 0008.
+policy and amends ADR 001 and ADR 0008; ADR 0010 refines prompt authentication
+failure and server-directed waits for other HTTP 5xx refusals.
 
 The internal `request_loop::next_delay` helper owns the pure delay and
 wait-budget decision for this GraphQL query loop. The loop alone records
@@ -297,19 +298,22 @@ Typed transport causes distinguish request construction, connection, timeout,
 body limit and body-read failures. A query retries connection, timeout and
 body-read failures, HTTP 5xx, and a response lacking data. A request that
 cannot be built, an oversized body, or an ordinary HTTP 4xx fails at once.
-Completed HTTP failures retain their numeric status; HTTP 401 also names
-authentication. HTML-looking malformed successful responses retain the
-historical transient treatment. When an explicitly identified GitHub rate limit
-has a usable delay within the remaining `request_timeout` wait budget, the
-query may retry. `Retry-After` applies to any limit, while only a primary limit
-uses the reset timestamp. Otherwise the client reports the primary, secondary
-or unspecified limit and any known delay. A failed body read preserves
-rate-limit evidence from the status and headers. An incomplete ordinary 4xx
-body retains the permanent HTTP status and any authentication diagnostic. An
-oversized body remains a size-limit failure even with rate-limit headers. HTTP
-503 with `Retry-After` retains its status and server-directed wait, using the
-same wait budget without being called a rate limit; a 503 without a usable hint
-follows ordinary 5xx backoff.
+Completed HTTP failures retain their numeric status; HTTP 401 reports
+authentication when headers arrive, without waiting for its body. An advertised
+oversized 401 names both authentication and the body limit. HTML-looking
+malformed successful responses retain the historical transient treatment. When
+an explicitly identified GitHub rate limit has a usable delay within the
+remaining `request_timeout` wait budget, the query may retry. `Retry-After`
+applies to any limit, while only a primary limit uses the reset timestamp.
+Otherwise the client reports the primary, secondary or unspecified limit and
+any known delay. A failed body read preserves rate-limit evidence from the
+status and headers. An incomplete ordinary 4xx body retains the permanent HTTP
+status and any authentication diagnostic. An oversized body remains a
+size-limit failure even with rate-limit headers. HTTP 5xx with `Retry-After`
+retains its status and server-directed wait, using the same wait budget without
+being called a rate limit; a 5xx without a usable hint follows ordinary
+backoff. Unknown chunked 401 body sizes are not measured, because
+authentication is reported from the headers.
 
 `RetryConfig` controls the number of retries, the base exponential delay,
 jitter and the timeout of each HTTP attempt. By default, a query can retry five

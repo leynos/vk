@@ -20,7 +20,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::bounded_http::{self, Pool, RetryCancelled};
-use http::header::CONTENT_TYPE;
+use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
 use http_body_util::Full;
 use hyper::{
@@ -119,7 +119,7 @@ struct ResponseFailure<'a> {
     observed: SystemTime,
     /// Explicit GitHub rate limit observed in the status and headers.
     limit: Option<crate::github_rate_limit::RateLimit>,
-    /// HTTP 503 wait instruction, independent of rate-limit classification.
+    /// HTTP 5xx wait instruction, independent of rate-limit classification.
     server_retry_after: Option<Duration>,
 }
 
@@ -129,7 +129,8 @@ impl<'a> ResponseFailure<'a> {
         let status = response.status();
         let observed = SystemTime::now();
         let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
-        let server_retry_after = (status == http::StatusCode::SERVICE_UNAVAILABLE)
+        let server_retry_after = status
+            .is_server_error()
             .then(|| crate::github_rate_limit::retry_after(response.headers(), observed))
             .flatten();
         Self {
@@ -182,6 +183,32 @@ impl<'a> ResponseFailure<'a> {
         }
         error
     }
+}
+
+/// Reject HTTP 401 from headers, without waiting for a stalled body.
+///
+/// An advertised oversized body can be diagnosed without reading it. A
+/// chunked body's eventual size is unknowable without delaying the permanent
+/// authentication failure, so authentication takes precedence in that case.
+fn authentication_failure(response: &Response<Incoming>) -> Option<(VkError, bool)> {
+    if response.status() != http::StatusCode::UNAUTHORIZED {
+        return None;
+    }
+    let is_advertised_oversized = response
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .is_some_and(|size| size > bounded_http::MAX_RESPONSE_BODY_BYTES as u64);
+    let mut message = "authentication failed; check the GitHub token".to_owned();
+    if is_advertised_oversized {
+        message.push_str(" | ");
+        message.push_str(&bounded_http::BodyError::TooLarge.to_string());
+    }
+    Some((
+        VkError::HttpStatus(401, message.into()),
+        is_advertised_oversized,
+    ))
 }
 
 impl Transport {
@@ -268,6 +295,15 @@ impl Transport {
                     source: Box::new(TransportFailure::Send(Box::new(source))),
                 }
             })?;
+        if let Some((error, is_oversized)) = authentication_failure(&response) {
+            let outcome = if is_oversized {
+                GraphQLAttemptOutcome::BodyLimitFailure { status: 401 }
+            } else {
+                GraphQLAttemptOutcome::Response { status: 401 }
+            };
+            record_transport_attempt(started_at, outcome);
+            return Err(error);
+        }
         let failure = ResponseFailure::from_response(&response, &context);
         collect_response_body(response, &context, timeout, started_at)
             .await

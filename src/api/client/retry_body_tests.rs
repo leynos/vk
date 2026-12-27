@@ -74,6 +74,69 @@ async fn incomplete_permanent_response_stops_after_one_request(
 }
 
 #[tokio::test]
+async fn stalled_unauthorized_body_reports_authentication_promptly() {
+    let (mut client, join, requests) = create_test_server(move |_| async move {
+        Ok::<_, Infallible>(
+            Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .body(failed_body(true))
+                .expect("valid response"),
+        )
+    });
+    client.retry.request_timeout = Duration::from_secs(2);
+    let error = tokio::time::timeout(
+        Duration::from_millis(500),
+        client.run_payload::<Value>(&payload_for("Unauthorized"), "Unauthorized"),
+    )
+    .await
+    .expect("HTTP 401 must be reported before the body deadline")
+    .expect_err("authentication must fail");
+    assert!(
+        matches!(&error, VkError::HttpStatus(401, _)),
+        "authentication must retain the numeric status: {error:?}"
+    );
+    assert!(
+        error.to_string().contains("authentication"),
+        "HTTP 401 must name authentication: {error}"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 1, "HTTP 401 stops at once");
+    join.abort();
+    let _ = join.await;
+}
+
+#[tokio::test]
+async fn advertised_oversized_unauthorized_body_retains_both_diagnostics() {
+    let (client, join, requests) = create_test_server(move |_| async move {
+        Ok::<_, Infallible>(
+            Response::builder()
+                .status(StatusCode::UNAUTHORIZED)
+                .header("content-length", MAX_RESPONSE_BODY_BYTES + 1)
+                .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
+                .expect("valid response"),
+        )
+    });
+    let error = client
+        .run_payload::<Value>(
+            &payload_for("OversizedUnauthorized"),
+            "OversizedUnauthorized",
+        )
+        .await
+        .expect_err("oversized unauthorized response must stop");
+    assert!(
+        matches!(&error, VkError::HttpStatus(401, _)),
+        "authentication must retain the numeric status: {error:?}"
+    );
+    let diagnostic = error.to_string();
+    assert!(
+        diagnostic.contains("authentication") && diagnostic.contains("response body exceeds"),
+        "HTTP 401 and advertised body limit must remain visible: {diagnostic}"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 1, "HTTP 401 stops at once");
+    join.abort();
+    let _ = join.await;
+}
+
+#[tokio::test]
 async fn oversized_rate_limit_response_stops_as_a_body_limit() {
     let (client, join, requests) = create_test_server(move |_| async move {
         Ok::<_, Infallible>(
@@ -102,10 +165,17 @@ async fn oversized_rate_limit_response_stops_as_a_body_limit() {
 }
 
 #[rstest]
-#[case::complete(false)]
-#[case::broken(true)]
+#[case::internal_complete(StatusCode::INTERNAL_SERVER_ERROR, false)]
+#[case::internal_broken(StatusCode::INTERNAL_SERVER_ERROR, true)]
+#[case::gateway_complete(StatusCode::BAD_GATEWAY, false)]
+#[case::gateway_broken(StatusCode::BAD_GATEWAY, true)]
+#[case::unavailable_complete(StatusCode::SERVICE_UNAVAILABLE, false)]
+#[case::unavailable_broken(StatusCode::SERVICE_UNAVAILABLE, true)]
 #[tokio::test]
-async fn service_unavailable_retains_long_retry_hint_and_status(#[case] is_broken: bool) {
+async fn server_refusal_retains_long_retry_hint_and_status(
+    #[case] status: StatusCode,
+    #[case] is_broken: bool,
+) {
     let (client, join, requests) = create_test_server(move |_| async move {
         let body = if is_broken {
             failed_body(false)
@@ -114,7 +184,7 @@ async fn service_unavailable_retains_long_retry_hint_and_status(#[case] is_broke
         };
         Ok::<_, Infallible>(
             Response::builder()
-                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .status(status)
                 .header("retry-after", "60")
                 .body(body)
                 .expect("valid response"),
@@ -131,7 +201,8 @@ async fn service_unavailable_retains_long_retry_hint_and_status(#[case] is_broke
         .downcast_ref::<ServerRetryAfter>()
         .expect("typed server wait");
     assert_eq!(
-        refusal.status, 503,
+        refusal.status,
+        status.as_u16(),
         "the source must retain the HTTP status"
     );
     assert_eq!(
@@ -152,12 +223,16 @@ async fn service_unavailable_retains_long_retry_hint_and_status(#[case] is_broke
     let _ = join.await;
 }
 
+#[rstest]
+#[case::internal(StatusCode::INTERNAL_SERVER_ERROR)]
+#[case::gateway(StatusCode::BAD_GATEWAY)]
+#[case::unavailable(StatusCode::SERVICE_UNAVAILABLE)]
 #[tokio::test]
-async fn service_unavailable_with_zero_wait_retries_one_query() {
+async fn server_refusal_with_zero_wait_retries_one_query(#[case] status: StatusCode) {
     let (client, join, requests) = create_test_server(move |attempt| async move {
         let response = if attempt == 0 {
             Response::builder()
-                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .status(status)
                 .header("retry-after", "0")
                 .body(Body::from("{}"))
         } else {

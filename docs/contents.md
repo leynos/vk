@@ -61,6 +61,8 @@
   rate-limit interpretation while retaining command-specific response policy.
 - [ADR 0009](adrs/adr-0009-bound-graphql-read-retries.md) bounds GraphQL read
   retries and leaves mutations as single-attempt operations.
+- [ADR 0010](adrs/adr-0010-report-authentication-and-honour-5xx-waits.md)
+  reports authentication promptly and bounds server-directed HTTP 5xx waits.
 
 ## Migration guides
 
