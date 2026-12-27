@@ -55,7 +55,7 @@ fn malformed_envelope_error(status: u16, body: &str, error: &serde_json::Error) 
     let is_html = body.trim_start().starts_with('<');
     let has_data = GraphQLResponse::error_details(body).1;
     let body_snippet = if is_html {
-        snippet(body, BODY_SNIPPET_LEN)
+        self::http::safe_body_snippet(body)
     } else if has_data {
         "partial data discarded".to_owned()
     } else {

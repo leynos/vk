@@ -313,18 +313,26 @@ async fn retry_trace_omits_discarded_rate_limit_data() {
     );
 }
 
+const MALFORMED: &str =
+    r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#;
+const TRUNCATED: &str = r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1"#;
+const PREFIXED: &str =
+    r#")]}',{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#;
+
 /// Malformed problem lists must never reveal discarded response data.
 #[rstest]
-#[case::success(StatusCode::OK, false, false)]
-#[case::permanent(StatusCode::BAD_REQUEST, false, false)]
-#[case::server_wait(StatusCode::SERVICE_UNAVAILABLE, true, false)]
-#[case::truncated_permanent(StatusCode::BAD_REQUEST, false, true)]
-#[case::truncated_server_wait(StatusCode::SERVICE_UNAVAILABLE, true, true)]
+#[case::success(StatusCode::OK, MALFORMED)]
+#[case::permanent(StatusCode::BAD_REQUEST, MALFORMED)]
+#[case::server_wait(StatusCode::SERVICE_UNAVAILABLE, MALFORMED)]
+#[case::truncated_permanent(StatusCode::BAD_REQUEST, TRUNCATED)]
+#[case::truncated_server_wait(StatusCode::SERVICE_UNAVAILABLE, TRUNCATED)]
+#[case::prefixed_permanent(StatusCode::BAD_REQUEST, PREFIXED)]
+#[case::prefixed_server_wait(StatusCode::SERVICE_UNAVAILABLE, PREFIXED)]
+#[case::html_prefix(StatusCode::BAD_REQUEST, r#"<html>{"data":"secret-malformed-marker"}"#)]
 #[tokio::test]
 async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
     #[case] status: StatusCode,
-    #[case] should_retry: bool,
-    #[case] is_truncated: bool,
+    #[case] envelope: &'static str,
 ) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let requests = Arc::new(AtomicUsize::new(0));
@@ -336,13 +344,7 @@ async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
         } else {
             StatusCode::BAD_REQUEST
         };
-        let body = if first && is_truncated {
-            r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1"#
-        } else if first {
-            r#"{"data":{"private":"secret-malformed-marker"},"errors":[{"message":1}]}"#
-        } else {
-            "{}"
-        };
+        let body = if first { envelope } else { "{}" };
         Response::builder()
             .status(response_status)
             .header("retry-after", "0")
@@ -364,10 +366,10 @@ async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
     shutdown.shutdown().await;
     let diagnostic = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "malformed response must fail");
-    let notice = if is_truncated {
-        "response body omitted"
-    } else {
+    let notice = if envelope == MALFORMED {
         "partial data discarded"
+    } else {
+        "response body omitted"
     };
     assert!(
         diagnostic.contains(notice),
@@ -377,7 +379,11 @@ async fn malformed_problem_list_omits_data_from_command_and_retry_trace(
         !diagnostic.contains("secret-malformed-marker"),
         "diagnostic must omit response data: {diagnostic}"
     );
-    if should_retry {
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        assert!(
+            diagnostic.contains("retrying GraphQL query"),
+            "no retry warning: {diagnostic}"
+        );
         assert!(
             requests.load(Ordering::SeqCst) >= 2,
             "server wait must retry"

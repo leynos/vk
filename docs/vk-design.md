@@ -196,10 +196,12 @@ including when an HTTP 5xx response supplies `Retry-After`. When GitHub sends
 both data and errors, the client returns the structured errors and records that
 partial data was discarded; its displayed diagnostic omits the raw body excerpt
 from diagnostics and retry traces, even when the problem list is malformed.
-Data presence is checked independently of problem decoding. The retry policy
-matches typed cases. The command layer alone converts `GraphQlError` to
-`VkError` in `src/graphql_error_adapter.rs`; `src/error.rs` owns the command
-error type.
+Data presence is checked independently of problem decoding. HTTP failure
+excerpts are limited to plain text without JSON delimiters and complete GraphQL
+response objects without data. A prefix, including an HTML wrapper, cannot turn
+a malformed envelope into a printable excerpt. The retry policy matches typed
+cases. The command layer alone converts `GraphQlError` to `VkError` in
+`src/graphql_error_adapter.rs`; `src/error.rs` owns the command error type.
 
 `PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
 former validates a page's next cursor; the latter rejects repeated cursors.

@@ -37,14 +37,19 @@ pub(super) fn response_error_context(response: &HttpResponse, has_data: bool) ->
 }
 
 /// Preserve snippets only when the body can be checked for discarded data.
-fn safe_body_snippet(body: &str) -> String {
-    let trimmed = body.trim_start();
-    let is_incomplete_json = (trimmed.starts_with('{') || trimmed.starts_with('['))
-        && serde_json::from_str::<Value>(body).is_err();
-    if is_incomplete_json {
-        "response body omitted".to_owned()
-    } else {
+///
+/// For example, a proxy prefix before a JSON object invalidates the whole
+/// envelope. Looking only at the first character would expose the payload.
+pub(super) fn safe_body_snippet(body: &str) -> String {
+    let is_plain = !body.contains(['{', '}', '[', ']', '"', ':', '\\']);
+    let is_safe = is_plain
+        || (body.trim_start().starts_with('{')
+            && serde_json::from_str::<GraphQLResponse<Value>>(body)
+                .is_ok_and(|envelope| envelope.data.is_none()));
+    if is_safe {
         snippet(body, BODY_SNIPPET_LEN)
+    } else {
+        "response body omitted".to_owned()
     }
 }
 
