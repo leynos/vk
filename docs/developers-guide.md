@@ -197,6 +197,24 @@ parameter where a test must exercise the unavailable case. Keep changes within
 the module that owns the behaviour unless a shared abstraction has a clear
 reuse policy.
 
+For the one-shot commands, `commands/auth.rs` selects the identity and prepares
+the App runtime. `commands/pr.rs` lists review comments and reviews,
+`commands/issue.rs` displays an issue, and `commands/resolve.rs` checks message
+eligibility before resolving a review thread.
+
+Use the `GraphqlExecutor` port in `src/api/executor.rs` for typed GraphQL
+operations shared by those commands. The personal `GraphQLClient` retains its
+existing retry policy. The `AppGraphql` adapter in `src/github_app/graphql.rs`
+keeps installation tokens inside the metered request path. It sends each
+mutation once and reports an uncertain outcome when the response cannot confirm
+the effect. Call `run_mutation_as` for writes so the adapter can enforce that
+policy.
+
+Extend the binary scenarios in `tests/app_auth_cli/` for changes to identity,
+permissions, or mutation handling. Its `support.rs` harness reuses the isolated
+`WatchSandbox` and loopback `StubGitHub` from `tests/support/watch/`. Assert
+the observed request scope and mutation count as well as CLI output.
+
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
