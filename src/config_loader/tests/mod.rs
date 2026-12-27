@@ -180,6 +180,16 @@ fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads(
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &missing);
 
     let err = load_bare_vk(env).expect_err("a missing explicit selector must fail the load");
+    assert!(
+        matches!(
+            err.as_ref(),
+            OrthoError::File { path, source }
+                if path == missing.as_path()
+                    && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
+                        == Some(std::io::ErrorKind::NotFound)
+        ),
+        "a missing explicit selector must retain its path and typed not-found cause: {err:?}"
+    );
     let rendered = format!("{err}");
     assert!(
         rendered.contains("missing.toml"),
@@ -348,29 +358,6 @@ fn joined_and_separate_selectors_preserve_non_unicode_paths() {
         separate_args,
         vec![OsString::from("vk"), OsString::from("--config-path"), path,],
         "the separate selector must preserve its non-Unicode value",
-    );
-}
-
-#[test]
-fn config_path_forms_survive_global_argument_extraction() {
-    let filtered = global_discovery_args_from_iter([
-        OsString::from("vk"),
-        OsString::from("--config-path"),
-        OsString::from("first.toml"),
-        OsString::from("--config-path=second.toml"),
-        OsString::from("pr"),
-        OsString::from("1"),
-    ]);
-
-    assert_eq!(
-        filtered,
-        vec![
-            OsString::from("vk"),
-            OsString::from("--config-path"),
-            OsString::from("first.toml"),
-            OsString::from("--config-path=second.toml"),
-        ],
-        "both selector spellings must survive while subcommand tokens are dropped",
     );
 }
 

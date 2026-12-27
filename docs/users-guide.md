@@ -181,10 +181,9 @@ displays the discussion.
 
 **Migration for scripts.** A missing discussion now exits with status 3,
 including when the pull request has no threads. Previously it exited with
-status 0. An incomplete thread or comment list, or a comment without a database
-ID, exits with status 1 because `vk` cannot confirm that the discussion is
-absent. Scripts can use status 3 only for a complete search that found no
-target.
+status 0. An incomplete thread or comment list exits with status 1 because `vk`
+cannot confirm that the discussion is absent. Scripts can use status 3 only for
+a complete search that found no target.
 
 ## Resolve a review thread
 
@@ -194,14 +193,17 @@ Resolve a pull request review thread with:
 vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789
 ```
 
-The resolver first locates the thread through GitHub GraphQL. Default builds
-reject `-m` and `--message` with exit code 2 before sending a request. Use
-`vk reply` first and then `vk resolve`. Only builds with the optional feature
-apply `--http-timeout` and `--connect-timeout` to the REST reply. These options
-also apply to `vk reply`. Other commands reject explicit timeout options with
-exit code 2. Remove them from shared command aliases and global configuration
-and supply them only for REST writes. Watch and context do not load global
-configuration.
+The resolver first locates the thread through GitHub GraphQL. If no target is
+found and a comment in that search has a null `fullDatabaseId`, the lookup is
+incomplete and exits 1 without a mutation. A match elsewhere can still succeed.
+
+Default builds reject `-m` and `--message` with exit code 2 before sending a
+request. Use `vk reply` first and then `vk resolve`. Only builds with the
+optional feature apply `--http-timeout` and `--connect-timeout` to the REST
+reply. These options also apply to `vk reply`. Other commands reject explicit
+timeout options with exit code 2. Remove them from shared command aliases and
+global configuration and supply them only for REST writes. Watch and context do
+not load global configuration.
 
 When `vk` is built with the `unstable-rest-resolve` feature, `-m` or
 `--message` posts a reply before resolving:
