@@ -283,6 +283,11 @@ pub(crate) mod fake {
             self.queue_response(ReplyTarget::Rest, response_with(status, headers, body))
         }
 
+        /// Supply raw bytes for protocol failures that JSON cannot represent.
+        pub(crate) fn reply_bytes(&self, body: Vec<u8>) -> &Self {
+            self.queue_response(ReplyTarget::Rest, Response::new(Bytes::from(body)))
+        }
+
         /// Queue a transport failure.
         pub(crate) fn fail(&self, error: HttpError) -> &Self {
             self.replies.borrow_mut().push_back(Err(error));

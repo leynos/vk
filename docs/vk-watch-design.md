@@ -296,7 +296,9 @@ than causing an entire page to fail decoding.
 At the ten-page or 1,000-record bound, a further page makes the snapshot
 incomplete even if the final page omits its cursor. Before either bound, a
 missing cursor remains a protocol failure. A null GraphQL `errors` list is a
-malformed envelope, including when `data` is otherwise valid.
+malformed envelope, including when `data` is otherwise valid. The watch
+transport rejects invalid UTF-8 in successful snapshots before decoding.
+Replacing malformed bytes could change which check a name identifies.
 
 When a read fails after headers arrive, the shared port retains response
 metadata. The watch classifies server failures and rate limits from that

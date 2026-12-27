@@ -61,7 +61,13 @@ impl<H: HttpPort> GraphQlTransport for WatchTransport<'_, '_, H> {
             headers: head.headers.clone(),
             observed: self.api.observed_at(),
         };
-        if head.status.is_success() && head.status != http::StatusCode::OK {
+        // Lossy text conversion would change check names before matching them.
+        // Leave HTTP refusals to the shared status and quota classifier.
+        let malformed_success = match head.status {
+            http::StatusCode::OK => std::str::from_utf8(&body).is_err(),
+            status => status.is_success(),
+        };
+        if malformed_success {
             return Err(GraphQlTransportError::with_response(
                 FetchFailure::Protocol,
                 metadata,

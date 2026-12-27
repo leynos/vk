@@ -256,3 +256,33 @@ async fn oversized_server_failure_settles_from_real_headers() {
         "preserve allowance through body rejection"
     );
 }
+
+#[tokio::test]
+async fn invalid_utf8_in_a_check_name_is_a_protocol_failure() {
+    use crate::watch::snapshot::fixtures::check_run;
+
+    let node = check_run("compile", "COMPLETED", Some("SUCCESS"));
+    let body = page(HEAD, HEAD, &json!([node]), None);
+    let mut bytes = serde_json::to_vec(&body).expect("serialize a valid snapshot");
+    let marker = br#""name":"compile""#;
+    let start = bytes
+        .windows(marker.len())
+        .position(|part| part == marker)
+        .expect("the fixture includes the check name");
+    *bytes
+        .get_mut(start + br#""name":""#.len())
+        .expect("the check name has a first byte") = 0xff;
+    let http = FakeHttp::default();
+    http.reply_bytes(bytes);
+    let fetched = fetch(&http).await;
+    assert_eq!(
+        fetched.result,
+        Err(FetchFailure::Protocol),
+        "lossy decoding must never turn a malformed check name into evidence"
+    );
+    assert_eq!(
+        (fetched.graphql_requests, http.sent().len()),
+        (1, 1),
+        "a malformed snapshot costs one attempt and is never retried"
+    );
+}
