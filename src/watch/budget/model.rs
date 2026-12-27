@@ -249,11 +249,18 @@ impl Allowance {
     ) {
         self.refresh(now);
         let points = observed.and_then(|seen| seen.points);
+        // An estimate paid by the old window cannot offset a response whose
+        // newer window has not yet reported a balance.
+        let paid_in_old_window = matches!(
+            (self.reset_at, observed.and_then(|seen| seen.reset_at)),
+            (Some(known), Some(reported)) if reported > known
+        );
         let cost = if let Some(index) = self.leases.iter().position(|lease| lease.id == receipt) {
             let reserved = self.leases.remove(index).cost;
             points.unwrap_or(reserved)
         } else {
             let paid = self.expired.remove(receipt).unwrap_or_default();
+            let paid = if paid_in_old_window { 0 } else { paid };
             points.unwrap_or_default().saturating_sub(paid)
         };
         let Some(observed) = observed else {
