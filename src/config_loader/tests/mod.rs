@@ -296,7 +296,12 @@ fn literal_arguments_after_the_terminator_are_not_selectors() {
 #[test]
 fn joined_and_separate_selectors_preserve_non_unicode_paths() {
     use std::os::unix::ffi::OsStringExt;
-    let path = OsString::from_vec(b"config-\xff.toml".to_vec());
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let env = Arc::new(sandbox_env(dir.path()));
+    let name = OsString::from_vec(b"config-\xff.toml".to_vec());
+    let path = dir.path().join(name).into_os_string();
+    crate::fs_access::write_string(Path::new(&path), "repo = 'selected/repo'")
+        .expect("write non-Unicode configuration file");
     let mut joined = OsString::from("--config-path=");
     joined.push(&path);
     for selector in [
@@ -311,6 +316,13 @@ fn joined_and_separate_selectors_preserve_non_unicode_paths() {
             super::discovery_args(cli.config_path.as_deref()),
             [OsString::from("vk"), joined.clone()],
             "preserve selector bytes"
+        );
+        let loaded = load_global_args_without_cli_overrides(cli.config_path.as_deref(), &env)
+            .expect("load the selected non-Unicode path");
+        assert_eq!(
+            loaded.repo.as_deref(),
+            Some("selected/repo"),
+            "read the selected file"
         );
     }
 }
