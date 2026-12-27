@@ -30,30 +30,27 @@ fn parse_diff_lines<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    let mut parsed = Vec::new();
-    for l in lines {
-        if l.starts_with('+') {
-            parsed.push((None, new_line, l.to_owned()));
-            if let Some(ref mut n) = new_line {
-                *n += 1;
+    // Each side advances independently. A coordinate outside GraphQL's
+    // signed range cannot match a comment, but the other side may still do so.
+    let advance = |position: &mut Option<i32>| {
+        let current = *position;
+        *position = current.and_then(|line| line.checked_add(1));
+        current
+    };
+    lines
+        .map(|line| match line.as_bytes().first() {
+            Some(b'+') => (None, advance(&mut new_line), line.to_owned()),
+            Some(b'-') => (advance(&mut old_line), None, line.to_owned()),
+            _ => {
+                let text = line.strip_prefix(' ').unwrap_or(line);
+                (
+                    advance(&mut old_line),
+                    advance(&mut new_line),
+                    format!(" {text}"),
+                )
             }
-        } else if l.starts_with('-') {
-            parsed.push((old_line, None, l.to_owned()));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-        } else {
-            let text = l.strip_prefix(' ').unwrap_or(l);
-            parsed.push((old_line, new_line, format!(" {text}")));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-            if let Some(ref mut n) = new_line {
-                *n += 1;
-            }
-        }
-    }
-    parsed
+        })
+        .collect()
 }
 
 /// Format a line number for the fixed-width diff gutter.
@@ -141,6 +138,21 @@ mod tests {
 
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn exhausted_coordinates_do_not_wrap_or_advance_the_other_side() {
+        let parsed = parse_diff_lines(
+            ["+added", " context", "-removed"].into_iter(),
+            Some(7),
+            Some(i32::MAX),
+        );
+        let coordinates: Vec<_> = parsed.iter().map(|(old, new, _)| (*old, *new)).collect();
+        assert_eq!(
+            coordinates,
+            [(None, Some(i32::MAX)), (Some(7), None), (Some(8), None)],
+            "an exhausted new coordinate must not corrupt old line numbering"
+        );
+    }
 
     #[test]
     fn format_comment_diff_sample() {
