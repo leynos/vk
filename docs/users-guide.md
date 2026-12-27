@@ -38,7 +38,7 @@ usable delay within its retry budget. Otherwise it reports whether the limit is
 primary, secondary or unspecified and includes a known delay. `Retry-After`
 applies to any limit; only a primary limit uses the reset timestamp. Wait for
 that delay before repeating the command. A bad token produces an immediate
-authentication error; a missing GraphQL resource reports HTTP 404 promptly. An
+authentication error; a missing GraphQL resource reports HTTP 404 promptly.
 Other HTTP 4xx errors wait at most 250 ms for a completed body. If it contains
 GraphQL errors, `vk` reports their message and whether partial data was
 discarded, without displaying the partial data. HTTP 403 uses that window for a
