@@ -19,6 +19,8 @@ listing.
 │   ├── branch_pr/
 │   ├── cli_common/
 │   ├── commands/
+│   │   └── review.rs
+│   ├── dispatch.rs
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── reply/
@@ -57,6 +59,10 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
+- `src/commands/review.rs`: Thread selection, empty-state reasons and grouped
+  review projection, separate from network adapters and terminal output.
+- `src/dispatch.rs`: Exhaustive command routing and deferred loading of
+  personal configuration after command selection.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
 - `src/github_rate_limit.rs` interprets GitHub rate-limit responses for the

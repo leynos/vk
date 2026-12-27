@@ -210,6 +210,12 @@ fn check_result(contract: &RefCell<Contract>) -> TestResult {
             stdout.is_empty(),
             "failure leaked partial output {stdout:?}"
         );
+        if world.case == "invalid" {
+            assert_eq!(
+                stderr, "Error: invalid reference\n",
+                "each command keeps the stable invalid-reference diagnostic"
+            );
+        }
         let detail = failure_detail(&world.command, &world.case);
         assert!(stderr.contains(detail), "expected {detail} in {stderr:?}");
         if matches!(
