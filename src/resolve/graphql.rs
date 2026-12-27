@@ -26,9 +26,10 @@ use super::CommentRef;
 // `graphql_client` resolves the `BigInt` scalar (`fullDatabaseId`) to a type
 // of the same name in scope of the derive; the shared alias supplies it.
 use crate::api::scalars::BigInt;
-use crate::api::{CursorHistory, page_limit_error, page_limit_exceeded};
+use crate::api::{PageInfo, traverse_pages};
 use crate::{MissingResource, VkError, api::GraphQLClient};
 use graphql_client::GraphQLQuery;
+use std::ops::ControlFlow;
 
 /// Typed `ThreadForCommentQuery` operation: pages review threads (with their
 /// first 100 comments) so [`get_thread_id`] can locate the thread owning a
@@ -78,9 +79,6 @@ struct ThreadRepository {
 /// Generated review-thread connection used during thread lookup.
 type ReviewThreads =
     thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreads;
-/// Generated pagination metadata for a review-thread connection.
-type ReviewThreadsPageInfo =
-    thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo;
 
 #[cfg(test)]
 use mockall::automock;
@@ -202,23 +200,6 @@ fn review_threads_from_page(data: ThreadPage, number: u64) -> Result<ReviewThrea
     Ok(pull_request.review_threads)
 }
 
-/// Return the cursor for the next review-thread page, if one exists.
-fn next_thread_cursor(
-    page_info: &ReviewThreadsPageInfo,
-    cursor_history: &mut CursorHistory,
-) -> Result<Option<String>, VkError> {
-    let info = crate::api::PageInfo {
-        has_next_page: page_info.has_next_page,
-        end_cursor: page_info.end_cursor.clone(),
-    };
-    if let Some(next) = info.next_cursor()? {
-        cursor_history.record_next(next)?;
-        Ok(info.end_cursor)
-    } else {
-        Ok(None)
-    }
-}
-
 /// Return the terminal error after the review-thread traversal finishes.
 fn thread_lookup_error(comment_id: u64, comments_truncated: bool, incomplete: bool) -> VkError {
     if incomplete {
@@ -239,42 +220,43 @@ pub(crate) async fn get_thread_id(
     // is a `BigInt` scalar carried as a decimal string, so the id is matched
     // by its canonical string form.
     let target = reference.comment_id.to_string();
-    let mut cursor: Option<String> = None;
-    let mut cursor_history = CursorHistory::new(cursor.as_deref());
     let mut comments_truncated = false;
     let mut incomplete = false;
-    let mut pages_seen = 0usize;
-    loop {
-        pages_seen += 1;
-        if page_limit_exceeded(pages_seen) {
-            return Err(page_limit_error().into());
-        }
-        let data = gql
-            .fetch_review_comments(ReviewCommentsQuery {
-                owner: &reference.repo.owner,
-                name: &reference.repo.name,
-                number: reference.pull_number,
-                after: cursor.clone(),
-            })
-            .await?;
-        let threads = review_threads_from_page(data, reference.pull_number)?;
-        let page_search = threads.nodes.map_or(
-            PageSearch {
-                thread_id: None,
-                comments_truncated: false,
-                incomplete: true,
-            },
-            |nodes| find_thread_in_page(nodes, &target),
-        );
-        if let Some(id) = page_search.thread_id {
-            return Ok(id);
-        }
-        comments_truncated |= page_search.comments_truncated;
-        incomplete |= page_search.incomplete;
-        let Some(next) = next_thread_cursor(&threads.page_info, &mut cursor_history)? else {
-            break;
-        };
-        cursor = Some(next);
+    let found: Option<String> = traverse_pages(
+        None,
+        |after| async {
+            let data = gql
+                .fetch_review_comments(ReviewCommentsQuery {
+                    owner: &reference.repo.owner,
+                    name: &reference.repo.name,
+                    number: reference.pull_number,
+                    after,
+                })
+                .await?;
+            let threads = review_threads_from_page(data, reference.pull_number)?;
+            let info = PageInfo {
+                has_next_page: threads.page_info.has_next_page,
+                end_cursor: threads.page_info.end_cursor,
+            };
+            Ok::<_, VkError>((threads.nodes, info))
+        },
+        |nodes| {
+            let Some(nodes) = nodes else {
+                incomplete = true;
+                return ControlFlow::Continue(());
+            };
+            let search = find_thread_in_page(nodes, &target);
+            if let Some(id) = search.thread_id {
+                return ControlFlow::Break(id);
+            }
+            comments_truncated |= search.comments_truncated;
+            incomplete |= search.incomplete;
+            ControlFlow::Continue(())
+        },
+    )
+    .await?;
+    if let Some(id) = found {
+        return Ok(id);
     }
     Err(thread_lookup_error(
         reference.comment_id,

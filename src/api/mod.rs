@@ -18,7 +18,5 @@ pub use error::{EnvelopeKind, GraphQlError, GraphQlProblem, HttpGraphQlDetails, 
 #[cfg(test)]
 pub(crate) use pagination::MAX_PAGES;
 pub use pagination::PageInfo;
-pub(crate) use pagination::{
-    CursorHistory, CursorVariables, page_limit_error, page_limit_exceeded, traverse_pages,
-};
+pub(crate) use pagination::{CursorVariables, traverse_pages};
 pub use retry::RetryConfig;

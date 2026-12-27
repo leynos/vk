@@ -1,8 +1,8 @@
 //! Tests for `branch_pr` module.
 //!
 //! Wire-envelope decoding is covered by the submodule tests in [`super::wire`];
-//! these tests exercise the owner-matching policy and the mocked pagination
-//! traversal that `find_pr_number` owns.
+//! these tests exercise owner matching and early exit in `find_pr_number`
+//! using mock page requests. The shared API traversal advances the cursor.
 
 use super::*;
 use mockall::Sequence;
@@ -35,17 +35,26 @@ fn filter_prs_by_head_owner() {
         candidate(3, None), // Deleted fork
     ];
 
-    // Find PR by head owner using the helper
-    let matching = prs.iter().find(|pr| pr.head_owner_matches("target-owner"));
-    assert_eq!(matching.expect("found PR").number, 2);
-
-    // Case-insensitive match
-    let matching_case = prs.iter().find(|pr| pr.head_owner_matches("TARGET-OWNER"));
-    assert_eq!(matching_case.expect("found PR").number, 2);
-
-    // No match for unknown owner
-    let no_match = prs.iter().find(|pr| pr.head_owner_matches("unknown"));
-    assert!(no_match.is_none());
+    assert_eq!(
+        select_candidate(&prs, Some("target-owner")),
+        Some(2),
+        "select the matching fork's PR",
+    );
+    assert_eq!(
+        select_candidate(&prs, Some("TARGET-OWNER")),
+        Some(2),
+        "compare owner names without ASCII case",
+    );
+    assert_eq!(
+        select_candidate(&prs, Some("unknown")),
+        None,
+        "reject candidates from other owners",
+    );
+    assert_eq!(
+        select_candidate(&prs, None),
+        Some(1),
+        "without an owner filter select GitHub's first candidate",
+    );
 }
 
 #[rstest]

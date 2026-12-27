@@ -64,19 +64,6 @@ fn page(comment_ids: Vec<u64>, end_cursor: Option<&str>, has_next: bool) -> Thre
     }
 }
 
-#[test]
-fn next_thread_cursor_finishes_without_a_next_page() {
-    let page_info = ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
-        end_cursor: Some("unused".to_string()),
-        has_next_page: false,
-    };
-
-    assert!(matches!(
-        next_thread_cursor(&page_info, &mut CursorHistory::new(Some("previous")),),
-        Ok(None)
-    ));
-}
-
 #[derive(Debug, PartialEq, Eq)]
 enum LookupFailure {
     MissingCursor,
@@ -96,33 +83,6 @@ fn lookup_failure(error: VkError) -> LookupFailure {
         VkError::IncompleteDiscussion { comment_id } => LookupFailure::Incomplete(comment_id),
         other => panic!("unexpected lookup error {other:?}"),
     }
-}
-
-#[rstest]
-#[case::missing_end_cursor(
-    ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
-        end_cursor: None,
-        has_next_page: true,
-    },
-    Some("previous".to_string()),
-    LookupFailure::MissingCursor
-)]
-#[case::repeated_cursor(
-    ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
-        end_cursor: Some("previous".to_string()),
-        has_next_page: true,
-    },
-    Some("previous".to_string()),
-    LookupFailure::RepeatedCursor
-)]
-fn next_thread_cursor_rejects_invalid_progress(
-    #[case] page_info: ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo,
-    #[case] previous: Option<String>,
-    #[case] expected: LookupFailure,
-) {
-    let error = next_thread_cursor(&page_info, &mut CursorHistory::new(previous.as_deref()))
-        .expect_err("invalid pagination must fail");
-    assert_eq!(lookup_failure(error), expected, "wrong cursor failure");
 }
 
 #[rstest]

@@ -1,7 +1,7 @@
 //! Traverse GraphQL connections with one shared cursor loop.
 //!
-//! `traverse_pages` drives the client collector. Callers supply a page
-//! fetcher and a `ControlFlow`
+//! `traverse_pages` drives the client collector, branch lookup and review
+//! thread lookup. Each caller supplies a page fetcher and a `ControlFlow`
 //! visitor. A match breaks traversal before cursor validation. Continuing
 //! checks for missing or repeated cursors. The loop allows `MAX_PAGES`
 //! (1,000 page fetches) and records the page-limit metric before another
@@ -97,12 +97,12 @@ impl CursorHistory {
 }
 
 /// Return whether a one-based page count has exceeded the traversal bound.
-pub(crate) const fn page_limit_exceeded(pages_seen: usize) -> bool {
+const fn page_limit_exceeded(pages_seen: usize) -> bool {
     pages_seen > MAX_PAGES
 }
 
 /// Build the shared error returned when a pagination traversal exceeds its cap.
-pub(crate) fn page_limit_error() -> GraphQlError {
+fn page_limit_error() -> GraphQlError {
     PaginationError::PageLimit {
         max_pages: MAX_PAGES,
     }
