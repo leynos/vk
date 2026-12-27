@@ -125,4 +125,6 @@ async fn resolve_in_order(
 }
 
 #[cfg(test)]
+mod span_tests;
+#[cfg(test)]
 mod tests;
