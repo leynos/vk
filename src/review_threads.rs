@@ -227,7 +227,7 @@ pub fn filter_threads_by_files(threads: Vec<ReviewThread>, files: &[String]) -> 
 ///
 /// # Examples
 ///
-/// A link to the second comment selects its entire thread.
+/// A link to the second comment selects that comment and any later replies.
 #[must_use]
 pub fn thread_for_comment(threads: Vec<ReviewThread>, comment_id: u64) -> Option<ReviewThread> {
     // GitHub permalinks to review comments end with `#discussion_r<ID>` as

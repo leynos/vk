@@ -74,7 +74,7 @@ test: ## Run tests with warnings treated as errors
 	$(MAKE) test-doc
 
 test-doc: ## Compile and run library examples with the normal test flags
-	$(GATE_RUSTFLAGS) $(CARGO) test --doc --all-features $(BUILD_JOBS)
+	$(GATE_RUSTFLAGS) $(CARGO) test --doc --all-features $(BUILD_JOBS) -- --include-ignored
 
 # The tests that exist only with `unstable-rest-resolve`: the `resolve`
 # integration test, which is compiled out without the feature, and the unit

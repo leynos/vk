@@ -339,3 +339,17 @@ impl ResultDocument {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Examples for the displayed check counts.
+
+    #[test]
+    fn empty_check_list_has_a_known_zero_required_failures() {
+        assert_eq!(
+            super::failed_required(&[]),
+            Some(0),
+            "no reported failures means zero, not an unknown count"
+        );
+    }
+}
