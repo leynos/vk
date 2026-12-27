@@ -51,7 +51,7 @@ async fn uncertain_write_has_correlated_stages() {
         Some(5),
         "the write remains unverified"
     );
-    let stderr = String::from_utf8(output.stderr).expect("prepare the test fixture");
+    let stderr = String::from_utf8(output.stderr).expect("reply diagnostic stderr is UTF-8");
     let id = stderr
         .lines()
         .find_map(|line| line.strip_prefix("Run-ID: "))

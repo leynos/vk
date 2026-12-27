@@ -55,6 +55,18 @@ private documentation and unexpected configuration checks. Cargo recognises the
 declared features and target conditions. The additional tool conditions are
 `kani` and `dylint_lib`. Netsuke's runtime condition does not apply to VK.
 
+The lint policy regression in `tests/lint_policy.rs` checks the manifest's
+parsed lint tables. This alignment added Clippy denies for `allow_attributes`,
+`print_stdout`, `print_stderr`, `expect_used`, `panic_in_result_fn`,
+`unreachable`, `let_underscore_must_use`, `self_named_module_files`,
+`shadow_reuse`, `shadow_same`, `shadow_unrelated`, `str_to_string`,
+`unneeded_field_pattern`, and `missing_const_for_fn`. The previous
+`allow_attributes` exception covered an `rstest` fixture formatting warning;
+those fixtures now use forms that pass the deny, so a package-wide exception is
+no longer needed. Keep unavoidable exceptions item-scoped with a reason. The
+Rust table now denies `unknown_lints` and `renamed_and_removed_lints`, forbids
+`unsafe_code`, and denies unknown cfgs through `unexpected_cfgs`.
+
 Keep nested modules in `mod.rs` and give transformed values distinct names. The
 synchronous review path fixture no longer needs an unused async exemption. The
 generated mocks compile without the former reference-to-option exemption.

@@ -359,6 +359,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
         let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
         std::process::exit(code.into());
     }
+    // A closed stderr has no safe fallback; preserve the classified exit code.
     let _diagnostic = writeln!(std::io::stderr().lock(), "Error: {error}");
     let code = match error {
         VkError::MissingAuth => 2,
@@ -369,7 +370,6 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
 }
 
 /// Install the tracing subscriber, keeping machine-framed stderr clean.
-///
 /// `watch --json` promises that stderr holds at most one diagnostic document,
 /// so log events are written there only when `RUST_LOG` asks for them.
 fn init_tracing(early_mode: cli_common::early_mode::EarlyMode) {

@@ -203,6 +203,7 @@ result_large_err   = "deny"
 unknown_lints = "deny"
 renamed_and_removed_lints = "deny"
 unsafe_code = "forbid"
+# VK uses `kani` and Dylint tool cfgs, but not Netsuke's `netsuke_runtime` cfg.
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(kani)', 'cfg(dylint_lib, values(any()))'] }
 missing_docs = "deny"
 

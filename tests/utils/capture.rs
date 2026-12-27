@@ -1,4 +1,7 @@
 //! Body capture for integrations that inspect outgoing requests.
+//!
+//! Uses the sibling loopback listener's shutdown handle and bounds incoming
+//! bodies before handing their bytes to a shared response handler.
 
 use super::utils::ShutdownHandle;
 use bytes::Bytes;

@@ -161,7 +161,7 @@ async fn human_preview_and_trace() {
         .expect("prepare the test fixture");
     let output = run.finish().await.expect("prepare the test fixture");
     assert!(output.status.success(), "preview should succeed");
-    let trace = String::from_utf8(output.stderr).expect("prepare the test fixture");
+    let trace = String::from_utf8(output.stderr).expect("reply trace stderr is UTF-8");
     for field in [
         "run_id",
         "identity_preflight",
@@ -182,7 +182,7 @@ async fn human_preview_and_trace() {
     ] {
         assert!(!trace.contains(private), "trace exposed a private field");
     }
-    let stdout = String::from_utf8(output.stdout).expect("prepare the test fixture");
+    let stdout = String::from_utf8(output.stdout).expect("reply preview stdout is UTF-8");
     assert!(
         stdout.contains("Posting as: @writer"),
         "preview must name the verified posting login"
@@ -208,7 +208,7 @@ async fn human_verified_reply() {
         Run::with_stdout("human write", &[], Stdio::piped()).expect("prepare the test fixture");
     let output = run.finish().await.expect("prepare the test fixture");
     assert!(output.status.success(), "verified write should succeed");
-    insta::assert_snapshot!(String::from_utf8(output.stdout).expect("prepare the test fixture"), @r"
+    insta::assert_snapshot!(String::from_utf8(output.stdout).expect("reply result stdout is UTF-8"), @r"
     https://github.com/acme/widgets/pull/123#issuecomment-6001
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
