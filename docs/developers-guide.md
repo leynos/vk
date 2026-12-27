@@ -192,6 +192,7 @@ should share those boundaries so that the two stages agree.
 
 Filter GitHub text at the display boundary in `src/sanitize.rs`. Use
 `single_line` for labels and diagnostics and `markdown_body` for raw Markdown.
+Filter before Markdown rendering so that the renderer’s own styling survives.
 Apply `multiline` after HTML decoding and to formatted diffs. Reinterpreting a
 generated diff newline as part of an original CRLF pair would hide a lone
 carriage return. The watch adapter uses `for_display` for bounded fields. Keep
