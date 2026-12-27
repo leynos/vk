@@ -304,7 +304,9 @@ fn public_entry_points_use_the_process_working_directory(
 /// Child half of the test above: runs only when the parent set the variable.
 #[test]
 fn public_entry_points_child() {
-    let Some(expected_owner) = std::env::var_os(PUBLIC_ENTRY_POINTS_CHILD) else {
+    let Some(expected_owner) =
+        ortho_config::EnvSource::get(&crate::child_environment(), PUBLIC_ENTRY_POINTS_CHILD)
+    else {
         return;
     };
     let expected_owner = expected_owner.to_string_lossy();

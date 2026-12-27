@@ -929,3 +929,12 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+### Authenticated API destinations
+
+The command dispatcher supplies the environment for configuration and command
+assembly. Only the selected command reads its endpoint overrides. Pass a
+validated `api::Endpoint` into GraphQL and optional resolve REST construction.
+The default client has no environment lookup. Keep installation credentials and
+reply account secrets in their existing adapters because those credentials have
+narrower origin and account constraints than personal tokens.

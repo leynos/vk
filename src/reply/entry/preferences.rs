@@ -37,9 +37,13 @@ pub(super) async fn load_preferences(
 }
 
 /// Merge only ordinary preferences. The validated source and target always come from argv.
-pub(super) fn preferences(cli: &ReplyArgs, path: Option<&Path>) -> Result<ReplyArgs, Failure> {
-    let selected = config_loader::selected_config_path(path)
+pub(super) fn preferences<E: ortho_config::EnvSource + ortho_config::ScanEnvSource + 'static>(
+    cli: &ReplyArgs,
+    path: Option<&Path>,
+    env: std::sync::Arc<E>,
+) -> Result<ReplyArgs, Failure> {
+    let selected = config_loader::selected_config_path(path, env.as_ref())
         .map_err(|_| Failure::usage("invalid_configuration"))?;
-    config_loader::load_subcommand_args(cli, selected.as_deref())
+    config_loader::load_subcommand_args(cli, selected.as_deref(), env)
         .map_err(|_| Failure::usage("invalid_configuration"))
 }

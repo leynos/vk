@@ -38,6 +38,9 @@ pub struct ResolveOptions<'a> {
     /// Optional path for recording GraphQL requests and responses as JSON
     /// Lines.
     pub transcript: Option<&'a Path>,
+    /// Validated REST override for the optional reply only.
+    #[cfg(feature = "unstable-rest-resolve")]
+    pub rest_endpoint: Option<crate::api::Endpoint>,
     /// Reply text to post before resolving.
     #[cfg(feature = "unstable-rest-resolve")]
     pub message: Option<String>,
@@ -76,6 +79,7 @@ pub struct ResolveOptions<'a> {
 ///     use std::time::Duration;
 ///     ResolveOptions {
 ///         transcript: None,
+///         rest_endpoint: None,
 ///         message: None,
 ///         timeout: Duration::from_secs(10),
 ///         connect_timeout: Duration::from_secs(5),
@@ -83,6 +87,7 @@ pub struct ResolveOptions<'a> {
 /// };
 /// resolve_comment(
 ///     "token",
+///     &crate::api::Endpoint::default(),
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
 ///     options,
 /// ).await?;
@@ -101,9 +106,11 @@ pub struct ResolveOptions<'a> {
 /// let repo = RepoInfo { owner: "octocat", name: "hello" };
 /// resolve_comment(
 ///     "token",
+///     &crate::api::Endpoint::default(),
 ///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
 ///     ResolveOptions {
 ///         transcript: Some(Path::new("graphql.jsonl")),
+///         rest_endpoint: None,
 ///         message: Some(String::from("Thanks")),
 ///         timeout: Duration::from_secs(10),
 ///         connect_timeout: Duration::from_secs(5),
@@ -115,6 +122,7 @@ pub struct ResolveOptions<'a> {
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-rest-resolve")))]
 pub async fn resolve_comment(
     token: &str,
+    graphql_endpoint: &crate::api::Endpoint,
     reference: CommentRef<'_>,
     options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
@@ -122,19 +130,25 @@ pub async fn resolve_comment(
         #[cfg(feature = "unstable-rest-resolve")]
         let ResolveOptions {
             transcript,
+            rest_endpoint,
             message,
             timeout,
             connect_timeout,
         } = options;
         #[cfg(not(feature = "unstable-rest-resolve"))]
         let ResolveOptions { transcript } = options;
-        let gql = build_graphql_client(token, transcript)?;
+        let gql = build_graphql_client(token, transcript, graphql_endpoint)?;
         let thread_id = graphql::get_thread_id(&gql, reference)
             .instrument(debug_span!("thread_lookup"))
             .await?;
         #[cfg(feature = "unstable-rest-resolve")]
         let posted = if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
-            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+            let rest_client = rest::RestClient::new(
+                token,
+                rest_endpoint.as_ref().map(crate::api::Endpoint::as_str),
+                timeout,
+                connect_timeout,
+            )?;
             rest::post_reply(&rest_client, reference, body)
                 .instrument(debug_span!("post_reply"))
                 .await?
