@@ -252,6 +252,15 @@ compiles, and take the pattern as a parameter where a test must exercise the
 unavailable case. Keep changes within the module that owns the behaviour unless
 a shared abstraction has a clear reuse policy.
 
+The command handler supplies lookup, optional reply and resolution effects to
+`resolve_comment` in [src/resolve/mod.rs](../src/resolve/mod.rs).
+`resolve::workflow::execute` in [workflow.rs](../src/resolve/workflow.rs) runs
+them in that order. A failed lookup prevents both writes. A failed reply
+prevents resolution. If resolution fails after GitHub acknowledges the reply,
+`VkError::RequestContext` advises checking the thread before retrying without
+`--message` to avoid a duplicate reply. See
+[Resolve sequencing](vk-design.md#resolve-sequencing).
+
 `ref_parser::ReferenceError` owns reference and Git-state failures; `VkError` in
 `src/error.rs` owns command-boundary failures. The GraphQL client returns typed
 `GraphQlError` values, and `src/graphql_error_adapter.rs` converts them to
