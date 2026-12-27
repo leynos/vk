@@ -159,8 +159,7 @@ async fn decode_post(
     let Some(refusal) = response::refusal(status, response.headers(), &[], observed) else {
         return Err(Failure::unverified("write_outcome_unknown", "unknown"));
     };
-    // Only a 403 body can refine a header-only refusal to a secondary limit.
-    if status != http::StatusCode::FORBIDDEN || refusal.retryable {
+    if !response::can_refine(status, response.headers(), &refusal) {
         return Err(refusal);
     }
     attempt.rejected(refusal);

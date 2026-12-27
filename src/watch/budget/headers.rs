@@ -61,9 +61,7 @@ pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
 fn pause(limit: RateLimit, report: &RateReport) -> Pause {
     match limit.wait {
         Some(Wait::For(duration)) => Pause::For(duration),
-        Some(Wait::Until(_)) if report.remaining == Some(0) && report.reset_at.is_some() => {
-            Pause::UntilReset
-        }
+        Some(Wait::Until(_)) if report.reset_at.is_some() => Pause::UntilReset,
         _ => Pause::Unspecified,
     }
 }
@@ -184,6 +182,13 @@ mod tests {
         #[case] expected: Option<Pause>,
     ) {
         assert_pause(&response(status, headers), expected);
+    }
+
+    #[test]
+    fn body_identifies_primary_reset_without_remaining() {
+        let mut answer = response(429, &[("x-ratelimit-reset", "180")]);
+        *answer.body_mut() = Bytes::from_static(br#"{"message":"API rate limit exceeded"}"#);
+        assert_pause(&answer, Some(Pause::UntilReset));
     }
 
     #[test]

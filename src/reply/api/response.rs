@@ -36,6 +36,15 @@ pub(super) fn refusal(
     })
 }
 
+/// Only collect refusal bodies that can change the diagnosis or delay.
+/// A 429 with a reset but no Retry-After may describe a primary limit.
+pub(super) fn can_refine(status: StatusCode, headers: &http::HeaderMap, failure: &Failure) -> bool {
+    (status == StatusCode::FORBIDDEN && !failure.retryable)
+        || (status == StatusCode::TOO_MANY_REQUESTS
+            && failure.retry_after_seconds.is_none()
+            && headers.contains_key("x-ratelimit-reset"))
+}
+
 /// Retain a preflight refusal if the body cannot refine it by the deadline.
 /// For example, a stalled 403 still proves permission was denied.
 pub(super) async fn parse_read<B>(
@@ -66,10 +75,8 @@ where
 {
     let status = response.status();
     let headers = response.headers().clone();
-    // A 403 without rate headers is the only refusal whose body can
-    // change its classification. Do not spend the deadline on the others.
     if let Some(failure) = refusal(status, &headers, &[], observed)
-        .filter(|error| status != StatusCode::FORBIDDEN || error.retryable)
+        .filter(|error| !can_refine(status, &headers, error))
     {
         return Err(failure);
     }
@@ -212,6 +219,25 @@ mod tests {
         assert_eq!(
             failure.write_state, "not_posted",
             "401 did not create a reply"
+        );
+    }
+
+    #[tokio::test]
+    async fn reply_refines_primary_reset_from_body() {
+        let response = http::Response::builder()
+            .status(429)
+            .header("x-ratelimit-reset", "180")
+            .body(Full::new(Bytes::from_static(
+                br#"{"message":"API rate limit exceeded"}"#,
+            )))
+            .expect("valid response");
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("429 is a refusal");
+        assert_eq!(
+            failure.retry_after_seconds,
+            Some(180),
+            "honour primary reset"
         );
     }
 

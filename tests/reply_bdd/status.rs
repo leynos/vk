@@ -141,3 +141,20 @@ fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Res
     );
     Ok(())
 }
+
+#[test]
+fn primary_write_limit_keeps_reset_without_reposting() -> std::io::Result<()> {
+    let result = sandbox::run("post status 429 primary", "issuecomment-4002", false)?;
+    assert_eq!(
+        result.record.routes,
+        Phase::Post.routes(false),
+        "exactly one write"
+    );
+    assert_eq!(result.code, 6, "an expired reset is still a refusal");
+    assert_eq!(
+        result.document.get("retry_after_seconds"),
+        Some(&json!(0)),
+        "a past primary reset gives a known zero delay"
+    );
+    Ok(())
+}
