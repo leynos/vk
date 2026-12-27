@@ -120,7 +120,6 @@ rstest = "0.29.1"
 rstest-bdd = "0.6.0"
 rstest-bdd-macros = "0.6.0"
 assert_cmd = "2.0"
-third-wheel = "0.6"
 # `test-util` adds the paused clock several async tests need; `full` does
 # not include it.
 tokio = { version = "1.36.0", features = ["full", "test-util"] }

@@ -21,8 +21,7 @@ async fn missing_repository_or_pull_request_is_typed(
         matches!(error, VkError::ResourceNotFound(resource) if resource == expected),
         "nullable resources must have a semantic error"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
@@ -129,7 +128,7 @@ async fn path_variant_client(
 
 #[rstest]
 #[tokio::test]
-async fn missing_nodes_are_treated_as_empty(
+async fn missing_nodes_report_incomplete_review(
     repo: RepoInfo,
     #[future] missing_nodes_client: TestClient,
 ) {
@@ -137,9 +136,12 @@ async fn missing_nodes_are_treated_as_empty(
     let result =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await;
-    assert!(result.expect("missing nodes are empty").is_empty());
-    join.abort();
-    let _ = join.await;
+    let error = result.expect_err("omitted nodes cannot prove an empty review");
+    assert!(
+        matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains("missing field `nodes`")),
+        "omitted nodes must retain the decoding failure: {error:?}"
+    );
+    join.shutdown().await;
 }
 
 #[test]
@@ -154,7 +156,10 @@ fn thread_for_comment_returns_none_for_missing_id() {
         },
         ..Default::default()
     }];
-    assert!(thread_for_comment(threads, 2).is_none());
+    assert!(
+        thread_for_comment(threads, 2).is_none(),
+        "thread for comment returns none for missing id"
+    );
 }
 
 #[test]
@@ -182,9 +187,17 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
         },
     ];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "thread for comment picks correct thread among multiple"
+    );
     let url = thread.comments.nodes.first().map(|c| c.url.as_str());
-    assert_eq!(url, Some("https://example.com#discussion_r2"));
+    assert_eq!(
+        url,
+        Some("https://example.com#discussion_r2"),
+        "select the matching thread"
+    );
 }
 
 #[rstest]
@@ -248,13 +261,12 @@ async fn comment_path_validation_error(
             .expect_err("expected error");
     match err {
         VkError::EmptyCommentPath { thread_id, index } => {
-            assert_eq!(thread_id.as_ref(), "t");
+            assert_eq!(thread_id.as_ref(), "t", "comment path validation error");
             assert_eq!(index, 0, "unexpected index for {path_value:?}");
         }
         other => panic!("unexpected error: {other}"),
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -278,117 +290,10 @@ async fn null_comment_path_is_error(
     else {
         panic!("unexpected error: {err:?}");
     };
-    assert_eq!(status, 200);
+    assert_eq!(status, 200, "null comment path is error");
     assert!(message.contains("comments.nodes[0].path"), "{message}");
     assert!(snippet.contains("reviewThreads"), "{snippet}");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
-#[test]
-fn filter_threads_by_files_retains_matches() {
-    let threads = vec![
-        ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "src/lib.rs".into(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-        ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "README.md".into(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    ];
-    let files = vec![String::from("README.md")];
-    let filtered = filter_threads_by_files(threads, &files);
-    assert_eq!(filtered.len(), 1);
-    let path = filtered
-        .first()
-        .and_then(|t| t.comments.nodes.first())
-        .map(|c| c.path.as_str());
-    assert_eq!(path, Some("README.md"));
-}
-
-#[rstest]
-#[case::mixed(
-    vec![
-        ReviewThread { is_outdated: true, ..Default::default() },
-        ReviewThread { is_outdated: false, ..Default::default() },
-    ],
-    1,
-)]
-#[case::empty(vec![], 0)]
-#[case::all_outdated(
-    vec![
-        ReviewThread { is_outdated: true, ..Default::default() },
-        ReviewThread { is_outdated: true, ..Default::default() },
-    ],
-    0,
-)]
-#[case::none_outdated(
-    vec![
-        ReviewThread { is_outdated: false, ..Default::default() },
-        ReviewThread { is_outdated: false, ..Default::default() },
-    ],
-    2,
-)]
-fn exclude_outdated_threads_filters(
-    #[case] threads: Vec<ReviewThread>,
-    #[case] expected_len: usize,
-) {
-    let filtered = super::exclude_outdated_threads(threads);
-    assert_eq!(filtered.len(), expected_len);
-    assert!(filtered.iter().all(|t| !t.is_outdated));
-}
-
-#[rstest]
-#[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_outdated = value,
-    |thread: &ReviewThread| thread.is_outdated,
-    "outdated",
-)]
-#[case::unresolved(
-    |threads| filter_unresolved_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_resolved = value,
-    |thread: &ReviewThread| thread.is_resolved,
-    "resolved",
-)]
-fn filter_functions_exclude_matching_threads<F, S, G>(
-    #[case] filter_fn: F,
-    #[case] set_field: S,
-    #[case] get_field: G,
-    #[case] field_name: &str,
-) where
-    F: Fn(Vec<ReviewThread>) -> Vec<ReviewThread>,
-    S: Fn(&mut ReviewThread, bool),
-    G: Fn(&ReviewThread) -> bool,
-{
-    let mut threads = vec![ReviewThread::default(), ReviewThread::default()];
-    let [first, second] = &mut threads[..] else {
-        unreachable!()
-    };
-    set_field(first, true);
-    set_field(second, false);
-
-    let filtered = filter_fn(threads);
-    assert_eq!(
-        filtered.len(),
-        1,
-        "should retain exactly one thread for {field_name}"
-    );
-    assert!(
-        !get_field(filtered.first().expect("thread present")),
-        "remaining thread should have {field_name} = false"
-    );
-}
+mod filters;

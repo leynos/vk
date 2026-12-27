@@ -2,6 +2,12 @@
 
 use super::stub_github::StubGitHub;
 use super::watch_support::{WatchRun, WatchSandbox};
+use std::io::{BufRead, BufReader, Read};
+use std::process::Stdio;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// Mutable state shared by the steps of one scenario.
 pub struct World {
@@ -13,6 +19,8 @@ pub struct World {
     pub github: Option<StubGitHub>,
     /// The command description a context step selected for later steps.
     pub described: Option<serde_json::Value>,
+    /// Release a scripted stream close after the first progress record.
+    pub stream_close_gate: Option<Arc<AtomicBool>>,
 }
 
 impl World {
@@ -23,12 +31,49 @@ impl World {
             run: None,
             github: None,
             described: None,
+            stream_close_gate: None,
         }
     }
 
     /// Run `vk` with whitespace-separated `arguments`.
     pub fn invoke(&mut self, arguments: &[&str]) {
-        self.run = Some(self.sandbox.run(arguments));
+        self.run = Some(self.stream_close_gate.as_ref().map_or_else(
+            || self.sandbox.run(arguments),
+            |gate| self.run_until_started(arguments, gate),
+        ));
+    }
+
+    /// Release a scripted disconnect after the command flushes its first record.
+    fn run_until_started(&self, arguments: &[&str], gate: &AtomicBool) -> WatchRun {
+        let mut child = self
+            .sandbox
+            .command(arguments)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start vk watch");
+        let stdout = child.stdout.take().expect("capture watch stdout");
+        let mut reader = BufReader::new(stdout);
+        let mut bytes = Vec::new();
+        let first_read = reader.read_until(b'\n', &mut bytes);
+        let first_record = serde_json::from_slice::<serde_json::Value>(&bytes);
+        // Release even when the first record is bad so the child can finish.
+        gate.store(true, Ordering::SeqCst);
+        let remaining = reader.read_to_end(&mut bytes);
+        let mut output = child.wait_with_output().expect("wait for vk watch");
+        first_read.expect("read the first progress line");
+        remaining.expect("read remaining progress lines");
+        let record = first_record.expect("the first progress line is JSON");
+        assert_eq!(
+            (record.get("event"), record.get("transport")),
+            (
+                Some(&serde_json::json!("started")),
+                Some(&serde_json::json!("sse"))
+            ),
+            "the stream remains attached through the first record: {record}"
+        );
+        output.stdout = bytes;
+        WatchRun::from_output(output)
     }
 
     /// The GitHub stand-in, started and configured on first use.

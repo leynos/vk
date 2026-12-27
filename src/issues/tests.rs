@@ -34,21 +34,39 @@ async fn issue_query_sends_its_operation_and_variables() {
         .await
         .expect("fetch issue");
 
-    assert_eq!(issue.title, "Issue title");
-    assert_eq!(issue.body, "Issue body");
+    assert_eq!(
+        issue.title, "Issue title",
+        "issue query sends its operation and variables"
+    );
+    assert_eq!(
+        issue.body, "Issue body",
+        "issue query sends its operation and variables"
+    );
     {
         let requests = requests.lock().expect("lock requests");
         let request = requests.first().expect("one request");
-        assert_eq!(request.get("operationName"), Some(&json!("IssueQuery")));
-        assert_eq!(request.pointer("/variables/owner"), Some(&json!("owner")));
+        assert_eq!(
+            request.get("operationName"),
+            Some(&json!("IssueQuery")),
+            "issue query sends its operation and variables"
+        );
+        assert_eq!(
+            request.pointer("/variables/owner"),
+            Some(&json!("owner")),
+            "issue query sends its operation and variables"
+        );
         assert_eq!(
             request.pointer("/variables/name"),
-            Some(&json!("repository"))
+            Some(&json!("repository")),
+            "issue query sends its operation and variables"
         );
-        assert_eq!(request.pointer("/variables/number"), Some(&json!(42)));
+        assert_eq!(
+            request.pointer("/variables/number"),
+            Some(&json!(42)),
+            "issue query sends its operation and variables"
+        );
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest::rstest]
@@ -62,8 +80,7 @@ async fn missing_issue_resource_is_typed(
     let body = json!({"data": {"repository": repository}});
     let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
     let result = fetch_issue(&client, &repo(), 42).await;
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
     assert!(
         matches!(&result, Err(VkError::ResourceNotFound(actual)) if *actual == expected),
         "explicit null must identify {expected:?}: {result:?}"
@@ -78,10 +95,16 @@ async fn out_of_range_issue_number_does_not_send_a_request() {
 
     let result = fetch_issue(&client, &repo(), i32::MAX as u64 + 1).await;
 
-    assert!(matches!(result, Err(VkError::InvalidNumber)));
-    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    join.abort();
-    let _ = join.await;
+    assert!(
+        matches!(result, Err(VkError::InvalidNumber)),
+        "out of range issue number does not send a request"
+    );
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "out of range issue number does not send a request"
+    );
+    join.shutdown().await;
 }
 
 #[rstest::rstest]
@@ -103,8 +126,7 @@ async fn not_found_requires_a_matching_null(
     let error = fetch_issue(&client, &repo(), 42)
         .await
         .expect_err("errors must reject partial data");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
     if absent {
         assert!(
             matches!(&error, VkError::ResourceNotFound(MissingResource::Partial(resource)) if **resource == MissingResource::Issue(42)),
@@ -127,8 +149,7 @@ async fn omitted_issue_resource_is_malformed(#[case] data: serde_json::Value, #[
     let error = fetch_issue(&client, &repo(), 42)
         .await
         .expect_err("omitted field must fail");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
     assert!(
         matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains(field)),
         "omitted {field} must fail decoding: {error:?}"

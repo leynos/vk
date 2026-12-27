@@ -17,8 +17,8 @@ use clap::CommandFactory;
 use ortho_config::figment::Figment;
 use ortho_config::{
     CsvEnv, EnvSource, MergeComposer, MergeLayer, OrthoConfig, OrthoError, OrthoMergeExt,
-    OrthoResult, ProcessEnv, RequiredConfigSchema, ScanEnvSource, SharedScanEnvSource,
-    SubcmdConfigMerge, load_config_file_as_chain, sanitize_value,
+    OrthoResult, RequiredConfigSchema, ScanEnvSource, SharedScanEnvSource, SubcmdConfigMerge,
+    load_config_file_as_chain, sanitize_value,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -54,16 +54,6 @@ macro_rules! impl_merge_layers {
 }
 
 impl_merge_layers!(PrArgs, IssueArgs, ReplyArgs, ResolveArgs, WatchArgs);
-
-/// Resolve the explicit selector for the process environment.
-///
-/// # Errors
-///
-/// Returns a validation error when the CLI selector is empty or a relative
-/// selector cannot be anchored to a working directory.
-pub(crate) fn selected_config_path(cli_path: Option<&Path>) -> OrthoResult<Option<PathBuf>> {
-    selected_config_path_with_env(cli_path, &ProcessEnv)
-}
 
 /// Resolve the explicit selector using `env` for lookup and anchoring.
 ///
@@ -137,19 +127,6 @@ fn is_drive_relative(path: &Path) -> bool {
         path.components().next(),
         Some(std::path::Component::Prefix(_))
     )
-}
-
-/// Load subcommand configuration from the process environment.
-///
-/// # Errors
-///
-/// Returns an [`OrthoError`] when the selected file chain, environment layer,
-/// CLI values, or required-value checks fail.
-pub(crate) fn load_subcommand_args<T>(cli: &T, selected: Option<&Path>) -> OrthoResult<T>
-where
-    T: SubcmdConfigMerge + MergeLayers + Serialize + Default + RequiredConfigSchema,
-{
-    load_subcommand_args_with_env(cli, selected, Arc::new(ProcessEnv))
 }
 
 /// Load subcommand configuration using an injected environment.

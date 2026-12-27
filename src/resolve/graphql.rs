@@ -146,22 +146,51 @@ fn find_thread_in_page(
         >,
     >,
     target: &str,
-) -> (Option<String>, bool) {
+) -> PageSearch {
     let mut comments_truncated = false;
-    for thread in threads.into_iter().flatten() {
-        let hit = thread
-            .comments
-            .nodes
+    let mut incomplete = false;
+    for thread in threads {
+        let Some(thread) = thread else {
+            incomplete = true;
+            continue;
+        };
+        let Some(comments) = thread.comments.nodes.as_ref() else {
+            incomplete = true;
+            continue;
+        };
+        incomplete |= comments.iter().any(|comment| {
+            comment
+                .as_ref()
+                .is_none_or(|comment| comment.full_database_id.is_none())
+        });
+        let hit = comments
             .iter()
-            .flatten()
             .flatten()
             .any(|comment| comment.full_database_id.as_deref() == Some(target));
         if hit {
-            return (Some(thread.id), comments_truncated);
+            return PageSearch {
+                thread_id: Some(thread.id),
+                comments_truncated,
+                incomplete,
+            };
         }
         comments_truncated |= thread.comments.page_info.has_next_page;
     }
-    (None, comments_truncated)
+    PageSearch {
+        thread_id: None,
+        comments_truncated,
+        incomplete,
+    }
+}
+
+/// Evidence retained while searching one page for a discussion comment.
+struct PageSearch {
+    /// Owning thread, if the target was found.
+    thread_id: Option<String>,
+    /// A thread has further comments beyond this query's fixed cap.
+    comments_truncated: bool,
+    /// Null thread or comment nodes prevent a confirmed negative result.
+    incomplete: bool,
 }
 
 /// Extract review threads from a GraphQL response page.
@@ -178,28 +207,27 @@ fn next_thread_cursor(
     page_info: &ReviewThreadsPageInfo,
     cursor_history: &mut CursorHistory,
 ) -> Result<Option<String>, VkError> {
-    if !page_info.has_next_page {
-        return Ok(None);
+    let info = crate::api::PageInfo {
+        has_next_page: page_info.has_next_page,
+        end_cursor: page_info.end_cursor.clone(),
+    };
+    if let Some(next) = info.next_cursor()? {
+        cursor_history.record_next(next)?;
+        Ok(info.end_cursor)
+    } else {
+        Ok(None)
     }
-    let next = page_info
-        .end_cursor
-        .clone()
-        .ok_or_else(|| VkError::BadResponse("missing endCursor with hasNextPage".into()))?;
-    cursor_history.record_next(&next)?;
-    Ok(Some(next))
 }
 
 /// Return the terminal error after the review-thread traversal finishes.
-fn thread_lookup_error(comment_id: u64, comments_truncated: bool) -> VkError {
-    if comments_truncated {
-        return VkError::BadResponse(
-            format!(
-                "comment {comment_id} was not found in the fetched first 100 comments of a review thread"
-            )
-            .into(),
-        );
+fn thread_lookup_error(comment_id: u64, comments_truncated: bool, incomplete: bool) -> VkError {
+    if incomplete {
+        VkError::IncompleteDiscussion { comment_id }
+    } else if comments_truncated {
+        VkError::TruncatedDiscussion { comment_id }
+    } else {
+        MissingResource::Comment(comment_id).into()
     }
-    VkError::CommentNotFound { comment_id }
 }
 
 /// Find the review thread that owns the referenced discussion comment.
@@ -214,6 +242,7 @@ pub(crate) async fn get_thread_id(
     let mut cursor: Option<String> = None;
     let mut cursor_history = CursorHistory::new(cursor.as_deref());
     let mut comments_truncated = false;
+    let mut incomplete = false;
     let mut pages_seen = 0usize;
     loop {
         pages_seen += 1;
@@ -229,13 +258,19 @@ pub(crate) async fn get_thread_id(
             })
             .await?;
         let threads = review_threads_from_page(data, reference.pull_number)?;
-        let (id, page_truncated) = threads
-            .nodes
-            .map_or((None, false), |nodes| find_thread_in_page(nodes, &target));
-        if let Some(id) = id {
+        let page_search = threads.nodes.map_or(
+            PageSearch {
+                thread_id: None,
+                comments_truncated: false,
+                incomplete: true,
+            },
+            |nodes| find_thread_in_page(nodes, &target),
+        );
+        if let Some(id) = page_search.thread_id {
             return Ok(id);
         }
-        comments_truncated |= page_truncated;
+        comments_truncated |= page_search.comments_truncated;
+        incomplete |= page_search.incomplete;
         let Some(next) = next_thread_cursor(&threads.page_info, &mut cursor_history)? else {
             break;
         };
@@ -244,19 +279,23 @@ pub(crate) async fn get_thread_id(
     Err(thread_lookup_error(
         reference.comment_id,
         comments_truncated,
+        incomplete,
     ))
 }
 
 /// Mark a review thread as resolved through the typed mutation.
 pub(crate) async fn resolve_thread(gql: &GraphQLClient, thread_id: &str) -> Result<(), VkError> {
-    // The mutation's response is intentionally unconsumed beyond a successful
-    // deserialization, so the generated `ResponseData` is discarded.
-    let _ = gql
+    let response = gql
         .run_operation::<ResolveReviewThreadMutation>(resolve_review_thread_mutation::Variables {
             id: thread_id.to_string(),
         })
         .await?;
-    Ok(())
+    response
+        .resolve_review_thread
+        .map(|_| ())
+        .ok_or_else(|| VkError::MissingResolveResult {
+            thread_id: thread_id.into(),
+        })
 }
 
 #[cfg(test)]

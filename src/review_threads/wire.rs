@@ -8,7 +8,7 @@
 //! from the fetching and filtering behaviour in the parent module.
 
 use graphql_client::GraphQLQuery;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::Error as _};
 
 use crate::api::{CursorVariables, PageInfo};
 // `graphql_client` resolves the `URI` scalar (the comment `url` field) to a
@@ -106,11 +106,28 @@ pub(super) struct CommentNode {
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Connection<T> {
     /// Items returned for this page of the connection.
-    #[serde(default, deserialize_with = "crate::api::deserialize::nullable_nodes")]
+    #[serde(deserialize_with = "complete_nodes")]
     pub nodes: Vec<T>,
     /// Pagination metadata for this connection.
     #[serde(rename = "pageInfo")]
     pub page_info: PageInfo,
+}
+
+/// A review selection cannot prove absence after a null list or null entry.
+///
+/// The field is required: an omitted `nodes` key remains a missing-field
+/// decoding error, distinct from the explicit null cases rejected here.
+fn complete_nodes<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let nodes = Option::<Vec<Option<T>>>::deserialize(deserializer)?
+        .ok_or_else(|| D::Error::custom("incomplete review nodes: null list"))?;
+    nodes
+        .into_iter()
+        .map(|node| node.ok_or_else(|| D::Error::custom("incomplete review nodes: null entry")))
+        .collect()
 }
 
 /// The paginated review-thread connection returned by GitHub.

@@ -113,6 +113,23 @@ pub(crate) fn classify(
     body: &[u8],
     observed: SystemTime,
 ) -> Option<RateLimit> {
+    let kind = limit_kind(status, headers, body)?;
+    let wait = retry_after(headers, observed)
+        .map(Wait::For)
+        .or_else(|| match kind {
+            LimitKind::Primary => reset_time(headers).map(Wait::Until),
+            LimitKind::Secondary | LimitKind::Unknown => None,
+        });
+    Some(RateLimit { kind, wait })
+}
+
+/// Identify a refusal without interpreting its delay or reading a clock.
+/// For example, a 429 remains a refusal even if its body could not be read.
+pub(crate) fn limit_kind(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Option<LimitKind> {
     if !matches!(
         status,
         StatusCode::OK | StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
@@ -132,18 +149,11 @@ pub(crate) fn classify(
     if !is_limited {
         return None;
     }
-    let kind = if remaining_is_zero {
+    Some(if remaining_is_zero {
         LimitKind::Primary
     } else {
         body_signal.unwrap_or(LimitKind::Unknown)
-    };
-    let wait = retry_after(headers, observed)
-        .map(Wait::For)
-        .or_else(|| match kind {
-            LimitKind::Primary => reset_time(headers).map(Wait::Until),
-            LimitKind::Secondary | LimitKind::Unknown => None,
-        });
-    Some(RateLimit { kind, wait })
+    })
 }
 
 /// Read an unsigned decimal response header, permitting surrounding space.

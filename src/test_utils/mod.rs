@@ -12,8 +12,10 @@
 //! A handful of small helpers from `vk::test_utils` (string assertions) are re-exported here so callers can use the same
 //! `crate::test_utils::…` path regardless of which file the helper lives in.
 
+#[path = "../../tests/support/git_fixture.rs"]
 mod git_fixture;
-mod test_http;
+pub(crate) use vk::test_utils::scripted_http;
+pub(crate) mod test_http;
 
 pub use git_fixture::GitRepoFixture;
 pub use test_http::{TestClient, start_server};

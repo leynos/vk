@@ -10,7 +10,7 @@ use regex::Regex;
 use url::Url;
 
 use super::{DefaultRepo, RepoInfo, parse_repo_str};
-use crate::VkError;
+use crate::ref_parser::ReferenceError;
 
 /// Match the owner and repository components of a GitHub URL or remote.
 pub(super) static GITHUB_RE: LazyLock<Result<Regex, regex::Error>> =
@@ -49,7 +49,7 @@ impl ResourceType {
 pub(super) fn parse_github_url(
     input: &str,
     resource: ResourceType,
-) -> Option<Result<(RepoInfo, u64), VkError>> {
+) -> Option<Result<(RepoInfo, u64), ReferenceError>> {
     let url = Url::parse(input).ok()?;
     if url.host_str()? != "github.com" {
         return None;
@@ -60,7 +60,7 @@ pub(super) fn parse_github_url(
             [owner, repo_part, segment, number_str],
             resource,
         )),
-        _ => Some(Err(VkError::InvalidRef)),
+        _ => Some(Err(ReferenceError::InvalidRef)),
     }
 }
 
@@ -68,14 +68,14 @@ pub(super) fn parse_github_url(
 fn parse_url_resource(
     [owner, repo_part, segment, number_str]: [&str; 4],
     resource: ResourceType,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(RepoInfo, u64), ReferenceError> {
     if !resource.allowed_segments().contains(&segment) {
-        return Err(VkError::WrongResourceType {
+        return Err(ReferenceError::WrongResourceType {
             expected: resource.allowed_segments(),
             found: segment.into(),
         });
     }
-    let number = number_str.parse().map_err(|_| VkError::InvalidRef)?;
+    let number = number_str.parse().map_err(|_| ReferenceError::InvalidRef)?;
     let repo = RepoInfo {
         owner: owner.into(),
         name: strip_git_suffix(repo_part).into(),
@@ -92,7 +92,7 @@ pub(super) fn parse_reference(
     default_repo: DefaultRepo,
     resource_type: ResourceType,
     dir: Option<&Path>,
-) -> Result<(RepoInfo, u64), VkError> {
+) -> Result<(RepoInfo, u64), ReferenceError> {
     if let Some(res) = parse_github_url(input, resource_type) {
         return res;
     }
@@ -123,8 +123,8 @@ pub(super) fn parse_reference(
                     tracing::debug!(repo = %format_repo(r), "resolved repo from origin remote");
                 })
             })
-            .ok_or(VkError::RepoNotFound)?;
+            .ok_or(ReferenceError::RepoNotFound)?;
         return Ok((repo, number));
     }
-    Err(VkError::InvalidRef)
+    Err(ReferenceError::InvalidRef)
 }

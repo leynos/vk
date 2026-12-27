@@ -65,6 +65,9 @@ pub struct HttpGraphQlDetails {
 /// A failure at the GraphQL request, response, or cursor boundary.
 #[derive(Debug, Error)]
 pub enum GraphQlError {
+    /// The destination is unsuitable for an authenticated request.
+    #[error("invalid API endpoint (expected HTTPS or loopback HTTP)")]
+    InvalidEndpoint,
     /// A request or authentication header could not be constructed.
     #[error("request construction failed for {context}: {source}")]
     RequestBuild {

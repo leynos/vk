@@ -78,7 +78,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.
-- `tests/support/`: Shared integration-test support code.
+- `tests/support/`: Shared test support, including the scripted HTTP server
+  and Git repository builder used by binary and integration tests.
 - `tests/utils/`: Test utility modules used across the test suite.
 - `tests/workflow_contracts/`: Modules of the `tests/workflow_contracts.rs`
   binary, which holds contracts over the repository's own workflow files; the

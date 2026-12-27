@@ -173,10 +173,14 @@ pub(crate) mod fake {
 
     use futures::future::lazy;
 
-    use http::{Request, Response, StatusCode};
+    use http::{Request, Response};
     use hyper::body::Bytes;
 
     use super::{Chunks, HttpError, HttpPort, Opened, StreamPort};
+
+    #[path = "fake_response.rs"]
+    mod fake_response;
+    use fake_response::response_with;
 
     /// A scripted stream body.
     #[derive(Debug, Default)]
@@ -242,7 +246,28 @@ pub(crate) mod fake {
         streams: RefCell<VecDeque<Result<Opened<FakeBody>, HttpError>>>,
     }
 
+    /// Which scripted request consumes a collected response.
+    #[derive(Clone, Copy)]
+    enum ReplyTarget {
+        /// A regular REST request.
+        Rest,
+        /// A stream opening refused with a whole response.
+        Stream,
+    }
+
     impl FakeHttp {
+        /// Route one collected reply to the matching script queue.
+        fn queue_response(&self, target: ReplyTarget, response: Response<Bytes>) -> &Self {
+            match target {
+                ReplyTarget::Rest => self.replies.borrow_mut().push_back(Ok(response)),
+                ReplyTarget::Stream => self
+                    .streams
+                    .borrow_mut()
+                    .push_back(Ok(Opened::Refused(response))),
+            }
+            self
+        }
+
         /// Queue a JSON reply.
         pub(crate) fn reply(&self, status: u16, body: &serde_json::Value) -> &Self {
             self.reply_with(status, &[], body)
@@ -255,16 +280,7 @@ pub(crate) mod fake {
             headers: &[(&str, &str)],
             body: &serde_json::Value,
         ) -> &Self {
-            let mut builder =
-                Response::builder().status(StatusCode::from_u16(status).expect("valid status"));
-            for (name, value) in headers {
-                builder = builder.header(*name, *value);
-            }
-            let response = builder
-                .body(Bytes::from(body.to_string()))
-                .expect("scripted response is well formed");
-            self.replies.borrow_mut().push_back(Ok(response));
-            self
+            self.queue_response(ReplyTarget::Rest, response_with(status, headers, body))
         }
 
         /// Queue a transport failure.
@@ -283,14 +299,17 @@ pub(crate) mod fake {
 
         /// Queue a collected JSON reply for the next stream request.
         pub(crate) fn refuse_stream(&self, status: u16, body: &serde_json::Value) -> &Self {
-            let response = Response::builder()
-                .status(StatusCode::from_u16(status).expect("valid status"))
-                .body(Bytes::from(body.to_string()))
-                .expect("scripted response is well formed");
-            self.streams
-                .borrow_mut()
-                .push_back(Ok(Opened::Refused(response)));
-            self
+            self.refuse_stream_with(status, &[], body)
+        }
+
+        /// Queue a collected JSON reply with headers for the next stream request.
+        pub(crate) fn refuse_stream_with(
+            &self,
+            status: u16,
+            headers: &[(&str, &str)],
+            body: &serde_json::Value,
+        ) -> &Self {
+            self.queue_response(ReplyTarget::Stream, response_with(status, headers, body))
         }
 
         /// Requests received so far.

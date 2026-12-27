@@ -9,7 +9,7 @@ use crate::cli_args::PrArgs;
 use crate::config_loader::subcommand::{
     load_subcommand_args_with_env, selected_config_path_with_env,
 };
-use ortho_config::{EnvSource, OrthoResult, ScanEnvSource};
+use ortho_config::{EnvSource, OrthoError, OrthoResult, ScanEnvSource};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -228,6 +228,10 @@ fn empty_cli_selector_is_rejected() {
         .expect_err("an empty command-line selector must fail");
 
     assert!(
+        matches!(error.as_ref(), OrthoError::Validation { key, .. } if key == "config-path"),
+        "an empty selector must be a configuration validation failure: {error:?}",
+    );
+    assert!(
         format!("{error}").contains("configuration path is empty"),
         "the diagnostic must explain the empty selector: {error}",
     );
@@ -259,6 +263,13 @@ fn unanchorable_selector_is_reported() {
     let error =
         selected_config_path_with_env(None, &env).expect_err("an unanchorable selector must fail");
 
+    assert!(
+        matches!(
+            error.as_ref(),
+            OrthoError::Validation { key, .. } if key == "config-path"
+        ),
+        "the relative selector must retain a typed configuration validation failure: {error:?}",
+    );
     assert!(
         format!("{error}").contains("cannot report a working directory"),
         "the diagnostic must explain why the selector cannot be read: {error}",

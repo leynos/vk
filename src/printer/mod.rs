@@ -112,14 +112,13 @@ fn write_formattable<W: std::io::Write, T: Formattable>(
     mut out: W,
     skin: &MadSkin,
     item: &T,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     let suffix = item.suffix();
     write_author_line(&mut out, item.icon(), item.author_login(), &suffix)?;
     let collapsed = collapse_details(item.body());
     let collapsed = collapse_excessive_newlines(collapsed);
     let formatted = skin.text(&collapsed, None);
-    std::io::Write::write_fmt(&mut out, format_args!("{formatted}"))
-        .map_err(anyhow::Error::from)?;
+    std::io::Write::write_fmt(&mut out, format_args!("{formatted}"))?;
     writeln!(out)?;
     Ok(())
 }
@@ -144,7 +143,7 @@ pub fn write_comment_body<W: std::io::Write>(
     out: W,
     skin: &MadSkin,
     comment: &ReviewComment,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     write_formattable(out, skin, comment)
 }
 
@@ -162,13 +161,13 @@ fn write_thread_comment<W: std::io::Write>(
     skin: &MadSkin,
     comment: &ReviewComment,
     include_diff: bool,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     writeln!(out)?;
     writeln!(out, "{ICON_PERMALINK} {}", comment.url)?;
     writeln!(out)?;
     if include_diff {
         writeln!(out, "{ICON_FILE} {}:", comment.path)?;
-        let diff = format_comment_diff(comment)?;
+        let diff = format_comment_diff(comment).map_err(std::io::Error::other)?;
         write!(out, "{diff}")?;
         writeln!(out)?;
     }
@@ -201,7 +200,7 @@ pub fn write_thread<W: std::io::Write>(
     mut out: W,
     skin: &MadSkin,
     thread: &ReviewThread,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     let mut iter = thread.comments.nodes.iter();
     let Some(first) = iter.next() else {
         return Ok(());
@@ -233,7 +232,7 @@ pub fn print_reviews<W: std::io::Write>(
     mut out: W,
     skin: &MadSkin,
     reviews: &[PullRequestReview],
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     for r in reviews {
         write_review(&mut out, skin, r)?;
     }
@@ -257,7 +256,7 @@ pub fn write_review<W: std::io::Write>(
     out: W,
     skin: &MadSkin,
     review: &PullRequestReview,
-) -> anyhow::Result<()> {
+) -> std::io::Result<()> {
     write_formattable(out, skin, review)
 }
 

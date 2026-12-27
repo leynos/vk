@@ -10,7 +10,6 @@
 
 use std::collections::HashSet;
 
-use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, MissingResource, PageInfo, VkError};
 
@@ -173,10 +172,7 @@ async fn fetch_all_comments(
                     let conn = wrapper
                         .node
                         .ok_or_else(|| {
-                            VkError::BadResponse(
-                                format!("Missing comment node in response for thread {thread_id}")
-                                    .boxed(),
-                            )
+                            VkError::MissingThreadNode { thread_id: thread_id.into() }
                         })?
                         .comments;
                     Ok((conn.nodes, conn.page_info))

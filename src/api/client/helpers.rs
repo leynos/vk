@@ -8,9 +8,10 @@ use super::types::Token;
 use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
-/// Maximum number of characters to keep when logging response body snippets.
+/// Maximum number of response body characters retained before truncation.
 ///
-/// The limit keeps large payloads readable in error messages and transcripts.
+/// Truncated snippets append an ellipsis, so the stored excerpt can reach this
+/// limit plus three characters.
 pub(super) const BODY_SNIPPET_LEN: usize = 500;
 /// Maximum number of characters to keep when logging request payload snippets.
 ///
@@ -112,18 +113,26 @@ fn name_after_keyword(rest: &str) -> Option<&str> {
 /// Build standard GraphQL headers with an optional authorization token.
 pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, GraphQlError> {
     let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static("vk"));
+    headers.insert(
+        USER_AGENT,
+        HeaderValue::from_static(crate::github_request::USER_AGENT_VALUE),
+    );
     headers.insert(
         ACCEPT,
         HeaderValue::from_static("application/vnd.github+json"),
     );
+    headers.insert(
+        "x-github-api-version",
+        HeaderValue::from_static(crate::github_request::API_VERSION),
+    );
     if !token.is_empty() {
-        let value = format!("Bearer {}", token.as_str()).parse().map_err(|e| {
+        let value = crate::github_request::bearer(token.as_str()).map_err(|e| {
             GraphQlError::RequestBuild {
                 context: "parse Authorization header".to_string().boxed(),
                 source: Box::new(e),
             }
         })?;
+
         headers.insert(AUTHORIZATION, value);
     }
     Ok(headers)
@@ -220,6 +229,12 @@ mod tests {
     fn build_headers_adds_authorization_with_token() {
         let headers =
             build_headers(&Token::new("token")).expect("failed to build headers with a token");
+        assert!(
+            headers
+                .get(AUTHORIZATION)
+                .is_some_and(::http::HeaderValue::is_sensitive),
+            "authorization must be sensitive"
+        );
         let auth = headers
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok())

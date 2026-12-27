@@ -4,9 +4,9 @@ use super::{
     GraphQlError,
     tests::{TestClient, start_server_with_status},
 };
+use ::http::StatusCode;
 use rstest::rstest;
 use serde_json::Value;
-use third_wheel::hyper::StatusCode;
 
 #[derive(Debug)]
 struct TestCase {
@@ -89,7 +89,7 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
         operation,
         expected,
     } = case;
-    let TestClient { client, join } = start_server_with_status(responses, status);
+    let TestClient { client, join, .. } = start_server_with_status(responses, status);
     let operation_name = operation
         .split_whitespace()
         .nth(1)
@@ -131,8 +131,7 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
         },
         Expected::RateLimited { status } => check_limit(error, status),
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -147,7 +146,7 @@ async fn partial_data_is_discarded_with_structured_error_details() {
         }]
     })
     .to_string();
-    let TestClient { client, join } = start_server_with_status(vec![body], StatusCode::OK);
+    let TestClient { client, join, .. } = start_server_with_status(vec![body], StatusCode::OK);
     let payload = serde_json::json!({
         "query": "query PartialData { viewer { login email } }",
         "variables": {},
@@ -185,8 +184,7 @@ async fn partial_data_is_discarded_with_structured_error_details() {
         Some(&Value::String("FORBIDDEN".into())),
         "error extensions must survive decoding"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 /// Check both retry status and the mixed GraphQL response.

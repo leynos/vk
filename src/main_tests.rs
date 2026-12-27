@@ -37,20 +37,15 @@ fn parse_resolve_args(args: &[&str]) -> ResolveArgs {
     }
 }
 
-#[rstest(
-    flag,
-    value,
-    expected_repo,
-    expected_github_token,
-    case("--repo", "foo/bar", Some("foo/bar"), None),
-    case("--github-token", "token", None, Some("token"))
-)]
+#[rstest]
+#[case::repo(("--repo", "foo/bar"), Some("foo/bar"), None)]
+#[case::token(("--github-token", "token"), None, Some("token"))]
 fn cli_loads_global_flags(
-    flag: &str,
-    value: &str,
-    expected_repo: Option<&str>,
-    expected_github_token: Option<&str>,
+    #[case] flag_and_value: (&str, &str),
+    #[case] expected_repo: Option<&str>,
+    #[case] expected_github_token: Option<&str>,
 ) {
+    let (flag, value) = flag_and_value;
     let cli = Cli::try_parse_from(["vk", flag, value, "pr", "1"]).expect("parse cli");
     assert_eq!(cli.global.repo.as_deref(), expected_repo);
     assert_eq!(cli.global.github_token.as_deref(), expected_github_token);
@@ -254,4 +249,26 @@ fn a_failed_runtime_build_is_reported_as_an_io_error() {
     let result = run_on(failure);
 
     assert!(matches!(result, Err(VkError::Io(_))), "got {result:?}");
+}
+
+#[rstest]
+#[case(VkError::Reference(ref_parser::ReferenceError::InvalidRef), 2)]
+#[case(VkError::Reference(ref_parser::ReferenceError::DetachedHead), 2)]
+#[case(VkError::ResourceNotFound(MissingResource::Issue(2)), 3)]
+#[case(VkError::TruncatedDiscussion { comment_id: 42 }, 1)]
+#[case(VkError::IncompleteDiscussion { comment_id: 42 }, 1)]
+#[case(VkError::MissingResolveResult { thread_id: "thread-42".into() }, 1)]
+#[case(VkError::Pagination(crate::api::PaginationError::RepeatedCursor), 1)]
+#[case(VkError::MissingAuth, 2)]
+#[case(VkError::InvalidEndpoint, 2)]
+#[case(VkError::UnsupportedTimeout, 2)]
+#[case(VkError::ReplyUnavailable, 2)]
+#[case(VkError::HttpStatus(401, "Unauthorized".into()), 1)]
+#[case(VkError::InvalidNumber, 2)]
+#[case(VkError::ResourceNotFound(MissingResource::Comment(42)), 3)]
+#[case(VkError::ResourceNotFound(MissingResource::Branch("topic".into())), 3)]
+#[case(VkError::from(std::io::Error::other("output")), 1)]
+#[case(VkError::Context(agent_context::ContextError::Unknown("unknown")), 1)]
+fn command_failures_have_stable_exits(#[case] error: VkError, #[case] expected: u8) {
+    assert_eq!(exit_code(&error), expected, "wrong exit for {error:?}");
 }

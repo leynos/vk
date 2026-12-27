@@ -5,6 +5,7 @@
 //! polls, so a watch that ignored its stream would time out.
 
 use std::cell::RefCell;
+use std::sync::{Arc, atomic::AtomicBool};
 
 use rstest_bdd_macros::{given, scenario, then};
 
@@ -52,10 +53,16 @@ fn github_reports_pending_twice_then_success(world: &RefCell<World>) {
 
 #[given("GitHub streams an event after the first checks read and hangs up after the second")]
 fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) {
-    world.borrow_mut().github().stream_events(&[
-        StreamStep::EventAfterReads(1),
-        StreamStep::CloseAfterReads(2),
-    ]);
+    let mut world = world.borrow_mut();
+    let close_gate = Arc::new(AtomicBool::new(false));
+    world.github().stream_events_with_close_gate(
+        &[
+            StreamStep::EventAfterReads(1),
+            StreamStep::CloseAfterReads(2),
+        ],
+        Some(Arc::clone(&close_gate)),
+    );
+    world.stream_close_gate = Some(close_gate);
 }
 
 #[then("the stream reports the transport became {transport:string} because {reason:string}")]

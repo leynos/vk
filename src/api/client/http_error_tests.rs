@@ -3,11 +3,12 @@
 use super::tests::{create_test_server, payload_for, start_server_with_status};
 use crate::api::GraphQlError;
 use bytes::Bytes;
+use http_body_util::{BodyExt as _, Full, StreamBody, combinators::UnsyncBoxBody};
+use hyper::{Response, StatusCode, body::Frame};
 use rstest::rstest;
 use serde_json::Value;
 use std::convert::Infallible;
 use std::sync::atomic::Ordering;
-use third_wheel::hyper::{Body, Response, StatusCode};
 use tokio::time::Duration;
 
 /// Run one completed error response and release its loopback server.
@@ -26,7 +27,7 @@ async fn run_completed_error(
             }
             Ok::<_, Infallible>(
                 response
-                    .body(Body::from(body))
+                    .body(Full::new(Bytes::from(body)))
                     .expect("valid error response"),
             )
         }
@@ -36,8 +37,7 @@ async fn run_completed_error(
         .await
         .expect_err("completed HTTP error must fail");
     let request_count = requests.load(Ordering::SeqCst);
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
     (error, request_count)
 }
 
@@ -137,8 +137,7 @@ async fn completed_plain_400_keeps_a_bounded_body_snippet() {
         message.contains("plain diagnostic marker"),
         "completed 400 body snippet must survive: {message}"
     );
-    fixture.join.abort();
-    let _ = fixture.join.await;
+    fixture.join.shutdown().await;
 }
 
 #[tokio::test]
@@ -168,18 +167,18 @@ async fn completed_graphql_error_bounds_display_without_truncating_typed_details
         "displayed error and body snippets must be bounded: {} bytes",
         message.len()
     );
-    fixture.join.abort();
-    let _ = fixture.join.await;
+    fixture.join.shutdown().await;
 }
 
 /// Delay body bytes after headers to exercise the explicit 403 classification window.
-fn delayed_forbidden_body(delay: Duration) -> Body {
-    Body::wrap_stream(futures::stream::once(async move {
+fn delayed_forbidden_body(delay: Duration) -> UnsyncBoxBody<Bytes, std::io::Error> {
+    StreamBody::new(futures::stream::once(async move {
         tokio::time::sleep(delay).await;
-        Ok::<_, std::io::Error>(Bytes::from_static(
+        Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(
             br#"{"message":"You have exceeded a secondary rate limit"}"#,
-        ))
+        )))
     }))
+    .boxed_unsync()
 }
 
 #[tokio::test(start_paused = true)]
@@ -212,8 +211,7 @@ async fn delayed_body_only_403_does_not_guess_a_rate_limit() {
         1,
         "unclassified 403 must not retry"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]

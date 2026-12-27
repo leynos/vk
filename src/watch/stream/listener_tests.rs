@@ -13,6 +13,8 @@ use tokio::sync::mpsc;
 
 use super::Listener;
 
+#[path = "listener_tests/date.rs"]
+mod date;
 #[path = "listener_tests/endings.rs"]
 mod endings;
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
@@ -61,6 +63,8 @@ struct Setting<'a> {
     provider: FakeProvider,
     /// Seconds until the first token expires.
     token_seconds: i64,
+    /// Fake time when the listener starts, measured from the Unix epoch.
+    initial_elapsed: Duration,
 }
 
 impl Default for Setting<'static> {
@@ -70,6 +74,7 @@ impl Default for Setting<'static> {
             capability: FakeCapability::default(),
             provider: FakeProvider::issuing("ghs_renewed"),
             token_seconds: 3600,
+            initial_elapsed: Duration::ZERO,
         }
     }
 }
@@ -93,6 +98,7 @@ async fn with_listener<T>(
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
     let clock = FakeClock::new();
+    clock.advance(setting.initial_elapsed);
     let open = OpenBudget::default();
     let scope = TokenScope {
         owner: "octo",

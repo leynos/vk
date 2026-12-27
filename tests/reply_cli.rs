@@ -13,10 +13,19 @@ mod stub;
 
 /// Build a child with no access to ambient GitHub settings or credentials.
 fn reply() -> Command {
+    reply_with_options(&[])
+}
+
+/// Global timeout flags precede the reply subcommand.
+fn reply_with_options(options: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
-    command
-        .env_clear()
-        .args(["reply", "1#issuecomment-42", "--repo", "o/r", "--json"]);
+    command.env_clear().args(options).args([
+        "reply",
+        "1#issuecomment-42",
+        "--repo",
+        "o/r",
+        "--json",
+    ]);
     command
 }
 
