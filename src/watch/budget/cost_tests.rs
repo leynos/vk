@@ -129,7 +129,7 @@ async fn a_late_graphql_report_charges_only_the_unreserved_difference(state_home
 
 #[rstest]
 #[tokio::test]
-async fn expired_probe_without_a_balance_cannot_claim_a_prior_charge(state_home: TempDir) {
+async fn expired_probe_debits_the_first_balance_before_late_settlement(state_home: TempDir) {
     let clock = FakeClock::new();
     let first = budget(&state_home, &clock);
     let probe = admitted(&first, GRAPHQL).await;
@@ -155,7 +155,7 @@ async fn expired_probe_without_a_balance_cannot_claim_a_prior_charge(state_home:
     assert_eq!(
         balance,
         Some(50),
-        "the expired probe paid nothing before the allowance was known"
+        "the probe estimate and late adjustment must total six points"
     );
 }
 
@@ -260,5 +260,66 @@ async fn live_reservations_survive_a_reset(
         refused,
         Some(DeferralReason::Reserve),
         "the live request still holds six points"
+    );
+}
+
+#[rstest]
+#[case::lost_before_balance(26, false)]
+#[case::expired_before_balance(46, false)]
+#[case::late_after_expiry(26, true)]
+#[tokio::test]
+async fn crossing_reset_charges_once(
+    state_home: TempDir,
+    #[case] elapsed: u64,
+    #[case] late: bool,
+) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    let second = budget(&state_home, &clock);
+    answered(
+        &first,
+        GRAPHQL,
+        &RateReport {
+            points: Some(6),
+            ..reporting(80)
+        },
+    )
+    .await;
+    clock.advance(Duration::from_secs(3575));
+    let pending = admitted(&first, GRAPHQL).await;
+    clock.advance(Duration::from_secs(5));
+    let observer = admitted(&second, GRAPHQL).await;
+    clock.advance(Duration::from_secs(elapsed - 5));
+    let report = RateReport {
+        reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+        ..reporting(56)
+    };
+    if late {
+        second.settle(observer, Some(&report));
+        clock.advance(Duration::from_secs(20));
+        first.settle(
+            pending,
+            Some(&RateReport {
+                points: Some(6),
+                ..RateReport::default()
+            }),
+        );
+    } else {
+        first.settle(pending, None);
+        second.settle(observer, Some(&report));
+    }
+    let remaining = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|a| a.remaining)
+        })
+        .expect("read reset balance");
+    assert_eq!(
+        remaining,
+        Some(50),
+        "charge the six-point request exactly once across reset"
     );
 }

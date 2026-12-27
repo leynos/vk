@@ -445,12 +445,16 @@ becomes available before settlement. For a known balance, settlement charges
 only the difference above an estimate actually charged at expiry. A reset
 clears the old balance. Live leases still count towards concurrency and reserve
 limits until settlement or expiry. A lost response costs the reserved estimate.
-A late response without a usable remaining header pays its full reported cost
-if the prior estimate was charged against an earlier balance. A rate-limited
-read or installation token exchange carries its cooldown into timeout
-diagnostics, using a 60-second local pause when GitHub gives no usable delay.
-The lease receipt, checks-page specification, and policy branch are local
-inputs to one operation each, not shared ports or persistence formats.
+The ledger carries uncertain charges forward until the first balance arrives.
+It records up to 64 expiry charges per bucket by lease ID, evicting the
+lexicographically first ID when full. A very late response after eviction may
+be charged in full. Resetting the balance clears these records. A late response
+without a usable remaining header pays its full reported cost if the prior
+estimate was charged against an earlier balance. A rate-limited read or
+installation token exchange carries its cooldown into timeout diagnostics,
+using a 60-second local pause when GitHub gives no usable delay. The
+checks-page specification and policy branch are local inputs to one operation
+each, not shared ports or persistence formats.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining

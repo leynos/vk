@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use proptest::prelude::*;
 use rstest::rstest;
 
-use super::{Allowance, Deferral, DeferralReason, Lease, LeaseReceipt, Ledger, Observed, Policy};
+use super::{Allowance, Deferral, DeferralReason, Lease, Ledger, Observed, Policy};
 
 /// Policy used throughout: keep 100 units back, four requests at once.
 const POLICY: Policy = Policy {
@@ -26,15 +26,6 @@ fn lease(id: &str, expires: i64) -> Lease {
     }
 }
 
-/// Receipt for a one-unit reservation made by these tests.
-fn receipt(id: &str) -> LeaseReceipt<'_> {
-    LeaseReceipt {
-        id,
-        cost: 1,
-        charged_window: Some(at(3600)),
-    }
-}
-
 /// A response reporting `remaining` of 5,000 in the window ending at 3,600.
 fn reported(remaining: u32) -> Observed {
     Observed {
@@ -52,7 +43,7 @@ fn known(remaining: u32) -> Allowance {
     allowance
         .admit(lease("probe", 30), at(0), POLICY)
         .expect("an unknown allowance admits one probe");
-    allowance.settle(&receipt("probe"), Some(&reported(remaining)), at(0));
+    allowance.settle("probe", Some(&reported(remaining)), at(0));
     allowance
 }
 
@@ -146,7 +137,7 @@ fn a_count_in_the_same_window_is_believed_only_when_lower(
     allowance
         .admit(lease("a", 30), at(1), POLICY)
         .expect("admitted");
-    allowance.settle(&receipt("a"), Some(&reported(reported_remaining)), at(2));
+    allowance.settle("a", Some(&reported(reported_remaining)), at(2));
     assert_eq!(allowance.remaining, Some(expected), "{why}");
 }
 
@@ -160,7 +151,7 @@ fn a_later_window_starts_from_what_it_reports() {
         reset_at: Some(at(7200)),
         ..reported(4999)
     };
-    allowance.settle(&receipt("a"), Some(&next_window), at(2));
+    allowance.settle("a", Some(&next_window), at(2));
     assert_eq!(
         (allowance.remaining, allowance.reset_at),
         (Some(4999), Some(at(7200))),
@@ -191,7 +182,7 @@ fn a_request_without_a_response_stays_charged() {
     allowance
         .admit(lease("a", 30), at(1), POLICY)
         .expect("admitted");
-    allowance.settle(&receipt("a"), None, at(2));
+    allowance.settle("a", None, at(2));
     assert_eq!(
         (allowance.remaining, allowance.leases.len()),
         (Some(2999), 0),
@@ -213,7 +204,7 @@ fn an_abandoned_reservation_stays_charged_and_stops_blocking() {
         (Some(2999), 1),
         "the crashed process's request is assumed to have been sent"
     );
-    allowance.settle(&receipt("crashed"), Some(&reported(2999)), at(61));
+    allowance.settle("crashed", Some(&reported(2999)), at(61));
     assert_eq!(
         allowance.remaining,
         Some(2999),
@@ -231,7 +222,7 @@ fn a_cooldown_refuses_every_request_until_it_ends() {
         cooldown_until: Some(at(120)),
         ..reported(2999)
     };
-    allowance.settle(&receipt("a"), Some(&limited), at(2));
+    allowance.settle("a", Some(&limited), at(2));
     assert_eq!(
         allowance.admit(lease("b", 60), at(30), POLICY),
         Err(Deferral {
@@ -257,7 +248,7 @@ fn a_count_without_a_window_is_not_kept() {
         reset_at: None,
         ..reported(0)
     };
-    allowance.settle(&receipt("a"), Some(&windowless), at(1));
+    allowance.settle("a", Some(&windowless), at(1));
     assert_eq!(
         allowance.remaining, None,
         "a count that could never expire would refuse requests for ever"
@@ -334,12 +325,12 @@ proptest! {
                 }
                 Step::Answered(remaining) => {
                     if let Some(oldest) = allowance.leases.first().map(|lease| lease.id.clone()) {
-                        allowance.settle(&receipt(&oldest), Some(&reported(remaining)), at(now));
+                        allowance.settle(&oldest, Some(&reported(remaining)), at(now));
                     }
                 }
                 Step::Lost => {
                     if let Some(oldest) = allowance.leases.first().map(|lease| lease.id.clone()) {
-                        allowance.settle(&receipt(&oldest), None, at(now));
+                        allowance.settle(&oldest, None, at(now));
                     }
                 }
                 Step::Wait(seconds) => now += seconds,

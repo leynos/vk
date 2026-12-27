@@ -108,10 +108,6 @@ pub(crate) struct Reservation {
     key: String,
     /// Identifies the reservation within that allowance.
     lease_id: String,
-    /// Estimated cost, charged at expiry only if its balance survives.
-    reserved_cost: u32,
-    /// Reset boundary of the balance that could pay the expired estimate.
-    charged_window: Option<DateTime<Utc>>,
 }
 
 /// A future that borrows its budget.
@@ -165,8 +161,6 @@ pub(crate) mod fake {
                 Ok(Reservation {
                     key: String::new(),
                     lease_id,
-                    reserved_cost: 1,
-                    charged_window: None,
                 })
             })
         }
