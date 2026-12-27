@@ -3,13 +3,9 @@
 #![cfg(feature = "unstable-rest-resolve")]
 
 use assert_cmd::prelude::*;
-use bytes::Bytes;
 use futures::FutureExt as _;
 use http_body_util::Full;
-use hyper::{
-    Request, Response, StatusCode,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
-};
+use hyper::{Response, StatusCode, header::CONTENT_TYPE};
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
@@ -26,35 +22,11 @@ use utils::{start_mitm, start_mitm_capture};
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
+#[path = "resolve/request.rs"]
+mod request;
 #[path = "resolve/transcript.rs"]
 mod transcript;
-
-fn assert_reply_request(req: &Request<Bytes>) {
-    assert_eq!(
-        req.headers().get("user-agent").expect("user agent"),
-        concat!("vk/", env!("CARGO_PKG_VERSION")),
-        "send the VK release"
-    );
-    assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
-    assert_eq!(
-        req.headers().get(AUTHORIZATION).expect("authorization"),
-        "Bearer dummy"
-    );
-    assert_eq!(
-        req.headers().get(ACCEPT).expect("accept"),
-        "application/vnd.github+json"
-    );
-    assert_eq!(
-        req.headers()
-            .get("x-github-api-version")
-            .expect("GitHub API version"),
-        "2022-11-28"
-    );
-    assert_eq!(
-        req.headers().get(CONTENT_TYPE).expect("content type"),
-        "application/json"
-    );
-}
+use request::assert_reply_request;
 
 async fn run_reply_flow(
     rest_status: StatusCode,

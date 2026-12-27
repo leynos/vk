@@ -15,11 +15,14 @@ const TEST_BUDGET: Duration = Duration::from_secs(15);
 /// A nested test process keeps the endpoint setting out of the parent process.
 #[tokio::test(flavor = "current_thread")]
 async fn real_resolve_suspension_child() {
-    if std::env::var_os("VK_RESOLVE_SPAN_CHILD").is_none() {
+    if ortho_config::EnvSource::get(&crate::child_environment(), "VK_RESOLVE_SPAN_CHILD").is_none()
+    {
         return;
     }
     let _subscriber = tracing::subscriber::set_default(tracing_subscriber::registry());
-    let gate = std::env::var("VK_RESOLVE_SPAN_GATE").expect("parent supplies a loopback gate");
+    let gate = ortho_config::EnvSource::get(&crate::child_environment(), "VK_RESOLVE_SPAN_GATE")
+        .and_then(|value| value.into_string().ok())
+        .expect("parent supplies a loopback gate");
     let repo = RepoInfo {
         owner: "o".into(),
         name: "r".into(),
@@ -29,7 +32,9 @@ async fn real_resolve_suspension_child() {
         pull_number: 83,
         comment_id: 1,
     };
-    let url = std::env::var("VK_RESOLVE_SPAN_URL").expect("parent supplies the API URL");
+    let url = ortho_config::EnvSource::get(&crate::child_environment(), "VK_RESOLVE_SPAN_URL")
+        .and_then(|value| value.into_string().ok())
+        .expect("parent supplies the API URL");
     let endpoint = crate::api::Endpoint::new(&url).expect("trusted loopback endpoint");
     let gql = crate::api::build_graphql_client("dummy", None, &endpoint)
         .expect("initialize the loopback client");
@@ -93,7 +98,8 @@ fn spawn_isolated_child(
     gate: &TcpListener,
     sandbox: &Path,
 ) -> tokio::process::Child {
-    let mut child = tokio::process::Command::new(std::env::current_exe().expect("test binary"));
+    let executable = crate::test_process_paths().executable.expect("test binary");
+    let mut child = tokio::process::Command::new(executable);
     child
         .args([
             "--exact",
