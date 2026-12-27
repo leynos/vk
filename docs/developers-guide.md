@@ -201,6 +201,23 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
+is the single constructor for commands that need a `GraphQLClient`. It applies
+the supplied transcript path and, if that file cannot be created, emits a
+`WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
+unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
+transcript and fallback behaviour cannot drift.
+
+The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
+`src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
+`connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
+`run_resolve` in `src/commands.rs` builds the value through `resolve_options`,
+and `resolve_comment` takes it as its third argument. The transcript test
+helpers in `tests/support/transcript.rs` provide `isolated_vk_command`, which
+clears the child environment and confines configuration discovery to a sandbox,
+plus transcript readers and operation assertions. `tests/resolve_transcript.rs`
+and `tests/resolve/transcript.rs` include them.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
