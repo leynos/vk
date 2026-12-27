@@ -944,9 +944,9 @@ completes. Produce string labels only at diagnostic and telemetry boundaries;
 let `entry::diagnostic` own the exhaustive exit-code match. Translate REST
 account types, the bot login suffix and deleted authors in `api/parse.rs`; pass
 author facts and the normalized mention name to `core.rs`. The former REST
-adapter module and test-only re-export do not exist. For tracing, use
-`VK_REPLY_TRACE=1` in human mode. Only the reply entry point installs the
-`metrics-util` debugging recorder for this mode. Inspect
+adapter-local `author_kind` function and its test-only re-export were removed.
+For tracing, use `VK_REPLY_TRACE=1` in human mode. Only the reply entry point
+installs the `metrics-util` debugging recorder for this mode. Inspect
 `vk_reply_attempts_total` and `vk_reply_stage_duration_seconds` on stderr. The
 entry point buffers up to 16 KiB of traces and uses a short-lived thread for
 each final stderr write. A stalled descriptor belongs to the process until

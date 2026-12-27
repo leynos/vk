@@ -1,6 +1,7 @@
 //! Check listing selection when tracking facts conflict or are missing.
 //! Guard the preference for an eligible original over echoes and copies, and
-//! the conflict result when no original exists. Reuse the publication fixtures
+//! require `tracking_id_conflict` only when conflicting tracking facts exist
+//! without an eligible original. Reuse the publication fixtures
 //! through `use super::*` when `publication/tests.rs` includes this file with
 //! `#[path = "selection_tests.rs"] mod selection`.
 use super::*;
