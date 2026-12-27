@@ -267,6 +267,10 @@ fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
 }
 
 #[cfg(test)]
+#[path = "entry/config_tests.rs"]
+mod config_tests;
+
+#[cfg(test)]
 mod tests {
     //! Tests for how the transcript's decoration is chosen.
 

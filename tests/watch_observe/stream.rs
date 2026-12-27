@@ -77,6 +77,54 @@ fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
 }
 
 #[rstest]
+#[case::valid_setting_without_flag("true", false)]
+#[case::malformed_setting_without_flag("[true]", false)]
+#[case::valid_setting_with_flag("true", true)]
+#[case::malformed_setting_with_flag("[true]", true)]
+fn streaming_is_selected_only_by_the_cli(
+    mut harness: Harness,
+    #[case] configured_stream: &str,
+    #[case] cli_stream: bool,
+) {
+    harness
+        .sandbox
+        .set_env("VK_CMDS_WATCH_STREAM", configured_stream);
+    harness
+        .github
+        .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    let options = if cli_stream {
+        vec!["--json", "--stream", "--timeout", "10s"]
+    } else {
+        vec!["--json", "--timeout", "10s"]
+    };
+
+    let run = harness.watch(&options);
+
+    assert_eq!(run.code, 0, "the watch completes: {run:?}");
+    assert_eq!(run.stderr, "", "a completed watch has no diagnostic");
+    if cli_stream {
+        let emitted = records(&run);
+        assert!(
+            emitted.len() > 1
+                && emitted
+                    .first()
+                    .is_some_and(|record| field(record, "event") == "started"),
+            "the CLI flag emits progress before the result: {emitted:?}"
+        );
+        assert!(
+            emitted.last().is_some_and(is_result),
+            "the stream ends with a result: {emitted:?}"
+        );
+    } else {
+        assert_eq!(
+            field(&run.stdout_document(), "kind"),
+            "vk.watch.result",
+            "the configured value cannot turn on progress records"
+        );
+    }
+}
+
+#[rstest]
 fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness) {
     harness
         .github

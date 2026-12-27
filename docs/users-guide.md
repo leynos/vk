@@ -573,7 +573,9 @@ Table: Options of `vk watch`.
 `timeout`, `transport`, `limit`, `plain`, and `color` may be set under
 `[cmds.watch]` in the configuration file or through `VK_CMDS_WATCH_*`
 variables. The target, `--expect-head`, `--follow-head`, `--required`, `--json`,
-`--stream`, and `--no-input` are read from the command line only.
+`--stream`, and `--no-input` are read from the command line only. Values for
+those options in a configuration file or environment variable are ignored,
+including values of the wrong type.
 
 ### Exit codes
 

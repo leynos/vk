@@ -247,3 +247,39 @@ fn workflow_run_ignores_invocation_settings(
         "configured invocation fields must leave a workflow run unchanged"
     );
 }
+
+#[rstest]
+#[case::automatic("automatic")]
+#[case::selected("selected")]
+#[case::environment("environment")]
+fn malformed_required_configuration_does_not_reject_an_invocation(
+    mut sandbox: WatchSandbox,
+    #[case] source: &str,
+) {
+    if source == "environment" {
+        sandbox.set_env("VK_CMDS_WATCH_REQUIRED", "[true]");
+    } else {
+        let name = if source == "automatic" {
+            ".vk.toml"
+        } else {
+            "selected.toml"
+        };
+        cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
+            .expect("open the sandbox home")
+            .write(name, "[cmds.watch]\nrequired = [true]\n")
+            .expect("write malformed watch setting");
+        if source == "selected" {
+            sandbox.set_env("VK_CONFIG_PATH", name);
+        }
+    }
+
+    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+
+    assert_eq!(run.code, 2, "host discovery still fails: {run:?}");
+    assert_eq!(run.stdout, "", "a diagnostic writes nothing to stdout");
+    assert_eq!(
+        field(&run.stderr_document(), "code"),
+        "host_config_missing",
+        "{source} must not fail at watch configuration deserialization"
+    );
+}

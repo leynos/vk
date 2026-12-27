@@ -99,17 +99,27 @@ pub enum ColorPolicy {
 pub struct WatchArgs {
     /// Canonical GitHub pull request URL to observe.
     #[arg(required = true, value_name = "PR-URL")]
+    #[serde(skip_deserializing)]
     pub target: String,
     /// Evaluate the complete applicable required-check set.
     #[arg(long)]
-    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "crate::bool_predicates::not"
+    )]
     pub required: bool,
     /// Require this exact full head commit at startup and final verification.
     #[arg(long, value_name = "FULL-SHA")]
+    #[serde(skip_deserializing)]
     pub expect_head: Option<String>,
     /// Start again on each new head instead of stopping when it moves.
     #[arg(long, conflicts_with = "expect_head")]
-    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "crate::bool_predicates::not"
+    )]
     pub follow_head: bool,
     /// How state changes are discovered (default: auto).
     #[arg(long, value_enum, value_name = "POLICY")]
@@ -119,15 +129,27 @@ pub struct WatchArgs {
     pub timeout: Option<String>,
     /// Emit one JSON result on stdout, or one JSON diagnostic on stderr.
     #[arg(long)]
-    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "crate::bool_predicates::not"
+    )]
     pub json: bool,
     /// With `--json`, write progress records as JSON Lines before the result.
     #[arg(long, requires = "json")]
-    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "crate::bool_predicates::not"
+    )]
     pub stream: bool,
     /// Never prompt. Watch is always non-interactive; the flag is accepted.
     #[arg(long)]
-    #[serde(default, skip_serializing_if = "crate::bool_predicates::not")]
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "crate::bool_predicates::not"
+    )]
     pub no_input: bool,
     /// Display at most this many check records (default: 50, maximum: 200).
     #[arg(long, value_name = "N")]
