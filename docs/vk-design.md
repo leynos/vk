@@ -371,6 +371,17 @@ delay use `github_rate_limit::limit_kind` to avoid reading a clock. The shared
 classifier adds timing information only when a consumer supplies an observation
 time.
 
+Issue, review, resolution, and watch operations use
+`api::scalars::graphql_number` to enforce the signed GraphQL Int range before
+widening the variable for code generation. Watch also validates the pull
+request number during target parsing, before acquiring credentials. Run IDs
+remain independent of the GraphQL range. Only HTTP 200 can supply a snapshot.
+The shared decoder preserves type-only GitHub problems with an empty diagnostic
+so watch can still classify access refusals and rate limits. Watch retains
+server error headers for settlement even when the body exceeds the limit. All
+bounded HTTP pools disable automatic replay of cancelled requests. Only the
+owning operation can decide whether another attempt is permitted.
+
 The HTTP transport receives a wall-time function for absolute reset headers.
 Both completed and interrupted bodies use this source. Request deadlines, retry
 sleeps and elapsed measurements use the Tokio runtime clock, so a paused test

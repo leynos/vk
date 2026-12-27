@@ -368,14 +368,15 @@ Rules that hold across these modules:
   `graphql_client` derive there validates the query against the vendored schema
   and supplies its variables.
 - Every snapshot reader takes its token from `snapshot::Tokens`, which the
-  session builds, and passes each reply through `snapshot::response::usable`
-  before decoding it. A new reader uses both instead of repeating renewal or
-  status classification. `auth::TokenScope` names the repository and the read
-  permissions a target needs, and a target asks for nothing more. `Tokens`
-  renews five minutes before expiry plus up to a minute of jitter drawn once
-  for each invocation. Anything that keeps a connection open asks
-  `renewal_due_in` when it opens the connection and keeps that deadline,
-  because another reader may renew the shared token first.
+  session builds. REST replies pass through `snapshot::response::usable`; the
+  GraphQL reader uses the shared one-attempt decoder and maps its typed
+  failures to watch outcomes. A new reader uses these boundaries instead of
+  repeating renewal or status classification. `auth::TokenScope` names the
+  repository and the read permissions a target needs. `Tokens` renews five
+  minutes before expiry plus up to a minute of jitter drawn once for each
+  invocation. Anything that keeps a connection open asks `renewal_due_in` when
+  it opens the connection and keeps that deadline, because another reader may
+  renew the shared token first.
 - `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
   names some limits only in the body, in a 403 message or a GraphQL error of an
   answer with status 200, so it reads both, and `ApiClient::send` settles the
@@ -572,10 +573,22 @@ Hyper/rustls client, credential headers, and HTTP body collection. It supports
 HTTPS for production and plain HTTP for loopback tests. Its injected wall clock
 retains the header observation for metadata, then reads the injected clock
 after body collection and response observation to interpret absolute reset and
-`Retry-After` dates. Relative `Retry-After` seconds retain their duration.
-Failed body reads use the same decision-time clock without losing header
-metadata. Watch can use the same port after quota admission. No adapter owns
-GraphQL retry, transcript, or completed-response decoding policy.
+`Retry-After` dates. Relative `Retry-After` seconds remain relative to the
+retry decision. Failed body reads use the same decision-time clock without
+losing header metadata. The watch snapshot adapter uses `run_payload_once` with
+a no-op transcript observer. Its port sends through
+`watch::api::ApiClient::graphql`, which authenticates with the installation
+token, admits and counts the attempt, and settles the quota report. The port
+stamps each response with that client's injected quota clock and uses watch's
+30-second request deadline. An admission deferral remains a typed deferral
+across the shared GraphQL boundary. No adapter owns GraphQL retry, transcript,
+or completed-response decoding policy.
+
+On a post-header failure, the watch adapter uses the retained status and
+headers with the shared rate-limit classifier. Server failures and limit
+responses remain transient even when body collection fails. The admitted client
+has already settled the quota reservation, so classification adds no second
+settlement.
 
 The direct transport sends a POST built in `transport_request.rs` and accepts
 an injected attempt recorder. The command assembly validates credentials, opens
@@ -700,8 +713,12 @@ visitor that may stop on a match before inspecting the next cursor. The loop
 owns the 1,000-page bound, missing cursor checks, cycle detection through
 `CursorHistory`, and the page-limit metric. The bound counts page fetches;
 transport retries can make more HTTP requests. The collecting client helper
-discards accumulated items if a request or mapping fails. Keep watch pagination
-separate because it has its own 10-page and 1,000-record limits.
+discards accumulated items if a request or mapping fails. Watch uses the shared
+`PageInfo` and `CursorHistory` but keeps its own loop and its 10-page and
+1,000-record limits. A repeated cursor yields incomplete evidence; a missing
+cursor before either limit remains a protocol failure. At a limit, a further
+page makes the snapshot incomplete before its cursor is inspected. The shared
+envelope decoder rejects an explicit null `errors` list as malformed.
 
 Selected review threads expose `CommentLoadState`. `Complete` guarantees that
 comment loading reached the terminal page. `HiddenOutdatedMatch` identifies an
@@ -754,9 +771,9 @@ do not add `default` to those fields or use it for optional connection metadata.
 
 GitHub custom scalars are mapped in
 [`src/api/scalars.rs`](../src/api/scalars.rs) with aliases named after the
-schema scalars. The current operations use `DateTime`, `URI`, and `BigInt`; add
-a shared alias there when a new operation needs another scalar so the derive
-fails clearly until its mapping exists.
+schema scalars. The current operations use `DateTime`, `URI`, `BigInt`, and
+`GitObjectID`; add a shared alias there when a new operation needs another
+scalar so the derive fails clearly until its mapping exists.
 
 The schema is vendored so builds do not depend on a live GitHub schema. Refresh
 it with the commands in [`graphql/README.md`](../graphql/README.md), then run
@@ -1156,11 +1173,12 @@ credentials or post to GitHub in these tests.
 
 The GraphQL, watch and reply adapters use `src/bounded_http.rs` to build
 separate Hyper pools. Each adapter owns its credentials, request deadlines and
-error mapping. Reply sets a connection timeout and disables automatic replay of
-cancelled requests, preserving ADR 005. Watch and GraphQL keep their overall
-deadlines and Hyper's default cancellation policy. The global connection
-timeout remains a REST option. GraphQL callers need a single operation budget
-across attempts before accepting a separate connection limit.
+error mapping. Every pool disables Hyper's automatic replay of cancelled
+requests. This preserves ADR 005 for reply writes and keeps each watch request
+within its admission. Reply sets a connection timeout. Watch and GraphQL keep
+their overall deadlines. The global connection timeout remains a REST option.
+GraphQL callers need a single operation budget across attempts before accepting
+a separate connection limit.
 
 The shared collector checks the advertised length before reading and bounds the
 received bytes to one MiB even without a length. Adapters must keep body read

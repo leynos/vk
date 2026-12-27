@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use crate::bounded_http::{self, Pool, RetryCancelled};
+use crate::bounded_http::{self, Pool};
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -91,7 +91,7 @@ impl HyperHttp {
     /// built, so production traffic is always `https://`.
     pub(crate) fn new() -> Self {
         Self {
-            client: bounded_http::client(None, RetryCancelled::Enabled),
+            client: bounded_http::client(None),
         }
     }
 

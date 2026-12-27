@@ -122,6 +122,7 @@ fn names_supported_resources_when_one_is_unsupported(#[case] text: &str, #[case]
 #[case::overflow("https://github.com/leynos/vk/pull/99999999999999999999999")]
 #[case::run_word("https://github.com/leynos/vk/actions/runs/latest")]
 #[case::attempt_zero("https://github.com/leynos/vk/actions/runs/42/attempts/0")]
+#[case::out_of_range_pr("https://github.com/leynos/vk/pull/2147483648")]
 fn rejects_invalid_numbers(#[case] text: &str) {
     assert_eq!(
         parse_target(text),

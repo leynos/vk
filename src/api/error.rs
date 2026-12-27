@@ -46,6 +46,8 @@ pub struct GraphQlProblem {
     #[serde(rename = "type")]
     pub kind: Option<String>,
     /// Human-readable diagnostic from GitHub.
+    /// Type-only failures carry no diagnostic text.
+    #[serde(default)]
     pub message: String,
     /// GraphQL response path associated with the error.
     pub path: Option<Vec<Value>>,

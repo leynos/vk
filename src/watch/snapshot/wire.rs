@@ -4,20 +4,22 @@
 //! schema at compile time and supplies its variables. The response is decoded
 //! into the hand-written shapes below rather than the generated ones: check
 //! states stay plain strings so that a value GitHub adds later is classified
-//! as unknown instead of failing the whole decode. The request and the
-//! classification of GitHub's reply live here too, so a change of query
-//! shape stays out of the snapshot reader.
+//! as unknown instead of failing the whole decode. The quota-admitted watch
+//! transport sends one attempt through the shared GraphQL decoder.
 
 use graphql_client::GraphQLQuery;
-use http::Response;
-use hyper::body::Bytes;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use super::response::usable;
-use crate::api::scalars::DateTime;
-use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::http::HttpPort;
+use super::response::transport_failure;
+use crate::api::client::port::{
+    GraphQlHttpResponse, GraphQlRequest, GraphQlTransport, GraphQlTransportError, ResponseMetadata,
+};
+use crate::api::client::request_loop::{NoopObserver, SingleAttemptError, run_payload_once};
+use crate::api::scalars::{DateTime, GitObjectID, URI};
+use crate::api::{GraphQlError, PageInfo};
+use crate::watch::api::{ApiClient, Secret};
+use crate::watch::http::{HttpPort, REQUEST_TIMEOUT};
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
@@ -30,14 +32,45 @@ use crate::watch::target::PullRequestTarget;
 )]
 struct WatchPrChecks;
 
-/// GitHub's object identifier scalar, required by the generated variables.
-type GitObjectID = String;
-/// GitHub's URI scalar, required by the generated response types.
-#[expect(
-    clippy::upper_case_acronyms,
-    reason = "the name must match the GraphQL scalar for graphql_client codegen"
-)]
-type URI = String;
+/// Bind the shared one-attempt GraphQL core to watch's admitted HTTP client.
+struct WatchTransport<'a, 'b, H> {
+    /// The client that owns authentication, admission, and request accounting.
+    api: &'a ApiClient<'b, H>,
+    /// The installation token for this snapshot page.
+    token: &'a Secret,
+}
+
+impl<H: HttpPort> GraphQlTransport for WatchTransport<'_, '_, H> {
+    type Error = FetchFailure;
+
+    async fn send(
+        &self,
+        request: GraphQlRequest<'_>,
+    ) -> Result<GraphQlHttpResponse, GraphQlTransportError<FetchFailure>> {
+        // ApiClient's HttpPort uses the same short-request deadline and
+        // bounded collector; this adapter must not add an unadmitted retry.
+        let response = self
+            .api
+            .graphql(self.token, request.payload)
+            .await
+            .map_err(transport_failure)
+            .map_err(GraphQlTransportError::new)?;
+        let (head, body) = response.into_parts();
+        let metadata = ResponseMetadata {
+            status: head.status.as_u16(),
+            headers: head.headers.clone(),
+            observed: self.api.observed_at(),
+        };
+        if head.status.is_success() && head.status != http::StatusCode::OK {
+            return Err(GraphQlTransportError::with_response(
+                FetchFailure::Protocol,
+                metadata,
+            ));
+        }
+        GraphQlHttpResponse::from_parts_at(metadata.status, head.headers, body, metadata.observed)
+            .map_err(|_| GraphQlTransportError::with_response(FetchFailure::Protocol, metadata))
+    }
+}
 
 /// Read the page of `target`'s checks that begins at `cursor`.
 ///
@@ -54,58 +87,77 @@ pub(super) async fn read_page<H: HttpPort>(
     let variables = watch_pr_checks::Variables {
         owner: target.owner.clone(),
         name: target.repo.clone(),
-        number: i64::try_from(target.number).map_err(|_| FetchFailure::Protocol)?,
+        number: crate::api::scalars::graphql_number(target.number).ok_or(FetchFailure::Protocol)?,
         cursor,
     };
-    let body = serde_json::to_value(WatchPrChecks::build_query(variables))
-        .map_err(|_| FetchFailure::Protocol)?;
-    decode(api.graphql(token, &body).await)
+    let query = WatchPrChecks::build_query(variables);
+    let body = serde_json::to_value(&query).map_err(|_| FetchFailure::Protocol)?;
+    let transport = WatchTransport { api, token };
+    run_payload_once::<_, _, Data>(
+        &transport,
+        &NoopObserver,
+        GraphQlRequest {
+            payload: &body,
+            operation: query.operation_name,
+            timeout: REQUEST_TIMEOUT,
+        },
+    )
+    .await
+    .map(|(data, _headers)| data)
+    .map_err(classify_failure)
 }
 
-/// Classify a transport result and decode the response data.
-fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
-    let response = usable(response)?;
-    let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
-        tracing::debug!(%error, "the checks response did not have the expected shape");
-        FetchFailure::Protocol
-    })?;
-    let has_error_kind = |kind: &str| {
-        envelope
-            .errors
-            .iter()
-            .any(|error| error.kind.as_deref() == Some(kind))
+/// Preserve watch's failure policy at the shared GraphQL boundary.
+fn classify_failure(error: SingleAttemptError<FetchFailure>) -> FetchFailure {
+    if error.response().is_some_and(is_transient_response) {
+        return FetchFailure::Transient;
+    }
+    match error {
+        SingleAttemptError::Transport(error) => error.error,
+        SingleAttemptError::Protocol { error, .. } => classify_graphql_error(error),
+    }
+}
+
+/// A post-header failure still retains the server's status and limit headers.
+fn is_transient_response(response: &ResponseMetadata) -> bool {
+    let Ok(status) = ::http::StatusCode::from_u16(response.status) else {
+        return false;
     };
-    if has_error_kind("RATE_LIMITED") {
-        return Err(FetchFailure::Transient);
-    }
-    if has_error_kind("NOT_FOUND") || has_error_kind("FORBIDDEN") {
-        return Err(FetchFailure::AccessDenied);
-    }
-    // Any other error means GitHub could not answer the whole query. Partial
-    // data must not be mistaken for the full evidence.
-    if !envelope.errors.is_empty() {
-        tracing::debug!(errors = ?envelope.errors, "GitHub could not answer the checks query");
-        return Err(FetchFailure::Protocol);
-    }
-    envelope.data.ok_or(FetchFailure::Protocol)
+    status.is_server_error()
+        || crate::github_rate_limit::classify(status, &response.headers, &[], response.observed)
+            .is_some()
 }
 
-/// Response envelope: data, errors, or both.
-#[derive(Debug, Deserialize)]
-struct Envelope {
-    /// Operation data, absent when the operation failed outright.
-    data: Option<Data>,
-    /// Errors GitHub reported.
-    #[serde(default)]
-    errors: Vec<WireError>,
-}
-
-/// One GraphQL error.
-#[derive(Debug, Deserialize)]
-struct WireError {
-    /// GitHub's error category, such as `RATE_LIMITED` or `NOT_FOUND`.
-    #[serde(rename = "type")]
-    pub(super) kind: Option<String>,
+/// Map a completed response's GraphQL failure to watch's decision categories.
+fn classify_graphql_error(error: GraphQlError) -> FetchFailure {
+    match error {
+        GraphQlError::RateLimit { .. }
+        | GraphQlError::ServerRetryAfter { .. }
+        | GraphQlError::Timeout { .. }
+        | GraphQlError::Transport { .. }
+        | GraphQlError::BodyRead { .. } => FetchFailure::Transient,
+        GraphQlError::HttpStatus { status, .. } if status >= 500 => FetchFailure::Transient,
+        GraphQlError::HttpStatus {
+            status: 401 | 403 | 404,
+            ..
+        } => FetchFailure::AccessDenied,
+        GraphQlError::ApiErrors { errors, .. } => {
+            let has_kind = |kind: &str| {
+                errors
+                    .iter()
+                    .any(|error| error.kind.as_deref() == Some(kind))
+            };
+            if has_kind("RATE_LIMITED") {
+                FetchFailure::Transient
+            } else if has_kind("NOT_FOUND") || has_kind("FORBIDDEN") {
+                FetchFailure::AccessDenied
+            } else {
+                // Partial data cannot stand in for all of the checks.
+                FetchFailure::Protocol
+            }
+        }
+        _ => FetchFailure::Protocol,
+    }
 }
 
 /// Top-level response data.
@@ -244,16 +296,6 @@ pub(super) struct Contexts {
     pub(super) nodes: Vec<Option<RollupNode>>,
 }
 
-/// Paging state of a connection.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PageInfo {
-    /// Whether another page exists.
-    pub(super) has_next_page: bool,
-    /// Cursor for the next page.
-    pub(super) end_cursor: Option<String>,
-}
-
 /// A check run or a status context.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "__typename")]
@@ -315,3 +357,7 @@ pub(super) struct App {
     #[serde(default, rename = "databaseId")]
     pub(super) database_id: Option<u64>,
 }
+
+#[cfg(test)]
+#[path = "wire/tests.rs"]
+mod tests;

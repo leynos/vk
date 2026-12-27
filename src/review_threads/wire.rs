@@ -215,7 +215,7 @@ pub(super) async fn list_threads(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PendingThread>, VkError> {
-    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let gql_number = crate::api::scalars::graphql_number(number).ok_or(VkError::InvalidNumber)?;
     let variables = threads_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),

@@ -20,17 +20,8 @@ pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 /// Each call to the builder returns a separate connection pool.
 pub(crate) type Pool<B = Full<Bytes>> = Client<TimeoutConnector<HttpsConnector<HttpConnector>>, B>;
 
-/// Whether Hyper may retry a cancelled request on a stale pooled connection.
-#[derive(Clone, Copy)]
-pub(crate) enum RetryCancelled {
-    /// Preserve the default behaviour for reads.
-    Enabled,
-    /// The reply adapter must never replay a write.
-    Disabled,
-}
-
-/// Build one pool with the caller's connection deadline and retry policy.
-pub(crate) fn client<B>(timeout: Option<Duration>, retries: RetryCancelled) -> Pool<B>
+/// Build an independent pool without automatic replay below admission or retry policy.
+pub(crate) fn client<B>(timeout: Option<Duration>) -> Pool<B>
 where
     B: Body + Send + Unpin + 'static,
     B::Data: Send,
@@ -44,7 +35,7 @@ where
     let mut connector = TimeoutConnector::new(https);
     connector.set_connect_timeout(timeout);
     Client::builder(TokioExecutor::new())
-        .retry_canceled_requests(matches!(retries, RetryCancelled::Enabled))
+        .retry_canceled_requests(false)
         .build(connector)
 }
 

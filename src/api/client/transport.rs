@@ -18,7 +18,7 @@
 use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
-use crate::bounded_http::{self, Pool, RetryCancelled};
+use crate::bounded_http::{self, Pool};
 use http::HeaderMap;
 use http::header::CONTENT_LENGTH;
 use hyper::{Response, body::Incoming};
@@ -224,7 +224,7 @@ impl Transport {
         headers: HeaderMap,
         recorder: Box<dyn AttemptRecorder>,
     ) -> Self {
-        let client = bounded_http::client(None, RetryCancelled::Disabled);
+        let client = bounded_http::client(None);
         Self {
             client,
             headers,

@@ -165,7 +165,9 @@ pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
         ["pull", number] => Ok(Target::PullRequest(PullRequestTarget {
             owner,
             repo,
-            number: parse_number(number)?,
+            number: Some(parse_number(number)?)
+                .filter(|n| crate::api::scalars::graphql_number(*n).is_some())
+                .ok_or(TargetError::InvalidNumber)?,
         })),
         ["actions", "runs", run_id] => Ok(Target::Run(RunTarget {
             owner,
