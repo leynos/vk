@@ -2,7 +2,7 @@
 
 use super::{CommentRef, graphql, resolve_comment};
 use crate::ref_parser::RepoInfo;
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -77,7 +77,7 @@ async fn pending_resolve_does_not_scope_sibling_work() {
         .await
         .expect("bind coordination gate");
     let sandbox = tempfile::tempdir().expect("create child environment sandbox");
-    let child = spawn_isolated_child(&api, &gate, sandbox.path());
+    let child = spawn_isolated_child(&api, &gate, &sandbox);
     let mut request = accept_graphql_request(&api).await;
     let child = release_sibling_and_check_span(&gate, child).await;
     finish_graphql_request(&mut request).await;
@@ -96,7 +96,7 @@ async fn pending_resolve_does_not_scope_sibling_work() {
 fn spawn_isolated_child(
     api: &TcpListener,
     gate: &TcpListener,
-    sandbox: &Path,
+    sandbox: &tempfile::TempDir,
 ) -> tokio::process::Child {
     let executable = crate::test_process_paths().executable.expect("test binary");
     let mut child = tokio::process::Command::new(executable);
@@ -116,9 +116,9 @@ fn spawn_isolated_child(
             "VK_RESOLVE_SPAN_URL",
             format!("http://{}/graphql", api.local_addr().expect("API address")),
         )
-        .env("HOME", sandbox)
-        .env("XDG_CONFIG_HOME", sandbox)
-        .current_dir(sandbox)
+        .env("HOME", sandbox.path())
+        .env("XDG_CONFIG_HOME", sandbox.path())
+        .current_dir(sandbox.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);

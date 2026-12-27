@@ -74,12 +74,9 @@ fn drive_relative_selectors_are_rejected() {
         assert!(
             matches!(
                 error.as_ref(),
-                ortho_config::OrthoError::File { path, source }
-                    if path == Path::new(r"C:selected.toml")
-                        && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
-                            == Some(std::io::ErrorKind::InvalidInput)
+                ortho_config::OrthoError::Validation { key, .. } if key == "config-path"
             ),
-            "drive-relative refusal must retain the selected path and typed cause: {error:?}",
+            "drive-relative refusal must identify config-path validation: {error:?}",
         );
     }
     for rendered in [format!("{environment_error}"), format!("{cli_error}")] {
@@ -102,12 +99,9 @@ fn a_drive_less_injected_directory_rejects_a_rooted_selector() {
     assert!(
         matches!(
             error.as_ref(),
-            ortho_config::OrthoError::File { path, source }
-                if path == Path::new(r"\selected.toml")
-                    && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
-                        == Some(std::io::ErrorKind::InvalidInput)
+            ortho_config::OrthoError::Validation { key, .. } if key == "config-path"
         ),
-        "the rooted selector must retain its path and typed input failure: {error:?}",
+        "the rooted selector must identify config-path validation: {error:?}",
     );
     assert!(
         format!("{error}").contains("absolute"),

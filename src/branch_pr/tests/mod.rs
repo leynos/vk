@@ -80,7 +80,8 @@ async fn stops_at_the_first_page_without_a_next_cursor() {
         .expect_err("no candidate to match");
 
     assert!(
-        matches!(error, VkError::ResourceNotFound(crate::MissingResource::Branch(branch)) if branch.as_ref() == "feature")
+        matches!(&error, VkError::ResourceNotFound(crate::MissingResource::Branch(branch)) if branch.as_ref() == "feature"),
+        "expected ResourceNotFound(MissingResource::Branch(\"feature\")), got {error:?}"
     );
 }
 

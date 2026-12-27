@@ -9,7 +9,7 @@
 
 use http_body_util::{BodyExt, Full, Limited, combinators::UnsyncBoxBody};
 use hyper::{
-    Request, Response,
+    HeaderMap, Request, Response, StatusCode,
     body::{Bytes, Incoming},
 };
 use std::sync::{Arc, Mutex, MutexGuard, atomic::AtomicBool};
@@ -205,19 +205,18 @@ impl StubGitHub {
 /// Translate a bounded HTTP request into a GitHub model operation.
 async fn serve(request: Request<Incoming>, state: Arc<Mutex<State>>) -> Reply {
     let (parts, body) = request.into_parts();
-    let bytes = Limited::new(body, 1_048_576)
-        .collect()
-        .await
-        .expect("bounded watch request")
-        .to_bytes();
+    let bytes = match bounded_body(body).await {
+        Ok(bytes) => bytes,
+        Err(status) => return rejection(status),
+    };
+    let authorization = match authorization(&parts.headers) {
+        Ok(value) => value,
+        Err(status) => return rejection(status),
+    };
     let recorded = Recorded {
         method: parts.method.to_string(),
         path: parts.uri.to_string(),
-        authorization: parts
-            .headers
-            .get("authorization")
-            .map_or("", |value| value.to_str().expect("ASCII authorization"))
-            .to_owned(),
+        authorization,
         body: String::from_utf8_lossy(&bytes).into_owned(),
     };
     if events::opens_stream(&recorded, &state) {
@@ -228,6 +227,38 @@ async fn serve(request: Request<Incoming>, state: Arc<Mutex<State>>) -> Reply {
         return std::future::pending().await;
     }
     reply(&recorded, &state)
+}
+
+/// Bound fixture input and classify malformed bodies as HTTP rejections.
+async fn bounded_body(body: Incoming) -> Result<Bytes, StatusCode> {
+    Limited::new(body, 1_048_576)
+        .collect()
+        .await
+        .map(http_body_util::Collected::to_bytes)
+        .map_err(|error| {
+            if error.is::<http_body_util::LengthLimitError>() {
+                StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                StatusCode::BAD_REQUEST
+            }
+        })
+}
+
+/// Preserve an absent header while refusing bytes that cannot be read as ASCII.
+fn authorization(headers: &HeaderMap) -> Result<String, StatusCode> {
+    headers
+        .get("authorization")
+        .map(|value| value.to_str().map(str::to_owned))
+        .transpose()
+        .map(Option::unwrap_or_default)
+        .map_err(|_| StatusCode::BAD_REQUEST)
+}
+
+/// Reject malformed traffic while leaving the shared listener available.
+fn rejection(status: StatusCode) -> Reply {
+    let mut response = Response::new(Full::new(Bytes::new()).boxed_unsync());
+    *response.status_mut() = status;
+    response
 }
 
 /// Keep metering headers paired with the scripted response.
@@ -349,3 +380,7 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
     // The last page repeats, so a test scripts only the states it cares about.
     state.pages.answer(&request.body)
 }
+
+#[cfg(test)]
+#[path = "stub_github/rejection_tests.rs"]
+mod rejection_tests;
