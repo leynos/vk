@@ -57,6 +57,8 @@
   selected token-file pool for `vk reply` and amends ADR 004.
 - [ADR 0007](adrs/adr-0007-project-one-review-timeline.md) proposes a shared
   review timeline for all output modes.
+- [ADR 0008](adrs/adr-0008-classify-github-rate-limits-once.md) shares GitHub
+  rate-limit interpretation while retaining command-specific response policy.
 
 ## Migration guides
 

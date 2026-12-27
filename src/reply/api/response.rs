@@ -5,7 +5,9 @@ use http::{HeaderMap, StatusCode};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes};
 use serde_json::Value;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+
+use crate::github_rate_limit;
 
 /// Classify a definite write refusal from status and available headers.
 ///
@@ -20,10 +22,10 @@ pub(super) fn refusal(
     if !status.is_client_error() {
         return None;
     }
-    if is_rate_limited(status, headers, body) {
+    if let Some(limit) = github_rate_limit::classify(status, headers, body, observed) {
         let mut failure = Failure::new("rate_limited", "rate_limited");
         failure.mark_retryable();
-        failure.set_retry_after(retry_after(headers, observed));
+        failure.set_retry_after(limit.retry_after_seconds(observed));
         return Some(failure);
     }
     Some(match status {
@@ -34,59 +36,15 @@ pub(super) fn refusal(
     })
 }
 
-/// Detect primary, secondary, or content rate-limit signals.
-fn is_rate_limited(status: StatusCode, headers: &HeaderMap, body: &[u8]) -> bool {
-    status == StatusCode::TOO_MANY_REQUESTS
-        || (status == StatusCode::FORBIDDEN
-            && (headers.contains_key("retry-after")
-                || headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0")
-                || rate_limit_message(body)))
-}
-
-/// Only GitHub's decoded message can distinguish a secondary limit from
-/// ordinary permission denial. Other fields may describe unrelated limits.
-fn rate_limit_message(body: &[u8]) -> bool {
-    /// Only the top-level error message affects retry policy.
-    #[derive(serde::Deserialize)]
-    struct ErrorBody {
-        /// Decoded message, which may contain escaped whitespace.
-        message: String,
-    }
-
-    serde_json::from_slice::<ErrorBody>(body)
-        .is_ok_and(|error| error.message.to_ascii_lowercase().contains("rate limit"))
-}
-
-/// Derive the remaining wait from Retry-After or the primary reset time.
-/// For example, a reset sixty seconds before observation means zero wait.
-fn retry_after(headers: &HeaderMap, observed: SystemTime) -> Option<u64> {
-    let now = epoch_seconds(observed);
-    if let Some(value) = headers
-        .get("retry-after")
-        .and_then(|value| value.to_str().ok())
-    {
-        if let Ok(delay) = value.parse::<u64>() {
-            return Some(delay);
-        }
-        if let Ok(date) = httpdate::parse_http_date(value) {
-            return Some(epoch_seconds(date).saturating_sub(now));
-        }
-    }
-    let reset = headers
-        .get("x-ratelimit-reset")?
-        .to_str()
-        .ok()?
-        .parse::<u64>()
-        .ok()?;
-    Some(reset.saturating_sub(now))
-}
-
-/// Round down the observation so a partial second of waiting counts in full.
-fn epoch_seconds(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
+/// Only collect refusal bodies that can change the diagnosis or delay.
+/// A 403 or 429 with no usable Retry-After may describe a primary limit.
+pub(super) fn can_refine(status: StatusCode, headers: &http::HeaderMap, failure: &Failure) -> bool {
+    (status == StatusCode::FORBIDDEN && !failure.retryable)
+        || (matches!(
+            status,
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+        ) && failure.retry_after_seconds.is_none()
+            && headers.contains_key("x-ratelimit-reset"))
 }
 
 /// Retain a preflight refusal if the body cannot refine it by the deadline.
@@ -119,10 +77,8 @@ where
 {
     let status = response.status();
     let headers = response.headers().clone();
-    // A 403 without rate headers is the only refusal whose body can
-    // change its classification. Do not spend the deadline on the others.
     if let Some(failure) = refusal(status, &headers, &[], observed)
-        .filter(|error| status != StatusCode::FORBIDDEN || error.retryable)
+        .filter(|error| !can_refine(status, &headers, error))
     {
         return Err(failure);
     }
@@ -158,7 +114,7 @@ mod tests {
     use http_body_util::Full;
     use hyper::body::Frame;
     use rstest::rstest;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
     use std::{
         convert::Infallible,
         pin::Pin,
@@ -213,6 +169,7 @@ mod tests {
         let response = http::Response::builder()
             .status(429)
             .header("retry-after", hint)
+            .header("x-ratelimit-remaining", "0")
             .header("x-ratelimit-reset", "180")
             .body(Stalled)
             .expect("valid rate-limit headers");
@@ -264,6 +221,29 @@ mod tests {
         assert_eq!(
             failure.write_state, "not_posted",
             "401 did not create a reply"
+        );
+    }
+
+    #[rstest]
+    #[case(403, "tomorrow")]
+    #[case(429, "invalid")]
+    #[tokio::test]
+    async fn reply_refines_primary_reset_from_body(#[case] status: u16, #[case] delay: &str) {
+        let response = http::Response::builder()
+            .status(status)
+            .header("retry-after", delay)
+            .header("x-ratelimit-reset", "180")
+            .body(Full::new(Bytes::from_static(
+                br#"{"message":"API rate limit exceeded"}"#,
+            )))
+            .expect("valid response");
+        let failure = parse_response(response, UNIX_EPOCH)
+            .await
+            .expect_err("primary rate limit is a refusal");
+        assert_eq!(
+            failure.retry_after_seconds,
+            Some(180),
+            "honour primary reset"
         );
     }
 
