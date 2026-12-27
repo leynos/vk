@@ -1,8 +1,8 @@
 //! Preserve authoritative watch refusals across bounded body collection.
 
-use super::{HttpError, MAX_RESPONSE_BODY_BYTES};
+use super::HttpError;
+use crate::bounded_http::{BodyError, collect_bounded};
 use http::Response;
-use http_body_util::{BodyExt, Limited};
 use hyper::body::{Bytes, Incoming};
 use std::time::SystemTime;
 use tokio::time::{Instant, timeout_at};
@@ -14,19 +14,16 @@ pub(super) async fn collect(
     deadline: Instant,
 ) -> Result<Response<Bytes>, HttpError> {
     let (parts, body) = response.into_parts();
-    let limited = Limited::new(body, MAX_RESPONSE_BODY_BYTES);
-    let outcome = timeout_at(deadline, limited.collect()).await;
-    let failure = match outcome {
-        Ok(Ok(data)) => return Ok(Response::from_parts(parts, data.to_bytes())),
-        Ok(Err(error)) if error.is::<http_body_util::LengthLimitError>() => HttpError::BodyTooLarge,
-        Ok(Err(_)) => HttpError::Transport,
+    // A rate refusal is authoritative even when its optional body fails.
+    let fallback =
+        crate::github_rate_limit::classify(parts.status, &parts.headers, &[], SystemTime::now())
+            .map(|_| Response::from_parts(parts.clone(), Bytes::new()));
+    let bounded = collect_bounded(Response::from_parts(parts, body));
+    let failure = match timeout_at(deadline, bounded).await {
+        Ok(Ok(response)) => return Ok(response),
+        Ok(Err(BodyError::TooLarge)) => HttpError::BodyTooLarge,
+        Ok(Err(BodyError::Read(_))) => HttpError::Transport,
         Err(_) => HttpError::Timeout,
     };
-    let limit =
-        crate::github_rate_limit::classify(parts.status, &parts.headers, &[], SystemTime::now());
-    if limit.is_some() {
-        Ok(Response::from_parts(parts, Bytes::new()))
-    } else {
-        Err(failure)
-    }
+    fallback.ok_or(failure)
 }

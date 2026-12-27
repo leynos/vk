@@ -51,6 +51,7 @@ impl Phase {
 #[case::stalled_refusal(Phase::Post, "401 stalled", (3, "authentication_failed"))]
 #[case::preflight_stalled_forbidden(Phase::Preflight, "403 stalled", (3, "permission_denied"))]
 #[case::stalled_forbidden(Phase::Post, "403 stalled", (3, "permission_denied"))]
+#[case::dropped_preflight(Phase::Preflight, "200 truncated", (7, "response_read_failed"))]
 #[case::truncated_forbidden(Phase::Post, "403 truncated", (3, "permission_denied"))]
 #[case::gone(Phase::Post, "410", (4, "target_gone"))]
 #[case::validation(Phase::Post, "422", (1, "rejected"))]

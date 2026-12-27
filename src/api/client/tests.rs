@@ -218,7 +218,7 @@ async fn rate_limit_response_stops_after_one_attempt(
 ) {
     let (client, join, requests) = create_test_server(move |_| async move {
         let body = if body == "oversized" {
-            "x".repeat(super::transport::MAX_RESPONSE_BODY_BYTES + 1)
+            "x".repeat(crate::bounded_http::MAX_RESPONSE_BODY_BYTES + 1)
         } else {
             body.to_owned()
         };

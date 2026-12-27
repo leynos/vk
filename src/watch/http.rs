@@ -10,18 +10,13 @@
 
 use std::time::Duration;
 
+use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
-use hyper_rustls::HttpsConnector;
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use thiserror::Error;
 use tokio::time::{Instant, timeout_at};
 
-/// Largest response body collected for one short request (one MiB).
-pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 /// Deadline for one short request, covering connection and body.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -85,7 +80,7 @@ pub(crate) trait StreamPort {
 /// Production transport: a pooled Hyper client over rustls.
 pub(crate) struct HyperHttp {
     /// Pooled client shared by every watch request.
-    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    client: Pool,
 }
 
 impl HyperHttp {
@@ -95,13 +90,8 @@ impl HyperHttp {
     /// servers use it; the API origin is validated before any request is
     /// built, so production traffic is always `https://`.
     pub(crate) fn new() -> Self {
-        let connector = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
         Self {
-            client: Client::builder(TokioExecutor::new()).build(connector),
+            client: bounded_http::client(None, RetryCancelled::Enabled),
         }
     }
 
