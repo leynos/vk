@@ -16,9 +16,17 @@ async fn resolve_request_spans_are_children_of_resolve_comment() {
     assert!(status.success(), "status: {status:?}, stderr: {stderr}");
     assert!(stdout.is_empty(), "unexpected stdout: {stdout}");
     for request_span in ["post_reply", "thread_lookup", "resolve_thread"] {
-        let scoped_warning = format!("}}:{request_span}:");
+        let scoped_warning = format!(":{request_span}:");
         assert!(
-            stderr.contains(&scoped_warning),
+            stderr
+                .lines()
+                .any(|line| line
+                    .split_once("resolve_comment{")
+                    .is_some_and(|(_, fields)| {
+                        fields
+                            .split_once('}')
+                            .is_some_and(|(_, child)| child.starts_with(&scoped_warning))
+                    })),
             "expected the resolve_comment parent before {scoped_warning}; stderr: {stderr}"
         );
     }

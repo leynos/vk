@@ -203,6 +203,11 @@ GraphQL resolution, retaining the reply route and status or deadline details in
 the diagnostic. If the reply succeeded but resolution could not be confirmed,
 check the thread and retry resolution without `--message` to avoid a duplicate.
 
+For `vk reply`, set the same request deadlines with `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT` or the top-level `http_timeout` and `connect_timeout`
+settings. Command-line options take precedence over the environment, which
+takes precedence over the file. The overall reply deadline still applies.
+
 The global `--transcript PATH` option, also configurable through
 `VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
 as JSON Lines. Each entry contains the request payload and up to 500 characters

@@ -286,23 +286,6 @@ async fn run() -> Result<(), VkError> {
     Ok(())
 }
 
-/// Watch a pull request on the process's own streams, exiting with the
-/// code that classifies the outcome unless the watch was satisfied.
-async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
-    // The handles are left unlocked: an observation spans awaits, and a
-    // held lock would block log events written from other threads.
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    let mut streams = watch::Streams {
-        is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
-        stdout: &mut stdout,
-        stderr: &mut stderr,
-    };
-    let exit_code = watch::run(invocation, &ortho_config::ProcessEnv, &mut streams).await;
-    exit_unless_success(exit_code);
-    Ok(())
-}
-
 /// Report a failed sub-command and exit with the code that classifies it.
 fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkError) -> ! {
     if early_mode.is_watch {

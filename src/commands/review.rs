@@ -9,7 +9,8 @@ use crate::summary::summarize_files;
 use crate::{FetchOptions, ReviewThread, VkError};
 
 /// The selection attached to a resolved pull request.
-pub(super) struct Selection<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Selection<'a> {
     /// Explicit discussion, taking precedence over file restrictions.
     pub comment: Option<u64>,
     /// File restrictions for a normal review.
@@ -20,7 +21,7 @@ pub(super) struct Selection<'a> {
 
 /// Stable reasons for an empty review, independent of wording.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(super) enum Empty {
+pub(crate) enum Empty {
     /// No unresolved threads.
     NoThreads,
     /// No threads match the selected files.
@@ -31,7 +32,7 @@ pub(super) enum Empty {
 
 /// Current review presentation data. A timeline can use a separate projection.
 #[derive(Debug)]
-pub(super) struct Review {
+pub(crate) struct Review {
     /// Count of selected comments by file.
     pub summary: Vec<(String, usize)>,
     /// Most recent reviews by author.
@@ -42,15 +43,67 @@ pub(super) struct Review {
 
 /// The renderer has no selection policy or empty-state inference.
 #[derive(Debug)]
-pub(super) enum Report {
+pub(crate) enum Report {
     /// No selected comments.
     Empty(Empty),
     /// All data needed to render a review.
     Selected(Review),
 }
 
-/// Run the two reads in order. Skip review loading for an empty projection.
-pub(super) async fn load<T, R>(
+/// Selection before reviews are loaded, retaining the reason for no output.
+pub(crate) enum Selected {
+    /// No review data is needed for the selected threads.
+    Empty(Empty),
+    /// Threads selected for the grouped review.
+    Threads(Vec<ReviewThread>),
+}
+
+/// Select threads without network or terminal effects.
+///
+/// # Errors
+///
+/// Returns [`VkError::CommentNotFound`] when an explicit discussion is absent.
+pub(crate) fn select(
+    selection: Selection<'_>,
+    all: Vec<ReviewThread>,
+) -> Result<Selected, VkError> {
+    let selected = match selection.comment {
+        Some(comment_id) => {
+            let thread = thread_for_comment(all, comment_id)
+                .ok_or(VkError::CommentNotFound { comment_id })?;
+            if thread.is_outdated && !selection.show_outdated {
+                return Ok(Selected::Empty(Empty::Outdated));
+            }
+            vec![thread]
+        }
+        None => filter_threads_by_files(all, selection.files),
+    };
+    if selected.is_empty() {
+        let reason = if selection.files.is_empty() {
+            Empty::NoThreads
+        } else {
+            Empty::NoFiles
+        };
+        Ok(Selected::Empty(reason))
+    } else {
+        Ok(Selected::Threads(selected))
+    }
+}
+
+/// Project the shipped grouped review from already selected threads and reviews.
+///
+/// Other crate front ends can reuse this value without parsing terminal output.
+/// The proposed timeline needs its own projection from the underlying full reads.
+pub(crate) fn project(threads: Vec<ReviewThread>, reviews: Vec<PullRequestReview>) -> Report {
+    Report::Selected(Review {
+        summary: summarize_files(&threads),
+        reviews: latest_reviews(reviews),
+        threads,
+    })
+}
+
+/// Run the two reads in order. Skip review loading for an empty selection.
+pub(crate) async fn load<T, R>(
     selection: Selection<'_>,
     threads: impl FnOnce(FetchOptions) -> T,
     reviews: impl FnOnce() -> R,
@@ -65,30 +118,10 @@ where
         include_outdated: explicit || selection.show_outdated,
     })
     .await?;
-    let selected = match selection.comment {
-        Some(comment_id) => {
-            let thread = thread_for_comment(all, comment_id)
-                .ok_or(VkError::CommentNotFound { comment_id })?;
-            if thread.is_outdated && !selection.show_outdated {
-                return Ok(Report::Empty(Empty::Outdated));
-            }
-            vec![thread]
-        }
-        None => filter_threads_by_files(all, selection.files),
-    };
-    if selected.is_empty() {
-        let reason = if selection.files.is_empty() {
-            Empty::NoThreads
-        } else {
-            Empty::NoFiles
-        };
-        return Ok(Report::Empty(reason));
+    match select(selection, all)? {
+        Selected::Empty(reason) => Ok(Report::Empty(reason)),
+        Selected::Threads(threads) => Ok(project(threads, reviews().await?)),
     }
-    Ok(Report::Selected(Review {
-        summary: summarize_files(&selected),
-        reviews: latest_reviews(reviews().await?),
-        threads: selected,
-    }))
 }
 
 #[cfg(test)]

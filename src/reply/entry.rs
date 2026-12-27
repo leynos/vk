@@ -60,9 +60,14 @@ pub(crate) async fn run_reply<E: EnvSource + ScanEnvSource + 'static>(
     let start = (effects.clock.now)();
     let selected = config_path.map(Path::to_path_buf);
     let prefs_env = std::sync::Arc::clone(&env);
-    let load = move |args: &ReplyArgs| preferences(args, selected.as_deref(), prefs_env);
+    let load = move |args: &ReplyArgs| {
+        let merged =
+            preferences::request_timeouts(global, selected.as_deref(), Arc::clone(&prefs_env))?;
+        let prefs = preferences(args, selected.as_deref(), prefs_env)?;
+        Ok((prefs, merged))
+    };
     let early_json = cli.json;
-    let (cli, prefs) = match load_preferences(cli, start, &effects.cancel, load).await {
+    let (cli, prefs, global) = match load_preferences(cli, start, &effects.cancel, load).await {
         Ok(loaded) => loaded,
         Err(error) => return report(early_json, &error, &effects.streams.error),
     };

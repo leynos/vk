@@ -196,7 +196,10 @@ fn report(mode: OutputMode, diagnostic: &Diagnostic, stderr: &mut dyn Write) -> 
 ///
 /// Returns the exit code to use.
 pub(crate) fn startup_failure_exit(mode: EarlyMode, error: &VkError, stderr: &mut dyn Write) -> u8 {
-    let diagnostic = configuration_diagnostic(&error.to_string());
+    let diagnostic = match error {
+        VkError::UnsupportedTimeout => Diagnostic::usage("argument_conflict", error.to_string()),
+        _ => configuration_diagnostic(&error.to_string()),
+    };
     report(
         OutputMode::from_json_flag(mode.wants_json),
         &diagnostic,

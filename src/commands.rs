@@ -18,6 +18,8 @@ use branch::resolve_branch_and_repo;
 use ortho_config::EnvSource;
 use output::{finish_output, write_issue, write_pr};
 use tracing::warn;
+#[cfg(feature = "unstable-rest-resolve")]
+use tracing::{Instrument, debug_span};
 
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
@@ -172,29 +174,22 @@ pub async fn run_issue(
     finish_output(write_issue(&mut std::io::stdout().lock(), &issue))
 }
 
-/// Build resolve options from global and subcommand arguments.
+/// Reject resolve-only option combinations before parsing or authentication.
 ///
-/// The reply message, timeout, and connection timeout are present only when
-/// the `unstable-rest-resolve` feature is enabled.
-fn resolve_options(
-    global: &GlobalArgs,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-) -> resolve::ResolveOptions<'_> {
-    resolve::ResolveOptions {
-        transcript: global.transcript.as_deref(),
-        #[cfg(feature = "unstable-rest-resolve")]
-        rest_endpoint: None,
-        #[cfg(feature = "unstable-rest-resolve")]
-        message,
-        #[cfg(feature = "unstable-rest-resolve")]
-        timeout: Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS)),
-        #[cfg(feature = "unstable-rest-resolve")]
-        connect_timeout: Duration::from_secs(
-            global
-                .connect_timeout
-                .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
-        ),
+/// Keep this private to the command edge: other commands have different
+/// feature and timeout contracts.
+fn validate_resolve_settings(args: &ResolveArgs, global: &GlobalArgs) -> Result<(), VkError> {
+    if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
+        return Err(VkError::ReplyUnavailable);
     }
+    if args
+        .message
+        .as_deref()
+        .is_none_or(|body| body.trim().is_empty())
+    {
+        crate::dispatch::reject_timeouts(global)?;
+    }
+    Ok(())
 }
 
 /// Run the `resolve` command to resolve a pull request comment.
@@ -215,16 +210,7 @@ pub async fn run_resolve(
     cli_token: Option<&str>,
     env: &dyn EnvSource,
 ) -> Result<(), VkError> {
-    if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
-        return Err(VkError::ReplyUnavailable);
-    }
-    if args
-        .message
-        .as_deref()
-        .is_none_or(|body| body.trim().is_empty())
-    {
-        crate::dispatch::reject_timeouts(global)?;
-    }
+    validate_resolve_settings(&args, global)?;
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;
@@ -232,13 +218,8 @@ pub async fn run_resolve(
     if token.is_empty() {
         return Err(VkError::MissingAuth);
     }
-    let options = resolve_options(
-        global,
-        #[cfg(feature = "unstable-rest-resolve")]
-        args.message,
-    );
     #[cfg(feature = "unstable-rest-resolve")]
-    let rest = if options
+    let rest_endpoint = if args
         .message
         .as_deref()
         .is_some_and(|body| !body.trim().is_empty())
@@ -247,21 +228,48 @@ pub async fn run_resolve(
     } else {
         None
     };
-    #[cfg(feature = "unstable-rest-resolve")]
-    let options = resolve::ResolveOptions {
-        rest_endpoint: rest,
-        ..options
-    };
-    resolve::resolve_comment(
+    let gql = build_graphql_client(
         &token,
+        global.transcript.as_deref(),
         &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
-        resolve::CommentRef {
-            repo: &repo,
-            pull_number: number,
-            comment_id,
-        },
-        options,
-    )
+    )?;
+    let reference = resolve::CommentRef {
+        repo: &repo,
+        pull_number: number,
+        comment_id,
+    };
+    #[cfg(feature = "unstable-rest-resolve")]
+    let reply = async move {
+        let Some(body) = args
+            .message
+            .as_deref()
+            .filter(|body| !body.trim().is_empty())
+        else {
+            return Ok(false);
+        };
+        let rest_client = resolve::rest::RestClient::new(
+            &token,
+            rest_endpoint.as_ref().map(Endpoint::as_str),
+            Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS)),
+            Duration::from_secs(
+                global
+                    .connect_timeout
+                    .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECS),
+            ),
+        )?;
+        resolve::rest::post_reply(&rest_client, reference, body)
+            .instrument(debug_span!("post_reply"))
+            .await
+    };
+    #[cfg(not(feature = "unstable-rest-resolve"))]
+    let reply = std::future::ready(Ok(false));
+    // Bound the command future's stack footprint after composing three async effects.
+    Box::pin(resolve::resolve_comment(
+        reference,
+        resolve::graphql::get_thread_id(&gql, reference),
+        reply,
+        async |thread| resolve::graphql::resolve_thread(&gql, thread).await,
+    ))
     .await
 }
 
@@ -282,6 +290,6 @@ fn locale_is_utf8(env: &dyn EnvSource) -> bool {
 
 mod branch;
 mod output;
-mod review;
+pub(crate) mod review;
 #[cfg(test)]
 mod tests;

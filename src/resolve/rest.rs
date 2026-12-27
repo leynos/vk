@@ -21,6 +21,9 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 use tracing::warn;
 
+#[cfg(test)]
+mod tests;
+
 /// GitHub REST client configuration.
 ///
 /// Wraps an [`Octocrab`] instance built from the resolved base URI and the
