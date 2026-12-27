@@ -66,14 +66,24 @@ fn print_reviews_formats_authors_and_states() {
     assert!(out.contains("APPROVED"));
 }
 
+struct BannerAuthor {
+    login: Option<&'static str>,
+    expected: &'static str,
+}
+
+const UNKNOWN: BannerAuthor = BannerAuthor {
+    login: None,
+    expected: "(unknown)",
+};
+
 #[rstest]
-#[case(Some("bob"), "bob", "CHANGES_REQUESTED")]
-#[case(None, "(unknown)", "APPROVED")]
-fn write_review_formats_banner(
-    #[case] login: Option<&str>,
-    #[case] expected_login: &str,
-    #[case] state: &str,
-) {
+#[case(BannerAuthor { login: Some("bob"), expected: "bob" }, "CHANGES_REQUESTED")]
+#[case(UNKNOWN, "APPROVED")]
+fn write_review_formats_banner(#[case] author: BannerAuthor, #[case] state: &str) {
+    let BannerAuthor {
+        login,
+        expected: expected_login,
+    } = author;
     let review = PullRequestReview {
         body: "Nice".into(),
         submitted_at: Some(Utc::now()),
@@ -83,10 +93,13 @@ fn write_review_formats_banner(
     let mut buf = Vec::new();
     write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains(state));
+    assert!(
+        out.contains(expected_login),
+        "missing review author {expected_login}"
+    );
+    assert!(out.contains(state), "missing review state {state}");
     // The review banner must carry the memo icon from `vk::icons`.
-    assert!(out.contains(ICON_REVIEW));
+    assert!(out.contains(ICON_REVIEW), "missing review icon");
 }
 
 #[test]
@@ -105,9 +118,13 @@ fn write_review_collapses_details() {
 }
 
 #[rstest]
-#[case(Some("carol"), "carol")]
-#[case(None, "(unknown)")]
-fn write_comment_body_formats_banner(#[case] login: Option<&str>, #[case] expected_login: &str) {
+#[case(BannerAuthor { login: Some("carol"), expected: "carol" })]
+#[case(UNKNOWN)]
+fn write_comment_body_formats_banner(#[case] author: BannerAuthor) {
+    let BannerAuthor {
+        login,
+        expected: expected_login,
+    } = author;
     let comment = ReviewComment {
         body: "Hi".into(),
         author: login.map(|l| User { login: l.into() }),
@@ -116,10 +133,13 @@ fn write_comment_body_formats_banner(#[case] login: Option<&str>, #[case] expect
     let mut buf = Vec::new();
     write_comment_body(&mut buf, &MadSkin::default(), &comment).expect("write comment");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains("wrote"));
+    assert!(
+        out.contains(expected_login),
+        "missing comment author {expected_login}"
+    );
+    assert!(out.contains("wrote"), "missing attribution");
     // Ensure the banner icon is included in the rendered output.
-    assert!(out.contains(ICON_COMMENT));
+    assert!(out.contains(ICON_COMMENT), "missing comment icon");
 }
 
 #[test]
@@ -136,15 +156,20 @@ fn write_comment_body_collapses_details() {
 }
 
 #[rstest]
-#[case("", "")]
-#[case("a", "a")]
-#[case("a\nb", "a\nb")]
-#[case("a\n\nb", "a\n\nb")]
-#[case("a\n\n\nb", "a\n\nb")]
-#[case("a\n\n\n\nb", "a\n\nb")]
-#[case("a\n\n\nb\n\n\nc", "a\n\nb\n\nc")]
-fn collapse_excessive_newlines_handles_edge_cases(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(collapse_excessive_newlines(input.to_string()), expected);
+#[case(("", ""))]
+#[case(("a", "a"))]
+#[case(("a\nb", "a\nb"))]
+#[case(("a\n\nb", "a\n\nb"))]
+#[case(("a\n\n\nb", "a\n\nb"))]
+#[case(("a\n\n\n\nb", "a\n\nb"))]
+#[case(("a\n\n\nb\n\n\nc", "a\n\nb\n\nc"))]
+fn collapse_excessive_newlines_handles_edge_cases(#[case] example: (&str, &str)) {
+    let (input, expected) = example;
+    assert_eq!(
+        collapse_excessive_newlines(input.to_string()),
+        expected,
+        "collapse runs in {input:?}"
+    );
 }
 
 #[test]
