@@ -15,8 +15,8 @@ use tokio::time::Duration;
 #[case::permission_denied(StatusCode::FORBIDDEN, 1)]
 #[case::not_found(StatusCode::NOT_FOUND, 1)]
 #[case::server_error(StatusCode::BAD_GATEWAY, 6)]
-#[case::last_server_error(StatusCode::from_u16(599).expect("valid 599"), 6)]
-#[case::nonstandard(StatusCode::from_u16(600).expect("valid 600"), 1)]
+#[case::last_server_error(StatusCode::from_u16(599).expect("valid server status"), 6)]
+#[case::extension_status(StatusCode::from_u16(600).expect("valid extension status"), 1)]
 #[tokio::test]
 async fn status_failures_have_bounded_attempt_counts(
     #[case] status: StatusCode,
@@ -40,7 +40,7 @@ async fn status_failures_have_bounded_attempt_counts(
         "wrong number of HTTP requests for {status}"
     );
     assert!(
-        matches!(error, VkError::HttpStatus(..)),
+        matches!(error, GraphQlError::HttpStatus { .. }),
         "completed HTTP failures need a typed status: {error:?}"
     );
     if status == StatusCode::UNAUTHORIZED {
@@ -214,14 +214,8 @@ async fn an_invalid_endpoint_is_not_retried(#[case] endpoint: &str) {
     .await
     .expect("invalid endpoint must fail without entering retry backoff")
     .expect_err("request construction must fail");
-    let VkError::RequestContext { source, .. } = error else {
-        panic!("build failure must have context");
-    };
     assert!(
-        matches!(
-            source.downcast_ref::<TransportFailure>(),
-            Some(TransportFailure::Build(_))
-        ),
+        matches!(error, GraphQlError::RequestBuild { .. }),
         "invalid endpoint must be a permanent build failure"
     );
 }

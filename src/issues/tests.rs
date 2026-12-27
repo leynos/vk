@@ -5,6 +5,7 @@
 //! public API promises. Wire-adapter details are covered by [`super::wire`].
 
 use super::*;
+use crate::MissingResource;
 use crate::test_utils::{TestClient, start_server};
 use serde_json::json;
 
@@ -57,9 +58,10 @@ async fn missing_issue_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
-    );
+    assert!(matches!(
+        result,
+        Err(VkError::ResourceNotFound(MissingResource::Repository))
+    ));
     join.abort();
     let _ = join.await;
 }
@@ -75,9 +77,10 @@ async fn missing_issue_node_returns_a_semantic_error() {
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
-    assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
-    );
+    assert!(matches!(
+        result,
+        Err(VkError::ResourceNotFound(MissingResource::Issue(42)))
+    ));
     join.abort();
     let _ = join.await;
 }
@@ -94,4 +97,38 @@ async fn out_of_range_issue_number_does_not_send_a_request() {
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
     join.abort();
     let _ = join.await;
+}
+
+#[rstest::rstest]
+#[case::absent(json!({"issue":null}), "issue", true)]
+#[case::present(json!({"issue":{}}), "issue", false)]
+#[case::omitted(json!({}), "issue", false)]
+#[case::different_field(json!({"issue":null,"other":null}), "other", false)]
+#[tokio::test]
+async fn not_found_requires_a_matching_null(
+    #[case] repository: serde_json::Value,
+    #[case] field: &str,
+    #[case] absent: bool,
+) {
+    let body = json!({
+        "data":{"repository":repository},
+        "errors":[{"type":"NOT_FOUND","message":"unavailable","path":["repository",field]}]
+    });
+    let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
+    let error = fetch_issue(&client, &repo(), 42)
+        .await
+        .expect_err("errors must reject partial data");
+    join.abort();
+    let _ = join.await;
+    if absent {
+        assert!(
+            matches!(&error, VkError::ResourceNotFound(MissingResource::Partial(resource)) if **resource == MissingResource::Issue(42)),
+            "expected typed issue error, got {error:?}"
+        );
+    } else {
+        assert!(
+            matches!(error, VkError::ApiErrors(_)),
+            "unrelated errors must remain API errors, got {error:?}"
+        );
+    }
 }

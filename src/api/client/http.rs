@@ -1,6 +1,15 @@
 //! HTTP response wrapper used by the GraphQL client.
 
-use http::HeaderMap;
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, HeaderValue, Method, Request, Uri};
+use http_body_util::Full;
+use hyper::body::Bytes;
+use serde_json::Value;
+
+use super::helpers::{BODY_SNIPPET_LEN, snippet};
+use super::types::{Endpoint, GraphQLResponse};
+use crate::api::{GraphQlError, HttpGraphQlDetails};
+use crate::boxed::BoxedStr;
 
 /// The status and body returned by a GraphQL HTTP request.
 #[derive(Debug)]
@@ -11,4 +20,62 @@ pub(super) struct HttpResponse {
     pub(super) headers: HeaderMap,
     /// The response body as text.
     pub(super) body: String,
+}
+
+/// Build a JSON POST while preserving request-construction errors.
+pub(super) fn build_request(
+    endpoint: &Endpoint,
+    headers: &HeaderMap,
+    payload: &Value,
+) -> Result<Request<Full<Bytes>>, Box<dyn std::error::Error + Send + Sync>> {
+    let uri: Uri = endpoint.as_str().parse()?;
+    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
+        return Err("GraphQL endpoint requires an absolute HTTP or HTTPS URI".into());
+    }
+    let body = Bytes::from(serde_json::to_vec(payload)?);
+    let mut request = Request::new(Full::new(body));
+    *request.method_mut() = Method::POST;
+    *request.uri_mut() = uri;
+    let map = request.headers_mut();
+    *map = headers.clone();
+    map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    Ok(request)
+}
+
+/// Preserve a completed non-success status and any GraphQL errors it supplied.
+pub(super) fn http_status_error(response: &HttpResponse) -> GraphQlError {
+    let cause = if response.status == 401 {
+        "authentication failed; check the GitHub token"
+    } else {
+        "GitHub rejected the request"
+    };
+    let (errors, has_data) = GraphQLResponse::error_details(&response.body);
+    let has_errors = !errors.is_empty();
+    let message = if has_errors {
+        let problems = errors
+            .iter()
+            .map(|error| error.message.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let problems = snippet(&problems, BODY_SNIPPET_LEN);
+        if has_data {
+            format!("{cause} | GraphQL errors: {problems} (partial data discarded)")
+        } else {
+            format!(
+                "{cause} | GraphQL errors: {problems} | body snippet: {}",
+                snippet(&response.body, BODY_SNIPPET_LEN)
+            )
+        }
+    } else {
+        format!(
+            "{cause} | body snippet: {}",
+            snippet(&response.body, BODY_SNIPPET_LEN)
+        )
+    };
+    let details = has_errors.then(|| Box::new(HttpGraphQlDetails { errors, has_data }));
+    GraphQlError::HttpStatus {
+        status: response.status,
+        message: message.boxed(),
+        details,
+    }
 }

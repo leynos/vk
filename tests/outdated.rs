@@ -208,3 +208,42 @@ fn pr_outdated_output_cases(#[case] case: PrCase) {
 fn selected_file_output_cases(#[case] case: PrCase) {
     run_case(case);
 }
+
+/// The command must explain that it ignored data even for specialised errors.
+#[rstest]
+#[case::missing("NOT_FOUND", "pull request #1 not found")]
+#[case::limited("RATE_LIMITED", "rate limit")]
+#[tokio::test]
+async fn partial_response_diagnostics(#[case] kind: &str, #[case] expected: &str) {
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let response = serde_json::json!({
+        "data": {"repository": {"pullRequest": null}},
+        "errors": [{"type":kind,"path":["repository","pullRequest"],"message":"unavailable"}]
+    });
+    set_sequential_responder(&handler, vec![response.to_string(); 6]);
+    let output = task::spawn_blocking(move || {
+        let dir = tempfile::tempdir().expect("create config sandbox");
+        isolated_vk_cmd(addr)
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["pr", PR_URL])
+            .output()
+            .expect("run the PR command")
+    })
+    .await
+    .expect("join the command worker");
+    shutdown.shutdown().await;
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "partial data must fail the command"
+    );
+    assert!(
+        diagnostic.contains(expected),
+        "lost the original error: {diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("partial data discarded"),
+        "missing partial data notice: {diagnostic}"
+    );
+}

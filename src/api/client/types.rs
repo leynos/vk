@@ -1,5 +1,6 @@
 //! Types used by the GraphQL client.
 
+use super::super::error::GraphQlProblem;
 use serde::Deserialize;
 
 /// A GitHub API authentication token.
@@ -81,12 +82,34 @@ pub(super) struct GraphQLResponse<T> {
     /// Data returned by the operation, when present.
     pub(super) data: Option<T>,
     /// Errors reported by the GraphQL service, when present.
-    pub(super) errors: Option<Vec<GraphQLError>>,
+    pub(super) errors: Option<Vec<GraphQlProblem>>,
 }
 
-/// An error reported in a GraphQL response.
-#[derive(Debug, Deserialize)]
-pub(super) struct GraphQLError {
-    /// Human-readable error message.
-    pub(super) message: String,
+impl GraphQLResponse<serde_json::Value> {
+    /// Record nulls before discarding partial data, including indexed paths.
+    pub(super) fn take_problems(&mut self) -> Vec<GraphQlProblem> {
+        let mut problems = self.errors.take().unwrap_or_default();
+        for problem in &mut problems {
+            problem.path_is_null = self
+                .data
+                .as_ref()
+                .zip(problem.path.as_deref())
+                .and_then(|(data, path)| {
+                    path.iter().try_fold(data, |node, segment| match segment {
+                        serde_json::Value::String(key) => node.get(key),
+                        index => node.get(usize::try_from(index.as_u64()?).ok()?),
+                    })
+                })
+                .is_some_and(serde_json::Value::is_null);
+        }
+        problems
+    }
+
+    /// Error statuses can have an empty or non-GraphQL body.
+    pub(super) fn error_details(body: &str) -> (Vec<GraphQlProblem>, bool) {
+        match serde_json::from_str::<Self>(body) {
+            Ok(mut response) => (response.take_problems(), response.data.is_some()),
+            Err(_) => (Vec::new(), false),
+        }
+    }
 }

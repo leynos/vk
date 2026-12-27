@@ -39,11 +39,14 @@ primary, secondary or unspecified and includes a known delay. `Retry-After`
 applies to any limit; only a primary limit uses the reset timestamp. Wait for
 that delay before repeating the command. A bad token produces an immediate
 authentication error; a missing GraphQL resource reports HTTP 404 promptly. An
-HTTP 403 waits at most 250 ms for a body-only rate-limit signal. If the body
-stalls, the error reports incomplete classification and does not guess a retry.
-`vk reply` stops after a rate-limited write and reports its retry delay. For a
-GraphQL read, HTTP 5xx with `Retry-After` observes the same wait budget; an
-excessive wait is shown in the error instead of triggering an early retry.
+Other HTTP 4xx errors wait at most 250 ms for a completed body. If it contains
+GraphQL errors, `vk` reports their message and whether partial data was
+discarded, without displaying the partial data. HTTP 403 uses that window for a
+body-only rate-limit signal. If the body stalls, the error reports incomplete
+classification and does not guess a retry. `vk reply` stops after a
+rate-limited write and reports its retry delay. For a GraphQL read, HTTP 5xx
+with `Retry-After` observes the same wait budget; an excessive wait is shown in
+the error instead of triggering an early retry.
 
 ## Configure default values
 
@@ -140,10 +143,12 @@ You can also provide a full GitHub issue URL:
 vk issue https://github.com/leynos/vk/issues/42
 ```
 
-If the repository or issue does not exist, `vk issue` reports
-`issue #N not found`, where `N` is the requested number. Issue numbers must fit
-GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
-the request is sent.
+If the repository does not exist or is not visible, `vk issue` reports
+`repository not found`. If the issue is absent, it reports
+`issue #N not found`, where `N` is the requested number. Pull request commands
+similarly report `pull request #N not found` for an absent pull request. Issue
+numbers must fit GraphQL's signed 32-bit `Int` range; an out-of-range number is
+rejected before the request is sent.
 
 ## Focus on one discussion
 

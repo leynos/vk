@@ -6,9 +6,8 @@
 //! call into [`GraphQLClient`]. The mapping returns the parent module's
 //! [`Issue`] domain type, so no generated type escapes this submodule.
 
-use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
-use crate::{GraphQLClient, VkError};
+use crate::{GraphQLClient, MissingResource, VkError};
 use graphql_client::GraphQLQuery;
 
 use super::Issue;
@@ -36,10 +35,8 @@ pub(super) fn issue_from_response(
     data: issue_query::ResponseData,
     number: u64,
 ) -> Result<Issue, VkError> {
-    let issue = data
-        .repository
-        .and_then(|repository| repository.issue)
-        .ok_or_else(|| VkError::BadResponse(format!("issue #{number} not found").boxed()))?;
+    let repository = data.repository.ok_or(MissingResource::Repository)?;
+    let issue = repository.issue.ok_or(MissingResource::Issue(number))?;
     Ok(Issue {
         title: issue.title,
         body: issue.body,
@@ -68,7 +65,10 @@ pub(super) async fn fetch_issue(
     number: u64,
 ) -> Result<Issue, VkError> {
     let variables = issue_variables(repo, number)?;
-    let data = client.run_operation::<IssueQuery>(variables).await?;
+    let data = client
+        .run_operation::<IssueQuery>(variables)
+        .await
+        .map_err(|error| MissingResource::Issue(number).classify(error))?;
     issue_from_response(data, number)
 }
 
@@ -137,9 +137,10 @@ mod tests {
 
         let error = issue_from_response(data, 42).expect_err("missing issue");
 
-        assert!(
-            matches!(error, VkError::BadResponse(message) if message.as_ref() == "issue #42 not found")
-        );
+        assert!(matches!(
+            error,
+            VkError::ResourceNotFound(MissingResource::Repository)
+        ));
     }
 
     #[test]
@@ -150,8 +151,9 @@ mod tests {
 
         let error = issue_from_response(data, 42).expect_err("missing issue node");
 
-        assert!(
-            matches!(error, VkError::BadResponse(message) if message.as_ref() == "issue #42 not found")
-        );
+        assert!(matches!(
+            error,
+            VkError::ResourceNotFound(MissingResource::Issue(42))
+        ));
     }
 }

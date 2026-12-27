@@ -444,13 +444,13 @@ global recorder itself.
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
 transcripts, non-2xx classification, and the retry loop using `backon` delays;
-the transport only executes one HTTP attempt and maps typed transport failures
-into `VkError::RequestContext`. The parser in
-`src/api/client/operation_kind.rs` permits retries only for a matched named
-query; unknown operations use a single attempt. Ordinary completed HTTP status
-failures use numeric `VkError::HttpStatus`. A rate limit or HTTP 5xx with a
-server-directed wait retains the numeric status in a typed source under
-`VkError::RequestContext`; the latter is a server refusal, not a rate limit.
+the transport only executes one HTTP attempt and returns typed `GraphQlError`
+failures. The parser in `src/api/client/operation_kind.rs` permits retries only
+for a matched named query; unknown operations use a single attempt. Ordinary
+completed HTTP status failures retain a numeric status in
+`GraphQlError::HttpStatus`. A rate limit or HTTP 5xx with a server-directed
+wait retains the numeric status in a distinct typed `GraphQlError` variant. The
+command adapter preserves its established `VkError::RequestContext` diagnostic.
 
 The GraphQL pool disables Hyper's implicit cancelled-request replay. The
 client's operation-aware loop is the only owner of GraphQL retries, so a
@@ -466,16 +466,19 @@ The transport's private context and collection helpers are only composed by one
 transport attempt. Do not call them from `GraphQLClient`: it retains ownership
 of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
 and headers before body collection consumes the response; it is used only to
-classify that attempt's incomplete body. `ServerRetryAfter` carries a 5xx
-status and wait from the response boundary to the GraphQL retry loop. Other
-adapters retain their own wait policy.
+classify that attempt's incomplete body. `GraphQlError::ServerRetryAfter`
+carries a 5xx status and wait from the response boundary to the GraphQL retry
+loop. Other adapters retain their own wait policy.
 
-The transport rejects non-HTTP schemes before connecting. It reports HTTP 4xx
-failures from headers except for 403 and 429, where rate-limit classification
-may need the body. For a 401 response, if its `Content-Length` already exceeds
-the collection cap, the diagnostic names both authentication and the advertised
-size limit. An unknown chunked body size cannot be established without delaying
-that permanent status.
+The transport rejects non-HTTP schemes before connecting. It reports HTTP 401
+from headers and gives other ordinary 4xx bodies at most 250 ms to supply
+structured GraphQL problems. A completed 4xx response keeps its status; the
+client omits the raw body excerpt if partial data was discarded. HTTP 403 uses
+the same window to classify a body-only limit, without guessing a retry when
+the body is unavailable. For a 401 response, if its `Content-Length` already
+exceeds the collection cap, the diagnostic names both authentication and the
+advertised size limit. An unknown chunked body size cannot be established
+without delaying that permanent status.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
@@ -519,6 +522,26 @@ fails. It caps a traversal at 1,000 pages. The crate-visible `CursorHistory` is
 the single owner of cursor cycle detection: typed GraphQL paginators seed it
 with the request's initial cursor and record each returned cursor before a
 follow-up request. Only typed GraphQL paginators may use this history.
+
+The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
+and pagination errors stay typed through retry classification;
+`src/graphql_error_adapter.rs` is the sole conversion to command diagnostics.
+Its private `body_error` helper maps only GraphQL body-read and body-limit
+failures into the command's transport source; other adapters do not call it.
+Its private `contextual_error` and `server_wait_error` helpers construct
+request-context diagnostics only; GraphQL policy and retries stay in the
+client, and other adapters keep their own error conversions. The core owns
+`PageInfo`, `CursorHistory`, and `PaginationError` together. Feature adapters
+map nullable repository, pull request, and issue nodes to `MissingResource`
+before domain mapping, so a null node is not presented as a Serde failure. New
+GraphQL callers should preserve each `GraphQlProblem`'s type, message, path,
+and extensions rather than flattening them in the core. Rate-limit responses
+retain the same structured problems and partial-data flag. Only a single
+`NOT_FOUND` problem pointing to an explicitly null requested resource becomes a
+missing-resource error. Paginated review adapters use `PageFailure` to keep the
+original error until the adapter can supply the requested pull request number.
+The command reports discarded partial data alongside rate limits and missing
+resources. Rate-limit diagnostics omit the body snippet in that case.
 
 A traversal that a test needs to drive page by page is generic over a narrow
 fetcher trait defined in the same `wire` submodule. The trait's method takes

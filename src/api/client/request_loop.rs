@@ -10,10 +10,8 @@ use tracing::warn;
 use super::GraphQLClient;
 use super::metrics::record_retry;
 use super::operation_kind::is_read_query;
-use crate::VkError;
-use crate::api::client::ServerRetryAfter;
+use crate::api::GraphQlError;
 use crate::api::retry::{build_retry_builder, should_retry};
-use crate::github_rate_limit::RateLimitError;
 
 /// Whether the response supplied a wait for a rate limit or HTTP 503.
 enum ServerWait {
@@ -25,23 +23,18 @@ enum ServerWait {
     Unspecified,
 }
 
-/// Distinguish a bounded server delay from an unqualified rate limit.
-fn server_wait(error: &VkError) -> ServerWait {
-    let VkError::RequestContext { source, .. } = error else {
-        return ServerWait::NotDirected;
-    };
-    if let Some(refusal) = source.downcast_ref::<ServerRetryAfter>() {
-        return ServerWait::Known(refusal.retry_after);
+/// Use typed server instructions without treating HTTP 503 as a rate limit.
+fn server_wait(error: &GraphQlError) -> ServerWait {
+    match error {
+        GraphQlError::ServerRetryAfter { retry_after, .. } => ServerWait::Known(*retry_after),
+        GraphQlError::RateLimit {
+            retry_after_seconds,
+            ..
+        } => retry_after_seconds.map_or(ServerWait::Unspecified, |seconds| {
+            ServerWait::Known(Duration::from_secs(seconds))
+        }),
+        _ => ServerWait::NotDirected,
     }
-    source
-        .downcast_ref::<RateLimitError>()
-        .map_or(ServerWait::NotDirected, |limit| {
-            limit
-                .retry_after_seconds
-                .map_or(ServerWait::Unspecified, |seconds| {
-                    ServerWait::Known(Duration::from_secs(seconds))
-                })
-        })
 }
 
 /// Choose one retry delay without performing a request or sleeping.
@@ -49,7 +42,7 @@ fn server_wait(error: &VkError) -> ServerWait {
 /// For example, a two-second server hint within a thirty-second budget
 /// consumes two seconds of the rate-wait allowance.
 fn next_delay(
-    error: &VkError,
+    error: &GraphQlError,
     backoff_delay: Duration,
     server_wait_used: &mut Duration,
     wait_budget: Duration,
@@ -77,12 +70,12 @@ impl GraphQLClient {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] if the request, response or retry budget fails.
+    /// Returns a [`GraphQlError`] if the request, response or retry budget fails.
     pub(super) async fn run_payload<T>(
         &self,
         payload: &Value,
         operation: &str,
-    ) -> Result<T, VkError>
+    ) -> Result<T, GraphQlError>
     where
         T: DeserializeOwned,
     {
