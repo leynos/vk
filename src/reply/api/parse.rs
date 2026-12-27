@@ -165,40 +165,26 @@ mod ownership {
     const OWNER: &str = "https://api.github.com/repos/acme/widgets/issues/123";
 
     #[rstest]
-    #[case("html_url", LINK, "github.com", "example.net", "unexpected_target_url")]
-    #[case("html_url", LINK, "4002", "4003", "unexpected_target_url")]
-    #[case(
-        "html_url",
-        LINK,
-        "issuecomment-",
-        "discussion_r",
-        "unexpected_target_url"
-    )]
-    #[case("html_url", LINK, "widgets", "gadgets", "unexpected_target_url")]
-    #[case("html_url", LINK, "123", "124", "unexpected_target_url")]
-    #[case("issue_url", OWNER, "api.github.com", "example.net", "target_mismatch")]
-    #[case("issue_url", OWNER, "issues", "pulls", "target_mismatch")]
-    #[case("issue_url", OWNER, "widgets", "gadgets", "target_mismatch")]
-    #[case("issue_url", OWNER, "https:", "http:", "target_mismatch")]
-    #[case("issue_url", OWNER, "123", "123?query", "target_mismatch")]
-    #[case("issue_url", OWNER, "123", "123#anchor", "target_mismatch")]
+    #[case("html_url", "github.com", "example.net", "unexpected_target_url")]
+    #[case("html_url", "4002", "4003", "unexpected_target_url")]
+    #[case("html_url", "issuecomment-", "discussion_r", "unexpected_target_url")]
+    #[case("html_url", "widgets", "gadgets", "unexpected_target_url")]
+    #[case("html_url", "123", "124", "unexpected_target_url")]
+    #[case("issue_url", "api.github.com", "example.net", "target_mismatch")]
+    #[case("issue_url", "issues", "pulls", "target_mismatch")]
+    #[case("issue_url", "widgets", "gadgets", "target_mismatch")]
+    #[case("issue_url", "https:", "http:", "target_mismatch")]
+    #[case("issue_url", "123", "123?query", "target_mismatch")]
+    #[case("issue_url", "123", "123#anchor", "target_mismatch")]
+    #[case("issue_url", "api.github.com", "api.github.com:444", "target_mismatch")]
     #[case(
         "issue_url",
-        OWNER,
-        "api.github.com",
-        "api.github.com:444",
-        "target_mismatch"
-    )]
-    #[case(
-        "issue_url",
-        OWNER,
         "api.github.com",
         "user@api.github.com",
         "target_mismatch"
     )]
     fn rejects_inconsistent_ownership(
         #[case] field: &str,
-        #[case] original: &str,
         #[case] from: &str,
         #[case] to: &str,
         #[case] code: &str,
@@ -210,9 +196,15 @@ mod ownership {
             parse_comment(&value, &reference).is_ok(),
             "baseline must be valid"
         );
-        *value
+        let url = value
             .get_mut(field)
-            .expect("fixture must contain the requested field") = json!(original.replace(from, to));
+            .expect("fixture must contain the requested field");
+        let original = url.as_str().expect("the ownership field must be a URL");
+        assert!(
+            original.contains(from),
+            "missing mutation target {from} in {field}"
+        );
+        *url = json!(original.replace(from, to));
         let Err(error) = parse_comment(&value, &reference) else {
             panic!("accepted inconsistent {field} with {to}");
         };
