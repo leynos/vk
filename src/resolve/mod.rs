@@ -133,20 +133,29 @@ pub async fn resolve_comment(
     } = options;
     #[cfg(not(feature = "unstable-rest-resolve"))]
     let ResolveOptions { transcript } = options;
-    #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
-        rest::post_reply(&rest_client, reference, body)
-            .instrument(debug_span!("post_reply"))
-            .await?;
-    }
-
     let gql = build_graphql_client(token, transcript)?;
     let thread_id = graphql::get_thread_id(&gql, reference)
         .instrument(debug_span!("thread_lookup"))
         .await?;
-    graphql::resolve_thread(&gql, &thread_id)
+    #[cfg(feature = "unstable-rest-resolve")]
+    let posted = if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
+        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+        rest::post_reply(&rest_client, reference, body)
+            .instrument(debug_span!("post_reply"))
+            .await?
+    } else {
+        false
+    };
+
+    let result = graphql::resolve_thread(&gql, &thread_id)
         .instrument(debug_span!("resolve_thread"))
-        .await?;
-    Ok(())
+        .await;
+    #[cfg(feature = "unstable-rest-resolve")]
+    if posted {
+        return result.map_err(|error| VkError::RequestContext {
+            context: "reply posted but resolution unconfirmed. Check the thread before retrying without --message".into(),
+            source: Box::new(error),
+        });
+    }
+    result
 }
