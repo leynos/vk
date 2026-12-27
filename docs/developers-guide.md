@@ -497,6 +497,23 @@ that flag cannot select individual consumers.
 
 ### GraphQL transport
 
+[ADR 0008](adrs/adr-0008-classify-github-rate-limits-once.md) assigns shared
+rate-limit detection to `src/github_rate_limit.rs`. Its `limit_kind` function
+uses the status, headers and bounded body. Use it when only the presence or
+kind of a refusal matters, including watch body collection failures. The
+`classify` function also takes the observation time to interpret HTTP dates.
+Watch uses its budget clock to settle the response and schedule a pause. The
+reply adapter reports a refusal without replaying the write. The GraphQL
+adapter passes typed failures to its own retry policy.
+
+[ADR 0009](adrs/adr-0009-bound-graphql-read-retries.md) limits replay to
+eligible reads. The direct `graphql-parser` dependency parses the document so
+that operation selection can distinguish a named query from a mutation.
+`request_loop::next_delay` decides whether the delay fits the remaining
+allowance. The loop charges late wake-ups against server-directed waits. Use
+Tokio's paused runtime and `advance` to test elapsed time and sleeps together
+without waiting for a real timer.
+
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request

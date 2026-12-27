@@ -306,12 +306,19 @@ The internal `request_loop::next_delay` helper owns the pure delay and
 wait-budget decision for this GraphQL query loop. The loop alone records
 retries and sleeps; other adapters retain their own retry rules.
 
+Watch uses the clock held by its budget for absolute response dates. Only the
+API adapter calls `Budget::observed_at` to settle HTTP and refused stream
+responses. Refusal checks without a delay use `github_rate_limit::limit_kind`
+to avoid reading a clock. The shared classifier adds timing information only
+when a consumer supplies an observation time.
+
 The HTTP transport receives a wall-time function for absolute reset headers.
 Both completed and interrupted bodies use this source. Request deadlines, retry
 sleeps and elapsed measurements use the Tokio runtime clock, so a paused test
 runtime controls monotonic time without coupling the GraphQL client to the
-watch session. The pure budget calculation receives durations and never reads a
-clock.
+watch session. The request loop alone uses `wait_for_retry` to charge scheduler
+overshoot on directed waits. The pure budget calculation receives durations and
+never reads a clock.
 
 Typed transport causes distinguish request construction, connection, timeout,
 body limit and body-read failures. A query retries connection, timeout and

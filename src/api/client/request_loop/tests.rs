@@ -95,3 +95,27 @@ async fn reset_delay_uses_the_injected_observation_time() {
         "an excessive wait must stop the read"
     );
 }
+
+/// Poll the timer before advancing virtual time so the wake-up is deliberately late.
+#[rstest::rstest]
+#[case::server(true, 3)]
+#[case::ordinary(false, 2)]
+#[tokio::test(start_paused = true)]
+async fn only_server_waits_charge_late_wakeups(#[case] directed: bool, #[case] expected: u64) {
+    let mut used = Duration::from_secs(2);
+    {
+        let wait = super::wait_for_retry(Duration::from_secs(2), directed, &mut used);
+        tokio::pin!(wait);
+        assert!(
+            futures::poll!(&mut wait).is_pending(),
+            "the retry must first sleep"
+        );
+        tokio::time::advance(Duration::from_secs(3)).await;
+        wait.await;
+    }
+    assert_eq!(
+        used,
+        Duration::from_secs(expected),
+        "only a directed wait consumes overshoot"
+    );
+}

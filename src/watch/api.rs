@@ -14,7 +14,7 @@ use tracing::Instrument;
 use url::{Host, Url};
 
 use super::budget::{
-    Account, Bucket, Budget, Deferral, Family, RateReport, Reservation, rate_report,
+    Account, Bucket, Budget, Deferral, Family, RateReport, Reservation, rate_report_at,
 };
 use super::http::{HttpError, HttpPort, Opened, StreamPort};
 use super::telemetry::{self, RequestRecord};
@@ -301,7 +301,10 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             Err(error) => (error.as_str(), None),
         };
         record.finish(ended, status);
-        let report = outcome.as_ref().ok().map(rate_report);
+        let report = outcome
+            .as_ref()
+            .ok()
+            .map(|response| rate_report_at(response, self.budget.observed_at()));
         self.settle(reservation, report.as_ref(), family.as_str());
         Ok(outcome?)
     }
@@ -379,7 +382,8 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
         let (report, ended, status) = match &outcome {
             Ok(Opened::Refused(response)) => {
                 let status = Some(response.status().as_u16());
-                (Some(rate_report(response)), "response", status)
+                let report = rate_report_at(response, self.budget.observed_at());
+                (Some(report), "response", status)
             }
             Ok(Opened::Stream(_)) => (None, "stream", None),
             Err(error) => (None, error.as_str(), None),
