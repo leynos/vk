@@ -15,6 +15,8 @@ use tokio::time::Duration;
 #[case::permission_denied(StatusCode::FORBIDDEN, 1)]
 #[case::not_found(StatusCode::NOT_FOUND, 1)]
 #[case::server_error(StatusCode::BAD_GATEWAY, 6)]
+#[case::last_server_error(StatusCode::from_u16(599).expect("valid 599"), 6)]
+#[case::nonstandard(StatusCode::from_u16(600).expect("valid 600"), 1)]
 #[tokio::test]
 async fn status_failures_have_bounded_attempt_counts(
     #[case] status: StatusCode,

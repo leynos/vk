@@ -88,7 +88,7 @@ pub fn should_retry(err: &VkError) -> bool {
                     )
             )
         ),
-        VkError::HttpStatus(status, _) => *status >= 500,
+        VkError::HttpStatus(status, _) => (500..600).contains(status),
         VkError::EmptyResponse { .. } => true,
         VkError::BadResponseSerde {
             status, snippet, ..
@@ -99,9 +99,13 @@ pub fn should_retry(err: &VkError) -> bool {
 
 /// Determine whether a deserialization error looks transient.
 ///
-/// HTML bodies or 5xx/429 responses are treated as retryable.
+/// Standard HTML responses and 5xx/429 responses are retryable.
 fn is_transient_serde_error(status: u16, snippet: &str) -> bool {
-    status >= 500 || status == 429 || snippet.trim_start().starts_with('<')
+    match status {
+        429 | 500..=599 => true,
+        600.. => false,
+        _ => snippet.trim_start().starts_with('<'),
+    }
 }
 
 #[cfg(test)]
@@ -208,6 +212,9 @@ mod tests {
 
     #[rstest]
     #[case(500, "{}", true)]
+    #[case(599, "{}", true)]
+    #[case(600, "{}", false)]
+    #[case(600, "<html>", false)]
     #[case(429, "{}", true)]
     #[case(400, "<html>", true)]
     #[case(400, "{\"error\":\"nope\"}", false)]
