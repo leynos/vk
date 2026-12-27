@@ -117,8 +117,14 @@ target runs the issue and reply examples against a clean Rentaneko checkout at
 `RENTANEKO_REV` in the Makefile. Follow the
 [checkout and dependency preparation steps](vk-end-to-end-testing-guide.md#check-the-pinned-simulator-integration)
 before running the offline builds. They use each project's own target
-directory. Keep the Rentaneko revision and its Simulacat Core lockfile pin
-together when updating the examples.
+directory. The target uses `jq` to select the executable from Cargo's JSON
+build messages. This honours the configured target directory and target triple
+without guessing a binary path. A failed build or missing or ambiguous
+executable stops the simulation. Run `bash tests/rentaneko-target.sh` to
+exercise the recipe with a stand-in Cargo and a custom target directory.
+
+Keep the Rentaneko revision and its Simulacat Core lockfile pin together when
+updating the examples.
 
 The regular suite runs `tests/command_bdd.rs` without that checkout. Its
 `operations::check` helper belongs to the command scenarios. It compares
@@ -1080,6 +1086,14 @@ errors distinct from size violations. A watch event stream remains an
 incremental reader with its own frame limits.
 
 ### Authenticated API destinations
+
+`src/dispatch.rs` is the command composition boundary. Its exhaustive match
+selects each command once, so adding a `Commands` variant requires an explicit
+runner arm. The `personal` closure loads personal configuration only after a
+command that uses it is selected; `context`, `watch`, and `reply` follow their
+own credential paths. Keep endpoint selection and command-specific validation
+inside the selected arm or its runner so unrelated commands do not read those
+settings.
 
 The command dispatcher supplies the environment for configuration and command
 assembly. Only the selected command reads its endpoint overrides. Pass a

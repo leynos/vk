@@ -328,6 +328,9 @@ count as well.
 
 ```rust
 use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use http_body_util::Full;
+use hyper::{Request, body::Bytes};
+use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 
 #[tokio::test]
 async fn records_graphql_requests() {
@@ -335,8 +338,21 @@ async fn records_graphql_requests() {
         ScriptedReply::json(200, r#"{"data":{}}"#),
     ])
     .expect("start loopback server");
-    // Construct the client under test with server.url() as its endpoint.
-    assert_eq!(server.hits(), 0, "no request was sent yet");
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+    let request = Request::builder()
+        .method("POST")
+        .uri(server.url())
+        .body(Full::new(Bytes::from_static(
+            br#"{"operationName":"Example","variables":{"number":7}}"#,
+        )))
+        .expect("build request");
+    let response = client.request(request).await.expect("send request");
+    assert_eq!(response.status(), 200, "scripted response status");
+    assert_eq!(server.hits(), 1, "one request was sent");
+    let recorded = server.requests();
+    assert_eq!(recorded.len(), 1, "one request was recorded");
+    assert_eq!(recorded[0]["operationName"], "Example", "operation was captured");
+    assert_eq!(recorded[0]["variables"]["number"], 7, "variables were captured");
     server.shutdown().await;
 }
 ```

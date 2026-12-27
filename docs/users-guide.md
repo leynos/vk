@@ -137,10 +137,10 @@ The review summary shows the latest review from each author, read across every
 page GitHub returns. Without a fragment, an empty filtered list makes `vk`
 report the empty state and return before reading reviews. A missing
 `#discussion_r<ID>` target instead exits with status 3. A pull request whose
-threads are all resolved therefore shows no review summary, unless you name one
-of its discussions with a fragment. The summary is not the pull request's
-review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in force until
-that author submits a later decisive review or the review is dismissed, so the
+threads are all resolved therefore shows no review summary, unless a fragment
+selects one of its discussions. The summary is not the pull request's review
+decision: GitHub keeps an earlier `CHANGES_REQUESTED` in force until that
+author submits a later decisive review or the review is dismissed, so the
 newest review can be `COMMENTED` while the decision is still
 `CHANGES_REQUESTED`. `vk` does not fetch or display `reviewDecision`, so read
 the per-author states together rather than treating the summary as a merge
