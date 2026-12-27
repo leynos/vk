@@ -379,9 +379,7 @@ impl Github {
             _ => return response(404, &json!({})),
         };
         let mut stored = comment(6001, login, root, body);
-        if self.case == "another pull" {
-            stored = model::other_pull(stored);
-        }
+        stored = model::post_ownership(stored, &self.case);
         if let Some(url) = self.case.strip_prefix("recovery ")
             && let Some(fields) = stored.as_object_mut()
         {

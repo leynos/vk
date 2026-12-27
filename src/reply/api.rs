@@ -289,6 +289,9 @@ impl ReplyApi for ReplyHttpApi {
 
 /// Only report a recovery link tied to the intended discussion and returned ID.
 fn recovery_url(value: &Value, reference: &Reference, number: u64) -> Option<String> {
+    if parse::owner_number(value, reference).ok()? != number {
+        return None;
+    }
     let url = string_field(value, "html_url")?;
     let parsed = super::parse_reference(&url, None.into()).ok()?;
     let same_target = parsed

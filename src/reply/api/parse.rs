@@ -45,7 +45,7 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
 }
 
 /// Verify the API owner URL against the repository and comment family.
-fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
+pub(super) fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
     let owner_url = if reference.kind == CommentKind::Issue {
         "issue_url"
     } else {
@@ -171,6 +171,13 @@ mod ownership {
     #[case("html_url", "widgets", "gadgets", "unexpected_target_url")]
     #[case("html_url", "123", "124", "unexpected_target_url")]
     #[case("issue_url", "api.github.com", "example.net", "target_mismatch")]
+    #[case("issue_url", "repos", "projects", "target_mismatch")]
+    #[case(
+        "issue_url",
+        "api.github.com",
+        ":secret@api.github.com",
+        "target_mismatch"
+    )]
     #[case("issue_url", "issues", "pulls", "target_mismatch")]
     #[case("issue_url", "widgets", "gadgets", "target_mismatch")]
     #[case("issue_url", "https:", "http:", "target_mismatch")]
