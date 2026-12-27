@@ -28,7 +28,11 @@ fn lease(id: &str, expires: i64) -> Lease {
 
 /// Receipt for a one-unit reservation made by these tests.
 fn receipt(id: &str) -> LeaseReceipt<'_> {
-    LeaseReceipt { id, cost: 1 }
+    LeaseReceipt {
+        id,
+        cost: 1,
+        charged_window: Some(at(3600)),
+    }
 }
 
 /// A response reporting `remaining` of 5,000 in the window ending at 3,600.

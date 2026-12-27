@@ -20,6 +20,7 @@ use chrono::{DateTime, Utc};
 
 pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
+#[cfg(test)]
 pub(crate) use headers::Pause;
 pub(crate) use headers::{RateReport, is_rate_limited, rate_report};
 pub(crate) use store::{LedgerStore, StoreError};
@@ -107,8 +108,10 @@ pub(crate) struct Reservation {
     key: String,
     /// Identifies the reservation within that allowance.
     lease_id: String,
-    /// Cost already charged if the ledger retires this lease before settlement.
+    /// Estimated cost, charged at expiry only if its balance survives.
     reserved_cost: u32,
+    /// Reset boundary of the balance that could pay the expired estimate.
+    charged_window: Option<DateTime<Utc>>,
 }
 
 /// A future that borrows its budget.
@@ -163,6 +166,7 @@ pub(crate) mod fake {
                     key: String::new(),
                     lease_id,
                     reserved_cost: 1,
+                    charged_window: None,
                 })
             })
         }

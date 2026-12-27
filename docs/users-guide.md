@@ -400,7 +400,9 @@ reach GitHub. Check local configuration before retrying.
 
 If a quota pause outlasts the deadline, the diagnostic includes the earliest
 known retry time in UTC. JSON uses an RFC 3339 timestamp in `retry_after` and
-omits the field when the retry time is unknown.
+omits the field when the retry time is unknown. For an authentication rate
+limit without a usable delay, `watch` uses a 60-second local cooldown and
+includes its end time if the watch times out.
 
 ### Watch only the required checks
 

@@ -269,6 +269,16 @@ mod tests {
         AuthError::Deferred(crate::watch::budget::Deferral{reason:DeferralReason::Reserve,until:None}),
         FetchFailure::Deferred(crate::watch::budget::Deferral{reason:DeferralReason::Reserve,until:None})
     )]
+    #[case::fallback_cooldown(
+        AuthError::Deferred(crate::watch::budget::Deferral{
+            reason:DeferralReason::Cooldown,
+            until:Some(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH + chrono::Duration::seconds(60))
+        }),
+        FetchFailure::Deferred(crate::watch::budget::Deferral{
+            reason:DeferralReason::Cooldown,
+            until:Some(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH + chrono::Duration::seconds(60))
+        })
+    )]
     #[tokio::test]
     async fn a_failed_renewal_fails_the_read(
         #[case] error: AuthError,

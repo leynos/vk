@@ -19,7 +19,7 @@ use serde_json::json;
 use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::fs_access::{PrivateFileError, read_private_file};
 use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::budget::{Deferral, DeferralReason, Pause, rate_report};
+use crate::watch::budget::{Deferral, DeferralReason, rate_report};
 use crate::watch::clock::Clock;
 use crate::watch::http::{HttpError, HttpPort};
 
@@ -165,15 +165,11 @@ fn classify(
         ApiError::Deferred(deferral) => AuthError::Deferred(deferral),
     })?;
     let report = rate_report(&response);
-    match report.pause {
-        Some(Pause::Unspecified) => return Err(AuthError::Unavailable),
-        Some(_) => {
-            return Err(AuthError::Deferred(Deferral {
-                reason: DeferralReason::Cooldown,
-                until: report.cooldown_until(now),
-            }));
-        }
-        None => {}
+    if report.pause.is_some() {
+        return Err(AuthError::Deferred(Deferral {
+            reason: DeferralReason::Cooldown,
+            until: report.cooldown_until(now),
+        }));
     }
     match response.status() {
         status if status.is_success() => Ok(response),

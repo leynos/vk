@@ -34,12 +34,14 @@ pub(crate) struct Lease {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
-/// The original charge a settled request reserved, even after lease expiry.
+/// The original estimate and its window, retained by the sending process.
 pub(crate) struct LeaseReceipt<'a> {
     /// Identifier of the lease to remove when it remains live.
     pub(crate) id: &'a str,
-    /// Cost already charged if the lease was retired before settlement.
+    /// Estimated cost, charged at expiry only if its window still has a balance.
     pub(crate) cost: u32,
+    /// The window that could have paid that cost when the lease expired.
+    pub(crate) charged_window: Option<DateTime<Utc>>,
 }
 
 use super::{Deferral, DeferralReason};
@@ -152,6 +154,10 @@ impl Allowance {
     /// the rest of the window.
     fn refresh(&mut self, now: DateTime<Utc>) {
         if self.reset_at.is_some_and(|reset_at| reset_at <= now) {
+            // In-flight requests began in the old window. Their late replies
+            // will be reconciled against the new one; do not charge their
+            // estimates to a balance discovered after this reset.
+            self.leases.clear();
             self.reset_at = None;
             self.remaining = None;
         }
@@ -231,16 +237,19 @@ impl Allowance {
         now: DateTime<Utc>,
     ) {
         self.refresh(now);
-        // An expired reservation was charged its estimate by refresh. A late
-        // report must charge only the difference, even if a stale response
-        // header claims more units remain.
+        // Expiry charges an estimate only while the admitted window still
+        // exists. A reset clears that charge before a new balance is learned.
         let position = self.leases.iter().position(|lease| lease.id == receipt.id);
         let cost = position.map_or_else(
             || {
+                let charged = match (receipt.charged_window, self.reset_at, self.remaining) {
+                    (Some(charged), Some(current), Some(_)) if charged == current => receipt.cost,
+                    _ => 0,
+                };
                 observed
                     .and_then(|seen| seen.points)
                     .unwrap_or(0)
-                    .saturating_sub(receipt.cost)
+                    .saturating_sub(charged)
             },
             |index| {
                 let reserved = self.leases.remove(index).cost;
@@ -263,6 +272,9 @@ impl Allowance {
             (_, None) => false,
         };
         if is_new_window {
+            // Outstanding leases belong to the preceding window. A late
+            // report will pay its full cost against this new balance.
+            self.leases.clear();
             self.reset_at = observed.reset_at;
             self.remaining = observed.remaining;
         } else {

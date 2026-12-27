@@ -15,6 +15,7 @@ use crate::watch::auth::{
 };
 use crate::watch::budget::DeferralReason;
 use crate::watch::budget::fake::{ClosedBudget, FakeCapability, OpenBudget};
+use crate::watch::clock::Clock;
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::diagnostic::{Diagnostic, DiagnosticClass};
 use crate::watch::http::fake::FakeHttp;
@@ -129,6 +130,40 @@ async fn a_deferred_token_request_is_asked_again_until_the_deadline() {
         "a deferral at startup is a timeout that names its cause, not an authentication failure"
     );
     assert!(stdout.is_empty(), "no result is written");
+}
+
+#[tokio::test]
+async fn fallback_authentication_cooldown_reaches_the_timeout_diagnostic() {
+    let http = FakeHttp::default();
+    let until = FakeClock::new().now() + chrono::Duration::seconds(60);
+    let provider = FakeProvider::failing(AuthError::Deferred(crate::watch::budget::Deferral {
+        reason: DeferralReason::Cooldown,
+        until: Some(until),
+    }));
+    let budget = OpenBudget::default();
+    let plan = plan(|args| args.timeout = Some("30s".to_owned()));
+    let mut stdout = Vec::new();
+    let wiring = Wiring {
+        provider: &provider,
+        budget: &budget,
+        mode: OutputMode::Json,
+        cancel: pending(),
+    };
+
+    let diagnostic = run_with(&http, &plan, wiring, &mut stdout)
+        .await
+        .expect_err("fallback cooldown outlasts the watch deadline");
+    assert_eq!(
+        diagnostic.class,
+        DiagnosticClass::Timeout,
+        "watch times out"
+    );
+    assert_eq!(
+        diagnostic.retry_after.as_deref(),
+        Some("1970-01-01T00:01:00Z"),
+        "startup keeps the fallback deadline for the caller"
+    );
+    assert!(stdout.is_empty(), "failed JSON watch writes no result");
 }
 
 #[tokio::test]

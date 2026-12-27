@@ -175,7 +175,10 @@ async fn signs_a_short_lived_rs256_jwt_as_the_app(target: PullRequestTarget) {
     AuthError::NotInstalled { owner: "octo".to_owned(), repo: "widgets".to_owned() }
 )]
 #[case::server_error(503, AuthError::Unavailable)]
-#[case::rate_limited(429, AuthError::Unavailable)]
+#[case::rate_limited(429, AuthError::Deferred(Deferral {
+    reason: DeferralReason::Cooldown,
+    until: Some(issuance_clock().now() + chrono::Duration::seconds(60)),
+}))]
 #[case::unexpected(418, AuthError::Protocol)]
 #[tokio::test]
 async fn classifies_installation_lookup_failures(
@@ -212,7 +215,14 @@ async fn classifies_installation_lookup_failures(
     reason: DeferralReason::Cooldown,
     until: Some(issuance_clock().now() + chrono::Duration::seconds(60)),
 }))]
-#[case::exhausted_forbidden(403, &[("x-ratelimit-remaining", "0")], AuthError::Unavailable)]
+#[case::exhausted_forbidden(403, &[("x-ratelimit-remaining", "0")], AuthError::Deferred(Deferral {
+    reason: DeferralReason::Cooldown,
+    until: Some(issuance_clock().now() + chrono::Duration::seconds(60)),
+}))]
+#[case::bare_too_many_requests(429, &[], AuthError::Deferred(Deferral {
+    reason: DeferralReason::Cooldown,
+    until: Some(issuance_clock().now() + chrono::Duration::seconds(60)),
+}))]
 #[case::installation_gone(404, &[], AuthError::AppRejected)]
 #[tokio::test]
 async fn classifies_token_exchange_failures(

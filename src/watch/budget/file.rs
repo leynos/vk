@@ -123,6 +123,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         let mut lease = self.lease(now);
         let lease_id = lease.id.clone();
         let mut reserved_cost = lease.cost;
+        let mut charged_window = None;
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {
             ledger.prune(now);
@@ -130,9 +131,11 @@ impl<'a, C: Clock> FileBudget<'a, C> {
             if bucket.family == Family::Graphql {
                 lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
             }
-            // A probe admitted before a balance exists cannot have paid
-            // anything if it expires before the next successful probe.
+            // A probe admitted before a balance exists cannot pay at expiry.
+            // The window also identifies whether a later reset erased the
+            // estimate before the response was reconciled.
             reserved_cost = if allowance.remaining.is_some() {
+                charged_window = allowance.reset_at;
                 lease.cost
             } else {
                 0
@@ -144,6 +147,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
                 key,
                 lease_id,
                 reserved_cost,
+                charged_window,
             }),
             Ok(Err(refused)) => Err(refused),
             Err(error) => {
@@ -208,6 +212,7 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
                     &LeaseReceipt {
                         id: &reservation.lease_id,
                         cost: reservation.reserved_cost,
+                        charged_window: reservation.charged_window,
                     },
                     observed.as_ref(),
                     now,

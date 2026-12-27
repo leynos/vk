@@ -158,3 +158,88 @@ async fn expired_probe_without_a_balance_cannot_claim_a_prior_charge(state_home:
         "the expired probe paid nothing before the allowance was known"
     );
 }
+
+#[rstest]
+#[tokio::test]
+async fn an_expired_lease_crossing_reset_pays_its_full_reported_cost(state_home: TempDir) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    answered(&first, GRAPHQL, &reporting(60)).await;
+    let old_window = admitted(&first, GRAPHQL).await;
+    clock.advance(Duration::from_secs(3601));
+
+    let second = budget(&state_home, &clock);
+    answered(
+        &second,
+        GRAPHQL,
+        &RateReport {
+            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+            ..reporting(56)
+        },
+    )
+    .await;
+    first.settle(
+        old_window,
+        Some(&RateReport {
+            points: Some(6),
+            ..RateReport::default()
+        }),
+    );
+    let balance = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|allowance| allowance.remaining)
+        })
+        .expect("read the new window balance");
+    assert_eq!(
+        balance,
+        Some(50),
+        "the old estimate was cleared at reset, so all six points are charged"
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_live_old_window_lease_does_not_charge_the_new_window(state_home: TempDir) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    answered(&first, GRAPHQL, &reporting(60)).await;
+    clock.advance(Duration::from_secs(3575));
+    let old_window = admitted(&first, GRAPHQL).await;
+    clock.advance(Duration::from_secs(26));
+
+    let second = budget(&state_home, &clock);
+    answered(
+        &second,
+        GRAPHQL,
+        &RateReport {
+            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+            ..reporting(56)
+        },
+    )
+    .await;
+    first.settle(
+        old_window,
+        Some(&RateReport {
+            points: Some(6),
+            ..RateReport::default()
+        }),
+    );
+    let balance = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|allowance| allowance.remaining)
+        })
+        .expect("read the new window balance");
+    assert_eq!(
+        balance,
+        Some(50),
+        "an old in-flight lease must not shield six points in the new window"
+    );
+}
