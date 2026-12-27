@@ -253,7 +253,7 @@ project:
     cargo test --no-run --all-targets --all-features
     cargo test --test graphql_codegen_ui --all-features
     cargo test --all-targets --all-features
-    cargo test --doc --all-features
+    cargo test --doc --all-features -- --include-ignored
     ```
 
     The second and third commands pay for the nested `trybuild` build before the
