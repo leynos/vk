@@ -62,21 +62,24 @@ fn fetch_remote(line: &str) -> Option<&str> {
 
 /// Accept a conservative subset of Git ref names in `FETCH_HEAD` descriptions.
 fn valid_fetch_ref(name: &str) -> bool {
-    name.split('/').all(valid_fetch_segment)
+    !name.ends_with('.') && !name.contains("@{") && name.split('/').all(valid_fetch_segment)
 }
 
-/// Reject path separators and Git-reserved spelling inside one ref segment.
+/// Git reserves a literal lower-case `.lock` suffix on each component.
+/// An apostrophe is valid because only the full delimiter ends a description.
 fn valid_fetch_segment(segment: &str) -> bool {
-    !segment.is_empty()
-        && !segment.contains("..")
-        && !segment.ends_with('.')
-        && segment
+    let is_reserved = segment.starts_with('.')
+        || segment.contains("..")
+        || segment
             .rsplit_once('.')
-            .is_none_or(|(_, suffix)| !suffix.eq_ignore_ascii_case("lock"))
-        && segment.chars().all(|c| {
-            !c.is_control()
-                && !c.is_whitespace()
-                && !matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '\'')
+            .is_some_and(|(_, suffix)| suffix == "lock");
+    !segment.is_empty()
+        && !is_reserved
+        && segment.bytes().all(|byte| {
+            !matches!(
+                byte,
+                0..=b' ' | 127 | b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\'
+            )
         })
 }
 

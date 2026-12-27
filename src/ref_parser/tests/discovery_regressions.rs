@@ -4,6 +4,9 @@ use super::*;
 
 #[rstest]
 #[case::pull("'refs/pull/123/head'")]
+#[case::apostrophe("branch 'bob's-fix'")]
+#[case::uppercase_extension("branch 'release.LOCK'")]
+#[case::period_in_directory("branch 'series./one'")]
 #[case::plus("branch 'feature+fix'")]
 #[case::unicode("branch 'révision'")]
 fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &str) {
@@ -27,6 +30,9 @@ fn fetched_named_ref_takes_precedence_over_distinct_origin(#[case] named_ref: &s
 #[case::pull_lookalike("'refs/pull/123/head' of local' of github.com:wrong/repo")]
 #[case::branch_lookalike("branch 'main' of 'local'/target' of github.com:wrong/repo")]
 #[case::tag_lookalike("tag 'v1' of 'local'/target' of github.com:wrong/repo")]
+#[case::lock_suffix("branch 'release.lock' of github.com:wrong/repo")]
+#[case::hidden_segment("branch 'topic/.hidden' of github.com:wrong/repo")]
+#[case::reflog("branch 'topic@{1}' of github.com:wrong/repo")]
 #[case::malformed_ref("'refs/pull/../head' of github.com:wrong/repo")]
 fn ambiguous_local_fetch_falls_back_to_origin(#[case] description: &str) {
     let fixture = GitRepoFixture::on_branch("main")
