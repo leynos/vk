@@ -86,6 +86,10 @@ async fn issue_neutralizes_controls_in_title_and_body() {
     let output = output.expect("join vk").expect("run vk");
     assert!(output.status.success(), "issue display failed: {output:?}");
     let text = String::from_utf8(output.stdout).expect("UTF-8 output");
+    assert!(
+        text.contains("\x1b[1m日本語\x1b[0m"),
+        "issue body Markdown bold styling must survive filtering: {text:?}"
+    );
     for expected in ["日本語", "🎉", "alpha\tbeta", "Vec<T>"] {
         assert!(text.contains(expected), "missing {expected} in {text:?}");
     }

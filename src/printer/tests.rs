@@ -352,6 +352,10 @@ fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
     write_thread(&mut out, &MadSkin::default(), &thread_with(vec![comment]))
         .expect("display review");
     let rendered = String::from_utf8(out).expect("UTF-8 review");
+    assert!(
+        rendered.contains("\x1b[1m日本語\x1b[0m"),
+        "Markdown bold styling must survive filtering: {rendered:?}"
+    );
     for expected in [
         "日本語",
         "🎉",
