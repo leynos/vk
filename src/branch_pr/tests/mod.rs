@@ -70,10 +70,7 @@ async fn stops_at_the_first_page_without_a_next_cursor() {
     mock.expect_fetch_pr_page()
         .times(1)
         .returning(|_| Ok(page(vec![], false, None)));
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    };
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
 
     let error = find_pr_number(&mock, &repo, "feature", None)
         .await
@@ -102,10 +99,7 @@ async fn requests_the_cursor_returned_by_the_previous_page() {
         .in_sequence(&mut seq)
         .withf(|request| request.after.as_deref() == Some("page-2"))
         .returning(|_| Ok(page(vec![candidate(42, Some("target-owner"))], false, None)));
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    };
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
 
     let number = find_pr_number(&mock, &repo, "feature", Some("target-owner"))
         .await

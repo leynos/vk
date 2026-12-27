@@ -25,6 +25,7 @@ use crate::github_app::api::{ApiClient, ApiError, Secret};
 use crate::github_app::auth::TokenProvider;
 use crate::github_app::clock::Clock;
 use crate::github_app::http::HttpPort;
+use crate::watch::plan::CommitSha;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::RunTarget;
 
@@ -78,7 +79,7 @@ struct JobReply {
 }
 
 /// What a run looked like, as far as its jobs could have changed with it.
-type RunIdentity = (u64, Option<String>, Option<String>, String);
+type RunIdentity = (u64, Option<String>, Option<String>, CommitSha);
 
 /// The jobs last read in full, and for which run.
 struct KnownJobs {
@@ -157,8 +158,8 @@ impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
     fn run_path(&self) -> String {
         let target = self.target;
         format!(
-            "/repos/{}/{}/actions/runs/{}",
-            target.owner, target.repo, target.run_id
+            "/repos/{}/actions/runs/{}",
+            target.repository, target.run_id
         )
     }
 
@@ -232,11 +233,12 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
     async fn fetch(&self) -> Result<Snapshot, FetchFailure> {
         let token = self.tokens.fresh().await?;
         let run: RunReply = self.get(&self.run_path(), &token).await?;
+        let head_sha = CommitSha::parse(&run.head_sha).ok_or(FetchFailure::Protocol)?;
         let identity = (
             run.run_attempt,
             run.status.clone(),
             run.conclusion.clone(),
-            run.head_sha.clone(),
+            head_sha.clone(),
         );
         let (jobs, completeness) = self.current_jobs(identity, &token).await?;
         let evidence = CheckRecord {
@@ -250,7 +252,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
         };
         Ok(Snapshot {
             requirements: None,
-            head_sha: run.head_sha,
+            head_sha,
             base: Base::default(),
             pr_state: PrState::Open,
             attempt: Some(run.run_attempt),

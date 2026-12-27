@@ -11,6 +11,8 @@ use thiserror::Error;
 use url::Url;
 
 use crate::github_app::auth::{PULL_REQUEST_PERMISSIONS, RUN_PERMISSIONS, TokenScope};
+use crate::identifiers::ResourceNumber;
+use crate::repo_slug::RepoSlug;
 
 /// Resource paths a watch target may name.
 pub(crate) const SUPPORTED_RESOURCES: &[&str] = &["pull", "actions/runs"];
@@ -21,21 +23,17 @@ const GITHUB_HOST: &str = "github.com";
 /// A pull request identified by a canonical GitHub URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PullRequestTarget {
-    /// Account that owns the repository.
-    pub(crate) owner: String,
-    /// Repository name.
-    pub(crate) repo: String,
+    /// Validated repository owner and name.
+    pub(crate) repository: RepoSlug,
     /// Pull request number.
-    pub(crate) number: u64,
+    pub(crate) number: ResourceNumber,
 }
 
 /// An Actions workflow run identified by a canonical GitHub URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunTarget {
-    /// Account that owns the repository.
-    pub(crate) owner: String,
-    /// Repository name.
-    pub(crate) repo: String,
+    /// Validated repository owner and name.
+    pub(crate) repository: RepoSlug,
     /// Workflow run ID.
     pub(crate) run_id: u64,
     /// Attempt the URL names; `None` pins whichever attempt is read first.
@@ -55,16 +53,16 @@ impl PullRequestTarget {
     /// The canonical URL of the pull request.
     pub(crate) fn url(&self) -> String {
         format!(
-            "https://{GITHUB_HOST}/{}/{}/pull/{}",
-            self.owner, self.repo, self.number
+            "https://{GITHUB_HOST}/{}/pull/{}",
+            self.repository, self.number
         )
     }
 
     /// What a token must be able to read to watch this pull request.
     pub(crate) fn token_scope(&self) -> TokenScope<'_> {
         TokenScope {
-            owner: &self.owner,
-            repo: &self.repo,
+            owner: &self.repository.owner,
+            repo: &self.repository.name,
             permissions: PULL_REQUEST_PERMISSIONS,
         }
     }
@@ -74,16 +72,16 @@ impl RunTarget {
     /// The canonical URL of the run, without an attempt.
     pub(crate) fn url(&self) -> String {
         format!(
-            "https://{GITHUB_HOST}/{}/{}/actions/runs/{}",
-            self.owner, self.repo, self.run_id
+            "https://{GITHUB_HOST}/{}/actions/runs/{}",
+            self.repository, self.run_id
         )
     }
 
     /// What a token must be able to read to watch this run.
     pub(crate) fn token_scope(&self) -> TokenScope<'_> {
         TokenScope {
-            owner: &self.owner,
-            repo: &self.repo,
+            owner: &self.repository.owner,
+            repo: &self.repository.name,
             permissions: RUN_PERMISSIONS,
         }
     }
@@ -157,28 +155,13 @@ pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
     let [owner, repo, resource @ ..] = segments.as_slice() else {
         return Err(TargetError::NotCanonical);
     };
-    if !is_name(owner) || !is_name(repo) {
-        return Err(TargetError::NotCanonical);
-    }
-    let (owner, repo) = ((*owner).to_owned(), (*repo).to_owned());
+    let repository = RepoSlug::new(*owner, *repo).ok_or(TargetError::NotCanonical)?;
     match resource {
-        ["pull", number] => Ok(Target::PullRequest(PullRequestTarget {
-            owner,
-            repo,
-            number: parse_number(number)?,
-        })),
-        ["actions", "runs", run_id] => Ok(Target::Run(RunTarget {
-            owner,
-            repo,
-            run_id: parse_number(run_id)?,
-            attempt: None,
-        })),
-        ["actions", "runs", run_id, "attempts", attempt] => Ok(Target::Run(RunTarget {
-            owner,
-            repo,
-            run_id: parse_number(run_id)?,
-            attempt: Some(parse_number(attempt)?),
-        })),
+        ["pull", number] => parse_pull_target(repository, number),
+        ["actions", "runs", run_id] => parse_run_target(repository, run_id, None),
+        ["actions", "runs", run_id, "attempts", attempt] => {
+            parse_run_target(repository, run_id, Some(attempt))
+        }
         // Any other path under `actions` is a malformed run URL, not a
         // different resource: the canonical shape is the useful answer.
         ["actions", ..] => Err(TargetError::NotCanonical),
@@ -191,6 +174,33 @@ pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
     }
 }
 
+/// Construct a pull-request target after checking its GraphQL number.
+///
+/// For example, `pull/7` supplies resource number 7, while `pull/0` is
+/// rejected by the shared decimal parser.
+fn parse_pull_target(repository: RepoSlug, number: &str) -> Result<Target, TargetError> {
+    let number = ResourceNumber::parse(parse_number(number)?).ok_or(TargetError::InvalidNumber)?;
+    Ok(Target::PullRequest(PullRequestTarget {
+        repository,
+        number,
+    }))
+}
+
+/// Construct a run target with an optional named attempt.
+///
+/// For example, `runs/7/attempts/2` carries run 7 and attempt 2.
+fn parse_run_target(
+    repository: RepoSlug,
+    run_id: &str,
+    attempt: Option<&str>,
+) -> Result<Target, TargetError> {
+    Ok(Target::Run(RunTarget {
+        repository,
+        run_id: parse_number(run_id)?,
+        attempt: attempt.map(parse_number).transpose()?,
+    }))
+}
+
 /// Return true when the URL is a bare `https://github.com` origin and path.
 fn is_canonical_origin(url: &Url) -> bool {
     url.scheme() == "https"
@@ -200,16 +210,6 @@ fn is_canonical_origin(url: &Url) -> bool {
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
-}
-
-/// Return true for a plausible GitHub owner or repository name.
-fn is_name(segment: &str) -> bool {
-    !segment.is_empty()
-        && segment != "."
-        && segment != ".."
-        && segment
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character))
 }
 
 /// Parse a decimal number without a sign or leading zero.

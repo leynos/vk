@@ -14,7 +14,7 @@ use crate::watch::snapshot::{CheckState, Snapshot};
 #[tokio::test]
 async fn a_followed_head_is_observed_within_the_original_deadline() {
     let moved = Snapshot {
-        head_sha: "2".repeat(40),
+        head_sha: crate::watch::plan::CommitSha::parse(&"2".repeat(40)).expect("valid test SHA"),
         ..snapshot(&[CheckState::Pending])
     };
     let source = ScriptedSource::new(vec![pending_answer()], Ok(moved));
@@ -42,7 +42,7 @@ async fn a_followed_head_is_observed_within_the_original_deadline() {
     assert!(
         matches!(
             &outcome,
-            Outcome::Stopped(Stop::Timeout { last: Some(last), .. }) if last.head_sha == "2".repeat(40)
+            Outcome::Stopped(Stop::Timeout { last: Some(last), .. }) if last.head_sha.as_str() == "2".repeat(40)
         ),
         "the watch times out on the head it followed to: {outcome:?}"
     );
@@ -68,7 +68,9 @@ async fn an_expected_head_that_does_not_match_is_superseded() {
     let mut sink = RecordingSink::default();
     let pinned = "2".repeat(40);
     let limits = Limits {
-        head_policy: HeadPolicy::Pin(Some(pinned.clone())),
+        head_policy: HeadPolicy::Pin(Some(
+            crate::watch::plan::CommitSha::parse(&pinned).expect("valid test SHA"),
+        )),
         expected_attempt: None,
         ..limits(Duration::from_secs(3600))
     };

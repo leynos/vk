@@ -1,6 +1,7 @@
 //! Orchestrate one reply and verify the remote result.
 
 use super::{Comment, CommentKind, ComposeOptions, Failure, Reference, compose_message};
+use crate::identifiers::{CommentId, ResourceNumber};
 use std::{
     future::Future,
     time::{Duration, SystemTime},
@@ -117,7 +118,7 @@ pub(crate) enum Listing {
 /// The only external operations the reply use case requires.
 pub(crate) trait ReplyApi {
     /// Identify the dedicated posting account.
-    async fn identity(&self) -> Result<String, Failure>;
+    async fn identity(&self) -> Result<super::core::Login, Failure>;
     /// Report a missing or mismatched target.
     async fn target(&self, reference: &Reference)
     -> Result<(Comment, Option<SystemTime>), Failure>;
@@ -125,7 +126,7 @@ pub(crate) trait ReplyApi {
     async fn list(
         &self,
         reference: &Reference,
-        number: u64,
+        number: ResourceNumber,
         listing: Listing,
     ) -> Result<Vec<ApiComment>, Failure>;
     /// Dispatch once, with no retries or redirects.
@@ -136,7 +137,7 @@ pub(crate) trait ReplyApi {
         attempt: &PostAttempt<'_>,
     ) -> Result<ApiComment, Failure>;
     /// Read the stored representation independently of the POST.
-    async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure>;
+    async fn read_back(&self, reference: &Reference, id: CommentId) -> Result<ApiComment, Failure>;
 }
 
 /// Dispatch at most once. A preview performs only identity and target reads.
@@ -162,9 +163,9 @@ async fn execute(
     stages: &impl Stages,
 ) -> Result<Completion, Failure> {
     let login = stages.stage("identity_preflight", api.identity()).await?;
-    if !super::valid_login(&login) {
-        return Err(Failure::authentication("invalid_identity_response"));
-    }
+    let login = login
+        .as_str()
+        .ok_or_else(|| Failure::authentication("invalid_identity_response"))?;
     if login.eq_ignore_ascii_case(lifecycle) {
         return Err(Failure::authentication("unexpected_owner_identity"));
     }
@@ -174,7 +175,7 @@ async fn execute(
     if !super::core::matches_reference(&target, &input.reference) {
         return Err(Failure::target("target_mismatch"));
     }
-    let author_is_reply_author = target.author.eq_ignore_ascii_case(&login);
+    let author_is_reply_author = target.author.eq_ignore_ascii_case(login);
     let result = async {
         let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
         let result = Completion {
@@ -182,11 +183,11 @@ async fn execute(
             author_is_reply_author,
             target,
             reply: None,
-            repository: input.reference.repository.clone(),
+            repository: input.reference.repository.to_string(),
             tracking_id: input.tracking_id.clone(),
             deduplicated: false,
             preview: input.dry_run.then(|| body.clone()),
-            posting_login: input.dry_run.then(|| login.clone()),
+            posting_login: input.dry_run.then(|| login.to_owned()),
             reconciliation: None,
         };
         if input.dry_run {
@@ -196,7 +197,7 @@ async fn execute(
             input,
             target: &result.target,
             body: &body,
-            login: &login,
+            login,
             observed_at,
         };
         // A supplied ID can identify an earlier attempt. A fresh random ID has no

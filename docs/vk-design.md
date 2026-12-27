@@ -3,6 +3,18 @@
 This document describes the design and functionality of the `vk` command line
 application from user experience and architecture perspectives.
 
+[ADR 0010](adrs/adr-0010-validated-github-identifiers.md) defines the
+validation and ownership boundaries for GitHub identifiers. The pure `RepoSlug`
+value is constructed before Git discovery or GitHub requests and shared by
+reference parsing, watch, and reply. `ResourceNumber` owns the GraphQL `Int`
+range check; distinct comment and thread IDs prevent those values from being
+passed as pull request numbers. Command and reply adapters retain the typed
+values until the HTTP boundary. Pull request number validation precedes App key
+loading. The watch GraphQL adapter decodes head, base and rollup commit SHAs as
+`CommitSha` on every page. Malformed identifiers fail as protocol errors. Case
+differences normalize before comparisons. Adapters convert types to wire values
+only when making a request or presenting output.
+
 ## Overview
 
 `vk` (View Komments) is a CLI tool for inspecting unresolved GitHub pull
@@ -55,8 +67,10 @@ identity and explicit token-pool selection.
 - **Resolve threads**: `vk resolve <comment-ref>` resolves the thread via the
   `resolveReviewThread` GraphQL mutation. When compiled with the
   `unstable-rest-resolve` feature and a reply message is supplied (`-m`), it
-  posts a reply via the REST API before resolving. The REST reply is served
-  through [octocrab](https://docs.rs/octocrab) (see
+  posts a reply via the REST API before resolving. `resolve::ReplyOptions`
+  groups the optional body and request budgets at this feature's sole call
+  site; other commands do not use it. The REST reply is served through
+  [octocrab](https://docs.rs/octocrab) (see
   [ADR 001](adrs/adr-0001-github-api-client-modernisation.md)), pinning
   `x-github-api-version: 2022-11-28`; status handling stays in `vk` via
   octocrab's raw request route. If the REST reply fails the command aborts

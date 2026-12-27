@@ -20,6 +20,8 @@ use crate::watch::target::PullRequestTarget;
 
 #[path = "fetch_tests/evidence.rs"]
 mod evidence;
+#[path = "fetch_tests/sha.rs"]
+mod sha;
 
 /// What one fetch produced, with what it cost.
 struct Fetched {
@@ -39,9 +41,8 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     let budget = OpenBudget::default();
     let clock = FakeClock::new();
     let target = PullRequestTarget {
-        owner: "octo".to_owned(),
-        repo: "widgets".to_owned(),
-        number: 7,
+        repository: crate::repo_slug::RepoSlug::new("octo", "widgets").expect("valid repository"),
+        number: crate::identifiers::ResourceNumber::parse(7).expect("valid PR number"),
     };
     let held = credential("ghs_first", 3600);
     let tokens = Tokens::new(&clock, &provider, target.token_scope(), held);
@@ -74,7 +75,11 @@ async fn reads_checks_and_statuses_from_one_page() {
     let fetched = fetch(&http).await;
     let snapshot = fetched.result.expect("snapshot is read");
 
-    assert_eq!(snapshot.head_sha, HEAD, "the snapshot is bound to the head");
+    assert_eq!(
+        snapshot.head_sha.as_str(),
+        HEAD,
+        "the snapshot is bound to the head"
+    );
     assert_eq!(
         snapshot.base,
         Base {
@@ -115,6 +120,11 @@ async fn reads_checks_and_statuses_from_one_page() {
         (1, 1),
         "the request and its reported cost are counted"
     );
+    assert_installation_request(&http);
+}
+
+/// The request must use the scoped installation credential and checked target.
+fn assert_installation_request(http: &FakeHttp) {
     let sent = http.sent();
     let request = sent.first().expect("one request was sent");
     assert_eq!(
@@ -129,6 +139,25 @@ async fn reads_checks_and_statuses_from_one_page() {
             Some(&json!({ "owner": "octo", "name": "widgets", "number": 7, "cursor": null }))
         ),
         "the GraphQL endpoint is asked with the installation token, by verified identifiers"
+    );
+}
+
+#[rstest]
+#[case::short("abc")]
+#[case::non_hex("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz")]
+#[tokio::test]
+async fn refuses_malformed_github_head(#[case] head: &str) {
+    let http = FakeHttp::default();
+    http.reply(200, &page(head, head, &json!([]), None));
+    let fetched = fetch(&http).await;
+    assert_eq!(
+        fetched.result.err(),
+        Some(FetchFailure::Protocol),
+        "malformed GitHub SHA must fail before producing a snapshot"
+    );
+    assert_eq!(
+        fetched.graphql_requests, 1,
+        "a malformed first page needs no pagination"
     );
 }
 

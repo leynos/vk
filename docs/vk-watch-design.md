@@ -247,6 +247,13 @@ evaluated commit SHA, and a generation counter. Head identity and evaluated
 commit are separate because GitHub may evaluate the test merge commit. A base
 change can invalidate the evaluated commit without changing the PR head.[^R11]
 
+The current adapters construct a path-safe `RepoSlug` and a GraphQL-range
+`ResourceNumber` before requesting a PR. `HeadPolicy` and each `Snapshot` carry
+`CommitSha`, which requires 40 hexadecimal characters. Malformed head or base
+SHAs from GitHub are protocol failures before a verdict or progress report.
+[ADR 0010](adrs/adr-0010-validated-github-identifiers.md) records these
+internal representation boundaries.
+
 For a run, retain the repository ID, run ID, attempt, head SHA, check-suite ID,
 and any verified current PR association. Use string representations for large
 opaque IDs in JSON. All delayed responses carry the generation that requested

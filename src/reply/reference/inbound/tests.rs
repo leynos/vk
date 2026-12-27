@@ -2,7 +2,22 @@
 
 use proptest::prelude::*;
 
-use super::{RepositoryParts, is_valid_repository, parse_reference, validate_repository};
+use super::parse_reference;
+use crate::repo_slug::RepoSlug;
+use rstest::rstest;
+
+#[rstest]
+#[case::managed_user("mona-cat_octo/project")]
+#[case::ordinary("acme/project")]
+fn accepts_path_safe_repository_owners(#[case] repository: &str) {
+    let reference = parse_reference("#issuecomment-42", repository.into())
+        .expect("valid owner must remain usable for replies");
+    assert_eq!(
+        reference.repository.to_string(),
+        repository,
+        "repository owner must be preserved"
+    );
+}
 
 /// Include traversal by itself, plus embedded separators, controls and Unicode.
 /// The surrounding legal text shrinks independently of the offending character.
@@ -25,18 +40,18 @@ proptest! {
         owner in "[a-zA-Z0-9-]{1,39}",
         name in "[._-]?[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}",
     ) {
-        let parts = RepositoryParts { owner: &owner, name: &name };
-        prop_assert!(is_valid_repository(parts));
+        prop_assert!(RepoSlug::new(&owner, &name).is_some());
         let input = format!("{owner}/{name}");
-        let repository = validate_repository(&input).expect("generated legal repository");
-        prop_assert_eq!(&repository, &input);
-        prop_assert_eq!(repository.matches('/').count(), 1);
-        for segment in repository.split('/') {
+        let repository = RepoSlug::parse(&input).expect("generated legal repository");
+        let text = repository.to_string();
+        prop_assert_eq!(&text, &input);
+        prop_assert_eq!(text.matches('/').count(), 1);
+        for segment in text.split('/') {
             prop_assert!(!matches!(segment, "" | "." | ".."));
             prop_assert!(segment.is_ascii());
             prop_assert!(!segment.contains(['/', '\\']));
         }
-        let reference = parse_reference("#issuecomment-42", repository.as_str().into())
+        let reference = parse_reference("#issuecomment-42", input.as_str().into())
             .expect("the inbound adapter accepts valid repository paths");
         prop_assert_eq!(reference.repository, repository);
     }
@@ -47,10 +62,9 @@ proptest! {
         invalid in invalid_component(),
     ) {
         for (owner, name) in [(&valid, &invalid), (&invalid, &valid)] {
-            let parts = RepositoryParts { owner, name };
-            prop_assert!(!is_valid_repository(parts));
+            prop_assert!(RepoSlug::new(owner, name).is_none());
             let input = format!("{owner}/{name}");
-            prop_assert!(validate_repository(&input).is_err());
+            prop_assert!(RepoSlug::parse(&input).is_none());
             prop_assert!(parse_reference("#issuecomment-42", input.as_str().into()).is_err());
         }
     }

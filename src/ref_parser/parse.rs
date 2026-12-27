@@ -10,7 +10,6 @@ use url::Url;
 
 use super::{DISCUSSION_FRAGMENT, DefaultRepo, RepoInfo};
 use crate::VkError;
-use crate::repo_segment::is_valid_segment;
 
 /// Match the owner and repository components of a GitHub URL or remote.
 pub(super) static GITHUB_RE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
@@ -44,11 +43,11 @@ impl ResourceType {
 }
 
 /// Parse a full GitHub URL for the requested resource kind.
-pub(super) fn parse_github_url(
-    input: &str,
+fn parse_github_url(
+    input: RepoText<'_>,
     resource: ResourceType,
 ) -> Option<Result<(RepoInfo, u64), VkError>> {
-    let url = Url::parse(input).ok()?;
+    let url = Url::parse(input.0).ok()?;
     if url.host_str()? != "github.com" {
         return None;
     }
@@ -75,13 +74,7 @@ fn parse_url_resource(
     }
     let number = number_str.parse().map_err(|_| VkError::InvalidRef)?;
     let name = strip_git_suffix(repo_part);
-    if !is_valid_segment(owner) || !is_valid_segment(name) {
-        return Err(VkError::InvalidRef);
-    }
-    let repo = RepoInfo {
-        owner: owner.into(),
-        name: name.into(),
-    };
+    let repo = RepoInfo::new(owner, name).ok_or(VkError::InvalidRef)?;
     Ok((repo, number))
 }
 
@@ -91,7 +84,7 @@ pub(super) fn parse_reference(
     default_repo: DefaultRepo,
     resource_type: ResourceType,
 ) -> Result<(Option<RepoInfo>, u64), VkError> {
-    if let Some(res) = parse_github_url(input, resource_type) {
+    if let Some(res) = parse_github_url(RepoText::new(input), resource_type) {
         return res.map(|(repo, number)| (Some(repo), number));
     }
     if let Ok(number) = input.parse::<u64>() {
@@ -135,10 +128,7 @@ fn parse_repo_url(text: &str) -> Option<RepoInfo> {
         [owner, name] | [owner, name, ""] => (*owner, *name),
         _ => return None,
     };
-    validated_repo(RepoInfo {
-        owner: owner.to_owned(),
-        name: strip_git_suffix(name).to_owned(),
-    })
+    RepoInfo::new(owner, strip_git_suffix(name))
 }
 
 /// Accept only a canonical GitHub authority before reading path segments.
@@ -165,9 +155,9 @@ impl<'a> RepoText<'a> {
 
 /// Build a validated repository pair from a URL regex match.
 fn repo_from_captures(captures: &regex::Captures<'_>) -> Option<RepoInfo> {
-    let owner = captures.name("owner")?.as_str().to_owned();
-    let name = strip_git_suffix(captures.name("repo")?.as_str()).to_owned();
-    validated_repo(RepoInfo { owner, name })
+    let owner = captures.name("owner")?.as_str();
+    let name = strip_git_suffix(captures.name("repo")?.as_str());
+    RepoInfo::new(owner, name)
 }
 
 /// Parse the short `owner/repo` form, which must contain exactly one slash.
@@ -176,20 +166,7 @@ fn parse_short_repo(repo: RepoText<'_>) -> Option<RepoInfo> {
         return None;
     }
     let (owner, name_part) = repo.0.split_once('/')?;
-    validated_repo(RepoInfo {
-        owner: owner.to_owned(),
-        name: strip_git_suffix(name_part).to_owned(),
-    })
-}
-
-/// Keep a repository pair only when both path segments are safe to use.
-fn validated_repo(repo: RepoInfo) -> Option<RepoInfo> {
-    if !crate::repo_segment::is_valid_segment(&repo.owner)
-        || !crate::repo_segment::is_valid_segment(&repo.name)
-    {
-        return None;
-    }
-    Some(repo)
+    RepoInfo::new(owner, strip_git_suffix(name_part))
 }
 
 /// Parse a discussion fragment from the input, returning the base string and optional comment ID.

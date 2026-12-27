@@ -169,8 +169,8 @@ fn handle_reply_response(
                 route = %route,
                 owner = reference.repo.owner,
                 repo = reference.repo.name,
-                pull_number = reference.pull_number,
-                comment_id = reference.comment_id,
+                pull_number = reference.pull_number.get(),
+                comment_id = reference.comment_id.get(),
                 state = "not_found",
                 "reply target not found"
             );
@@ -223,14 +223,11 @@ mod tests {
             Duration::from_secs(1),
         )
         .expect("rest client");
-        let repo = RepoInfo {
-            owner: "octocat".into(),
-            name: "hello-world".into(),
-        };
+        let repo = RepoInfo::new("octocat", "hello-world").expect("valid repository fixture");
         let reference = CommentRef {
             repo: &repo,
-            pull_number: 1,
-            comment_id: 42,
+            pull_number: crate::identifiers::ResourceNumber::parse(1).expect("valid pull number"),
+            comment_id: crate::identifiers::CommentId::parse(42).expect("valid comment ID"),
         };
         post_reply(&rest, reference, "   ")
             .await

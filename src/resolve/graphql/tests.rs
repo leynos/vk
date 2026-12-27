@@ -117,7 +117,13 @@ fn thread_lookup_error_reports_the_terminal_lookup_result(
     #[case] expected: VkError,
 ) {
     assert_eq!(
-        format!("{:?}", thread_lookup_error(42, comments_truncated)),
+        format!(
+            "{:?}",
+            thread_lookup_error(
+                CommentId::parse(42).expect("valid comment ID"),
+                comments_truncated
+            )
+        ),
         format!("{expected:?}")
     );
 }
@@ -158,14 +164,11 @@ async fn pagination_errors(#[case] pages: Vec<ThreadPage>, #[case] expected: VkE
             .in_sequence(&mut seq)
             .returning(move |_| Ok(p.clone()));
     }
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    };
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
     let reference = CommentRef {
         repo: &repo,
-        pull_number: 1,
-        comment_id: 42,
+        pull_number: ResourceNumber::parse(1).expect("valid pull number"),
+        comment_id: CommentId::parse(42).expect("valid comment ID"),
     };
     let err = get_thread_id(&mock, reference)
         .await
@@ -189,17 +192,54 @@ async fn finds_thread_owning_the_comment() {
             .in_sequence(&mut seq)
             .returning(move |_| Ok(p.clone()));
     }
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    };
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
     let reference = CommentRef {
         repo: &repo,
-        pull_number: 1,
-        comment_id: 42,
+        pull_number: ResourceNumber::parse(1).expect("valid pull number"),
+        comment_id: CommentId::parse(42).expect("valid comment ID"),
     };
     let id = get_thread_id(&mock, reference).await.expect("thread id");
-    assert_eq!(id, "thread-42");
+    assert_eq!(id.as_str(), "thread-42", "owning thread ID");
+}
+
+#[tokio::test]
+async fn rejects_an_empty_thread_id_from_github() {
+    let mut mock = MockReviewCommentsFetcher::new();
+    let mut response = page(vec![42], None, false);
+    let threads = &mut response
+        .repository
+        .as_mut()
+        .expect("repository fixture")
+        .pull_request
+        .as_mut()
+        .expect("pull-request fixture")
+        .review_threads;
+    threads
+        .nodes
+        .as_mut()
+        .expect("thread nodes")
+        .get_mut(0)
+        .expect("first thread node")
+        .as_mut()
+        .expect("thread fixture")
+        .id
+        .clear();
+    mock.expect_fetch_review_comments()
+        .once()
+        .return_once(move |_| Ok(response));
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
+    let reference = CommentRef {
+        repo: &repo,
+        pull_number: ResourceNumber::parse(1).expect("valid pull number"),
+        comment_id: CommentId::parse(42).expect("valid comment ID"),
+    };
+    let error = get_thread_id(&mock, reference)
+        .await
+        .expect_err("empty thread ID must fail");
+    assert!(
+        matches!(error, VkError::BadResponse(message) if message.as_ref() == "empty review thread ID"),
+        "empty GitHub ID must be a protocol failure"
+    );
 }
 
 #[test]
@@ -231,17 +271,14 @@ async fn reports_truncated_thread_comments_before_comment_not_found() {
     mock.expect_fetch_review_comments()
         .times(1)
         .returning(move |_| Ok(page.clone()));
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    };
+    let repo = RepoInfo::new("o", "r").expect("valid repository fixture");
 
     let error = get_thread_id(
         &mock,
         CommentRef {
             repo: &repo,
-            pull_number: 1,
-            comment_id: 42,
+            pull_number: ResourceNumber::parse(1).expect("valid pull number"),
+            comment_id: CommentId::parse(42).expect("valid comment ID"),
         },
     )
     .await

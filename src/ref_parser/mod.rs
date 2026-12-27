@@ -16,14 +16,8 @@ pub use parse::{parse_fragment_only, parse_repo_str};
 /// Fragment prefix for discussion comment IDs in GitHub URLs.
 const DISCUSSION_FRAGMENT: &str = "#discussion_r";
 
-/// A parsed GitHub repository owner and name.
-#[derive(Debug, Clone)]
-pub struct RepoInfo {
-    /// Repository owner or organization.
-    pub owner: String,
-    /// Repository name.
-    pub name: String,
-}
+/// A validated GitHub repository owner and name.
+pub use crate::repo_slug::RepoSlug as RepoInfo;
 
 /// Optional default repository for resolving bare numeric references.
 ///

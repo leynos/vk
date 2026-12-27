@@ -4,6 +4,7 @@
 //! and mark the comment's thread as resolved.
 
 use crate::api::GraphqlExecutor;
+use crate::identifiers::{CommentId, ResourceNumber};
 use crate::ref_parser::RepoInfo;
 use crate::{VkError, api::GraphQLClient};
 use tracing::{Instrument, debug_span};
@@ -21,13 +22,24 @@ mod rest_metrics;
 
 /// Comment location within a pull request review thread.
 #[derive(Copy, Clone, Debug)]
-pub struct CommentRef<'a> {
+pub(crate) struct CommentRef<'a> {
     /// Repository containing the comment.
-    pub repo: &'a RepoInfo,
+    pub(crate) repo: &'a RepoInfo,
     /// Pull-request number containing the comment.
-    pub pull_number: u64,
+    pub(crate) pull_number: ResourceNumber,
     /// Database identifier of the comment.
-    pub comment_id: u64,
+    pub(crate) comment_id: CommentId,
+}
+
+/// Optional REST reply and its connection and total request budgets.
+#[cfg(feature = "unstable-rest-resolve")]
+pub(crate) struct ReplyOptions {
+    /// Body to post before resolving the thread.
+    pub(crate) message: Option<String>,
+    /// Total HTTP request budget.
+    pub(crate) timeout: Duration,
+    /// Connection establishment budget.
+    pub(crate) connect_timeout: Duration,
 }
 
 /// Resolve a pull request review comment and optionally post a reply.
@@ -41,9 +53,13 @@ pub struct CommentRef<'a> {
 ///
 /// ```no_run
 /// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::identifiers::{CommentId, ResourceNumber};
 /// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment("token", CommentRef { repo: &repo, pull_number: 1, comment_id: 2 }).await?;
+/// let repo = RepoInfo::new("octocat", "hello").expect("valid repository");
+/// let pull_number = ResourceNumber::parse(1).expect("valid pull request number");
+/// let comment_id = CommentId::parse(2).expect("valid comment ID");
+/// #[cfg(not(feature = "unstable-rest-resolve"))]
+/// resolve_comment("token", CommentRef { repo: &repo, pull_number, comment_id }).await?;
 /// # Ok(())
 /// # }
 /// ```
@@ -51,16 +67,23 @@ pub struct CommentRef<'a> {
 /// Resolving and posting a reply (requires `unstable-rest-resolve`):
 ///
 /// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
+/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef, ReplyOptions}, VkError};
+/// # use crate::identifiers::{CommentId, ResourceNumber};
 /// use std::time::Duration;
 /// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
+/// let repo = RepoInfo::new("octocat", "hello").expect("valid repository");
 /// resolve_comment(
 ///     "token",
-///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     Some(String::from("Thanks")),
-///     Duration::from_secs(10),
-///     Duration::from_secs(5),
+///     CommentRef {
+///         repo: &repo,
+///         pull_number: ResourceNumber::parse(1).expect("valid pull request number"),
+///         comment_id: CommentId::parse(2).expect("valid comment ID"),
+///     },
+///     ReplyOptions {
+///         message: Some(String::from("Thanks")),
+///         timeout: Duration::from_secs(10),
+///         connect_timeout: Duration::from_secs(5),
+///     },
 /// ).await?;
 /// # Ok(())
 /// # }
@@ -69,21 +92,25 @@ pub struct CommentRef<'a> {
 pub async fn resolve_comment(
     token: &str,
     reference: CommentRef<'_>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-    #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
-    #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
+    #[cfg(feature = "unstable-rest-resolve")] reply: ReplyOptions,
 ) -> Result<(), VkError> {
     let span = debug_span!(
         "resolve_comment",
         owner = reference.repo.owner,
         repo = reference.repo.name,
-        pull_number = reference.pull_number,
-        comment_id = reference.comment_id
+        pull_number = reference.pull_number.get(),
+        comment_id = reference.comment_id.get()
     );
     async move {
         #[cfg(feature = "unstable-rest-resolve")]
-        if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+        if let Some(body) = reply
+            .message
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+        {
+            let rest_client =
+                rest::RestClient::new(token, None, reply.timeout, reply.connect_timeout)?;
             rest::post_reply(&rest_client, reference, body)
                 .instrument(debug_span!("post_reply"))
                 .await?;
@@ -109,8 +136,8 @@ pub(crate) async fn resolve_with<E: GraphqlExecutor + ?Sized>(
         "resolve_with",
         owner = reference.repo.owner,
         repo = reference.repo.name,
-        pull_number = reference.pull_number,
-        comment_id = reference.comment_id
+        pull_number = reference.pull_number.get(),
+        comment_id = reference.comment_id.get()
     );
     async move {
         let thread_id = graphql::get_thread_id_with(gql, reference)

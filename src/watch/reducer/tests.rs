@@ -28,7 +28,7 @@ pub(super) const OTHER_HEAD: &str = "2222222222222222222222222222222222222222";
 pub(super) fn snapshot(head: &str, states: &[CheckState]) -> Snapshot {
     Snapshot {
         requirements: None,
-        head_sha: head.to_owned(),
+        head_sha: crate::watch::plan::CommitSha::parse(head).expect("valid test SHA"),
         pr_state: PrState::Open,
         base: Base::default(),
         attempt: None,
@@ -73,7 +73,12 @@ pub(super) fn finished(effects: &[Effect]) -> Option<&Outcome> {
 /// Start an observation pinned to `expected`, if any, and answer its first
 /// request with `first`.
 pub(super) fn started_with(expected: Option<&str>, first: Snapshot) -> (WatchState, Vec<Effect>) {
-    started_under(HeadPolicy::Pin(expected.map(str::to_owned)), first)
+    started_under(
+        HeadPolicy::Pin(
+            expected.map(|sha| crate::watch::plan::CommitSha::parse(sha).expect("valid test SHA")),
+        ),
+        first,
+    )
 }
 
 /// Start an observation under `policy` and answer its first request.

@@ -48,9 +48,8 @@ async fn read_branch(http: &FakeHttp, branch: &str) -> Outcome {
     let api = ApiClient::new(http, &origin, &counts, &budget);
     let token = Secret::installation_token("ghs_policy".to_owned(), 99);
     let target = PullRequestTarget {
-        owner: "octo".to_owned(),
-        repo: "widgets".to_owned(),
-        number: 7,
+        repository: crate::repo_slug::RepoSlug::new("octo", "widgets").expect("valid repository"),
+        number: crate::identifiers::ResourceNumber::parse(7).expect("valid PR number"),
     };
     let result = read(&api, &token, &target, branch).await;
     Outcome {

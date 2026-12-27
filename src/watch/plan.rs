@@ -30,15 +30,34 @@ pub(crate) struct CommitSha(String);
 
 impl CommitSha {
     /// Parse a full 40-character hexadecimal SHA, normalizing its case.
+    ///
+    /// For example, a 40-character upper-case SHA becomes lower-case, while
+    /// a short SHA is rejected.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let is_full_sha = text.len() == FULL_SHA_LENGTH
             && text.chars().all(|character| character.is_ascii_hexdigit());
         is_full_sha.then(|| Self(text.to_ascii_lowercase()))
     }
 
-    /// The SHA as lower-case hexadecimal text.
-    pub(crate) fn into_inner(self) -> String {
-        self.0
+    /// Borrow the validated SHA for protocols and display.
+    ///
+    /// For example, a parsed SHA remains a 40-character hexadecimal string.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for CommitSha {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        self.as_str()
+    }
+}
+
+impl std::fmt::Display for CommitSha {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
     }
 }
 
@@ -236,7 +255,7 @@ impl WatchPlan {
         let head_policy = match (args.follow_head, expected_head) {
             (true, Some(_)) => return Err(UsageError::HeadPolicyConflict),
             (true, None) => HeadPolicy::Follow,
-            (false, expected) => HeadPolicy::Pin(expected.map(CommitSha::into_inner)),
+            (false, expected) => HeadPolicy::Pin(expected),
         };
         if args.stream && !args.json {
             return Err(UsageError::StreamWithoutJson);

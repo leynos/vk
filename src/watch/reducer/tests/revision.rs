@@ -76,7 +76,7 @@ fn a_followed_head_change_discards_the_candidate_and_starts_again() {
         matches!(
             finished(&effects),
             Some(Outcome::Completed { verdict: Verdict::Satisfied, snapshot })
-                if snapshot.head_sha == OTHER_HEAD
+                if snapshot.head_sha.as_str() == OTHER_HEAD
         ),
         "the verdict is for the head now observed: {effects:?}"
     );

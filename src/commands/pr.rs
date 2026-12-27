@@ -14,6 +14,7 @@ use crate::api::GraphqlExecutor;
 use crate::branch_pr::fetch_pr_for_branch_with;
 use crate::cli_args::PrArgs;
 use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
+use crate::identifiers::{CommentId, ResourceNumber};
 use crate::ref_parser::{
     DefaultRepo, RepoInfo, discover_repository, is_fragment_only, parse_fragment_only,
     parse_pr_thread_reference, resolve_repository,
@@ -32,16 +33,16 @@ enum PreparedReference {
         /// Repository containing the pull request.
         repo: RepoInfo,
         /// Pull request number.
-        number: u64,
+        number: ResourceNumber,
         /// Optional discussion comment to show.
-        comment: Option<u64>,
+        comment: Option<CommentId>,
     },
     /// A reference that needs the current branch's pull request looked up.
     FromBranch {
         /// Branch and repository context from the local checkout.
         context: BranchContext,
         /// Optional discussion comment to show.
-        comment: Option<u64>,
+        comment: Option<CommentId>,
     },
 }
 
@@ -56,7 +57,8 @@ async fn prepare_reference(
             comment: None,
         }),
         Some(input) if is_fragment_only(input) => {
-            let comment = parse_fragment_only(input)?;
+            let comment =
+                CommentId::parse(parse_fragment_only(input)?).ok_or(VkError::InvalidRef)?;
             Ok(PreparedReference::FromBranch {
                 context: resolve_branch_and_repo(default_repo, None).await?,
                 comment: Some(comment),
@@ -64,6 +66,10 @@ async fn prepare_reference(
         }
         Some(input) => {
             let (explicit, number, comment) = parse_pr_thread_reference(input, default_repo)?;
+            let number = ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?;
+            let comment = comment
+                .map(|id| CommentId::parse(id).ok_or(VkError::InvalidRef))
+                .transpose()?;
             let repo = resolve_repository(explicit, || discover_repository(None)).await?;
             Ok(PreparedReference::Resolved {
                 repo,
@@ -87,9 +93,9 @@ struct ResolvedPr {
     /// Repository containing the pull request.
     repo: RepoInfo,
     /// Pull request number.
-    number: u64,
+    number: ResourceNumber,
     /// Optional discussion comment to show.
-    comment: Option<u64>,
+    comment: Option<CommentId>,
 }
 
 /// Resolve a prepared reference through `client`.
@@ -117,7 +123,7 @@ async fn resolve_reference<E: GraphqlExecutor + ?Sized>(
             .await?;
             Ok(ResolvedPr {
                 repo: context.repo,
-                number,
+                number: ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?,
                 comment,
             })
         }
@@ -137,7 +143,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     let threads = fetch_review_threads_with_executor(
         client,
         &resolved.repo,
-        resolved.number,
+        resolved.number.get(),
         FetchOptions {
             include_resolved,
             include_outdated: args.show_outdated,
@@ -146,7 +152,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     .await
     .map(|threads| {
         if let Some(comment_id) = resolved.comment {
-            thread_for_comment(threads, comment_id)
+            thread_for_comment(threads, comment_id.get())
                 .into_iter()
                 .collect()
         } else {
@@ -159,7 +165,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
         return Ok(());
     }
 
-    let reviews = fetch_reviews_with(client, &resolved.repo, resolved.number).await?;
+    let reviews = fetch_reviews_with(client, &resolved.repo, resolved.number.get()).await?;
     generate_pr_output(threads, reviews);
     Ok(())
 }
@@ -169,7 +175,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     clippy::unnecessary_wraps,
     reason = "returns Result for interface symmetry"
 )]
-fn handle_empty_threads(files: &[String], comment: Option<u64>) -> Result<(), VkError> {
+fn handle_empty_threads(files: &[String], comment: Option<CommentId>) -> Result<(), VkError> {
     let msg = match (comment.is_some(), files.is_empty()) {
         (true, _) => "No unresolved comments in the requested discussion.",
         (false, true) => "No unresolved comments.",
@@ -244,8 +250,8 @@ pub async fn run_pr(args: PrArgs, inputs: RepositoryCommand<'_>) -> Result<(), V
             if handle_banner(print_start_banner, "start") {
                 return Ok(());
             }
-            let app = AppCommand::new(host, env, global.transcript.as_ref())?;
             let prepared = prepare_reference(args.reference.as_deref(), default_repo).await?;
+            let app = AppCommand::new(host, env, global.transcript.as_ref())?;
             let scope_repo = prepared_repo(&prepared).clone();
             let client = app
                 .graphql(token_scope(&scope_repo, PR_COMMAND_PERMISSIONS))

@@ -27,7 +27,8 @@ fn check(name: &str, state: CheckState) -> CheckRecord {
 fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
     Snapshot {
         requirements: None,
-        head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+        head_sha: crate::watch::plan::CommitSha::parse("1234567890abcdef1234567890abcdef12345678")
+            .expect("valid test SHA"),
         pr_state: PrState::Open,
         base: Base::default(),
         attempt: None,

@@ -48,7 +48,7 @@ pub(super) struct Subject {
 impl Subject {
     /// Whether `snapshot` is of the same head on a different base.
     pub(super) fn is_rebased_by(&self, snapshot: &Snapshot) -> bool {
-        self.head == snapshot.head_sha && self.base != snapshot.base
+        self.head == snapshot.head_sha.as_str() && self.base != snapshot.base
     }
 
     /// The subject of `snapshot`.
@@ -60,7 +60,7 @@ impl Subject {
             .collect();
         evidence.sort();
         Self {
-            head: snapshot.head_sha.clone(),
+            head: snapshot.head_sha.to_string(),
             base: snapshot.base.clone(),
             evaluation: evaluate(&snapshot.checks),
             evidence,

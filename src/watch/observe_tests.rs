@@ -36,7 +36,7 @@ const HEAD: &str = "1111111111111111111111111111111111111111";
 fn snapshot(states: &[CheckState]) -> Snapshot {
     Snapshot {
         requirements: None,
-        head_sha: HEAD.to_owned(),
+        head_sha: crate::watch::plan::CommitSha::parse(HEAD).expect("valid test SHA"),
         pr_state: PrState::Open,
         base: Base::default(),
         attempt: None,
@@ -255,7 +255,7 @@ async fn the_deadline_ends_a_pending_observation_on_time() {
         "the blocking reason is kept"
     );
     assert_eq!(
-        last.map(|snapshot| snapshot.head_sha),
+        last.map(|snapshot| snapshot.head_sha.to_string()),
         Some(HEAD.to_owned()),
         "the last observation is kept"
     );

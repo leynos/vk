@@ -34,6 +34,14 @@ one-entry pool selects its sole file when `--posting-credential` is omitted.
 There is still no rotation or fallback. This replaces the shell helper's routing
 policy.[^1]
 
+**Identifier update (26 December 2026):**
+[ADR 0010](adrs/adr-0010-validated-github-identifiers.md) records the
+implemented `RepoSlug` and `Login` values. The inbound adapter validates one
+path-safe repository pair, including Enterprise Managed User owners with an
+underscore. The REST adapter distinguishes a missing or unusable comment author
+login from a validated login before composition; missing authors cannot be
+mentioned. These values add no network or filesystem work to the reply domain.
+
 ### Design invariants
 
 - One invocation performs at most one `POST`. Nothing beneath the command
@@ -198,8 +206,9 @@ with `target_mismatch` before anything is posted.
 Anything else is a usage error that lists the accepted forms: a reference with
 no fragment, a review link (`#pullrequestreview-<ID>`), a files-tab link
 (`#r<ID>`), a host other than `github.com`, or an identifier that is not a
-positive decimal integer. Identifiers are `u64` internally and strings in JSON,
-as issue-comment identifiers already exceed 32 bits.
+positive decimal integer. Resource numbers must fit GraphQL's signed 32-bit
+`Int` range, while comment IDs may use the full positive `u64` range. Distinct
+validated types carry these values internally; JSON renders them as strings.
 
 ### Supplying the body
 
@@ -470,6 +479,7 @@ API. It never inspects the comment's text, a display name, or an avatar.
 | `user.type` is `User`, `performed_via_github_app` is set       | User           | Mention the login; trailer only with `--track`. A person acted through an app. |
 | `user.type` is `User`                                          | User           | Mention the login; trailer only with `--track`.                                |
 | `user` is null, or the login is `ghost`                        | Deleted author | Stop: `target_author_unmentionable`.                                           |
+| `user.login` is missing or invalid                             | Unmentionable  | Stop: `target_author_unmentionable`.                                           |
 | `user.type` is `Mannequin`, `Organization`, or any other value | Unmentionable  | Stop: `target_author_unmentionable`.                                           |
 
 _Table 6: Author classification from REST fields._

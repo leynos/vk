@@ -41,6 +41,34 @@ use support::{
     assert_resolve_mutation_sent, assert_scope, branch_pr, comment_thread, empty_page,
     init_git_checkout, issue_body, read_file,
 };
+
+#[rstest]
+#[case::issue("issue", "2147483648")]
+#[case::pull_request("pr", "2147483648")]
+fn out_of_range_number_is_rejected_before_app_authentication(
+    #[case] command: &str,
+    #[case] reference: &str,
+) {
+    let harness = Harness::new();
+    let config = cap_std::fs::Dir::open_ambient_dir(
+        harness.sandbox.home().join(".config/vk"),
+        cap_std::ambient_authority(),
+    )
+    .expect("open sandbox configuration");
+    config
+        .write("app-key.txt", "invalid test key")
+        .expect("invalidate test key");
+    let run = harness.run(&["--repo", "leynos/example", command, reference]);
+    assert!(
+        run.stderr.contains("pull request number out of range"),
+        "number validation must precede signing key parsing: {run:?}"
+    );
+    assert_ne!(run.code, 0, "out-of-range number must fail: {run:?}");
+    assert!(
+        harness.github.requests().is_empty(),
+        "invalid number must not mint an App token or make an API request"
+    );
+}
 use watch_support::PR_URL;
 
 #[rstest]

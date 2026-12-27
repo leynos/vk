@@ -2,6 +2,7 @@
 
 use super::service::{ApiComment, Listing, PostAttempt, ReplyApi};
 use super::{Comment, CommentKind, Failure, Reference};
+use crate::identifiers::{CommentId, ResourceNumber};
 use serde_json::{Value, json};
 use transport::Transport;
 
@@ -174,14 +175,15 @@ async fn decode_post(
 
 impl ReplyApi for ReplyHttpApi {
     /// Identify the configured posting credential.
-    async fn identity(&self) -> Result<String, Failure> {
-        self.get("/user")
-            .await?
-            .get("login")
-            .and_then(Value::as_str)
-            .filter(|login| super::valid_login(login))
-            .map(str::to_owned)
-            .ok_or_else(|| Failure::authentication("invalid_identity_response"))
+    async fn identity(&self) -> Result<super::core::Login, Failure> {
+        let response = self.get("/user").await?;
+        let login =
+            super::core::Login::parse_identity(response.get("login").and_then(Value::as_str));
+        if login.as_str().is_none() {
+            Err(Failure::authentication("invalid_identity_response"))
+        } else {
+            Ok(login)
+        }
     }
 
     /// Report a missing or mismatched target.
@@ -201,7 +203,7 @@ impl ReplyApi for ReplyHttpApi {
     async fn list(
         &self,
         reference: &Reference,
-        number: u64,
+        number: ResourceNumber,
         listing: Listing,
     ) -> Result<Vec<ApiComment>, Failure> {
         let mut comments = Vec::new();
@@ -280,7 +282,7 @@ impl ReplyApi for ReplyHttpApi {
     }
 
     /// Fetch the newly posted comment by its returned identifier.
-    async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure> {
+    async fn read_back(&self, reference: &Reference, id: CommentId) -> Result<ApiComment, Failure> {
         let route = target_route(reference, id);
         let response = self.get(&route).await?;
         stored_comment(&response, reference)
@@ -288,7 +290,7 @@ impl ReplyApi for ReplyHttpApi {
 }
 
 /// Only report a recovery link tied to the intended discussion and returned ID.
-fn recovery_url(value: &Value, reference: &Reference, number: u64) -> Option<String> {
+fn recovery_url(value: &Value, reference: &Reference, number: ResourceNumber) -> Option<String> {
     let url = string_field(value, "html_url")?;
     let parsed = super::parse_reference(&url, None.into()).ok()?;
     let same_target = parsed
@@ -299,7 +301,7 @@ fn recovery_url(value: &Value, reference: &Reference, number: u64) -> Option<Str
     let same_id = value
         .get("id")
         .and_then(Value::as_u64)
-        .is_none_or(|id| parsed.comment_id == id);
+        .is_none_or(|id| CommentId::parse(id) == Some(parsed.comment_id));
     (same_target && same_id).then_some(url)
 }
 
@@ -315,7 +317,7 @@ fn stored_comment(value: &Value, reference: &Reference) -> Result<ApiComment, Fa
 }
 
 /// Select the appropriate comment lookup endpoint.
-fn target_route(reference: &Reference, id: u64) -> String {
+fn target_route(reference: &Reference, id: CommentId) -> String {
     if reference.kind == CommentKind::Issue {
         format!("/repos/{}/issues/comments/{id}", reference.repository)
     } else {

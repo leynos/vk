@@ -1,5 +1,6 @@
 //! Tests for review fetching and de-duplication.
 
+use super::wire::ReviewState;
 use super::*;
 use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
@@ -9,6 +10,17 @@ use crate::{GraphQLClient, User, VkError};
 // to the generic chrono type.
 use chrono::{DateTime, TimeZone, Utc};
 use rstest::rstest;
+
+#[rstest]
+#[case("APPROVED", ReviewState::Approved)]
+#[case("CHANGES_REQUESTED", ReviewState::ChangesRequested)]
+#[case("FUTURE_REVIEW_STATE", ReviewState::Other("FUTURE_REVIEW_STATE".to_owned()))]
+fn review_states_preserve_wire_spelling(#[case] wire: &str, #[case] expected: ReviewState) {
+    let decoded: ReviewState = serde_json::from_value(serde_json::Value::String(wire.to_owned()))
+        .expect("review state must decode");
+    assert_eq!(decoded, expected, "review state classification must match");
+    assert_eq!(decoded.as_str(), wire, "review state text must round trip");
+}
 
 #[rstest]
 #[case(0)]
@@ -107,16 +119,6 @@ fn page_body(nodes: &serde_json::Value, has_next: bool, end_cursor: Option<&str>
     .to_string()
 }
 
-/// Render one review node as the reviews query returns it.
-fn review_node(body: &str, state: &str, submitted_at: &str, login: &str) -> serde_json::Value {
-    serde_json::json!({
-        "body": body,
-        "state": state,
-        "submittedAt": submitted_at,
-        "author": { "login": login },
-    })
-}
-
 /// The failure this guards against: reading only the first page of reviews.
 ///
 /// A listing is silently truncated at the API's page size unless the caller
@@ -127,22 +129,20 @@ fn review_node(body: &str, state: &str, submitted_at: &str, login: &str) -> serd
 #[tokio::test]
 async fn fetches_every_page_before_collating_latest_reviews() {
     let first_page = page_body(
-        &serde_json::json!([review_node(
-            "Superseded",
-            "CHANGES_REQUESTED",
-            "2024-01-01T00:00:00Z",
-            "coderabbitai[bot]",
-        )]),
+        &serde_json::json!([{
+            "body": "Superseded", "state": "CHANGES_REQUESTED",
+            "submittedAt": "2024-01-01T00:00:00Z",
+            "author": { "login": "coderabbitai[bot]" }
+        }]),
         true,
         Some("cursor-1"),
     );
     let second_page = page_body(
-        &serde_json::json!([review_node(
-            "Current",
-            "APPROVED",
-            "2024-01-02T00:00:00Z",
-            "coderabbitai[bot]",
-        )]),
+        &serde_json::json!([{
+            "body": "Current", "state": "APPROVED",
+            "submittedAt": "2024-01-02T00:00:00Z",
+            "author": { "login": "coderabbitai[bot]" }
+        }]),
         false,
         None,
     );
@@ -156,10 +156,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
 
     let reviews = fetch_reviews(
         &client,
-        &RepoInfo {
-            owner: "o".into(),
-            name: "n".into(),
-        },
+        &RepoInfo::new("o", "n").expect("valid repository fixture"),
         1,
     )
     .await
@@ -168,7 +165,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
     let latest = latest_reviews(reviews);
     assert_eq!(latest.len(), 1, "one review per author");
     assert_eq!(
-        latest.first().expect("one review").state,
+        latest.first().expect("one review").state.as_str(),
         "APPROVED",
         "the newest review across all pages must win"
     );
@@ -196,10 +193,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
 #[tokio::test]
 async fn rejects_out_of_range_number() {
     let client = GraphQLClient::new("token", None).expect("client");
-    let repo = RepoInfo {
-        owner: "o".into(),
-        name: "n".into(),
-    };
+    let repo = RepoInfo::new("o", "n").expect("valid repository fixture");
     let number = i32::MAX as u64 + 1;
     let err = fetch_reviews(&client, &repo, number)
         .await
@@ -228,10 +222,7 @@ async fn accepts_max_i32_number() {
     } = start_server(vec![body]);
     let reviews = fetch_reviews(
         &client,
-        &RepoInfo {
-            owner: "o".into(),
-            name: "n".into(),
-        },
+        &RepoInfo::new("o", "n").expect("valid repository fixture"),
         i32::MAX as u64,
     )
     .await
@@ -279,10 +270,7 @@ async fn deserializes_null_submitted_at() {
     let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
     let reviews = fetch_reviews(
         &client,
-        &RepoInfo {
-            owner: "o".into(),
-            name: "n".into(),
-        },
+        &RepoInfo::new("o", "n").expect("valid repository fixture"),
         1,
     )
     .await

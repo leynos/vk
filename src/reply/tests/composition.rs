@@ -1,6 +1,7 @@
 //! Message contracts for each combination of target, mention and tracking.
 
 use super::{Comment, CommentKind, ComposeOptions, compose_message, issue_comment};
+use crate::identifiers::test_comment_id as cid;
 use rstest::rstest;
 
 /// A fixed identifier removes randomness from the composition contract.
@@ -24,7 +25,7 @@ fn composed(target: &Comment, options: ComposeOptions) -> String {
 fn nested_comment() -> Comment {
     Comment {
         kind: CommentKind::Inline,
-        root_id: Some(41),
+        root_id: Some(cid(41)),
         url: "https://github.com/acme/tool/pull/12#discussion_r42".into(),
         author: "mona[bot]".into(),
         author_type: crate::reply::core::AuthorKind::Bot,

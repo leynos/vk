@@ -31,6 +31,7 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
     } = inputs;
     let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
     let (explicit, number) = parse_issue_reference(reference, default_repo)?;
+    let number = crate::identifiers::ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?;
     let repo = resolve_repository(explicit, || discover_repository(None)).await?;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
 
@@ -39,7 +40,7 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
             warn_on_missing_token(&token);
             warn_on_locale(env);
             let client = build_graphql_client(&token, global.transcript.as_ref())?;
-            fetch_issue_with(&client, &repo, number).await?
+            fetch_issue_with(&client, &repo, number.get()).await?
         }
         CommandIdentity::App(host) => {
             warn_on_locale(env);
@@ -47,7 +48,7 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
             let client = app
                 .graphql(token_scope(&repo, ISSUE_COMMAND_PERMISSIONS))
                 .await?;
-            fetch_issue_with(&client, &repo, number).await?
+            fetch_issue_with(&client, &repo, number.get()).await?
         }
     };
 

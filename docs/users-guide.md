@@ -157,7 +157,7 @@ vk issue https://github.com/leynos/vk/issues/42
 If the repository or issue does not exist, `vk issue` reports
 `issue #N not found`, where `N` is the requested number. Issue numbers must fit
 GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
-the request is sent.
+the request is sent, including when GitHub App authentication is configured.
 
 ## Focus on one discussion
 
@@ -334,11 +334,18 @@ Use a GitHub pull request URL with either fragment or an issue URL with
 so the shell preserves the hash. Without `--repo`, short forms use Git's
 `FETCH_HEAD`, then `origin`. If Git fails or the fetch record exceeds 1 MiB,
 supply `--repo` or use a full URL. A supplied number must match the comment.
-Use exactly one of `-m 'Short text'` (`--message`) and `-F PATH`
+Resource numbers must fit GraphQL's signed 32-bit `Int` range; comment IDs can
+be larger. Use exactly one of `-m 'Short text'` (`--message`) and `-F PATH`
 (`--body-file`). Only `-F -` reads stdin. A quoted here-document prevents shell
 expansion. The body must be non-blank UTF-8 of at most 60,000 bytes without NUL
 or reserved tracking markers. CRLF is normalized and trailing whitespace
 removed.
+
+Repository owners with path-safe punctuation, including an Enterprise Managed
+User name such as `mona-cat_octo`, work in full URLs and `--repo`. Empty,
+parent-directory, slash, and query-bearing owner or repository segments are
+rejected before GitHub is contacted. A missing or unusable target author cannot
+be mentioned, so a conversation reply to that comment is refused.
 
 A conversation reply mentions the author and links to the original comment. A
 bot receives a request to quote the tracking ID. An inline reply goes to the
@@ -405,6 +412,12 @@ It polls GitHub, and when every check has finished it reads the checks once
 more before reporting, so a verdict is never based on a single read. If the
 head moves, the watch stops with exit code 4 instead of following the new
 commit; start a new watch for the new head.
+
+`--expect-head` requires a complete 40-character hexadecimal commit SHA. The
+watch also checks the head and base SHAs returned by GitHub; a malformed value
+ends the read as a protocol failure without reporting a checks verdict. Pull
+request numbers in watch URLs must also fit GitHub GraphQL's signed 32-bit
+`Int` range; a larger number is rejected before a request.
 
 `--follow-head` asks for the opposite: after a push, the watch discards what it
 read for the old commit and starts again on the new one, and the verdict names

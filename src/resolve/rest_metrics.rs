@@ -194,14 +194,13 @@ mod tests {
                     Duration::from_secs(1),
                 )
                 .expect("build REST client");
-                let repo = RepoInfo {
-                    owner: "octocat".into(),
-                    name: "hello-world".into(),
-                };
+                let repo =
+                    RepoInfo::new("octocat", "hello-world").expect("valid repository fixture");
                 let reference = CommentRef {
                     repo: &repo,
-                    pull_number: 1,
-                    comment_id: 42,
+                    pull_number: crate::identifiers::ResourceNumber::parse(1)
+                        .expect("valid pull number"),
+                    comment_id: crate::identifiers::CommentId::parse(42).expect("valid comment ID"),
                 };
                 let result = post_reply(&rest, reference, "reply").await;
                 server.abort();

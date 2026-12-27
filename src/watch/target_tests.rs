@@ -11,9 +11,9 @@ fn parses_a_canonical_pull_request_url() {
     assert_eq!(
         target,
         Ok(Target::PullRequest(PullRequestTarget {
-            owner: "leynos".to_owned(),
-            repo: "vk.rs".to_owned(),
-            number: 123,
+            repository: crate::repo_slug::RepoSlug::new("leynos", "vk.rs")
+                .expect("valid repository"),
+            number: crate::identifiers::ResourceNumber::parse(123).expect("valid PR number"),
         })),
         "a canonical URL should yield its owner, repository, and number"
     );
@@ -29,8 +29,7 @@ fn parses_a_canonical_run_url(#[case] text: &str, #[case] attempt: Option<u64>) 
     assert_eq!(
         parse_target(text),
         Ok(Target::Run(RunTarget {
-            owner: "leynos".to_owned(),
-            repo: "vk".to_owned(),
+            repository: crate::repo_slug::RepoSlug::new("leynos", "vk").expect("valid repository"),
             run_id: 9_876_543_210,
             attempt,
         })),

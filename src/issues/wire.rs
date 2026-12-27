@@ -2,13 +2,14 @@
 //!
 //! This submodule owns every transport-facing shape of the lookup: the
 //! `#[derive(GraphQLQuery)]` operation, the generated-variable construction
-//! (including the GraphQL `Int` range check), the response mapping, and the
+//! (using the shared GraphQL `Int` range check), the response mapping, and the
 //! call into [`GraphQLClient`]. The mapping returns the parent module's
 //! [`Issue`] domain type, so no generated type escapes this submodule.
 
 use crate::VkError;
 use crate::api::{GraphqlExecutor, run_operation};
 use crate::boxed::BoxedStr;
+use crate::identifiers::ResourceNumber;
 use crate::ref_parser::RepoInfo;
 use graphql_client::GraphQLQuery;
 
@@ -58,7 +59,9 @@ pub(super) fn issue_variables(
     Ok(issue_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number: i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?),
+        number: ResourceNumber::parse(number)
+            .ok_or(VkError::InvalidNumber)?
+            .graphql(),
     })
 }
 
@@ -86,10 +89,7 @@ mod tests {
 
     #[test]
     fn issue_variables_reject_an_out_of_range_number() {
-        let repo = RepoInfo {
-            owner: "owner".into(),
-            name: "repository".into(),
-        };
+        let repo = RepoInfo::new("owner", "repository").expect("valid repository fixture");
 
         let result = issue_variables(&repo, i32::MAX as u64 + 1);
 
@@ -98,10 +98,7 @@ mod tests {
 
     #[test]
     fn issue_variables_widen_the_number_to_i64() {
-        let repo = RepoInfo {
-            owner: "owner".into(),
-            name: "repository".into(),
-        };
+        let repo = RepoInfo::new("owner", "repository").expect("valid repository fixture");
 
         let variables = issue_variables(&repo, 42).expect("in-range number");
 
