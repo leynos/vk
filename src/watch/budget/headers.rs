@@ -34,7 +34,19 @@ pub(crate) struct RateReport {
     pub(crate) pause: Option<Pause>,
 }
 
+/// Pause after a rate limit that gives no usable retry time.
+pub(crate) const UNSPECIFIED_PAUSE: Duration = Duration::from_secs(60);
+
 impl RateReport {
+    /// Absolute end of the response's requested pause, when it has one.
+    pub(crate) fn cooldown_until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.pause.and_then(|pause| match pause {
+            Pause::For(duration) => Some(now + duration),
+            Pause::UntilReset => self.reset_at,
+            Pause::Unspecified => Some(now + UNSPECIFIED_PAUSE),
+        })
+    }
+
     /// Only the watch rollup query can report points. Decode that projection
     /// independently of the verdict so a partial response still costs quota.
     pub(crate) fn for_request(response: &Response<Bytes>, family: super::Family) -> Self {

@@ -37,3 +37,92 @@ async fn actual_cost_is_charged_and_reserved_by_the_next_process(state_home: Tem
         "six points would cross the 50 point reserve"
     );
 }
+
+#[rstest]
+#[case::after_reset(true)]
+#[case::without_reset_header(false)]
+#[tokio::test]
+async fn the_last_graphql_cost_survives_pruning(state_home: TempDir, #[case] after_reset: bool) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    let mut report = reporting(60);
+    report.points = Some(6);
+    if !after_reset {
+        report.reset_at = None;
+    }
+    answered(&first, GRAPHQL, &report).await;
+    if after_reset {
+        clock.advance(Duration::from_secs(3600));
+    }
+
+    let second = budget(&state_home, &clock);
+    let reservation = admitted(&second, GRAPHQL).await;
+    let cost = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|allowance| allowance.leases.first())
+                .map(|lease| lease.cost)
+        })
+        .expect("read the reserved cost");
+    assert_eq!(
+        cost,
+        Some(6),
+        "a new probe must retain the last reported cost"
+    );
+    second.settle(reservation, None);
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_late_graphql_report_charges_only_the_unreserved_difference(state_home: TempDir) {
+    let clock = FakeClock::new();
+    let first = budget(&state_home, &clock);
+    answered(
+        &first,
+        GRAPHQL,
+        &RateReport {
+            points: Some(6),
+            ..reporting(60)
+        },
+    )
+    .await;
+    let reservation = admitted(&first, GRAPHQL).await;
+    clock.advance(Duration::from_secs(46));
+
+    let second = budget(&state_home, &clock);
+    let balance = second
+        .store()
+        .update(|ledger| {
+            ledger.prune(clock.now());
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|allowance| allowance.remaining)
+        })
+        .expect("retire the expired lease");
+    assert_eq!(balance, Some(54), "expiry charges the six-point estimate");
+    first.settle(
+        reservation,
+        Some(&RateReport {
+            points: Some(10),
+            ..reporting(60)
+        }),
+    );
+    let balance = second
+        .store()
+        .update(|ledger| {
+            ledger
+                .allowances
+                .get(&second.key(GRAPHQL))
+                .and_then(|allowance| allowance.remaining)
+        })
+        .expect("read the settled balance");
+    assert_eq!(
+        balance,
+        Some(50),
+        "settlement charges the four-point difference"
+    );
+}

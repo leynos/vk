@@ -5,11 +5,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use super::model::{Allowance, Lease, Observed, Policy};
+use super::model::{Allowance, Lease, LeaseReceipt, Observed, Policy};
 use super::store::LedgerStore;
 use super::{
-    Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, Pause, RateReport,
-    Reservation,
+    Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, RateReport, Reservation,
 };
 use crate::watch::clock::Clock;
 use crate::watch::http::REQUEST_TIMEOUT;
@@ -26,9 +25,6 @@ const BUSY_ATTEMPTS: u32 = 8;
 const BUSY_PAUSE_MIN: Duration = Duration::from_millis(100);
 /// Longest wait for a request in flight.
 const BUSY_PAUSE_MAX: Duration = Duration::from_millis(400);
-/// Pause after a rate limit that does not say how long to wait. GitHub asks
-/// for at least a minute.
-const UNSPECIFIED_PAUSE: Duration = Duration::from_secs(60);
 
 /// Allowance that watch never spends, by API family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +122,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         let key = self.key(bucket);
         let mut lease = self.lease(now);
         let lease_id = lease.id.clone();
+        let mut reserved_cost = lease.cost;
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {
             ledger.prune(now);
@@ -133,10 +130,15 @@ impl<'a, C: Clock> FileBudget<'a, C> {
             if bucket.family == Family::Graphql {
                 lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
             }
+            reserved_cost = lease.cost;
             allowance.admit(lease, now, policy)
         });
         match admitted {
-            Ok(Ok(())) => Ok(Reservation { key, lease_id }),
+            Ok(Ok(())) => Ok(Reservation {
+                key,
+                lease_id,
+                reserved_cost,
+            }),
             Ok(Err(refused)) => Err(refused),
             Err(error) => {
                 // Without the ledger this process cannot know what others
@@ -171,17 +173,12 @@ impl<'a, C: Clock> FileBudget<'a, C> {
 
 /// Convert what a response reported into ledger terms at `now`.
 fn observed(report: &RateReport, now: DateTime<Utc>) -> Observed {
-    let cooldown_until = report.pause.and_then(|pause| match pause {
-        Pause::For(duration) => Some(now + duration),
-        Pause::UntilReset => report.reset_at,
-        Pause::Unspecified => Some(now + UNSPECIFIED_PAUSE),
-    });
     Observed {
         points: report.points,
         limit: report.limit,
         remaining: report.remaining,
         reset_at: report.reset_at,
-        cooldown_until,
+        cooldown_until: report.cooldown_until(now),
     }
 }
 
@@ -201,7 +198,14 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
                 .allowances
                 .entry(reservation.key.clone())
                 .or_insert_with(Allowance::default)
-                .settle(&reservation.lease_id, observed.as_ref(), now);
+                .settle(
+                    &LeaseReceipt {
+                        id: &reservation.lease_id,
+                        cost: reservation.reserved_cost,
+                    },
+                    observed.as_ref(),
+                    now,
+                );
         });
         if observed
             .as_ref()

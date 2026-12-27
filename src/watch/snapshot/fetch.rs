@@ -15,7 +15,7 @@ use super::model::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, Snapshot,
 };
 use super::tokens::Tokens;
-use super::wire::{PullRequest, RollupNode, Suite, read_page};
+use super::wire::{Page, PullRequest, RollupNode, Suite, read_page};
 use crate::watch::api::{ApiClient, RequestCounts, Secret};
 use crate::watch::auth::TokenProvider;
 use crate::watch::clock::Clock;
@@ -57,7 +57,8 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> GraphqlSnapshots<'_, H, C, P> {
         token: &Secret,
         cursor: Option<String>,
     ) -> Result<PullRequest, FetchFailure> {
-        let data = read_page(&self.api, token, self.target, cursor).await?;
+        let page = Page::new(self.target, cursor);
+        let data = read_page(&self.api, token, page, self.clock).await?;
         if let Some(rate_limit) = &data.rate_limit {
             self.counts.charge_graphql_points(rate_limit.cost);
         }

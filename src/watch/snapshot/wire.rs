@@ -8,6 +8,7 @@
 //! classification of GitHub's reply live here too, so a change of query
 //! shape stays out of the snapshot reader.
 
+use chrono::{DateTime as ChronoDateTime, Utc};
 use graphql_client::GraphQLQuery;
 use http::Response;
 use hyper::body::Bytes;
@@ -17,6 +18,7 @@ use serde::de::IgnoredAny;
 use super::response::usable;
 use crate::api::scalars::DateTime;
 use crate::watch::api::{ApiClient, ApiError, Secret};
+use crate::watch::clock::Clock;
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
@@ -39,32 +41,50 @@ type GitObjectID = String;
 )]
 type URI = String;
 
-/// Read the page of `target`'s checks that begins at `cursor`.
+/// One page of a pull request's check rollup to request.
+pub(super) struct Page<'a> {
+    /// Pull request being watched.
+    pub(super) target: &'a PullRequestTarget,
+    /// Cursor after the previous page, if any.
+    pub(super) cursor: Option<String>,
+}
+
+impl<'a> Page<'a> {
+    /// Bind a cursor to the pull request it pages through.
+    pub(super) fn new(target: &'a PullRequestTarget, cursor: Option<String>) -> Self {
+        Self { target, cursor }
+    }
+}
+
+/// Read the checks identified by `page` using the supplied credential.
 ///
 /// # Errors
 ///
 /// Returns the classified failure when the request cannot be built or sent,
 /// when GitHub refuses it, or when it answers only part of the query.
-pub(super) async fn read_page<H: HttpPort>(
+pub(super) async fn read_page<H: HttpPort, C: Clock>(
     api: &ApiClient<'_, H>,
     token: &Secret,
-    target: &PullRequestTarget,
-    cursor: Option<String>,
+    page: Page<'_>,
+    clock: &C,
 ) -> Result<Data, FetchFailure> {
     let variables = watch_pr_checks::Variables {
-        owner: target.owner.clone(),
-        name: target.repo.clone(),
-        number: i64::try_from(target.number).map_err(|_| FetchFailure::InvalidRequest)?,
-        cursor,
+        owner: page.target.owner.clone(),
+        name: page.target.repo.clone(),
+        number: i64::try_from(page.target.number).map_err(|_| FetchFailure::InvalidRequest)?,
+        cursor: page.cursor,
     };
     let body = serde_json::to_value(WatchPrChecks::build_query(variables))
         .map_err(|_| FetchFailure::InvalidRequest)?;
-    decode(api.graphql(token, &body).await)
+    decode(api.graphql(token, &body).await, clock.now())
 }
 
 /// Classify a transport result and decode the response data.
-fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
-    let response = usable(response)?;
+fn decode(
+    response: Result<Response<Bytes>, ApiError>,
+    now: ChronoDateTime<Utc>,
+) -> Result<Data, FetchFailure> {
+    let response = usable(response, now)?;
     let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
         tracing::debug!(%error, "the checks response did not have the expected shape");
         FetchFailure::Protocol

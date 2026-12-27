@@ -34,6 +34,14 @@ pub(crate) struct Lease {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
+/// The original charge a settled request reserved, even after lease expiry.
+pub(crate) struct LeaseReceipt<'a> {
+    /// Identifier of the lease to remove when it remains live.
+    pub(crate) id: &'a str,
+    /// Cost already charged if the lease was retired before settlement.
+    pub(crate) cost: u32,
+}
+
 use super::{Deferral, DeferralReason};
 
 /// What a response said about the allowance it was charged to.
@@ -113,7 +121,10 @@ impl Ledger {
 impl Allowance {
     /// Whether nothing is known and nothing is in flight.
     fn is_blank(&self) -> bool {
-        self.remaining.is_none() && self.cooldown_until.is_none() && self.leases.is_empty()
+        self.estimated_points.is_none()
+            && self.remaining.is_none()
+            && self.cooldown_until.is_none()
+            && self.leases.is_empty()
     }
 
     /// Units reserved by requests in flight.
@@ -204,23 +215,33 @@ impl Allowance {
         Ok(())
     }
 
-    /// Record how the request reserved as `lease_id` ended.
+    /// Record how the request named by `receipt` ended.
     ///
     /// `observed` is `None` when no response arrived; the request may still
     /// have been counted by GitHub, so its cost stays charged.
     pub(crate) fn settle(
         &mut self,
-        lease_id: &str,
+        receipt: &LeaseReceipt<'_>,
         observed: Option<&Observed>,
         now: DateTime<Utc>,
     ) {
         self.refresh(now);
-        // A reservation that already expired was charged when it expired.
-        let position = self.leases.iter().position(|lease| lease.id == lease_id);
-        let cost = position.map_or(0, |index| {
-            let reserved = self.leases.remove(index).cost;
-            observed.and_then(|seen| seen.points).unwrap_or(reserved)
-        });
+        // An expired reservation was charged its estimate by refresh. A late
+        // report must charge only the difference, even if a stale response
+        // header claims more units remain.
+        let position = self.leases.iter().position(|lease| lease.id == receipt.id);
+        let cost = position.map_or_else(
+            || {
+                observed
+                    .and_then(|seen| seen.points)
+                    .unwrap_or(0)
+                    .saturating_sub(receipt.cost)
+            },
+            |index| {
+                let reserved = self.leases.remove(index).cost;
+                observed.and_then(|seen| seen.points).unwrap_or(reserved)
+            },
+        );
         let Some(observed) = observed else {
             self.charge(cost);
             return;

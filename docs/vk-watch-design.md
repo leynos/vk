@@ -436,6 +436,14 @@ reconciles reserved cost against actual query cost. Bound concurrent short
 requests, initially to four per installation per host. An uncertain reservation
 after a crash remains charged until it can be safely retired.
 
+The latest GraphQL cost estimate survives quota-window resets and responses
+that omit a usable reset time. If a response arrives after its lease expires,
+settlement charges only the difference above the estimate already charged. A
+rate-limited read carries its known cooldown into timeout diagnostics even when
+the watch deadline comes before the next polling opportunity. The lease
+receipt, checks-page specification, and policy branch are local inputs to one
+operation each, not shared ports or persistence formats.
+
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining
 count. GitHub notes that response counts can vary across processing regions, so

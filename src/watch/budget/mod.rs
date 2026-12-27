@@ -20,7 +20,9 @@ use chrono::{DateTime, Utc};
 
 pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
-pub(crate) use headers::{Pause, RateReport, is_rate_limited, rate_report};
+#[cfg(test)]
+pub(crate) use headers::Pause;
+pub(crate) use headers::{RateReport, is_rate_limited, rate_report};
 pub(crate) use store::{LedgerStore, StoreError};
 
 /// Which of GitHub's allowances a request is charged to.
@@ -106,6 +108,8 @@ pub(crate) struct Reservation {
     key: String,
     /// Identifies the reservation within that allowance.
     lease_id: String,
+    /// Cost already charged if the ledger retires this lease before settlement.
+    reserved_cost: u32,
 }
 
 /// A future that borrows its budget.
@@ -159,6 +163,7 @@ pub(crate) mod fake {
                 Ok(Reservation {
                     key: String::new(),
                     lease_id,
+                    reserved_cost: 1,
                 })
             })
         }

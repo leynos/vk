@@ -29,7 +29,7 @@ pub(crate) enum Purpose {
 /// Why a snapshot request produced no snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FetchFailure {
-    /// A timeout, server error, or rate limit; a later read may succeed.
+    /// A timeout or server error; a later read may succeed.
     Transient,
     /// The credential cannot read the target.
     AccessDenied,
