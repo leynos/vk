@@ -150,6 +150,24 @@ impl FakeHttp {
             body: serde_json::from_slice(request.body()).unwrap_or(serde_json::Value::Null),
         });
     }
+
+    /// Record a request when polled and consume one answer from its own queue.
+    ///
+    /// For example, a queued stream response is consumed only by `open`,
+    /// while a queued JSON response is consumed only by `send`.
+    fn scripted_request<'a, T>(
+        &'a self,
+        request: Request<Bytes>,
+        responses: &'a RefCell<VecDeque<Result<T, HttpError>>>,
+    ) -> impl Future<Output = Result<T, HttpError>> + 'a {
+        lazy(move |_| {
+            self.record(&request);
+            responses
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(Err(HttpError::Transport))
+        })
+    }
 }
 
 impl StreamPort for FakeHttp {
@@ -159,13 +177,7 @@ impl StreamPort for FakeHttp {
         &self,
         request: Request<Bytes>,
     ) -> impl Future<Output = Result<Opened<FakeBody>, HttpError>> {
-        lazy(move |_| {
-            self.record(&request);
-            self.streams
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or(Err(HttpError::Transport))
-        })
+        self.scripted_request(request, &self.streams)
     }
 }
 
@@ -174,14 +186,7 @@ impl HttpPort for FakeHttp {
         &self,
         request: Request<Bytes>,
     ) -> impl Future<Output = Result<Response<Bytes>, HttpError>> {
-        // Deferred to the first poll, as a real transport would be.
-        lazy(move |_| {
-            self.record(&request);
-            self.replies
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or(Err(HttpError::Transport))
-        })
+        self.scripted_request(request, &self.replies)
     }
 }
 
@@ -199,5 +204,55 @@ impl StreamPort for Stalled {
 
     async fn open(&self, _request: Request<Bytes>) -> Result<Opened<FakeBody>, HttpError> {
         std::future::pending().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Guard the scripted transport's queue ownership and polling boundary.
+
+    use super::*;
+    use serde_json::json;
+
+    /// Build one request whose recorded URL identifies the call.
+    fn request(path: &str) -> Request<Bytes> {
+        Request::builder()
+            .uri(format!("https://api.github.com/{path}"))
+            .body(Bytes::new())
+            .expect("test request has a valid URI")
+    }
+
+    #[tokio::test]
+    async fn send_and_open_consume_only_when_polled() {
+        let http = FakeHttp::default();
+        http.reply(200, &json!({"ok": true}));
+        http.stream(FakeBody::ending(&[]));
+
+        let unopened_reply = http.send(request("unpolled-reply"));
+        let unopened_stream = http.open(request("unpolled-stream"));
+        assert!(http.sent().is_empty(), "creating a future sends no request");
+        drop(unopened_reply);
+        drop(unopened_stream);
+
+        let reply = http
+            .send(request("reply"))
+            .await
+            .expect("queued JSON reply");
+        assert_eq!(reply.status(), StatusCode::OK, "send uses the reply queue");
+        let stream = http.open(request("stream")).await.expect("queued stream");
+        assert!(
+            matches!(stream, Opened::Stream(_, _)),
+            "open uses the stream queue"
+        );
+        let sent = http.sent();
+        let urls: Vec<_> = sent.iter().map(|request| request.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            [
+                "https://api.github.com/reply",
+                "https://api.github.com/stream"
+            ],
+            "only polled requests are recorded in call order"
+        );
     }
 }

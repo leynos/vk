@@ -737,6 +737,11 @@ semantics deterministically. Measure before/after request counts by API family
 and time from GitHub completion to reported result; no performance result is
 claimed by this proposal.
 
+The watch HTTP fake owns separate queued answers for collected replies and
+opened streams. Its shared request helper records and consumes an answer when
+the future is polled. Only the fake's `send` and `open` adapters call this
+helper; production transport and quota policy remain in their own components.
+
 ## 12. Delivery sequence and relationship to #339
 
 1. **Prove the provider contract.** Confirm app preview enablement, permissions,
