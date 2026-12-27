@@ -22,6 +22,19 @@ use tracing::warn;
 
 use crate::{GraphQLClient, VkError};
 
+/// Borrow the inputs shared by the three repository commands for one invocation.
+/// Keep the original CLI token distinct from the merged credential.
+pub(crate) struct RepositoryCommand<'a> {
+    /// Global preferences after merging arguments and configuration.
+    pub(crate) global: &'a crate::cli_args::GlobalArgs,
+    /// Validated default repository, if selected.
+    pub(crate) default_repo: crate::ref_parser::DefaultRepo<'a>,
+    /// Credential supplied explicitly on the command line.
+    pub(crate) cli_token: Option<&'a str>,
+    /// Environment used for identity and locale selection.
+    pub(crate) env: &'a dyn EnvSource,
+}
+
 /// Create a [`GraphQLClient`], falling back to no transcript on failure.
 ///
 /// This attempts to initialize the client with the provided `transcript`.

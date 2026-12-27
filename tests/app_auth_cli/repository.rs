@@ -9,10 +9,13 @@ fn assert_rejected_before_request(arguments: &[&str]) {
 
     let run = harness.run(arguments);
 
-    assert_ne!(run.code, 0, "the invalid repository is rejected: {run:?}");
+    assert_eq!(
+        run.code, 2,
+        "the invalid repository is a usage error: {run:?}"
+    );
     assert!(
-        run.stderr.contains("invalid reference"),
-        "the error reports the invalid reference: {}",
+        run.stderr.contains("invalid repository in --repo"),
+        "the error names the malformed option: {}",
         run.stderr
     );
     assert!(

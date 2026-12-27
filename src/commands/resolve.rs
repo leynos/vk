@@ -1,10 +1,10 @@
 //! Review-comment resolution for the `resolve` subcommand.
 
-use ortho_config::EnvSource;
+use super::RepositoryCommand;
 
 use super::auth::{AppCommand, CommandIdentity, token_scope};
 use crate::VkError;
-use crate::cli_args::{GlobalArgs, ResolveArgs};
+use crate::cli_args::ResolveArgs;
 use crate::github_app::permissions::RESOLVE_COMMAND_PERMISSIONS;
 use crate::ref_parser::parse_pr_thread_reference;
 use crate::resolve::{self, CommentRef};
@@ -23,24 +23,21 @@ const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 ///
 /// Parameters:
 /// - `args`: CLI arguments containing the discussion reference and message.
-/// - `global`: global CLI options, including repository defaults and timeouts.
-/// - `cli_token`: optional authentication token from the CLI.
-/// - `env`: injected environment used for identity selection and locale
-///   detection.
+/// - `inputs`: parsed repository, merged options, CLI token and environment.
 ///
 /// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
 /// authentication is missing. The message is used only when the
 /// `unstable-rest-resolve` feature is enabled, and HTTP timeout settings are
 /// applied to that flow. On an App-configured host, `--message` is refused
 /// because replies must use the dedicated reply identity, not the App.
-pub async fn run_resolve(
-    args: ResolveArgs,
-    global: &GlobalArgs,
-    cli_token: Option<&str>,
-    env: &dyn EnvSource,
-) -> Result<(), VkError> {
-    let (repo, number, comment) =
-        parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
+pub async fn run_resolve(args: ResolveArgs, inputs: RepositoryCommand<'_>) -> Result<(), VkError> {
+    let RepositoryCommand {
+        global,
+        default_repo,
+        cli_token,
+        env,
+    } = inputs;
+    let (repo, number, comment) = parse_pr_thread_reference(&args.reference, default_repo)?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
     let reference = CommentRef {

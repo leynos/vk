@@ -35,6 +35,12 @@ pub enum VkError {
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,
+    /// A selected repository default is malformed.
+    #[error("invalid repository in {input}, expected owner/repo")]
+    InvalidRepository {
+        /// The command-line, environment, or configuration setting.
+        input: &'static str,
+    },
     /// The repository is in detached HEAD state and has no branch to inspect.
     #[error("cannot auto-detect PR: repository is in detached HEAD state")]
     DetachedHead,

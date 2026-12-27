@@ -1,6 +1,8 @@
 //! Parse pull request and issue references into repository and number pairs, optionally including discussion comment IDs.
 
 use crate::VkError;
+use std::borrow::Cow;
+use std::path::Path;
 
 mod git;
 mod parse;
@@ -30,38 +32,80 @@ pub struct RepoInfo {
 /// the owner/repo context. If not provided, falls back to `FETCH_HEAD`, then
 /// `origin`, for numeric refs.
 #[derive(Debug, Clone, Copy)]
-pub struct DefaultRepo<'a>(Option<&'a str>);
+pub struct DefaultRepo<'a>(DefaultRepoValue<'a>);
+
+/// Preserve raw defaults for public parsers while commands carry validated data.
+#[derive(Debug, Clone, Copy)]
+enum DefaultRepoValue<'a> {
+    /// A default supplied to a public parser as text.
+    Raw(Option<&'a str>),
+    /// A default validated at the command boundary.
+    Parsed(&'a RepoInfo),
+}
 
 impl<'a> DefaultRepo<'a> {
-    /// Create a default repository reference from an owner/repo string.
-    #[expect(dead_code, reason = "public API for callers to construct DefaultRepo")]
-    pub fn new(repo: &'a str) -> Self {
-        Self(Some(repo))
+    /// Carry the command boundary's parsed repository without parsing it again.
+    pub(crate) fn parsed(repo: Option<&'a RepoInfo>) -> Self {
+        repo.map_or(Self(DefaultRepoValue::Raw(None)), |repo| {
+            Self(DefaultRepoValue::Parsed(repo))
+        })
     }
 
-    /// No default repository; will fall back to `FETCH_HEAD`, then `origin`,
-    /// for numeric refs.
-    #[expect(dead_code, reason = "public API for callers to construct DefaultRepo")]
-    pub const fn none() -> Self {
-        Self(None)
-    }
-
-    /// Get the inner `Option<&str>`.
-    pub(crate) fn as_option(self) -> Option<&'a str> {
-        self.0
+    /// Render a default for the dedicated reply parser when it needs text.
+    pub(crate) fn as_text(self) -> Option<Cow<'a, str>> {
+        match self.0 {
+            DefaultRepoValue::Raw(repo) => repo.map(Cow::Borrowed),
+            DefaultRepoValue::Parsed(repo) => {
+                Some(Cow::Owned(format!("{}/{}", repo.owner, repo.name)))
+            }
+        }
     }
 }
 
 impl<'a> From<Option<&'a str>> for DefaultRepo<'a> {
     fn from(opt: Option<&'a str>) -> Self {
-        Self(opt)
+        Self(DefaultRepoValue::Raw(opt))
     }
 }
 
 impl<'a> From<&'a str> for DefaultRepo<'a> {
     fn from(s: &'a str) -> Self {
-        Self(Some(s))
+        Self(DefaultRepoValue::Raw(Some(s)))
     }
+}
+
+/// Resolve the selected default or discover a repository from Git.
+///
+/// An invalid explicit default is an error. Only an absent default permits
+/// fallback to `FETCH_HEAD`, then `origin`.
+///
+/// # Errors
+///
+/// Returns [`VkError::InvalidRef`] for invalid public-parser text or
+/// [`VkError::RepoNotFound`] when Git cannot identify a repository.
+pub(crate) fn resolve_repository(
+    default_repo: DefaultRepo<'_>,
+    dir: Option<&Path>,
+) -> Result<RepoInfo, VkError> {
+    let explicit = match default_repo.0 {
+        DefaultRepoValue::Parsed(repo) => Some(repo.clone()),
+        DefaultRepoValue::Raw(Some(text)) => Some(parse_repo_str(text).ok_or(VkError::InvalidRef)?),
+        DefaultRepoValue::Raw(None) => None,
+    };
+    if let Some(repo) = explicit {
+        tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from --repo");
+        return Ok(repo);
+    }
+    repo_from_fetch_head_impl(dir)
+        .inspect(|repo| {
+            tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from FETCH_HEAD");
+        })
+        .or_else(|| {
+            repo_from_origin_impl(dir).inspect(|repo| {
+                tracing::debug!(owner = %repo.owner, name = %repo.name, "resolved repo from origin remote");
+            })
+        })
+        .ok_or(VkError::RepoNotFound)
 }
 
 /// Parse an issue reference into repository and issue number.

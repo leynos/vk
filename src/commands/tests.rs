@@ -79,7 +79,7 @@ mod resolve_branch_and_repo_tests {
         }
 
         fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, VkError> {
-            resolve_branch_and_repo(default_repo, Some(self.repo.path()))
+            resolve_branch_and_repo(default_repo.into(), Some(self.repo.path()))
         }
     }
 

@@ -65,19 +65,45 @@ where
     let default_globals = serde_json::to_value(GlobalArgs::default()).into_ortho_merge_json()?;
     filtered_layers.push(MergeLayer::defaults(Cow::Owned(default_globals)));
 
-    for layer in layers {
-        if layer.provenance() == MergeProvenance::Cli {
-            let value = layer.into_value();
-            if value.is_null() {
-                continue;
+    filtered_layers.extend(layers.into_iter().filter_map(|layer| {
+        match layer.provenance() {
+            MergeProvenance::Cli if layer.value().is_null() => None,
+            MergeProvenance::File | MergeProvenance::Profile => Some(repository_layer(layer)),
+            MergeProvenance::Environment => {
+                let mut value = layer.into_value();
+                // Preserve text such as "true" for repository validation.
+                let raw = env
+                    .get("VK_REPO")
+                    .map(|raw| raw.to_string_lossy().into_owned());
+                if let (Some(repo), Some(raw)) = (value.get_mut("repo"), raw) {
+                    *repo = serde_json::Value::String(raw.trim().to_owned());
+                }
+                Some(MergeLayer::environment(Cow::Owned(value)))
             }
-            filtered_layers.push(MergeLayer::cli(Cow::Owned(value)));
-        } else {
-            filtered_layers.push(layer);
+            _ => Some(layer),
         }
-    }
+    }));
 
     LayerComposition::new(filtered_layers, errors).into_merge_result(GlobalArgs::merge_from_layers)
+}
+
+/// Keep a non-string repository present but invalid until CLI precedence is known.
+///
+/// For example, `repo = true` must fail as a repository usage error unless
+/// overridden. The empty string cannot identify a repository and avoids
+/// copying arbitrary configuration data into a diagnostic.
+fn repository_layer(layer: MergeLayer<'_>) -> MergeLayer<'_> {
+    let profile = layer.provenance() == MergeProvenance::Profile;
+    let path = layer.path().map(ToOwned::to_owned);
+    let mut value = layer.into_value();
+    if let Some(repo) = value.get_mut("repo").filter(|repo| !repo.is_string()) {
+        *repo = serde_json::Value::String(String::new());
+    }
+    if profile {
+        MergeLayer::profile(Cow::Owned(value), path)
+    } else {
+        MergeLayer::file(Cow::Owned(value), path)
+    }
 }
 
 /// Extract generated `--config-path` discovery overrides from full process argv

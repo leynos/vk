@@ -59,9 +59,15 @@ The same value can be supplied through `VK_REPO` or a configuration file:
 repo = "leynos/vk"
 ```
 
-An explicitly supplied repository value that fails validation is rejected as an
-invalid reference; `vk` does not fall back to `FETCH_HEAD` or `origin`. Only an
-absent default repository uses those Git sources.
+The configured `repo` must be a string. A valid `--repo` overrides both
+`VK_REPO` and the configuration file, even if the file gives the wrong type. An
+invalid `--repo`, `VK_REPO`, or configured `repo` value is reported as a usage
+error before `vk pr`, `vk issue`, or `vk resolve` runs Git or contacts GitHub.
+The error names the setting. This applies even when the reference is a full
+URL. Only an absent default repository uses `FETCH_HEAD` or `origin`. GitHub
+HTTPS remotes with a username still identify their owner and repository; an
+unnamed fetched ref, such as a pull-request ref, keeps precedence over a
+different `origin`.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's

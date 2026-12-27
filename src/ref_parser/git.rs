@@ -8,6 +8,16 @@ use std::process::Command;
 
 use super::{RepoInfo, parse_repo_str};
 
+/// Parse a GitHub remote, never a local path that resembles `owner/repo`.
+fn parse_github_remote(remote: &str) -> Option<RepoInfo> {
+    let has_github_authority = remote.contains("://")
+        || remote.starts_with("git@github.com:")
+        || remote.starts_with("github.com:");
+    has_github_authority
+        .then(|| parse_repo_str(remote))
+        .flatten()
+}
+
 /// Extract the current branch name using `git symbolic-ref --short HEAD`.
 ///
 /// This works with worktrees, linked gitdirs, and unborn branches where `.git`
@@ -29,6 +39,23 @@ pub(crate) fn current_branch_impl(dir: Option<&Path>) -> Option<String> {
     }
     let branch = String::from_utf8(output.stdout).ok()?;
     Some(branch.trim().to_string())
+}
+
+/// Keep the complete remote, including spaces in a local path.
+///
+/// For example, a branch description followed by `./local github.com:a/b`
+/// names a local path. A fetch of HEAD can omit the ref description entirely;
+/// other refs use a quoted name without a `branch` or `tag` prefix.
+fn fetch_remote(line: &str) -> Option<&str> {
+    let description = line.splitn(3, '\t').nth(2)?;
+    let named_ref = ["branch '", "tag '", "remote-tracking branch '", "'"]
+        .iter()
+        .any(|prefix| description.starts_with(prefix));
+    if named_ref {
+        description.split_once("' of ").map(|(_, remote)| remote)
+    } else {
+        Some(description)
+    }
 }
 
 /// Extract repository information from `FETCH_HEAD`.
@@ -56,7 +83,11 @@ pub(crate) fn repo_from_fetch_head_impl(dir: Option<&Path>) -> Option<RepoInfo> 
         |d| d.join(rel_path.trim()),
     );
     let content = crate::fs_access::read_to_string(&full_path).ok()?;
-    content.lines().find_map(parse_repo_str)
+    // FETCH_HEAD prefixes the remote with the object ID and ref description.
+    content
+        .lines()
+        .filter_map(fetch_remote)
+        .find_map(parse_github_remote)
 }
 
 /// Extract repository information from the `origin` remote URL.
@@ -78,5 +109,5 @@ pub(crate) fn repo_from_origin_impl(dir: Option<&Path>) -> Option<RepoInfo> {
         return None;
     }
     let url = String::from_utf8(output.stdout).ok()?;
-    parse_repo_str(url.trim())
+    parse_github_remote(url.trim())
 }

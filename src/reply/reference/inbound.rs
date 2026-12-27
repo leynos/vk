@@ -68,9 +68,9 @@ fn parse_location(
         Some(positive_number(prefix)?)
     };
     let repo = default_repo
-        .as_option()
+        .as_text()
         .ok_or_else(|| Failure::usage("repository_unavailable"))?;
-    Ok((validate_repository(repo)?, number))
+    Ok((validate_repository(repo.as_ref())?, number))
 }
 
 /// Extract repository and issue number from an absolute GitHub URL.
