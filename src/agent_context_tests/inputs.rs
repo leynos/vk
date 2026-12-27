@@ -1,85 +1,107 @@
 //! Tests for how the agent context describes what a command accepts.
 
 use clap::{CommandFactory, Parser};
-use ortho_config::AgentContext;
+use ortho_config::{AgentContext, AgentInput};
 use rstest::rstest;
 
-use super::{command, context, input};
+use super::{command, context_result, input};
 use crate::agent_context::{ContextError, Declaration, agent_context, declarations};
 use crate::watch::plan::WatchPlan;
 use crate::{Cli, Commands};
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn the_watch_target_is_a_positional_operand_never_a_flag(context: AgentContext) {
+fn the_watch_target_is_a_positional_operand_never_a_flag(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let target = input(command(&context, "watch"), "target");
     assert_eq!(
         (target.long.as_deref(), target.required),
         (None, true),
         "the target is a required operand without a flag name"
     );
+
+    Ok(())
+}
+
+/// Expected metadata for a closed set or a scalar flag.
+#[derive(Clone, Copy)]
+enum ExpectedInput {
+    Choices(&'static [&'static str]),
+    Scalar(&'static str),
 }
 
 #[rstest]
-#[case::transport("transport", &["auto", "sse", "poll"])]
-#[case::color("color", &["auto", "always", "never"])]
-fn closed_sets_list_the_values_the_parser_accepts(
-    context: AgentContext,
+#[case::transport("transport", ExpectedInput::Choices(&["auto", "sse", "poll"]))]
+#[case::color("color", ExpectedInput::Choices(&["auto", "always", "never"]))]
+#[case::required("required", ExpectedInput::Scalar("bool"))]
+#[case::json("json", ExpectedInput::Scalar("bool"))]
+#[case::timeout("timeout", ExpectedInput::Scalar("duration"))]
+#[case::limit("limit", ExpectedInput::Scalar("integer"))]
+#[case::expect_head("expect_head", ExpectedInput::Scalar("string"))]
+fn watch_inputs_describe_the_parser_contract(
+    context_result: Result<AgentContext, ContextError>,
     #[case] name: &str,
-    #[case] values: &[&str],
-) {
+    #[case] expected: ExpectedInput,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let described = input(command(&context, "watch"), name);
-    assert_eq!(
-        (
-            described.value_type.as_deref(),
-            described.enum_values.as_slice()
-        ),
-        (
-            Some("enum"),
-            values
-                .iter()
-                .map(|value| (*value).to_owned())
-                .collect::<Vec<_>>()
-                .as_slice()
-        ),
-        "unexpected description of --{name}"
-    );
+    assert_watch_input(described, expected);
+    Ok(())
 }
 
-#[rstest]
-#[case::required("required", "bool")]
-#[case::json("json", "bool")]
-#[case::timeout("timeout", "duration")]
-#[case::limit("limit", "integer")]
-#[case::expect_head("expect_head", "string")]
-fn options_are_described_with_their_flag_and_type(
-    context: AgentContext,
-    #[case] name: &str,
-    #[case] value_type: &str,
-) {
-    let described = input(command(&context, "watch"), name);
+/// Check the declared type along with the data specific to that type.
+fn assert_watch_input(described: &AgentInput, expected: ExpectedInput) {
+    let name = &described.name;
+    let expected_type = match expected {
+        ExpectedInput::Choices(values) => {
+            assert_eq!(
+                described.enum_values.as_slice(),
+                values,
+                "choices for --{name}"
+            );
+            "enum"
+        }
+        ExpectedInput::Scalar(kind) => {
+            assert_eq!(
+                described.long.as_deref(),
+                Some(name.replace('_', "-").as_str()),
+                "long flag for {name}"
+            );
+            assert!(!described.required, "--{name} must be optional");
+            kind
+        }
+    };
     assert_eq!(
-        (
-            described.long.as_deref(),
-            described.value_type.as_deref(),
-            described.required
-        ),
-        (
-            Some(name.replace('_', "-").as_str()),
-            Some(value_type),
-            false
-        ),
-        "unexpected description of --{name}"
+        described.value_type.as_deref(),
+        Some(expected_type),
+        "type of --{name}"
     );
 }
 
 #[rstest]
 #[case::http_timeout("http_timeout")]
 #[case::connect_timeout("connect_timeout")]
-fn the_root_timeouts_are_described_as_integers(context: AgentContext, #[case] name: &str) {
+fn the_root_timeouts_are_described_as_integers(
+    context_result: Result<AgentContext, ContextError>,
+    #[case] name: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
+    assert_integer_timeout(input(command(&context, "vk"), name));
+    Ok(())
+}
+
+/// Check the decoded values independently of fixture setup.
+fn assert_integer_timeout(described: &AgentInput) {
     assert_eq!(
-        input(command(&context, "vk"), name).value_type.as_deref(),
+        described.value_type.as_deref(),
         Some("integer"),
-        "--{name} takes a whole number of seconds"
+        "--{} takes a whole number of seconds",
+        described.name
     );
 }
 
@@ -92,8 +114,15 @@ fn watch_plan(arguments: &[String]) -> WatchPlan {
     WatchPlan::from_args(&watch, false).expect("the arguments are valid")
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn the_defaults_described_for_watch_are_the_ones_it_applies(context: AgentContext) {
+fn the_defaults_described_for_watch_are_the_ones_it_applies(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let bare: Vec<String> = ["vk", "watch", "https://github.com/leynos/vk/pull/7"]
         .map(str::to_owned)
         .into();
@@ -122,6 +151,8 @@ fn the_defaults_described_for_watch_are_the_ones_it_applies(context: AgentContex
         watch_plan(&bare),
         "giving each described default changes nothing"
     );
+
+    Ok(())
 }
 
 #[test]

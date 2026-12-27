@@ -125,7 +125,12 @@ fn review_node(body: &str, state: &str, submitted_at: &str, login: &str) -> serd
 /// the `APPROVED` on page 2. This pins that `fetch_reviews` walks every page
 /// and that the collation sees the later page.
 #[tokio::test]
-async fn fetches_every_page_before_collating_latest_reviews() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn fetches_every_page_before_collating_latest_reviews()
+-> Result<(), Box<dyn std::error::Error>> {
     let first_page = page_body(
         &serde_json::json!([review_node(
             "Superseded",
@@ -152,7 +157,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
         join,
         requests,
         ..
-    } = start_server(vec![first_page, second_page]);
+    } = start_server(vec![first_page, second_page])?;
 
     let reviews = fetch_reviews(
         &client,
@@ -190,6 +195,8 @@ async fn fetches_every_page_before_collating_latest_reviews() {
     );
 
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
@@ -210,7 +217,11 @@ async fn rejects_out_of_range_number() {
 }
 
 #[tokio::test]
-async fn accepts_max_i32_number() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn accepts_max_i32_number() -> Result<(), Box<dyn std::error::Error>> {
     // Minimal valid response with no reviews.
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviews": {
@@ -224,7 +235,7 @@ async fn accepts_max_i32_number() {
         join,
         requests,
         ..
-    } = start_server(vec![body]);
+    } = start_server(vec![body])?;
     let reviews = fetch_reviews(
         &client,
         &RepoInfo {
@@ -269,12 +280,18 @@ async fn accepts_max_i32_number() {
         );
     }
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
-async fn deserializes_null_submitted_at() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn deserializes_null_submitted_at() -> Result<(), Box<dyn std::error::Error>> {
     let body = include_str!("../../tests/fixtures/reviews_null_date.json");
-    let TestClient { client, join, .. } = start_server(vec![body.to_owned()]);
+    let TestClient { client, join, .. } = start_server(vec![body.to_owned()])?;
     let reviews = fetch_reviews(
         &client,
         &RepoInfo {
@@ -299,6 +316,8 @@ async fn deserializes_null_submitted_at() {
         "the submitted review's timestamp must deserialise, got {reviews:?}"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[test]

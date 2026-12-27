@@ -153,8 +153,8 @@ mod tests {
     /// Run the standard typed pagination operation against scripted page bodies.
     async fn paginate_page_bodies(
         page_bodies: Vec<String>,
-    ) -> (Result<Vec<String>, VkError>, usize) {
-        let server = start_server(page_bodies);
+    ) -> Result<(Result<Vec<String>, VkError>, usize), Box<dyn std::error::Error>> {
+        let server = start_server(page_bodies)?;
         let result = server
             .client
             .paginate_operation_as::<PageTestQuery, page_test_query::ResponseData, String, _>(
@@ -165,7 +165,7 @@ mod tests {
             .await;
         let hits = server.hits.load(std::sync::atomic::Ordering::SeqCst);
         server.join.shutdown().await;
-        (result, hits)
+        Ok((result, hits))
     }
 
     #[test]
@@ -182,12 +182,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paginate_operation_concatenates_all_pages() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Propagate setup errors and assert results"
+    )]
+    async fn paginate_operation_concatenates_all_pages() -> Result<(), Box<dyn std::error::Error>> {
         let (result, hits) = paginate_page_bodies(vec![
             page_body("a", true, Some("c1")),
             page_body("b", false, None),
         ])
-        .await;
+        .await?;
         let items = result.expect("pagination succeeds");
         assert_eq!(
             items,
@@ -195,6 +199,8 @@ mod tests {
             "paginate operation concatenates all pages"
         );
         assert_eq!(hits, 2, "paginate operation concatenates all pages");
+
+        Ok(())
     }
 
     /// The cursor characterization: the cursor
@@ -205,8 +211,15 @@ mod tests {
     #[case::no_prior_cursor(None)]
     #[case::overwrites_stale_cursor(Some("stale"))]
     #[tokio::test]
-    async fn paginate_operation_sends_cursor_in_request_variables(#[case] prior: Option<&str>) {
-        let (client, captured, join) = super::super::tests::mock_server_with_capture();
+    async fn paginate_operation_sends_cursor_in_request_variables(
+        #[case] prior: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let crate::test_utils::TestClient {
+            client,
+            requests: captured,
+            join,
+            ..
+        } = super::super::tests::mock_server_with_capture()?;
         let _ = client
             .paginate_operation_as::<PageTestQuery, serde_json::Value, String, _>(
                 page_test_query::Variables {
@@ -227,15 +240,22 @@ mod tests {
             .expect("single page");
         join.shutdown().await;
         super::super::tests::assert_cursor_in_request(&captured, "fresh");
+
+        Ok(())
     }
 
     #[tokio::test]
-    async fn paginate_operation_discards_items_before_an_error() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Propagate setup errors and assert results"
+    )]
+    async fn paginate_operation_discards_items_before_an_error()
+    -> Result<(), Box<dyn std::error::Error>> {
         let error_body = serde_json::json!({
             "errors": [{ "message": "boom" }]
         })
         .to_string();
-        let server = start_server(vec![page_body("a", true, Some("c1")), error_body]);
+        let server = start_server(vec![page_body("a", true, Some("c1")), error_body])?;
         let result = server
             .client
             .paginate_operation_as::<PageTestQuery, page_test_query::ResponseData, String, _>(
@@ -249,14 +269,21 @@ mod tests {
             "expected the second page's GraphQL error to abort the traversal, got {result:?}"
         );
         server.join.shutdown().await;
+
+        Ok(())
     }
 
     #[tokio::test]
-    async fn paginate_operation_stops_at_the_page_limit() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Propagate setup errors and assert results"
+    )]
+    async fn paginate_operation_stops_at_the_page_limit() -> Result<(), Box<dyn std::error::Error>>
+    {
         let pages = (0..crate::api::MAX_PAGES)
             .map(|page| page_body("item", true, Some(&format!("next-{page}"))))
             .collect();
-        let server = start_server(pages);
+        let server = start_server(pages)?;
 
         let result = server
             .client
@@ -277,19 +304,23 @@ mod tests {
             "paginate operation stops at the page limit"
         );
         server.join.shutdown().await;
+
+        Ok(())
     }
 
     #[rstest::rstest]
     #[case::immediate(&["cursor", "cursor"])]
     #[case::non_adjacent(&["a", "b", "a"])]
     #[tokio::test]
-    async fn pagination_stops_at_the_first_repeated_cursor(#[case] cursors: &[&str]) {
+    async fn pagination_stops_at_the_first_repeated_cursor(
+        #[case] cursors: &[&str],
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let pages = cursors
             .iter()
             .enumerate()
             .map(|(index, cursor)| page_body(&format!("page-{index}"), true, Some(cursor)))
             .collect();
-        let (result, hits) = paginate_page_bodies(pages).await;
+        let (result, hits) = paginate_page_bodies(pages).await?;
         assert!(
             matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "non-progressing pagination (repeated endCursor)"),
             "reject the cursor cycle {cursors:?}"
@@ -299,5 +330,7 @@ mod tests {
             cursors.len(),
             "stop at the first repeat in {cursors:?}"
         );
+
+        Ok(())
     }
 }

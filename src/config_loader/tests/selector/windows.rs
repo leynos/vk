@@ -7,12 +7,12 @@ use std::sync::Arc;
 /// A relative environment selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
-fn a_relative_environment_selector_loads_a_subcommand() {
+fn a_relative_environment_selector_loads_a_subcommand() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let path = write_file(
         dir.path(),
         &TestFile::new("selected.toml", "[cmds.pr]\nshow_outdated = true\n"),
-    );
+    )?;
     let env = sandbox_env(dir.path()).with_var("VK_CONFIG_PATH", "selected.toml");
 
     let selected =
@@ -29,17 +29,19 @@ fn a_relative_environment_selector_loads_a_subcommand() {
         merged.show_outdated,
         "the selected environment file must supply subcommand values",
     );
+
+    Ok(())
 }
 
 /// A relative CLI selector loads a subcommand on the injected drive.
 #[cfg(windows)]
 #[test]
-fn a_relative_cli_selector_loads_a_subcommand() {
+fn a_relative_cli_selector_loads_a_subcommand() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let path = write_file(
         dir.path(),
         &TestFile::new("selected.toml", "[cmds.pr]\nshow_outdated = true\n"),
-    );
+    )?;
     let env = sandbox_env(dir.path());
 
     let selected = selected_config_path_with_env(Some(Path::new("selected.toml")), &env)
@@ -56,6 +58,8 @@ fn a_relative_cli_selector_loads_a_subcommand() {
         merged.show_outdated,
         "the selected CLI file must supply subcommand values",
     );
+
+    Ok(())
 }
 
 /// A drive-relative selector is rejected rather than escaping the directory.

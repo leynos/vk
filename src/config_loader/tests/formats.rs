@@ -10,61 +10,64 @@ use std::sync::Arc;
 
 /// Write `content` to `name` in a fresh YAML sandbox.
 #[cfg(feature = "yaml")]
-fn yaml_sandbox(name: &str, content: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-    let dir = tempfile::tempdir().expect("create config sandbox");
+fn yaml_sandbox(
+    name: &str,
+    content: &str,
+) -> Result<(tempfile::TempDir, std::path::PathBuf), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
     let path = dir.path().join(name);
-    crate::fs_access::write_string(&path, content).expect("write configuration file");
-    (dir, path)
+    crate::fs_access::write_string(&path, content)?;
+    Ok((dir, path))
 }
 
 /// Load the repository value from selected YAML content.
 #[cfg(feature = "yaml")]
-fn load_repository_from_yaml(content: &str) -> Option<String> {
-    let (dir, path) = yaml_sandbox("config.yaml", content);
+fn load_repository_from_yaml(content: &str) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let (dir, path) = yaml_sandbox("config.yaml", content)?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-    load_bare_vk(env).expect("load configuration").repo
+    Ok(load_bare_vk(env)?.repo)
 }
 
 /// Load the repository value from a selected file.
-fn load_repository_from_file(file: &TestFile) -> Option<String> {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), file);
+fn load_repository_from_file(
+    file: &TestFile,
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = write_file(dir.path(), file)?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
-    load_bare_vk(env).expect("load configuration").repo
+    Ok(load_bare_vk(env)?.repo)
 }
 
 /// Load subcommand values from selected YAML content.
 #[cfg(feature = "yaml")]
-fn load_subcommand_from_yaml(content: &str) -> PrArgs {
-    let (dir, path) = yaml_sandbox("subcommand.yaml", content);
-    load_subcommand_args_with_env(
+fn load_subcommand_from_yaml(content: &str) -> Result<PrArgs, Box<dyn std::error::Error>> {
+    let (dir, path) = yaml_sandbox("subcommand.yaml", content)?;
+    Ok(load_subcommand_args_with_env(
         &PrArgs::default(),
         Some(&path),
         Arc::new(sandbox_env(dir.path())),
-    )
-    .expect("load subcommand configuration")
+    )?)
 }
 
 /// Load subcommand values from a selected file.
-fn load_subcommand_from_file(file: &TestFile) -> PrArgs {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), file);
-    load_subcommand_args_with_env(
+fn load_subcommand_from_file(file: &TestFile) -> Result<PrArgs, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = write_file(dir.path(), file)?;
+    Ok(load_subcommand_args_with_env(
         &PrArgs::default(),
         Some(&path),
         Arc::new(sandbox_env(dir.path())),
-    )
-    .expect("load subcommand configuration")
+    )?)
 }
 
 /// Load a selected file and render the resulting configuration error.
 #[cfg(feature = "yaml")]
-fn load_error_from_file(file: &TestFile) -> String {
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let path = write_file(dir.path(), file);
+fn load_error_from_file(file: &TestFile) -> Result<String, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = write_file(dir.path(), file)?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &path);
     let err = load_bare_vk(env).expect_err("the selected file must fail the load");
-    format!("{err}")
+    Ok(format!("{err}"))
 }
 
 /// Format cases enabled by the active feature set.
@@ -117,9 +120,13 @@ fn subcommand_format_cases() -> Vec<TestFile> {
 }
 
 #[test]
-fn enabled_formats_load_the_selected_subcommand() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn enabled_formats_load_the_selected_subcommand() -> Result<(), Box<dyn std::error::Error>> {
     for file in subcommand_format_cases() {
-        let merged = load_subcommand_from_file(&file);
+        let merged = load_subcommand_from_file(&file)?;
 
         assert!(
             merged.show_outdated,
@@ -127,58 +134,81 @@ fn enabled_formats_load_the_selected_subcommand() {
             file.name,
         );
     }
+
+    Ok(())
 }
 
 #[test]
-fn enabled_formats_load_the_repository() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn enabled_formats_load_the_repository() -> Result<(), Box<dyn std::error::Error>> {
     for (file, expected) in format_cases() {
         assert_eq!(
-            load_repository_from_file(&file).as_deref(),
+            load_repository_from_file(&file)?.as_deref(),
             Some(expected),
             "{} must load through the application loader",
             file.name,
         );
     }
+
+    Ok(())
 }
 
 #[cfg(feature = "yaml")]
 #[test]
-fn yaml_1_2_keeps_yes_no_on_and_off_as_strings() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn yaml_1_2_keeps_yes_no_on_and_off_as_strings() -> Result<(), Box<dyn std::error::Error>> {
     for scalar in ["yes", "no", "on", "off"] {
         let content = format!("repo: {scalar}\n");
 
         assert_eq!(
-            load_repository_from_yaml(&content).as_deref(),
+            load_repository_from_yaml(&content)?.as_deref(),
             Some(scalar),
             "YAML 1.2 must read `{scalar}` as a string, not a boolean",
         );
     }
+
+    Ok(())
 }
 
 #[cfg(feature = "yaml")]
 #[test]
-fn yaml_1_2_loads_true_and_false_as_booleans() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn yaml_1_2_loads_true_and_false_as_booleans() -> Result<(), Box<dyn std::error::Error>> {
     for (scalar, expected) in [("true", true), ("false", false)] {
         let content = format!("cmds:\n  pr:\n    show_outdated: {scalar}\n");
 
         assert_eq!(
-            load_subcommand_from_yaml(&content).show_outdated,
+            load_subcommand_from_yaml(&content)?.show_outdated,
             expected,
             "YAML 1.2 must read `{scalar}` as a boolean",
         );
     }
+
+    Ok(())
 }
 
 /// Assert that a selector naming a disabled format fails rather than falling
 /// back to a valid automatic candidate.
 #[cfg(any(not(feature = "json5"), not(feature = "yaml")))]
-fn assert_disabled_format_fails(name: &'static str, content: &'static str) {
-    let dir = tempfile::tempdir().expect("create config sandbox");
+fn assert_disabled_format_fails(
+    name: &'static str,
+    content: &'static str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
     write_file(
         dir.path(),
         &TestFile::new(".vk.toml", "repo = \"automatic\"\n"),
-    );
-    let selected = write_file(dir.path(), &TestFile::new(name, content));
+    )?;
+    let selected = write_file(dir.path(), &TestFile::new(name, content))?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &selected);
 
     let global_error = load_bare_vk(env.clone()).expect_err("the disabled format must fail");
@@ -192,32 +222,47 @@ fn assert_disabled_format_fails(name: &'static str, content: &'static str) {
             "the diagnostic must name the selected file: {rendered}",
         );
     }
+
+    Ok(())
 }
 
 #[cfg(not(feature = "json5"))]
 #[test]
-fn a_disabled_json5_selector_fails_instead_of_falling_back() {
+fn a_disabled_json5_selector_fails_instead_of_falling_back()
+-> Result<(), Box<dyn std::error::Error>> {
     assert_disabled_format_fails(
         "selected.json5",
         "{ repo: \"selected\", cmds: { pr: { show_outdated: true } } }\n",
-    );
+    )?;
+
+    Ok(())
 }
 
 #[cfg(not(feature = "yaml"))]
 #[test]
-fn a_disabled_yaml_selector_fails_instead_of_falling_back() {
+fn a_disabled_yaml_selector_fails_instead_of_falling_back() -> Result<(), Box<dyn std::error::Error>>
+{
     assert_disabled_format_fails(
         "selected.yaml",
         "repo: \"selected\"\ncmds:\n  pr:\n    show_outdated: true\n",
-    );
+    )?;
+
+    Ok(())
 }
 
 #[cfg(feature = "yaml")]
 #[test]
-fn yaml_duplicate_keys_are_rejected() {
-    let rendered = load_error_from_file(&TestFile::new("duplicate.yaml", "repo: one\nrepo: two\n"));
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn yaml_duplicate_keys_are_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    let rendered =
+        load_error_from_file(&TestFile::new("duplicate.yaml", "repo: one\nrepo: two\n"))?;
     assert!(
         rendered.contains("duplicate.yaml"),
         "the diagnostic must name the selected file: {rendered}",
     );
+
+    Ok(())
 }

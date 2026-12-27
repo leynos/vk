@@ -10,7 +10,7 @@ use rstest::{fixture, rstest};
 use std::sync::atomic::Ordering;
 
 #[fixture]
-async fn retry_client() -> TestClient {
+async fn retry_client() -> Result<TestClient, Box<dyn std::error::Error>> {
     let page1 = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
@@ -41,10 +41,13 @@ async fn retry_client() -> TestClient {
 
 #[rstest]
 #[tokio::test]
-async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_client: TestClient) {
+async fn retries_bad_page_and_preserves_order(
+    repo: RepoInfo,
+    #[future] retry_client: Result<TestClient, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let TestClient {
         client, join, hits, ..
-    } = retry_client.await;
+    } = retry_client.await?;
     let threads =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -57,6 +60,8 @@ async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_cl
         "retries bad page and preserves order"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[rstest]
@@ -80,7 +85,7 @@ async fn rejects_out_of_range_number(repo: RepoInfo) {
 
 #[rstest]
 #[tokio::test]
-async fn accepts_max_i32_number(repo: RepoInfo) {
+async fn accepts_max_i32_number(repo: RepoInfo) -> Result<(), Box<dyn std::error::Error>> {
     // Minimal valid response with no threads.
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
@@ -91,7 +96,7 @@ async fn accepts_max_i32_number(repo: RepoInfo) {
     .to_string();
     let TestClient {
         client, join, hits, ..
-    } = start_server(vec![body]);
+    } = start_server(vec![body])?;
     let threads = fetch_review_threads_with_options(
         &client,
         &repo,
@@ -107,11 +112,15 @@ async fn accepts_max_i32_number(repo: RepoInfo) {
         "unexpected number of HTTP calls"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) {
+async fn fetch_review_threads_with_options_can_include_resolved(
+    repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [
@@ -131,7 +140,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
             "pageInfo": {"hasNextPage": false, "endCursor": null}
         }}}}
     }).to_string();
-    let TestClient { client, join, .. } = start_server(vec![body.clone()]);
+    let TestClient { client, join, .. } = start_server(vec![body.clone()])?;
     let all = fetch_review_threads_with_options(
         &client,
         &repo,
@@ -154,7 +163,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
         client: active_client,
         join: server_task,
         ..
-    } = start_server(vec![body]);
+    } = start_server(vec![body])?;
     let unresolved_only = fetch_review_threads_with_options(
         &active_client,
         &repo,
@@ -176,6 +185,8 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
         "fetch review threads with options can include resolved"
     );
     server_task.shutdown().await;
+
+    Ok(())
 }
 
 /// Script comment pages only for the threads that survive the outdated filter.
@@ -227,11 +238,11 @@ async fn fetch_review_threads_with_options_filters_outdated(
     #[case] include_outdated: bool,
     #[case] expected_ids: Vec<&'static str>,
     #[case] expected_hits: usize,
-) {
+) -> Result<(), Box<dyn std::error::Error>> {
     let bodies = outdated_pages(include_outdated);
     let TestClient {
         client, join, hits, ..
-    } = start_server(bodies);
+    } = start_server(bodies)?;
     let threads = fetch_review_threads_with_options(
         &client,
         &repo,
@@ -261,15 +272,17 @@ async fn fetch_review_threads_with_options_filters_outdated(
         "unexpected page count for include_outdated={include_outdated}"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
 async fn threads_with_many_comments_do_not_duplicate_first_page(
     repo: RepoInfo,
-    #[future] pagination_client: TestClient,
-) {
-    let TestClient { client, join, .. } = pagination_client.await;
+    #[future] pagination_client: Result<TestClient, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let TestClient { client, join, .. } = pagination_client.await?;
     let threads =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -292,4 +305,6 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
         "threads with many comments do not duplicate first page"
     );
     join.shutdown().await;
+
+    Ok(())
 }

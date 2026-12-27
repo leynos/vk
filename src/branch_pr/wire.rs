@@ -329,7 +329,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_pr_page_sends_the_request_variables() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Propagate setup errors and assert results"
+    )]
+    async fn fetch_pr_page_sends_the_request_variables() -> Result<(), Box<dyn std::error::Error>> {
         let body = json!({"data": {"repository": {"pullRequests": {
             "nodes": [{"number": 42, "headRepository": {"owner": {"login": "fork-owner"}}}],
             "pageInfo": {"hasNextPage": false, "endCursor": null}
@@ -340,7 +344,7 @@ mod tests {
             join,
             requests,
             ..
-        } = crate::test_utils::start_server(vec![body]);
+        } = crate::test_utils::start_server(vec![body])?;
         let repo = RepoInfo {
             owner: "owner".into(),
             name: "repository".into(),
@@ -387,5 +391,7 @@ mod tests {
             );
         }
         join.shutdown().await;
+
+        Ok(())
     }
 }

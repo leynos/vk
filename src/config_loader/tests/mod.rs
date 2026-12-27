@@ -9,13 +9,13 @@ use super::{
     global_discovery_args_from_iter, load_global_args_without_cli_overrides_from_process_args,
 };
 use crate::cli_args::GlobalArgs;
-use ortho_config::MapEnv;
-use ortho_config::{EnvSource, ScanEnvSource};
+use ortho_config::{EnvSource, MapEnv, ScanEnvSource};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod formats;
+mod overrides;
 mod properties;
 mod selector;
 
@@ -61,77 +61,40 @@ impl TestFile {
 }
 
 /// Write `file` under `dir` and return the file path.
-fn write_file(dir: &Path, file: &TestFile) -> PathBuf {
+fn write_file(dir: &Path, file: &TestFile) -> Result<PathBuf, Box<dyn std::error::Error>> {
     let path = dir.join(file.name);
-    crate::fs_access::write_string(&path, file.content).expect("write configuration file");
-    path
+    crate::fs_access::write_string(&path, file.content)?;
+    Ok(path)
 }
 
 /// Load a bare `vk` invocation in a fresh sandbox whose selector is `selector`.
-fn load_with_selector(selector: &str) -> GlobalArgs {
-    let dir = tempfile::tempdir().expect("create config sandbox");
+fn load_with_selector(selector: &str) -> Result<GlobalArgs, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
     write_file(
         dir.path(),
         &TestFile::new("rel.toml", "repo = \"from-relative\"\n"),
-    );
-    load_bare_vk(sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, selector))
-        .expect("load global args")
-}
-
-fn setup_global_args_without_cli_overrides<I, F>(configure: F) -> (tempfile::TempDir, GlobalArgs)
-where
-    I: IntoIterator<Item = OsString>,
-    F: FnOnce(&Path) -> I,
-{
-    let dir = tempfile::tempdir().expect("create config sandbox");
-    let env = Arc::new(sandbox_env(dir.path()));
-    let global =
-        load_global_args_without_cli_overrides_from_process_args(configure(dir.path()), &env)
-            .expect("load global args");
-    (dir, global)
+    )?;
+    Ok(load_bare_vk(
+        sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, selector),
+    )?)
 }
 
 #[test]
-fn load_global_args_without_cli_overrides_defaults_cleanly() {
-    let (_sandbox, global) = setup_global_args_without_cli_overrides(|_| [OsString::from("vk")]);
-    assert!(global.repo.is_none());
-    assert!(global.github_token.is_none());
-    assert!(global.transcript.is_none());
-    assert!(global.http_timeout.is_none());
-    assert!(global.connect_timeout.is_none());
-}
-
-#[test]
-fn load_global_args_without_cli_overrides_honours_config_path_override() {
-    let (_sandbox, global) = setup_global_args_without_cli_overrides(|sandbox| {
-        let config_path = write_file(
-            sandbox,
-            &TestFile::new("override.toml", "repo = \"from-config-path\"\n"),
-        );
-
-        [
-            OsString::from("vk"),
-            OsString::from("--config-path"),
-            config_path.into_os_string(),
-            OsString::from("pr"),
-            OsString::from("1"),
-        ]
-    });
-
-    assert_eq!(global.repo.as_deref(), Some("from-config-path"));
-}
-
-#[test]
-fn a_cli_selector_wins_over_an_environment_selector_when_both_load() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn a_cli_selector_wins_over_an_environment_selector_when_both_load()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     let env_path = write_file(
         dir.path(),
         &TestFile::new("env.toml", "repo = \"from-env\"\n"),
-    );
+    )?;
     let cli_path = write_file(
         dir.path(),
         &TestFile::new("cli.toml", "repo = \"from-cli\"\n"),
-    );
+    )?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &env_path);
 
     let global = load_global_args_without_cli_overrides_from_process_args(
@@ -149,16 +112,23 @@ fn a_cli_selector_wins_over_an_environment_selector_when_both_load() {
         Some("from-cli"),
         "the command-line selector leads discovery and both files must load",
     );
+
+    Ok(())
 }
 
 #[test]
-fn a_broken_explicit_config_is_reported_even_when_an_automatic_candidate_loads() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn a_broken_explicit_config_is_reported_even_when_an_automatic_candidate_loads()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     write_file(
         dir.path(),
         &TestFile::new(".vk.toml", "repo = \"from-automatic\"\n"),
-    );
-    let broken = write_file(dir.path(), &TestFile::new("broken.toml", "not = [valid"));
+    )?;
+    let broken = write_file(dir.path(), &TestFile::new("broken.toml", "not = [valid"))?;
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &broken);
 
     let err = load_bare_vk(env).expect_err("a broken explicit selector must fail the load");
@@ -167,15 +137,22 @@ fn a_broken_explicit_config_is_reported_even_when_an_automatic_candidate_loads()
         rendered.contains("broken.toml"),
         "the diagnostic must name the selected file: {rendered}",
     );
+
+    Ok(())
 }
 
 #[test]
-fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads()
+-> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir().expect("create config sandbox");
     write_file(
         dir.path(),
         &TestFile::new(".vk.toml", "repo = \"from-automatic\"\n"),
-    );
+    )?;
     let missing = dir.path().join("missing.toml");
     let env = sandbox_env(dir.path()).with_var(EXPLICIT_CONFIG_PATH_ENV, &missing);
 
@@ -189,6 +166,8 @@ fn a_missing_explicit_config_is_reported_even_when_an_automatic_candidate_loads(
         rendered.contains("required configuration file not found"),
         "the diagnostic must explain that the selector is required: {rendered}",
     );
+
+    Ok(())
 }
 
 #[test]
@@ -210,13 +189,18 @@ fn an_explicit_selector_that_names_a_directory_fails_the_load() {
 }
 
 #[test]
-fn absent_or_empty_selectors_use_the_automatic_candidate() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn absent_or_empty_selectors_use_the_automatic_candidate() -> Result<(), Box<dyn std::error::Error>>
+{
     for (selector, description) in [(None, "unset"), (Some(""), "empty")] {
         let dir = tempfile::tempdir().expect("create config sandbox");
         write_file(
             dir.path(),
             &TestFile::new(".vk.toml", "repo = \"from-automatic\"\n"),
-        );
+        )?;
         let mut env = sandbox_env(dir.path());
         if let Some(value) = selector {
             env = env.with_var(EXPLICIT_CONFIG_PATH_ENV, value);
@@ -230,15 +214,24 @@ fn absent_or_empty_selectors_use_the_automatic_candidate() {
             "an {description} selector must leave automatic discovery in charge",
         );
     }
+
+    Ok(())
 }
 
 #[test]
-fn a_relative_explicit_config_path_loads_from_the_injected_directory() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn a_relative_explicit_config_path_loads_from_the_injected_directory()
+-> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
-        load_with_selector("rel.toml").repo.as_deref(),
+        load_with_selector("rel.toml")?.repo.as_deref(),
         Some("from-relative"),
         "the relative selector must load from the injected directory",
     );
+
+    Ok(())
 }
 
 #[test]
