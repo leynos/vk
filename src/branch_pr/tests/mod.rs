@@ -123,7 +123,7 @@ async fn requests_the_cursor_returned_by_the_previous_page() {
         .await
         .expect("second page match");
 
-    assert_eq!(number, 42);
+    assert_eq!(number, 42, "the second page match must be selected");
 }
 
 mod fetch_pr_for_branch_tests;

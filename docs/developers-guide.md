@@ -661,8 +661,18 @@ in the consumer module itself: the operation marker, generated-variable
 construction, response envelopes, and the `GraphQLClient` call all belong
 there. The submodule's job is to flatten each response into the domain shapes
 the parent module already defines, so that no generated type and no wire
-envelope escapes the boundary. `src/issues/` and
-[`src/branch_pr/`](../src/branch_pr/) are the worked examples.
+envelope escapes the boundary. `issues` needs no fetcher port because it reads
+one record. `branch_pr` and `resolve` keep early-exit traversal in the parent
+feature module. `reviews` and `review_threads` keep selection policy there,
+while their wire adapters page through GraphQL connections. A completed review
+thread owns `Vec<ReviewComment>`; only a pending thread carries `PageInfo`
+between its wire adapter and parent loader. The loader and command projection
+share one pure selection predicate. For file filters, any comment in the
+initial listing page may identify a thread. A populated nonmatching page is
+discarded without continuation because review-thread comments belong to one
+file; an empty page with a cursor remains provisional. In inconsistent wire
+data whose path changes only after the initial page, the initial page
+determines file selection.
 
 The generated types remain private to that submodule. `GraphQLClient` exposes
 `run_operation` for operations whose generated response type matches the
@@ -672,22 +682,31 @@ the query, while `serde_path_to_error` deserializes the response into the
 chosen target. This preserves documented leniency, such as missing `isOutdated`
 fields being treated as current and review states retaining their wire value.
 
-Issue and review-thread lookups use `run_operation_as` with small wire
-envelopes for the required `repository` and `issue` or `pullRequest` keys.
-Generated optional fields alone cannot distinguish omission from explicit null.
-The adapters use `present_or_null` for those keys and retain generated types
-for the selected issue and pull request payloads.
+Issue lookups use `run_operation_as` with a small wire envelope for the required
+`repository` and `issue` keys. Review-thread listings use
+`paginate_operation_as` with a hand-written pull-request envelope so missing
+`isOutdated` remains current. Resolver lookups use `run_operation_as` with
+required `repository` and `pullRequest` keys and retain the generated
+pull-request payload in their private wire adapter. Generated optional fields
+alone cannot distinguish omission from explicit null; the relevant adapters use
+`present_or_null` for required resource keys.
 
-Paginated operations implement the internal `CursorVariables` trait for their
-generated variables and use `paginate_operation_as`. The shared
-`traverse_pages` loop also serves branch PR selection and resolve thread
-lookup. It accepts a page fetcher and a visitor that may stop on a match before
-inspecting the next cursor. The loop owns the 1,000-page bound, missing cursor
-checks, cycle detection through `CursorHistory`, and the page-limit metric. The
-bound counts page fetches; transport retries can make more HTTP requests. The
-collecting client helper discards accumulated items if a request or mapping
-fails. Keep watch pagination separate because it has its own 10-page and
-1,000-record limits.
+Review, thread and comment query variables implement `CursorVariables`. Branch
+and resolver lookups set `after` directly on their generated variables.
+Collecting operations use `paginate_operation_as`. Branch, resolver and
+per-thread comment lookups that can stop early use `run_operation_as` for each
+page under `traverse_pages`. The shared loop accepts a page fetcher and a
+visitor that may stop on a match before inspecting the next cursor. The loop
+owns the 1,000-page bound, missing cursor checks, cycle detection through
+`CursorHistory`, and the page-limit metric. The bound counts page fetches;
+transport retries can make more HTTP requests. The collecting client helper
+discards accumulated items if a request or mapping fails. Keep watch pagination
+separate because it has its own 10-page and 1,000-record limits.
+
+Selected review threads expose `CommentLoadState`. `Complete` guarantees that
+comment loading reached the terminal page. `HiddenOutdatedMatch` identifies an
+explicit outdated target whose remaining pages may not have been loaded; only
+the command's hidden-outdated outcome consumes that partial value.
 
 The GraphQL core returns `GraphQlError`, never the command's `VkError`. Request
 and pagination errors stay typed through retry classification;
@@ -712,13 +731,14 @@ The command reports discarded partial data alongside rate limits and missing
 resources. Rate-limit diagnostics omit the body snippet in that case.
 
 A traversal that a test needs to drive page by page is generic over a narrow
-fetcher trait defined in the same `wire` submodule. The trait's method takes
+fetcher trait defined in the consumer's parent module. The trait's method takes
 domain-shaped request parameters and returns a domain-shaped page; the
 `GraphQLClient` implementation is the only production one, and `automock`
 supplies the test double. Never put generated variables or response types in
 that trait's signature, or the mock would reintroduce exactly the coupling the
-submodule exists to remove. `src/branch_pr/wire.rs`'s `PrForBranchFetcher` is
-the worked example.
+submodule exists to remove. `src/branch_pr/mod.rs`'s `PrForBranchFetcher` is
+the worked example; the adapter implements it in `wire.rs`. Add a port only
+when the use case has logic worth testing independently of GraphQL.
 
 Most hand-written wire envelopes that model GraphQL connection `nodes` use the
 internal `api::deserialize::nullable_nodes` deserializer when absent or null

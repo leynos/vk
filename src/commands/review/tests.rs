@@ -1,7 +1,7 @@
 //! Exercise the projection through in-memory loaders, without an HTTP client.
 
 use super::*;
-use crate::review_threads::{CommentConnection, ReviewComment, User};
+use crate::review_threads::{ReviewComment, User};
 use rstest::{fixture, rstest};
 use std::future::ready;
 
@@ -10,14 +10,11 @@ fn outdated() -> ReviewThread {
     ReviewThread {
         is_outdated: true,
         is_resolved: true,
-        comments: CommentConnection {
-            nodes: vec![ReviewComment {
-                path: "lib.rs".into(),
-                url: "https://github.com/o/r/pull/1#discussion_r42".into(),
-                ..ReviewComment::default()
-            }],
-            ..CommentConnection::default()
-        },
+        comments: vec![ReviewComment {
+            path: "lib.rs".into(),
+            url: "https://github.com/o/r/pull/1#discussion_r42".into(),
+            ..ReviewComment::default()
+        }],
         ..ReviewThread::default()
     }
 }
@@ -67,6 +64,63 @@ fn pure_projection_keeps_the_grouped_review_contract(outdated: ReviewThread) {
     );
 }
 
+#[test]
+fn command_file_selection_uses_all_initial_comments() {
+    let thread = ReviewThread {
+        comments: vec![
+            ReviewComment {
+                path: "a.rs".into(),
+                ..ReviewComment::default()
+            },
+            ReviewComment {
+                path: "b.rs".into(),
+                ..ReviewComment::default()
+            },
+        ],
+        ..ReviewThread::default()
+    };
+    let selected = select(
+        Selection {
+            comment: None,
+            files: &["b.rs".into()],
+            show_outdated: false,
+        },
+        vec![thread],
+    )
+    .expect("select plain thread");
+    assert!(
+        matches!(selected, Selected::Threads(threads) if threads.len() == 1),
+        "a matching second comment must retain the thread"
+    );
+}
+
+#[rstest]
+#[case::hidden(false, false)]
+#[case::visible(true, true)]
+fn in_memory_selection_honours_outdated_flag(
+    outdated: ReviewThread,
+    #[case] show_outdated: bool,
+    #[case] retained: bool,
+) {
+    let selected = select(
+        Selection {
+            comment: None,
+            files: &[],
+            show_outdated,
+        },
+        vec![ReviewThread {
+            is_resolved: false,
+            ..outdated
+        }],
+    )
+    .expect("select plain outdated thread");
+    assert_eq!(
+        matches!(selected, Selected::Threads(_)),
+        retained,
+        "outdated visibility must match the command flag"
+    );
+}
+
 #[rstest]
 #[case(None, vec![], Empty::NoThreads)]
 #[case(None, vec!["other.rs".into()], Empty::NoFiles)]
@@ -90,10 +144,9 @@ async fn empty_reports_skip_reviews(
                 comment.is_some(),
                 "explicit discussions include resolved threads"
             );
-            assert_eq!(
-                options.include_outdated,
-                comment.is_some(),
-                "explicit discussions must distinguish hidden from missing"
+            assert!(
+                !options.include_outdated,
+                "explicit discussions search outdated threads without displaying them"
             );
             ready(Ok(if comment.is_some() {
                 vec![outdated]

@@ -3,7 +3,7 @@
 //! The caller binds the loaders to a resolved repository and pull number.
 //! Only this projection interprets discussion and file selection together.
 
-use crate::review_threads::{filter_threads_by_files, thread_for_comment};
+use crate::review_threads::{should_load_thread, thread_for_comment};
 use crate::reviews::{PullRequestReview, latest_reviews};
 use crate::summary::summarize_files;
 use crate::{FetchOptions, ReviewThread, VkError};
@@ -88,13 +88,29 @@ pub(crate) fn select(
             }
             vec![thread]
         }
-        None => filter_threads_by_files(all, selection.files),
+        None => filter_threads_by_files(all, selection),
     };
     if selected.is_empty() {
         Ok(Selected::Empty(Empty::for_files(selection.files)))
     } else {
         Ok(Selected::Threads(selected))
     }
+}
+
+/// Recheck the shared selection policy for in-memory domain values.
+fn filter_threads_by_files(
+    threads: Vec<ReviewThread>,
+    selection: Selection<'_>,
+) -> Vec<ReviewThread> {
+    let options = FetchOptions {
+        include_outdated: selection.show_outdated,
+        files: selection.files.to_vec(),
+        ..FetchOptions::default()
+    };
+    threads
+        .into_iter()
+        .filter(|thread| should_load_thread(thread, false, &options))
+        .collect()
 }
 
 /// Project the shipped grouped review from already selected threads and reviews.
@@ -122,7 +138,9 @@ where
     let explicit = selection.comment.is_some();
     let all = threads(FetchOptions {
         include_resolved: explicit,
-        include_outdated: explicit || selection.show_outdated,
+        include_outdated: selection.show_outdated,
+        files: selection.files.to_vec(),
+        comment: selection.comment,
     })
     .await?;
     match select(selection, all)? {

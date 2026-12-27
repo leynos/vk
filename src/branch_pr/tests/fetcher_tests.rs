@@ -5,7 +5,7 @@
 //! the real `GraphQLClient` must remain a valid stand-in for the mock.
 
 use super::*;
-use crate::branch_pr::wire::{PrForBranchFetcher, PrPageRequest};
+use crate::branch_pr::{PrForBranchFetcher, PrPageRequest};
 
 /// The injected fetcher must see the cursor sequence the traversal issues.
 #[tokio::test]
@@ -37,7 +37,7 @@ async fn traversal_advances_the_cursor_through_the_injected_fetcher() {
         .await
         .expect("match on second page");
 
-    assert_eq!(number, 42);
+    assert_eq!(number, 42, "the second page match must be selected");
 }
 
 /// The concrete adapter must satisfy the trait the traversal is generic over,

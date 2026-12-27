@@ -6,7 +6,7 @@ use chrono::Utc;
 use rstest::rstest;
 
 use crate::{
-    CommentConnection, ReviewComment, ReviewThread, User,
+    ReviewComment, ReviewThread, User,
     test_utils::{
         assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
     },
@@ -15,25 +15,19 @@ use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK, ICON_REVIEW};
 
 const CODERABBIT_COMMENT: &str = include_str!("../../tests/fixtures/comment_coderabbit.txt");
 
-/// Build a `ReviewComment` with the standard one-line diff hunk used by the
-/// `write_thread` layout tests, leaving `body` and `url` as the only knobs.
-fn diff_comment(body: &str, url: &str) -> ReviewComment {
+/// Add the standard one-line diff hunk and path to a comment fixture.
+fn diff_comment(comment: ReviewComment) -> ReviewComment {
     ReviewComment {
-        body: body.into(),
         diff_hunk: "@@ -1 +1 @@\n-old\n+new\n".into(),
         path: "src/lib.rs".into(),
-        url: url.into(),
-        ..Default::default()
+        ..comment
     }
 }
 
 /// Wrap `comments` in a `ReviewThread` with default thread metadata.
 fn thread_with(comments: Vec<ReviewComment>) -> ReviewThread {
     ReviewThread {
-        comments: CommentConnection {
-            nodes: comments,
-            ..Default::default()
-        },
+        comments,
         ..Default::default()
     }
 }
@@ -60,10 +54,10 @@ fn print_reviews_formats_authors_and_states() {
     let mut buf = Vec::new();
     print_reviews(&mut buf, &skin, &reviews).expect("print reviews");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains("alice"));
-    assert!(out.contains("(unknown)"));
-    assert!(out.contains("CHANGES_REQUESTED"));
-    assert!(out.contains("APPROVED"));
+    assert!(out.contains("alice"), "show the known review author");
+    assert!(out.contains("(unknown)"), "show the missing author label");
+    assert!(out.contains("CHANGES_REQUESTED"), "show the review state");
+    assert!(out.contains("APPROVED"), "show the approval state");
 }
 
 #[rstest]
@@ -81,25 +75,49 @@ fn write_review_formats_banner(#[case] login: Option<&str>) {
     let mut buf = Vec::new();
     write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains(state));
+    assert!(out.contains(expected_login), "show the expected author");
+    assert!(out.contains(state), "show the selected review state");
     // The review banner must carry the memo icon from `vk::icons`.
-    assert!(out.contains(ICON_REVIEW));
+    assert!(out.contains(ICON_REVIEW), "show the review icon");
 }
 
-#[test]
-fn write_review_collapses_details() {
-    let review = PullRequestReview {
-        body: "<details><summary>sum</summary>hidden</details>".into(),
-        submitted_at: Some(Utc::now()),
-        state: "APPROVED".into(),
-        author: None,
-    };
+#[derive(Clone, Copy)]
+enum DetailsTarget {
+    Review,
+    Comment,
+}
+
+#[rstest]
+#[case::review(DetailsTarget::Review)]
+#[case::comment(DetailsTarget::Comment)]
+fn details_are_collapsed(#[case] target: DetailsTarget) {
+    let body = "<details><summary>sum</summary>hidden</details>";
     let mut buf = Vec::new();
-    write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
+    match target {
+        DetailsTarget::Review => write_review(
+            &mut buf,
+            &MadSkin::default(),
+            &PullRequestReview {
+                body: body.into(),
+                submitted_at: Some(Utc::now()),
+                state: "APPROVED".into(),
+                author: None,
+            },
+        )
+        .expect("write review"),
+        DetailsTarget::Comment => write_comment_body(
+            &mut buf,
+            &MadSkin::default(),
+            &ReviewComment {
+                body: body.into(),
+                ..Default::default()
+            },
+        )
+        .expect("write comment"),
+    }
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains("▶ sum"));
-    assert!(!out.contains("hidden"));
+    assert!(out.contains("▶ sum"), "render the details summary");
+    assert!(!out.contains("hidden"), "collapse the details body");
 }
 
 #[rstest]
@@ -114,23 +132,10 @@ fn write_comment_body_formats_banner(#[case] login: Option<&str>, #[case] expect
     let mut buf = Vec::new();
     write_comment_body(&mut buf, &MadSkin::default(), &comment).expect("write comment");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains("wrote"));
+    assert!(out.contains(expected_login), "show the expected author");
+    assert!(out.contains("wrote"), "render the comment author verb");
     // Ensure the banner icon is included in the rendered output.
-    assert!(out.contains(ICON_COMMENT));
-}
-
-#[test]
-fn write_comment_body_collapses_details() {
-    let comment = ReviewComment {
-        body: "<details><summary>sum</summary>hidden</details>".into(),
-        ..Default::default()
-    };
-    let mut buf = Vec::new();
-    write_comment_body(&mut buf, &MadSkin::default(), &comment).expect("write comment");
-    let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains("▶ sum"));
-    assert!(!out.contains("hidden"));
+    assert!(out.contains(ICON_COMMENT), "show the comment icon");
 }
 
 #[rstest]
@@ -142,7 +147,11 @@ fn write_comment_body_collapses_details() {
 #[case("a\n\n\n\nb", "a\n\nb")]
 #[case("a\n\n\nb\n\n\nc", "a\n\nb\n\nc")]
 fn collapse_excessive_newlines_handles_edge_cases(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(collapse_excessive_newlines(input.to_string()), expected);
+    assert_eq!(
+        collapse_excessive_newlines(input.to_string()),
+        expected,
+        "collapse excessive newlines for {input:?}"
+    );
 }
 
 #[test]
@@ -166,8 +175,16 @@ fn write_comment_body_renders_coderabbit_comment() {
 #[test]
 fn write_thread_emits_structured_layout_per_comment() {
     let thread = thread_with(vec![
-        diff_comment("First", "https://example.com#discussion_r1"),
-        diff_comment("Second", "https://example.com#discussion_r2"),
+        diff_comment(ReviewComment {
+            body: "First".into(),
+            url: "https://example.com#discussion_r1".into(),
+            ..Default::default()
+        }),
+        diff_comment(ReviewComment {
+            body: "Second".into(),
+            url: "https://example.com#discussion_r2".into(),
+            ..Default::default()
+        }),
     ]);
     let mut buf = Vec::new();
     write_thread(&mut buf, &MadSkin::default(), &thread).expect("write thread");
@@ -178,18 +195,31 @@ fn write_thread_emits_structured_layout_per_comment() {
     let path_banner = format!("{ICON_FILE} src/lib.rs:");
 
     // The first comment opens with a blank line followed by the URL.
-    assert!(out.starts_with(&format!("\n{url1_banner}\n")));
+    assert!(
+        out.starts_with(&format!("\n{url1_banner}\n")),
+        "start with the first comment permalink"
+    );
     // Follow-up comments are preceded by the previous comment's closing
     // thematic break and a single blank line.
-    assert!(out.contains(&format!("\n---\n\n{url2_banner}\n")));
+    assert!(
+        out.contains(&format!("\n---\n\n{url2_banner}\n")),
+        "separate the second permalink with one blank line"
+    );
 
     // The first comment renders the path and diff; the second omits both.
-    assert!(out.contains(&format!("{path_banner}\n")));
-    assert_eq!(out.matches(&path_banner).count(), 1);
-    assert_eq!(out.matches("|-old").count(), 1);
+    assert!(
+        out.contains(&format!("{path_banner}\n")),
+        "render the first comment path"
+    );
+    assert_eq!(out.matches(&path_banner).count(), 1, "render the path once");
+    assert_eq!(out.matches("|-old").count(), 1, "render the diff once");
 
     // Each comment block closes with `---` on its own line.
-    assert_eq!(out.matches("\n---\n").count(), 2);
+    assert_eq!(
+        out.matches("\n---\n").count(),
+        2,
+        "close both comment blocks"
+    );
 
     // The URL precedes the body banner for both comments.
     let url1 = out.find(&url1_banner).expect("first URL");
@@ -202,10 +232,11 @@ fn write_thread_emits_structured_layout_per_comment() {
 
 #[test]
 fn write_thread_frames_each_comment_with_single_blank_before_separator() {
-    let thread = thread_with(vec![diff_comment(
-        "Only",
-        "https://example.com#discussion_r1",
-    )]);
+    let thread = thread_with(vec![diff_comment(ReviewComment {
+        body: "Only".into(),
+        url: "https://example.com#discussion_r1".into(),
+        ..Default::default()
+    })]);
     let mut buf = Vec::new();
     write_thread(&mut buf, &MadSkin::default(), &thread).expect("write thread");
     let out = strip_ansi_codes(&String::from_utf8(buf).expect("utf8"));
@@ -248,14 +279,11 @@ fn print_reviews_propagates_writer_errors() {
 #[test]
 fn write_thread_propagates_writer_errors() {
     let thread = ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![ReviewComment {
-                body: "First".into(),
-                url: "https://example.com#discussion_r1".into(),
-                ..Default::default()
-            }],
+        comments: vec![ReviewComment {
+            body: "First".into(),
+            url: "https://example.com#discussion_r1".into(),
             ..Default::default()
-        },
+        }],
         ..Default::default()
     };
     let skin = MadSkin::default();

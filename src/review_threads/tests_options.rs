@@ -139,6 +139,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
         FetchOptions {
             include_resolved: true,
             include_outdated: true,
+            ..FetchOptions::default()
         },
     )
     .await
@@ -158,6 +159,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
         FetchOptions {
             include_resolved: false,
             include_outdated: true,
+            ..FetchOptions::default()
         },
     )
     .await
@@ -235,6 +237,7 @@ async fn fetch_review_threads_with_options_filters_outdated(
         FetchOptions {
             include_resolved: false,
             include_outdated,
+            ..FetchOptions::default()
         },
     )
     .await
@@ -261,6 +264,89 @@ async fn fetch_review_threads_with_options_filters_outdated(
 
 #[rstest]
 #[tokio::test]
+async fn file_selection_skips_discarded_comment_pages(repo: RepoInfo) {
+    let body = serde_json::json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "nodes": [{
+            "id": "discarded", "isResolved": false, "isOutdated": false,
+            "comments": {"nodes": [comment("first")], "pageInfo": {
+                "hasNextPage": true, "endCursor": "after-first"
+            }}
+        }],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+    }}}}})
+    .to_string();
+    let TestClient {
+        client, join, hits, ..
+    } = start_server(vec![body]);
+    let files = vec!["another.rs".to_owned()];
+    let threads = fetch_review_threads_with_options(
+        &client,
+        &repo,
+        1,
+        FetchOptions {
+            files,
+            ..FetchOptions::default()
+        },
+    )
+    .await
+    .expect("discarded thread needs no continuation request");
+    assert!(threads.is_empty(), "unselected file must be excluded");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "only the thread page should be fetched"
+    );
+    join.shutdown().await;
+}
+
+#[rstest]
+#[tokio::test]
+async fn file_selection_loads_when_first_comment_page_is_empty(repo: RepoInfo) {
+    let threads_body =
+        serde_json::json!({"data": {"repository": {"pullRequest": {"reviewThreads": {
+            "nodes": [{
+                "id": "pending", "isResolved": false, "isOutdated": false,
+                "comments": {"nodes": [], "pageInfo": {
+                    "hasNextPage": true, "endCursor": "after-empty"
+                }}
+            }],
+            "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }}}}})
+        .to_string();
+    let comment_body = serde_json::json!({"data": {"node": {"comments": {
+        "nodes": [comment("later")],
+        "pageInfo": {"hasNextPage": false, "endCursor": null}
+    }}}})
+    .to_string();
+    let TestClient {
+        client, join, hits, ..
+    } = start_server(vec![threads_body, comment_body]);
+    let threads = fetch_review_threads_with_options(
+        &client,
+        &repo,
+        1,
+        FetchOptions {
+            files: vec!["f".to_owned()],
+            ..FetchOptions::default()
+        },
+    )
+    .await
+    .expect("later first comment should be selectable");
+    assert_eq!(
+        threads.len(),
+        1,
+        "a later first comment must remain selectable"
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        2,
+        "fetch the pending comment page"
+    );
+    join.shutdown().await;
+}
+
+#[rstest]
+#[tokio::test]
 async fn threads_with_many_comments_do_not_duplicate_first_page(
     repo: RepoInfo,
     #[future] pagination_client: TestClient,
@@ -272,16 +358,11 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
             .expect("fetch threads");
     let thread = threads.first().expect("thread present");
     assert_eq!(
-        thread.comments.nodes.len(),
+        thread.comments.len(),
         101,
-        "threads with many comments do not duplicate first page"
+        "all 101 comments must be present"
     );
-    let bodies: Vec<_> = thread
-        .comments
-        .nodes
-        .iter()
-        .map(|c| c.body.clone())
-        .collect();
+    let bodies: Vec<_> = thread.comments.iter().map(|c| c.body.clone()).collect();
     assert_eq!(
         bodies,
         (0..=100).map(|i| format!("c{i}")).collect::<Vec<_>>(),
@@ -289,3 +370,6 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
     );
     join.shutdown().await;
 }
+
+#[path = "tests_options/assessment.rs"]
+mod assessment;

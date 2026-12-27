@@ -1,43 +1,41 @@
-//! Tests for review-thread selection filters.
+//! Selection predicates for plain review thread values.
 
 use super::*;
+use rstest::rstest;
 
 #[test]
-fn filter_threads_by_files_retains_matches() {
+fn selection_by_file_retains_matches() {
     let threads = vec![
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "src/lib.rs".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                path: "src/lib.rs".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
         ReviewThread {
-            comments: CommentConnection {
-                nodes: vec![ReviewComment {
-                    path: "README.md".into(),
-                    ..Default::default()
-                }],
+            comments: vec![ReviewComment {
+                path: "README.md".into(),
                 ..Default::default()
-            },
+            }],
             ..Default::default()
         },
     ];
     let files = vec![String::from("README.md")];
-    let filtered = filter_threads_by_files(threads, &files);
-    assert_eq!(filtered.len(), 1, "filter threads by files retains matches");
+    let options = FetchOptions {
+        files,
+        ..FetchOptions::default()
+    };
+    let filtered: Vec<_> = threads
+        .into_iter()
+        .filter(|thread| should_load_thread(thread, false, &options))
+        .collect();
+    assert_eq!(filtered.len(), 1, "only the matching file should remain");
     let path = filtered
         .first()
-        .and_then(|t| t.comments.nodes.first())
+        .and_then(|t| t.comments.first())
         .map(|c| c.path.as_str());
-    assert_eq!(
-        path,
-        Some("README.md"),
-        "filter threads by files retains matches"
-    );
+    assert_eq!(path, Some("README.md"), "retain the requested file path");
 }
 
 #[rstest]
@@ -63,60 +61,19 @@ fn filter_threads_by_files_retains_matches() {
     ],
     2,
 )]
-fn exclude_outdated_threads_filters(
-    #[case] threads: Vec<ReviewThread>,
-    #[case] expected_len: usize,
-) {
-    let filtered = super::exclude_outdated_threads(threads);
+fn selection_by_outdated_state(#[case] threads: Vec<ReviewThread>, #[case] expected_len: usize) {
+    let options = FetchOptions::default();
+    let filtered: Vec<_> = threads
+        .into_iter()
+        .filter(|thread| should_load_thread(thread, false, &options))
+        .collect();
     assert_eq!(
         filtered.len(),
         expected_len,
-        "exclude outdated threads filters"
+        "wrong count of current threads"
     );
     assert!(
-        filtered.iter().all(|t| !t.is_outdated),
-        "exclude outdated threads filters"
-    );
-}
-
-#[rstest]
-#[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_outdated = value,
-    |thread: &ReviewThread| thread.is_outdated,
-    "outdated",
-)]
-#[case::unresolved(
-    |threads| filter_unresolved_threads(threads),
-    |thread: &mut ReviewThread, value| thread.is_resolved = value,
-    |thread: &ReviewThread| thread.is_resolved,
-    "resolved",
-)]
-fn filter_functions_exclude_matching_threads<F, S, G>(
-    #[case] filter_fn: F,
-    #[case] set_field: S,
-    #[case] get_field: G,
-    #[case] field_name: &str,
-) where
-    F: Fn(Vec<ReviewThread>) -> Vec<ReviewThread>,
-    S: Fn(&mut ReviewThread, bool),
-    G: Fn(&ReviewThread) -> bool,
-{
-    let mut threads = vec![ReviewThread::default(), ReviewThread::default()];
-    let [first, second] = &mut threads[..] else {
-        unreachable!()
-    };
-    set_field(first, true);
-    set_field(second, false);
-
-    let filtered = filter_fn(threads);
-    assert_eq!(
-        filtered.len(),
-        1,
-        "should retain exactly one thread for {field_name}"
-    );
-    assert!(
-        !get_field(filtered.first().expect("thread present")),
-        "remaining thread should have {field_name} = false"
+        filtered.iter().all(|thread| !thread.is_outdated),
+        "outdated threads must be excluded"
     );
 }
