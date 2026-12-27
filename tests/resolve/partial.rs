@@ -11,14 +11,11 @@ async fn resolution_failure_reports_only_acknowledged_replies(
     #[case] status: StatusCode,
     #[case] posted: bool,
 ) {
-    let (calls, _, stderr, exit) = super::run_script(
-        status,
-        "",
-        Vec::new(),
-        None,
-        r#"{"errors":[{"message":"cannot resolve"}]}"#,
-    )
-    .await;
+    let replies = super::ScriptReplies {
+        rest_status: status,
+        mutation_response: r#"{"errors":[{"message":"cannot resolve"}]}"#,
+    };
+    let (calls, _, stderr, exit) = super::run_script(replies, "", Vec::new(), None).await;
     assert!(!exit.success(), "resolution failed but command succeeded");
     let message = String::from_utf8_lossy(&stderr);
     assert!(
