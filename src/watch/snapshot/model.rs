@@ -187,14 +187,50 @@ pub(crate) enum Evidence {
     /// A pull request is judged by the checks that are shown.
     PullRequest(Vec<CheckRecord>),
     /// GitHub decides the verdict. A job can fail without failing the run.
-    Run {
-        /// Attempt that supplied the jobs.
+    Run(RunEvidence),
+}
+
+/// One run and its display-only jobs, with record roles checked at creation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunEvidence {
+    /// Attempt that supplied the jobs.
+    attempt: u64,
+    /// Authoritative workflow-run verdict.
+    run: Box<CheckRecord>,
+    /// Display-only job details.
+    jobs: Vec<CheckRecord>,
+}
+
+/// A record was given the wrong role in run evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum RunEvidenceError {
+    /// The verdict record must describe the workflow run.
+    #[error("the verdict record is not a workflow run")]
+    WrongRunKind,
+    /// Only job records belong in the displayed job list.
+    #[error("the job list contains a record that is not a job")]
+    WrongJobKind,
+}
+
+impl Evidence {
+    /// Build run evidence only when its verdict and display records agree.
+    pub(crate) fn run(
         attempt: u64,
-        /// Authoritative run verdict.
-        run: Box<CheckRecord>,
-        /// Job details to display.
+        run: CheckRecord,
         jobs: Vec<CheckRecord>,
-    },
+    ) -> Result<Self, RunEvidenceError> {
+        if run.kind != CheckKind::WorkflowRun {
+            return Err(RunEvidenceError::WrongRunKind);
+        }
+        if jobs.iter().any(|job| job.kind != CheckKind::Job) {
+            return Err(RunEvidenceError::WrongJobKind);
+        }
+        Ok(Self::Run(RunEvidence {
+            attempt,
+            run: Box::new(run),
+            jobs,
+        }))
+    }
 }
 
 /// One complete or explicitly partial read of a watch target.
@@ -224,27 +260,27 @@ impl Snapshot {
     pub(crate) fn checks(&self) -> &[CheckRecord] {
         match &self.evidence {
             Evidence::PullRequest(checks) => checks,
-            Evidence::Run { run, .. } => std::slice::from_ref(run.as_ref()),
+            Evidence::Run(run) => std::slice::from_ref(run.run.as_ref()),
         }
     }
     /// Show jobs for a run and checks for a pull request.
     pub(crate) fn reported(&self) -> &[CheckRecord] {
         match &self.evidence {
             Evidence::PullRequest(checks) => checks,
-            Evidence::Run { jobs, .. } => jobs,
+            Evidence::Run(run) => &run.jobs,
         }
     }
     /// A pull request has no attempt number.
     pub(crate) fn attempt(&self) -> Option<u64> {
         match &self.evidence {
-            Evidence::Run { attempt, .. } => Some(*attempt),
+            Evidence::Run(run) => Some(run.attempt),
             Evidence::PullRequest(_) => None,
         }
     }
     /// A run always has one verdict record.
     pub(crate) fn run_state(&self) -> Option<CheckState> {
         match &self.evidence {
-            Evidence::Run { run, .. } => Some(run.state),
+            Evidence::Run(run) => Some(run.run.state),
             Evidence::PullRequest(_) => None,
         }
     }
@@ -284,3 +320,7 @@ impl Counts {
         self.satisfied + self.failed + self.pending + self.unknown
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

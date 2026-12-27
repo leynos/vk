@@ -30,7 +30,6 @@ fn snapshot(checks: Vec<CheckRecord>) -> Snapshot {
         head_sha: "1234567890abcdef1234567890abcdef12345678".to_owned(),
         pr_state: PrState::Open,
         base: Base::default(),
-
         evidence: crate::watch::snapshot::Evidence::PullRequest(checks),
         completeness: Completeness::Complete,
         observed_at: DateTime::<Utc>::UNIX_EPOCH,
@@ -213,6 +212,13 @@ fn colour_only_decorates_the_headline() {
     );
 }
 
+/// A job record for run output.
+fn job(name: &str, state: CheckState) -> CheckRecord {
+    let mut record = check(name, state);
+    record.kind = CheckKind::Job;
+    record
+}
+
 /// A snapshot of a run on attempt 3 in `run_state` with the given jobs.
 fn run_snapshot(run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
     let run = CheckRecord {
@@ -221,20 +227,16 @@ fn run_snapshot(run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
         ..check("CI", run_state)
     };
     Snapshot {
-        evidence: crate::watch::snapshot::Evidence::Run {
-            attempt: 3,
-            jobs,
-            run: Box::new(run),
-        },
+        evidence: crate::watch::snapshot::Evidence::run(3, run, jobs)
+            .expect("test run evidence has one workflow run and only jobs"),
         ..snapshot(vec![])
     }
 }
-
 #[test]
 fn a_run_summary_names_the_attempt_and_counts_its_jobs() {
     let jobs = vec![
-        check("build", CheckState::Success),
-        check("lint", CheckState::Failure),
+        job("build", CheckState::Success),
+        job("lint", CheckState::Failure),
     ];
     let snapshot = run_snapshot(CheckState::Success, jobs);
     let rendered = render(Verdict::Satisfied, &snapshot, 10, false);
@@ -250,7 +252,7 @@ fn a_run_summary_names_the_attempt_and_counts_its_jobs() {
 
 #[test]
 fn a_run_that_failed_without_a_failed_job_points_at_the_run() {
-    let jobs = vec![check("build", CheckState::Success)];
+    let jobs = vec![job("build", CheckState::Success)];
     let snapshot = run_snapshot(CheckState::Failure, jobs);
     let rendered = render(Verdict::Failed, &snapshot, 10, false);
     assert!(

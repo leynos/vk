@@ -23,7 +23,7 @@ use super::output::human::Style;
 use super::output::write_diagnostic;
 use super::plan::{OutputMode, WatchPlan};
 use super::sanitize::for_display;
-use super::session::Session;
+use super::session::Startup;
 use super::target::Target;
 use crate::VkError;
 mod arguments;
@@ -101,7 +101,7 @@ async fn observe_target(
         ApiClient::new(&http, &host.api_origin, &counts, &budget),
         &clock,
     );
-    let session = Session {
+    let session = Startup {
         plan: &plan,
         host: &host,
         sources: crate::watch::entry::sources::Sources {

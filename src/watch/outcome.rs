@@ -234,17 +234,18 @@ mod tests {
             is_required: None,
         };
         let last = Snapshot {
-            evidence: crate::watch::snapshot::Evidence::Run {
-                attempt: 1,
-                run: Box::new(CheckRecord {
+            evidence: crate::watch::snapshot::Evidence::run(
+                1,
+                CheckRecord {
                     kind: CheckKind::WorkflowRun,
                     ..job("CI", CheckState::Pending)
-                }),
-                jobs: vec![
+                },
+                vec![
                     job("build", CheckState::Success),
                     job("test", CheckState::Pending),
                 ],
-            },
+            )
+            .expect("test run evidence has one workflow run and only jobs"),
             ..pending_snapshot()
         };
         let diagnostic = stop_diagnostic(Stop::Timeout {

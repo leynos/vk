@@ -1,9 +1,9 @@
-//! One observation session over injected adapters.
+//! Start a watch and observe through an injected snapshot source.
 //!
-//! A session authenticates, observes until the state machine finishes, and
-//! writes the result. It owns no global state: the transport, clock, token
-//! provider, and cancellation signal are all supplied, so the whole flow is
-//! tested without a network, a key, or real time.
+//! Startup authenticates and frames output. The observation session then
+//! consumes its supplied evidence source until the state machine finishes.
+//! Both parts own no global state, so the flow can be tested without a
+//! network, a key, or real time.
 
 use std::future::Future;
 use std::io::{self, Write};
@@ -33,8 +33,8 @@ use super::snapshot::{Snapshot, SnapshotSource, Tokens};
 use super::stream::{self, Listener};
 use super::target::Target;
 
-/// Everything one observation needs.
-pub(crate) struct Session<'a, H, C, P> {
+/// Authentication and output framing before an observation begins.
+pub(crate) struct Startup<'a, H, C, P> {
     /// Validated invocation.
     pub(crate) plan: &'a WatchPlan,
     /// Trusted host settings.
@@ -53,7 +53,7 @@ pub(crate) struct Session<'a, H, C, P> {
     pub(crate) style: Style,
 }
 
-impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
+impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Startup<'_, H, C, P> {
     /// Observe the target and write the result to `stdout`.
     ///
     /// Returns the exit code of a completed observation.
@@ -119,37 +119,65 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             credential,
         );
         let source = self.sources.reader(self.plan, self.clock, &tokens);
-        self.watch_source(&source, &tokens, reporting).await
-    }
-
-    /// Observe a target through `source`, listening for events beside
-    /// it unless the plan polls.
-    async fn watch_source<S, F>(
-        &self,
-        source: &S,
-        tokens: &Tokens<'_, C, P>,
-        reporting: Reporting<'_, F>,
-    ) -> Observation
-    where
-        S: SnapshotSource,
-        F: Future<Output = ()>,
-    {
-        if self.stream_policy() == StreamPolicy::Off {
-            return self
-                .observe_reporting(source, &mut NoHints, reporting)
-                .await;
-        }
         let listener = Listener {
             api: self.sources.api(),
-            tokens,
+            tokens: &tokens,
             clock: self.clock,
             capability: self.capability,
             installation_id: tokens.credential.borrow().installation_id,
             resource_url: self.plan.target.url(),
         };
+        let session = Session {
+            plan: self.plan,
+            host: self.host,
+            clock: self.clock,
+            source: &source,
+            listener,
+        };
+        session.observe_target(reporting).await
+    }
+}
+
+/// An authenticated observation with its snapshot source supplied by the caller.
+pub(crate) struct Session<'a, H, C, P, S> {
+    /// Validated invocation.
+    pub(crate) plan: &'a WatchPlan,
+    /// Trusted polling settings.
+    pub(crate) host: &'a HostConfig,
+    /// Time source.
+    pub(crate) clock: &'a C,
+    /// Evidence source selected by composition.
+    pub(crate) source: &'a S,
+    /// Event listener sharing this invocation's token and request budget.
+    pub(crate) listener: Listener<'a, H, C, P>,
+}
+
+impl<H, C, P, S> Session<'_, H, C, P, S>
+where
+    H: HttpPort + StreamPort,
+    C: Clock,
+    P: TokenProvider,
+    S: SnapshotSource,
+{
+    /// Observe through the source supplied at construction.
+    async fn observe_target<F>(&self, reporting: Reporting<'_, F>) -> Observation
+    where
+        F: Future<Output = ()>,
+    {
+        self.watch_source(reporting).await
+    }
+
+    /// Listen for events beside the supplied source unless the plan polls.
+    async fn watch_source<F>(&self, reporting: Reporting<'_, F>) -> Observation
+    where
+        F: Future<Output = ()>,
+    {
+        if self.stream_policy() == StreamPolicy::Off {
+            return self.observe_reporting(&mut NoHints, reporting).await;
+        }
         let (signals, mut hints) = stream::connection();
-        let observing = self.observe_reporting(source, &mut hints, reporting);
-        stream::beside(observing, listener.run(signals)).await
+        let observing = self.observe_reporting(&mut hints, reporting);
+        stream::beside(observing, self.listener.run(signals)).await
     }
 
     /// Whether this observation uses an event stream.
@@ -177,25 +205,25 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     }
 
     /// Observe, reporting progress to the session's sink.
-    async fn observe_reporting<S, G, F>(
+    async fn observe_reporting<G, F>(
         &self,
-        source: &S,
         hints: &mut G,
         reporting: Reporting<'_, F>,
     ) -> Observation
     where
-        S: SnapshotSource,
         G: Hints,
         F: Future<Output = ()>,
     {
         let feeds = Feeds {
-            source,
+            source: self.source,
             hints,
             clock: self.clock,
         };
         observe(self.limits(), feeds, reporting.cancel, reporting.sink).await
     }
+}
 
+impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Startup<'_, H, C, P> {
     /// The progress sink for this session's framing, used from the first
     /// token request to the last read.
     fn reporter<'a>(

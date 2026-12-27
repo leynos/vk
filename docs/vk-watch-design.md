@@ -239,16 +239,20 @@ checks passed.
 ### Composition and observation
 
 The entry adapter translates command options into watch transport and colour
-policies. Its source factory selects one snapshot reader after authentication
-and shares the request budget and counters with the event listener. The session
-drives that reader through `SnapshotSource`. The reducer owns the last reported
-transport and attachment count. Telemetry observes its fallback transitions and
-uses the same bounded HTTP status labels as the other command adapters.
+policies. Startup keeps authentication and output framing in their existing
+order. Its source factory selects one snapshot reader after authentication and
+shares the request budget and counters with the event listener. The observation
+session receives that reader as a `SnapshotSource`; it does not choose a
+reader. The reducer owns the last reported transport and attachment count.
+Telemetry observes its fallback transitions and uses the same bounded HTTP
+status labels as the other command adapters.
 
 Pull request evidence holds the checks used for both evaluation and display.
 Run evidence bundles the attempt, one authoritative run record, and its jobs.
-Only the run record determines the verdict, even when a job fails or the jobs
-list is empty.
+Its checked constructor requires a `WorkflowRun` verdict record and only `Job`
+display records; an adapter that supplies another kind fails as a protocol
+error. Only the run record determines the verdict, even when a job fails or the
+jobs list is empty.
 
 ### Target and evidence identities
 

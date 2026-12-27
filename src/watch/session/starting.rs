@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use super::Session;
+use super::Startup;
 use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider};
 use crate::watch::budget::DeferralReason;
 use crate::watch::clock::Clock;
@@ -17,7 +17,7 @@ use crate::watch::observe::ProgressSink;
 use crate::watch::outcome::stop_diagnostic;
 use crate::watch::reducer::{Blocking, Progress, Stop};
 
-impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> {
+impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Startup<'_, H, C, P> {
     /// Obtain the first installation token within the deadline.
     ///
     /// A request the shared budget defers is asked for again after a polling

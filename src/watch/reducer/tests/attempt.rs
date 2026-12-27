@@ -26,14 +26,15 @@ fn job(name: &str, state: CheckState) -> CheckRecord {
 /// A snapshot of a run on `attempt` whose own state is `run_state`.
 fn run_on(attempt: u64, run_state: CheckState, jobs: Vec<CheckRecord>) -> Snapshot {
     Snapshot {
-        evidence: crate::watch::snapshot::Evidence::Run {
+        evidence: crate::watch::snapshot::Evidence::run(
             attempt,
-            jobs,
-            run: Box::new(CheckRecord {
+            CheckRecord {
                 kind: CheckKind::WorkflowRun,
                 ..job("CI", run_state)
-            }),
-        },
+            },
+            jobs,
+        )
+        .expect("test run evidence has one workflow run and only jobs"),
         ..snapshot(HEAD, &[])
     }
 }
