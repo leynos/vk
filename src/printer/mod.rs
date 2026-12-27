@@ -97,8 +97,10 @@ fn collapse_excessive_newlines(input: String) -> String {
 
 /// Render a [`Formattable`] item, including its author banner and body.
 ///
-/// For example, a comment by `mona` starts with the author banner for `mona`
-/// followed by the rendered Markdown body.
+/// For a review comment by `mona` with body `Hello`, calling
+/// `write_formattable(&mut buf, &MadSkin::default(), &comment)?` writes
+/// the banner `💬  mona wrote:` followed by `Hello` on the next line.
+/// See `write_formattable_example` for the executable example.
 fn write_formattable<W: std::io::Write, T: Formattable>(
     mut out: W,
     skin: &MadSkin,
