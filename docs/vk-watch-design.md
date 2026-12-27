@@ -422,6 +422,19 @@ The ledger records observed limits/reset times, conservative remaining budget,
 reserved cost for in-flight work, the next pacing opportunity, server
 cooldowns, and bounded process leases. It contains no credential material.
 
+Admission, settlement, and Event Streams capability reads and writes dispatch
+their owned file operations to Tokio's blocking pool. Await settlement before
+the API client returns a response, and await a recorded stream refusal before
+the listener resumes. The advisory lock still covers one synchronous
+read-modify-write; its 50 short retry attempts are bounded and never sleep on
+an async executor thread. Cancelling a caller after dispatch does not cancel
+its blocking worker. A reservation it wrote remains charged until settled or
+until its lease expires as spent. After an admission worker returns, check the
+lease against the current time. If the lease cannot cover the full request
+deadline, keep it charged and use the bounded busy retry before sending. Lease
+IDs use random UUIDs because process IDs can repeat across containers sharing
+one state directory.
+
 The ledger coordinates cooperating VK processes. Because agents share its
 operating-system user, it is not a security boundary against a process that
 ignores or edits it.

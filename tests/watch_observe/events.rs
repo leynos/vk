@@ -7,13 +7,19 @@
 
 use rstest::rstest;
 use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::stub_github::StreamStep;
-use super::watch_support::field;
+use super::watch_support::{PR_URL, WatchRun, field};
 use super::{HEAD, Harness, harness};
 
 /// Path of the request that creates a subscription.
 const SUBSCRIPTIONS: &str = "/event-subscriptions";
+/// Path of the stream opened for the stub subscription.
+const STREAM_PATH: &str = "/event-subscriptions/sub_stub/events";
 
 /// The method and path of each request the stub received, in order.
 fn paths(harness: &Harness) -> Vec<String> {
@@ -43,6 +49,41 @@ fn pending_then_passing(harness: &Harness) {
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+}
+
+/// Release the scripted disconnect only after the first progress line arrives.
+fn watch_until_started_then_disconnect(harness: &Harness, signal: &AtomicBool) -> WatchRun {
+    let mut command =
+        harness
+            .sandbox
+            .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "20s"]);
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start vk watch");
+    let stdout = child.stdout.take().expect("capture watch stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut bytes = Vec::new();
+    let first_read = reader.read_until(b'\n', &mut bytes);
+    let first_record = serde_json::from_slice::<Value>(&bytes);
+    // Signal even on a read or parse failure, so the stream worker can finish.
+    signal.store(true, Ordering::SeqCst);
+    let remaining = reader.read_to_end(&mut bytes);
+    let mut output = child.wait_with_output().expect("wait for vk watch");
+    first_read.expect("read the first progress line");
+    remaining.expect("read the remaining progress lines");
+    let first_record = first_record.expect("the first progress line is JSON");
+    assert_eq!(
+        (
+            field(&first_record, "event"),
+            field(&first_record, "transport")
+        ),
+        (&json!("started"), &json!("sse")),
+        "the stream was still attached when the first record was flushed: {first_record}"
+    );
+    output.stdout = bytes;
+    WatchRun::from_output(output)
 }
 
 #[rstest]
@@ -182,12 +223,16 @@ fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(harness: Har
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
-    harness.github.stream_events(&[
-        StreamStep::EventAfterReads(1),
-        StreamStep::CloseAfterReads(2),
-    ]);
+    let disconnect = Arc::new(AtomicBool::new(false));
+    harness.github.stream_events_with_close_gate(
+        &[
+            StreamStep::EventAfterReads(1),
+            StreamStep::CloseAfterReads(2),
+        ],
+        Some(Arc::clone(&disconnect)),
+    );
 
-    let run = harness.watch(&["--json", "--stream", "--timeout", "20s"]);
+    let run = watch_until_started_then_disconnect(&harness, &disconnect);
 
     assert_eq!(
         run.code, 0,
@@ -202,12 +247,19 @@ fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(harness: Har
     assert_eq!(
         (field(started, "event"), field(started, "transport")),
         (&json!("started"), &json!("sse")),
-        "the watch began by listening: {started}"
+        "the watch starts while the event stream is attached: {started}"
     );
+    assert!(
+        paths(&harness)
+            .iter()
+            .any(|path| path == &format!("GET {STREAM_PATH}")),
+        "the watch opened the stream before it closed"
+    );
+    // The close gate makes the stream loss a later, distinct progress record.
     let lost = records
         .iter()
         .find(|record| field(record, "event") == "transport_changed")
-        .expect("the loss of the stream is a record");
+        .expect("the stream disconnect is reported after the started record");
     assert_eq!(
         (field(lost, "transport"), field(lost, "reason")),
         (&json!("poll"), &json!("event_stream_disconnected")),

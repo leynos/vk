@@ -31,14 +31,16 @@ async fn expired_old_window_charge_does_not_pay_a_new_window_report(
         .store()
         .update(|ledger| ledger.prune(clock.now()))
         .expect("refresh the old window before a delayed response");
-    first.settle(
-        pending,
-        Some(&RateReport {
-            points: reported_cost,
-            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
-            ..RateReport::default()
-        }),
-    );
+    first
+        .settle(
+            pending,
+            Some(&RateReport {
+                points: reported_cost,
+                reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+                ..RateReport::default()
+            }),
+        )
+        .await;
     let second = budget(&state_home, &clock);
     answered(
         &second,
@@ -78,13 +80,15 @@ async fn stale_earlier_reset_does_not_recharge_an_expired_lease(
     .await;
     let pending = admitted(&first, bucket).await;
     clock.advance(Duration::from_secs(46));
-    first.settle(
-        pending,
-        Some(&RateReport {
-            reset_at: DateTime::<Utc>::from_timestamp(1800, 0),
-            ..RateReport::default()
-        }),
-    );
+    first
+        .settle(
+            pending,
+            Some(&RateReport {
+                reset_at: DateTime::<Utc>::from_timestamp(1800, 0),
+                ..RateReport::default()
+            }),
+        )
+        .await;
     let remaining = first
         .store()
         .update(|ledger| {
