@@ -450,10 +450,12 @@ supplies the header types, while octocrab owns authentication, base-URI
 handling, and request execution. The octocrab `retry` feature remains excluded
 so the reply path stays retry-free.
 
-The connection timeout maps to octocrab's connect timeout. The request timeout
-configures octocrab's read and write timeouts and also wraps the complete
-`_post` operation, preserving a total deadline across connection, write, and
-response-read work.
+The connection timeout maps to octocrab's connect timeout. `post_reply` applies
+one total deadline to the complete `_post` operation, including connection,
+write, and response handling. Separate read and write timeouts would compete
+with that deadline. Each nonblank attempt is classified once. The client
+records that outcome before mapping it to the command result. Blank messages
+cause no request and record no attempt.
 
 Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx

@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::ref_parser::RepoInfo;
+use http::StatusCode;
 use proptest::prelude::*;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -121,7 +122,11 @@ proptest! {
             pull_number: 1,
             comment_id: 42,
         };
-        let outcome = handle_reply_response(status, Instant::now(), reference, "/replies");
+        let attempt = ReplyAttemptOutcome::Response {
+            status,
+            result: classify_reply_status(status),
+        };
+        let outcome = reply_result(attempt, reference, "/replies");
         match code {
             200..=299 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::Posted)), "{code}: expected Posted, got {outcome:?}"),
             404 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::NotPosted)), "{code}: expected NotPosted, got {outcome:?}"),

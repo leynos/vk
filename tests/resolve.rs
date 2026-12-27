@@ -336,6 +336,7 @@ async fn resolve_skips_empty_reply() {
     assert_eq!(
         calls.lock().expect("lock").as_slice(),
         ["POST /graphql", "POST /graphql"],
+        "whitespace must skip REST but still look up and resolve the thread",
     );
 }
 
