@@ -18,6 +18,8 @@ mod rest;
 mod rest_invariants;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_metrics;
+#[cfg(test)]
+mod span_suspension_tests;
 
 /// Comment location within a pull request review thread.
 #[derive(Copy, Clone, Debug)]
@@ -116,6 +118,51 @@ pub async fn resolve_comment(
     reference: CommentRef<'_>,
     options: ResolveOptions<'_>,
 ) -> Result<(), VkError> {
+    in_resolve_span(reference, async move {
+        #[cfg(feature = "unstable-rest-resolve")]
+        let ResolveOptions {
+            transcript,
+            message,
+            timeout,
+            connect_timeout,
+        } = options;
+        #[cfg(not(feature = "unstable-rest-resolve"))]
+        let ResolveOptions { transcript } = options;
+        let gql = build_graphql_client(token, transcript)?;
+        let thread_id = graphql::get_thread_id(&gql, reference)
+            .instrument(debug_span!("thread_lookup"))
+            .await?;
+        #[cfg(feature = "unstable-rest-resolve")]
+        let posted = if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
+            let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+            rest::post_reply(&rest_client, reference, body)
+                .instrument(debug_span!("post_reply"))
+                .await?
+        } else {
+            false
+        };
+
+        let result = graphql::resolve_thread(&gql, &thread_id)
+            .instrument(debug_span!("resolve_thread"))
+            .await;
+        #[cfg(feature = "unstable-rest-resolve")]
+        if posted {
+            return result.map_err(|error| VkError::RequestContext {
+                context: concat!(
+                    "reply posted but resolution unconfirmed. ",
+                    "Check the thread before retrying without --message"
+                )
+                .into(),
+                source: Box::new(error),
+            });
+        }
+        result
+    })
+    .await
+}
+
+/// Scope one resolution to its polls so unrelated tasks cannot inherit its span.
+async fn in_resolve_span<T>(reference: CommentRef<'_>, operation: impl Future<Output = T>) -> T {
     let span = debug_span!(
         "resolve_comment",
         owner = reference.repo.owner,
@@ -123,39 +170,50 @@ pub async fn resolve_comment(
         pull_number = reference.pull_number,
         comment_id = reference.comment_id
     );
-    let _enter = span.enter();
-    #[cfg(feature = "unstable-rest-resolve")]
-    let ResolveOptions {
-        transcript,
-        message,
-        timeout,
-        connect_timeout,
-    } = options;
-    #[cfg(not(feature = "unstable-rest-resolve"))]
-    let ResolveOptions { transcript } = options;
-    let gql = build_graphql_client(token, transcript)?;
-    let thread_id = graphql::get_thread_id(&gql, reference)
-        .instrument(debug_span!("thread_lookup"))
-        .await?;
-    #[cfg(feature = "unstable-rest-resolve")]
-    let posted = if let Some(body) = message.as_deref().filter(|body| !body.trim().is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
-        rest::post_reply(&rest_client, reference, body)
-            .instrument(debug_span!("post_reply"))
-            .await?
-    } else {
-        false
-    };
+    operation.instrument(span).await
+}
 
-    let result = graphql::resolve_thread(&gql, &thread_id)
-        .instrument(debug_span!("resolve_thread"))
-        .await;
-    #[cfg(feature = "unstable-rest-resolve")]
-    if posted {
-        return result.map_err(|error| VkError::RequestContext {
-            context: "reply posted but resolution unconfirmed. Check the thread before retrying without --message".into(),
-            source: Box::new(error),
+#[cfg(test)]
+mod span_tests {
+    //! Interleave two futures to check span isolation at suspension points.
+
+    use super::{CommentRef, RepoInfo, in_resolve_span};
+    use tracing::Span;
+
+    #[tokio::test]
+    async fn suspended_resolution_leaves_the_sibling_outside_its_span() {
+        let _subscriber = tracing::subscriber::set_default(tracing_subscriber::registry());
+        let repo = RepoInfo {
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        let reference = CommentRef {
+            repo: &repo,
+            pull_number: 83,
+            comment_id: 1,
+        };
+        let (release, suspended) = tokio::sync::oneshot::channel();
+        let operation = in_resolve_span(reference, async {
+            let parent = Span::current();
+            assert_eq!(
+                parent.metadata().map(tracing::Metadata::name),
+                Some("resolve_comment"),
+                "resolution must enter its named span"
+            );
+            suspended.await.expect("sibling releases resolution");
+            assert_eq!(
+                Span::current().id(),
+                parent.id(),
+                "resumption must restore the original span"
+            );
         });
+        let sibling = async {
+            assert!(
+                Span::current().is_none(),
+                "sibling inherited the suspended resolution"
+            );
+            release.send(()).expect("resolution must be waiting");
+        };
+        tokio::join!(biased; operation, sibling);
     }
-    result
 }

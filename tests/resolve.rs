@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 #[path = "resolve/partial.rs"]
 mod partial;
 mod resolve_async_mitm;
+#[path = "resolve/spans.rs"]
+mod spans;
 #[path = "support/transcript.rs"]
 mod transcript_support;
 mod utils;
@@ -64,6 +66,7 @@ async fn run_reply_flow_with_args(
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let replies = ScriptReplies {
         rest_status,
+        retry_each_query: false,
         mutation_response: r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
     };
     run_script(replies, api_uri_suffix, global_args, rust_log).await
@@ -71,6 +74,7 @@ async fn run_reply_flow_with_args(
 
 struct ScriptReplies {
     rest_status: StatusCode,
+    retry_each_query: bool,
     mutation_response: &'static str,
 }
 
@@ -96,7 +100,9 @@ async fn run_script(
             StatusCode::OK
         };
         let body = if req.uri().path() == "/graphql" {
-            if gql_calls == 0 {
+            if replies.retry_each_query && matches!(gql_calls, 0 | 2) {
+                r#"{"data":null}"#
+            } else if gql_calls == usize::from(replies.retry_each_query) {
                 r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
             } else {
                 replies.mutation_response
