@@ -10,16 +10,20 @@
 //! [`GraphQLClient`] call. The shared `traverse_pages` function drives pagination.
 //! This module selects a matching pull request and decides when to stop.
 
+#![cfg_attr(
+    test,
+    expect(
+        clippy::unused_async_trait_impl,
+        reason = "automock generates async trait impls that never await"
+    )
+)]
+
 use crate::api::traverse_pages;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, PageInfo, VkError};
 use std::ops::ControlFlow;
 
 mod wire;
-
-#[cfg(test)]
-pub(crate) use wire::MockPrForBranchFetcher;
-use wire::{PrForBranchFetcher, PrPageRequest};
 
 /// One candidate pull request from a page of branch lookup results.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +56,34 @@ pub(crate) struct PrPage {
     pub(crate) page_info: PageInfo,
 }
 
+/// Parameters for one branch pull-request page request.
+#[derive(Debug)]
+pub(crate) struct PrPageRequest<'a> {
+    /// Repository owner login.
+    pub(crate) owner: &'a str,
+    /// Repository name.
+    pub(crate) name: &'a str,
+    /// Head branch name to match.
+    pub(crate) branch: &'a str,
+    /// Cursor after which to fetch the next page; `None` requests the first.
+    pub(crate) after: Option<String>,
+}
+
+#[cfg(test)]
+use mockall::automock;
+
+/// Fetches one page of branch pull-request candidates.
+#[cfg_attr(test, automock)]
+#[allow(clippy::ref_option, reason = "automock generates &Option")]
+#[expect(
+    clippy::elidable_lifetime_names,
+    reason = "automock requires explicit lifetime for request struct"
+)]
+pub(crate) trait PrForBranchFetcher {
+    /// Fetch the page of candidates following the request's cursor.
+    async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError>;
+}
+
 /// Look up the pull request number for a branch via the GitHub API.
 ///
 /// Queries for open or merged PRs with the given branch as the head ref. When
@@ -74,26 +106,7 @@ pub(crate) struct PrPage {
 ///
 /// # Example
 ///
-/// ```ignore
-/// use crate::{GraphQLClient, VkError};
-/// use crate::ref_parser::RepoInfo;
-/// use crate::branch_pr::fetch_pr_for_branch;
-///
-/// async fn demo(client: &GraphQLClient) -> Result<(), VkError> {
-///     let repo = RepoInfo {
-///         owner: "upstream".into(),
-///         name: "project".into(),
-///     };
-///     let pr_number = fetch_pr_for_branch(
-///         client,
-///         &repo,
-///         "feature-branch",
-///         Some("fork-owner"),
-///     ).await?;
-///     println!("Found PR #{pr_number}");
-///     Ok(())
-/// }
-/// ```
+/// For example, a feature branch with one open pull request selects that number.
 pub async fn fetch_pr_for_branch(
     client: &GraphQLClient,
     repo: &RepoInfo,

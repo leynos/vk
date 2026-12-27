@@ -174,6 +174,10 @@ Pass a GitHub discussion fragment to show one review thread:
 vk pr 191#discussion_r123456789
 ```
 
+A file filter selects a thread when a comment in its initial listing page
+matches. Review-thread comments belong to one file; the initial page decides
+selection if inconsistent API data gives a later comment a different path.
+
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
 both resolved and unresolved threads are searched. By default, an outdated
 match prints a hint and exits successfully. With `--show-outdated` (`-o`), `vk`

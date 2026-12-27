@@ -1,18 +1,8 @@
-//! GraphQL helpers for resolving review comment threads.
+//! Resolve review discussions using domain pages and a private GraphQL adapter.
 //!
-//! The thread lookup pages through `repository.pullRequest.reviewThreads`,
-//! scanning each thread's first 100 comments for the requested comment's
-//! database id (`fullDatabaseId`; the plain `databaseId` field is deprecated
-//! in the schema). An earlier revision paged a flat
-//! `PullRequest.reviewComments` connection, but that field does not exist in
-//! GitHub's published GraphQL schema — it only ever worked against mocked
-//! responses — so the query was redesigned onto the real schema when the
-//! operations moved to `graphql_client` codegen.
-//!
-//! Accepted limitation: a comment beyond the first 100 comments of a single
-//! thread will not be found (the per-thread `comments(first: 100)` cap). This
-//! is the same class of cap as the old flat query's `first: 100` page size;
-//! review threads of that depth are not a practical concern for `vk resolve`.
+//! The lookup examines each thread's first 100 comments. The GitHub schema
+//! does not expose a flat pull-request review-comment connection, so a comment
+//! beyond that per-thread limit is reported as a truncated lookup.
 
 #![cfg_attr(
     test,
@@ -22,68 +12,40 @@
     )
 )]
 
-use super::CommentRef;
-// `graphql_client` resolves the `BigInt` scalar (`fullDatabaseId`) to a type
-// of the same name in scope of the derive; the shared alias supplies it.
-use crate::api::scalars::BigInt;
-use crate::api::{PageInfo, traverse_pages};
-use crate::{MissingResource, VkError, api::GraphQLClient};
-use graphql_client::GraphQLQuery;
 use std::ops::ControlFlow;
 
-/// Typed `ThreadForCommentQuery` operation: pages review threads (with their
-/// first 100 comments) so [`get_thread_id`] can locate the thread owning a
-/// comment database id.
-///
-/// The wire envelope requires both resource keys before handing the
-/// selected pull request to the generated decoder.
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/schema.docs.graphql",
-    query_path = "graphql/resolve.graphql",
-    response_derives = "Debug, Clone, PartialEq"
-)]
-pub(crate) struct ThreadForCommentQuery;
+use super::CommentRef;
+use crate::api::{PageInfo, traverse_pages};
+use crate::{GraphQLClient, MissingResource, VkError};
 
-/// Typed `ResolveReviewThreadMutation`: marks a review thread resolved.
-///
-/// Uses the generated `ResponseData` directly ([`GraphQLClient::run_operation`])
-/// since nothing beyond a successful deserialization is consumed.
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "graphql/schema.docs.graphql",
-    query_path = "graphql/resolve.graphql",
-    response_derives = "Debug, Clone, PartialEq"
-)]
-pub(crate) struct ResolveReviewThreadMutation;
+mod wire;
 
-/// One page of thread-for-comment data as returned by the API.
-#[derive(Debug, Clone, serde::Deserialize)]
-pub(crate) struct ThreadPage {
-    /// Null means inaccessible, while omission means a malformed response.
-    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
-    repository: Option<ThreadRepository>,
+/// A page of candidate threads and its continuation cursor.
+#[derive(Debug, Clone)]
+pub(crate) struct ThreadLookupPage {
+    /// Threads available for a comment-id search.
+    pub(crate) threads: Vec<Option<ThreadCandidate>>,
+    /// Cursor to the next thread page.
+    pub(crate) page_info: PageInfo,
 }
 
-/// Require the pull request key before decoding the generated connection.
-#[derive(Debug, Clone, serde::Deserialize)]
-struct ThreadRepository {
-    /// The pull request owning the selected review threads.
-    #[serde(
-        rename = "pullRequest",
-        deserialize_with = "crate::api::deserialize::present_or_null"
-    )]
-    pull_request: Option<thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequest>,
+/// Plain candidate for a review-comment lookup.
+#[derive(Debug, Clone)]
+pub(crate) struct ThreadCandidate {
+    /// GitHub global thread ID.
+    pub(crate) id: String,
+    /// Database IDs of comments returned in the first comment page.
+    pub(crate) comment_ids: Vec<String>,
+    /// Whether GitHub omitted later comments of this thread.
+    pub(crate) comments_truncated: bool,
+    /// A null comment list or entry prevents a confirmed negative lookup.
+    pub(crate) comments_incomplete: bool,
 }
-
-/// Generated review-thread connection used during thread lookup.
-type ReviewThreads =
-    thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreads;
 
 #[cfg(test)]
 use mockall::automock;
 
-/// Parameters for one review-thread page request.
+/// Parameters for one thread-page request.
 #[derive(Debug)]
 pub(crate) struct ReviewCommentsQuery<'a> {
     /// Repository owner login.
@@ -96,7 +58,7 @@ pub(crate) struct ReviewCommentsQuery<'a> {
     pub after: Option<String>,
 }
 
-/// Fetches codegen response pages for review-comment thread lookup.
+/// Read one domain page of candidate threads.
 #[cfg_attr(test, automock)]
 #[allow(clippy::ref_option, reason = "automock generates &Option")]
 pub(crate) trait ReviewCommentsFetcher {
@@ -108,77 +70,7 @@ pub(crate) trait ReviewCommentsFetcher {
     async fn fetch_review_comments<'a>(
         &self,
         query: ReviewCommentsQuery<'a>,
-    ) -> Result<ThreadPage, VkError>;
-}
-
-impl ReviewCommentsFetcher for GraphQLClient {
-    #[expect(
-        clippy::elidable_lifetime_names,
-        reason = "automock requires explicit lifetime for query struct"
-    )]
-    async fn fetch_review_comments<'a>(
-        &self,
-        query: ReviewCommentsQuery<'a>,
-    ) -> Result<ThreadPage, VkError> {
-        // GraphQL `Int` is signed 32-bit, so validate that range before
-        // widening to the `i64` representation generated by graphql_client.
-        let number = i64::from(i32::try_from(query.number).map_err(|_| VkError::InvalidNumber)?);
-        let variables = thread_for_comment_query::Variables {
-            owner: query.owner.to_string(),
-            name: query.name.to_string(),
-            number,
-            after: query.after,
-        };
-        self.run_operation_as::<ThreadForCommentQuery, ThreadPage>(variables)
-            .await
-            .map_err(|error| MissingResource::PullRequest(query.number).classify(error))
-    }
-}
-
-/// Scan one page of review threads for the comment with `target` database id,
-/// returning the owning thread's id when found.
-fn find_thread_in_page(
-    threads: Vec<
-        Option<
-            thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreadsNodes,
-        >,
-    >,
-    target: &str,
-) -> PageSearch {
-    let mut comments_truncated = false;
-    let mut incomplete = false;
-    for thread in threads {
-        let Some(thread) = thread else {
-            incomplete = true;
-            continue;
-        };
-        let Some(comments) = thread.comments.nodes.as_ref() else {
-            incomplete = true;
-            continue;
-        };
-        incomplete |= comments.iter().any(|comment| {
-            comment
-                .as_ref()
-                .is_none_or(|comment| comment.full_database_id.is_none())
-        });
-        let hit = comments
-            .iter()
-            .flatten()
-            .any(|comment| comment.full_database_id.as_deref() == Some(target));
-        if hit {
-            return PageSearch {
-                thread_id: Some(thread.id),
-                comments_truncated,
-                incomplete,
-            };
-        }
-        comments_truncated |= thread.comments.page_info.has_next_page;
-    }
-    PageSearch {
-        thread_id: None,
-        comments_truncated,
-        incomplete,
-    }
+    ) -> Result<ThreadLookupPage, VkError>;
 }
 
 /// Evidence retained while searching one page for a discussion comment.
@@ -191,16 +83,33 @@ struct PageSearch {
     incomplete: bool,
 }
 
-/// Extract review threads from a GraphQL response page.
-fn review_threads_from_page(data: ThreadPage, number: u64) -> Result<ReviewThreads, VkError> {
-    let repository = data.repository.ok_or(MissingResource::Repository)?;
-    let pull_request = repository
-        .pull_request
-        .ok_or(MissingResource::PullRequest(number))?;
-    Ok(pull_request.review_threads)
+/// Find a comment's owning thread among one page of plain candidates.
+fn find_thread_in_page(threads: Vec<Option<ThreadCandidate>>, target: &str) -> PageSearch {
+    let mut comments_truncated = false;
+    let mut incomplete = false;
+    for thread in threads {
+        let Some(thread) = thread else {
+            incomplete = true;
+            continue;
+        };
+        if thread.comment_ids.iter().any(|id| id == target) {
+            return PageSearch {
+                thread_id: Some(thread.id),
+                comments_truncated,
+                incomplete,
+            };
+        }
+        comments_truncated |= thread.comments_truncated;
+        incomplete |= thread.comments_incomplete;
+    }
+    PageSearch {
+        thread_id: None,
+        comments_truncated,
+        incomplete,
+    }
 }
 
-/// Return the terminal error after the review-thread traversal finishes.
+/// Return the terminal error after all candidate pages are examined.
 fn thread_lookup_error(comment_id: u64, comments_truncated: bool, incomplete: bool) -> VkError {
     if incomplete {
         VkError::IncompleteDiscussion { comment_id }
@@ -211,21 +120,22 @@ fn thread_lookup_error(comment_id: u64, comments_truncated: bool, incomplete: bo
     }
 }
 
-/// Find the review thread that owns the referenced discussion comment.
+/// Find the review thread containing the requested comment.
+///
+/// # Errors
+///
+/// Propagates page, cursor, or lookup errors without treating them as absence.
 pub(crate) async fn get_thread_id(
     gql: &impl ReviewCommentsFetcher,
     reference: CommentRef<'_>,
 ) -> Result<String, VkError> {
-    // Comment ids come from `#discussion_r<ID>` permalinks; `fullDatabaseId`
-    // is a `BigInt` scalar carried as a decimal string, so the id is matched
-    // by its canonical string form.
     let target = reference.comment_id.to_string();
     let mut comments_truncated = false;
     let mut incomplete = false;
     let found: Option<String> = traverse_pages(
         None,
         |after| async {
-            let data = gql
+            let page = gql
                 .fetch_review_comments(ReviewCommentsQuery {
                     owner: &reference.repo.owner,
                     name: &reference.repo.name,
@@ -233,19 +143,10 @@ pub(crate) async fn get_thread_id(
                     after,
                 })
                 .await?;
-            let threads = review_threads_from_page(data, reference.pull_number)?;
-            let info = PageInfo {
-                has_next_page: threads.page_info.has_next_page,
-                end_cursor: threads.page_info.end_cursor,
-            };
-            Ok::<_, VkError>((threads.nodes, info))
+            Ok::<_, VkError>((page.threads, page.page_info))
         },
-        |nodes| {
-            let Some(nodes) = nodes else {
-                incomplete = true;
-                return ControlFlow::Continue(());
-            };
-            let search = find_thread_in_page(nodes, &target);
+        |threads| {
+            let search = find_thread_in_page(threads, &target);
             if let Some(id) = search.thread_id {
                 return ControlFlow::Break(id);
             }
@@ -255,29 +156,16 @@ pub(crate) async fn get_thread_id(
         },
     )
     .await?;
-    if let Some(id) = found {
-        return Ok(id);
-    }
-    Err(thread_lookup_error(
-        reference.comment_id,
-        comments_truncated,
-        incomplete,
-    ))
+    found.ok_or_else(|| thread_lookup_error(reference.comment_id, comments_truncated, incomplete))
 }
 
-/// Mark a review thread as resolved through the typed mutation.
+/// Mark a review thread resolved through the private GraphQL adapter.
+///
+/// # Errors
+///
+/// Propagates transport, decoding, and mutation errors.
 pub(crate) async fn resolve_thread(gql: &GraphQLClient, thread_id: &str) -> Result<(), VkError> {
-    let response = gql
-        .run_operation::<ResolveReviewThreadMutation>(resolve_review_thread_mutation::Variables {
-            id: thread_id.to_string(),
-        })
-        .await?;
-    response
-        .resolve_review_thread
-        .map(|_| ())
-        .ok_or_else(|| VkError::MissingResolveResult {
-            thread_id: thread_id.into(),
-        })
+    wire::resolve_thread(gql, thread_id).await
 }
 
 #[cfg(test)]

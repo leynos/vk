@@ -2,19 +2,23 @@
 //!
 //! This submodule holds the transport-facing shapes for the review-thread and
 //! comment queries: the [`GraphQLQuery`] operations, the [`CursorVariables`]
-//! implementations that drive pagination, the private envelope structs used to
-//! decode each response, and the public domain types those envelopes populate.
-//! Keeping the wire shapes here isolates the generated-type-adjacent decoding
-//! from the fetching and filtering behaviour in the parent module.
+//! implementations that drive pagination, and private envelopes used to
+//! decode each response. Calls and conversion into the parent's domain types
+//! stay here; the parent owns selection and comment-loading order.
+
+use std::ops::ControlFlow;
 
 use graphql_client::GraphQLQuery;
 use serde::{Deserialize, Deserializer, de::Error as _};
 
-use crate::api::{CursorVariables, PageInfo};
+use crate::api::{CursorVariables, PageInfo, traverse_pages};
 // `graphql_client` resolves the `URI` scalar (the comment `url` field) to a
 // type of the same name in scope of the threads/comment derives; the shared
 // alias supplies it.
+use super::{CommentLoadState, PendingThread, ReviewComment, ReviewThread, User};
 use crate::api::scalars::URI;
+use crate::missing_resource::PageFailure;
+use crate::{GraphQLClient, MissingResource, VkError, ref_parser::RepoInfo};
 
 /// Typed `ThreadsQuery` operation: the paginated review-thread listing.
 ///
@@ -131,49 +135,176 @@ where
 }
 
 /// The paginated review-thread connection returned by GitHub.
-pub(super) type ReviewThreadConnection = Connection<ReviewThread>;
+pub(super) type ReviewThreadConnection = Connection<WireThread>;
 /// The paginated review-comment connection returned by GitHub.
-pub type CommentConnection = Connection<ReviewComment>;
+pub(super) type CommentConnection = Connection<WireComment>;
 
-/// Details of a single review thread.
+/// Wire fields of a single review thread.
 #[derive(Debug, Deserialize, Default)]
-pub struct ReviewThread {
+pub(super) struct WireThread {
     /// Global identifier of the review thread.
-    pub id: String,
+    pub(super) id: String,
     #[serde(rename = "isResolved")]
     /// Whether the thread has been resolved.
-    pub is_resolved: bool,
+    pub(super) is_resolved: bool,
     #[serde(default, rename = "isOutdated")]
     /// Whether the thread refers to an outdated diff.
-    pub is_outdated: bool,
+    pub(super) is_outdated: bool,
     /// Comments belonging to the thread.
-    pub comments: CommentConnection,
+    pub(super) comments: CommentConnection,
 }
 
-/// A single review comment.
+impl WireThread {
+    /// Separate the completed domain value from its pending cursor.
+    pub(super) fn into_domain(self) -> PendingThread {
+        let Connection { nodes, page_info } = self.comments;
+        PendingThread {
+            thread: ReviewThread {
+                id: self.id,
+                is_resolved: self.is_resolved,
+                is_outdated: self.is_outdated,
+                comments: nodes.into_iter().map(WireComment::into_domain).collect(),
+                comment_state: CommentLoadState::Complete,
+            },
+            page_info,
+        }
+    }
+}
+
+/// Wire fields of a single review comment.
 #[derive(Debug, Deserialize, Default)]
-pub struct ReviewComment {
+pub(super) struct WireComment {
     /// Comment body in Markdown.
-    pub body: String,
+    pub(super) body: String,
     #[serde(rename = "diffHunk")]
     /// Diff hunk surrounding the comment.
-    pub diff_hunk: String,
+    pub(super) diff_hunk: String,
     #[serde(rename = "originalPosition")]
     /// Original line position before later diffs moved the comment.
-    pub original_position: Option<i32>,
+    pub(super) original_position: Option<i32>,
     /// Current line position, when GitHub provides one.
-    pub position: Option<i32>,
+    pub(super) position: Option<i32>,
     /// Repository-relative path containing the comment.
-    pub path: String,
+    pub(super) path: String,
     /// Web URL for the comment.
-    pub url: String,
+    pub(super) url: String,
     /// Author of the comment, when available.
-    pub author: Option<User>,
+    pub(super) author: Option<WireUser>,
 }
 
-/// Minimal user representation for authorship information.
+impl WireComment {
+    /// Remove decoding concerns from a comment used by the application.
+    pub(super) fn into_domain(self) -> ReviewComment {
+        ReviewComment {
+            body: self.body,
+            diff_hunk: self.diff_hunk,
+            original_position: self.original_position,
+            position: self.position,
+            path: self.path,
+            url: self.url,
+            author: self.author.map(|author| User {
+                login: author.login,
+            }),
+        }
+    }
+}
+
+/// Fetch the first comment page of every thread and retain its cursor.
+pub(super) async fn list_threads(
+    client: &GraphQLClient,
+    repo: &RepoInfo,
+    number: u64,
+) -> Result<Vec<PendingThread>, VkError> {
+    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let variables = threads_query::Variables {
+        owner: repo.owner.clone(),
+        name: repo.name.clone(),
+        number: gql_number,
+        cursor: None,
+    };
+    client
+        .paginate_operation_as::<ThreadsQuery, ThreadData, WireThread, _, PageFailure>(
+            variables,
+            None,
+            |data: ThreadData| {
+                let repository = data.repository.ok_or(MissingResource::Repository)?;
+                let pull_request = repository
+                    .pull_request
+                    .ok_or(MissingResource::PullRequest(number))?;
+                let connection = pull_request.review_threads;
+                Ok((connection.nodes, connection.page_info))
+            },
+        )
+        .await
+        .map_err(|error| error.for_pull_request(number))
+        .map(|threads| threads.into_iter().map(WireThread::into_domain).collect())
+}
+
+/// Fetch remaining comments of one retained thread as domain values.
+pub(super) async fn load_more_comments(
+    client: &GraphQLClient,
+    thread_id: &str,
+    page_info: PageInfo,
+    mut should_stop: impl FnMut(&[ReviewComment]) -> bool,
+) -> Result<(Vec<ReviewComment>, bool), VkError> {
+    let Some(cursor) = page_info.next_cursor()? else {
+        return Ok((Vec::new(), false));
+    };
+    let variables = comment_query::Variables {
+        id: thread_id.to_string(),
+        cursor: None,
+    };
+    let mut comments = Vec::new();
+    let found_hidden_target: Option<()> = traverse_pages(
+        Some(cursor.to_string()),
+        async |request_cursor| {
+            let mut vars = variables.clone();
+            vars.set_cursor(request_cursor);
+            let wrapper = client
+                .run_operation_as::<CommentQuery, NodeWrapper<CommentNode>>(vars)
+                .await?;
+            let connection = wrapper
+                .node
+                .ok_or_else(|| VkError::MissingThreadNode {
+                    thread_id: thread_id.into(),
+                })?
+                .comments;
+            let page = connection
+                .nodes
+                .into_iter()
+                .map(WireComment::into_domain)
+                .collect();
+            Ok::<_, VkError>((page, connection.page_info))
+        },
+        |page: Vec<ReviewComment>| {
+            let has_target = should_stop(&page);
+            comments.extend(page);
+            if has_target {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        },
+    )
+    .await?;
+    Ok((comments, found_hidden_target.is_some()))
+}
+
+/// Decode existing GraphQL fixtures through the production wire projection.
+#[cfg(test)]
+pub(crate) fn decode_fixture_threads(
+    value: serde_json::Value,
+) -> Result<Vec<ReviewThread>, serde_json::Error> {
+    let threads: Vec<WireThread> = serde_json::from_value(value)?;
+    Ok(threads
+        .into_iter()
+        .map(|thread| thread.into_domain().thread)
+        .collect())
+}
+
+/// Wire fields of a comment author.
 #[derive(Debug, Deserialize, Default, Clone)]
-pub struct User {
+pub(super) struct WireUser {
     /// GitHub login for the user.
-    pub login: String,
+    pub(super) login: String,
 }

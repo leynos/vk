@@ -1,15 +1,28 @@
 //! Functions for retrieving pull-request reviews through the GitHub API.
 //!
-//! The module defines GraphQL query structures and pagination helpers so callers
-//! can fetch pull-request reviews and collate the latest review from each author.
+//! The private wire adapter loads pages into plain review values; this module
+//! collates the latest review from each author.
 
-use crate::{GraphQLClient, MissingResource, VkError, ref_parser::RepoInfo};
+use crate::{GraphQLClient, VkError, ref_parser::RepoInfo};
 use std::collections::{HashMap, hash_map::Entry};
 
 mod wire;
 
-pub use wire::{PullRequestReview, ReviewsQuery};
-use wire::{ReviewData, reviews_query};
+use crate::User;
+use crate::api::scalars::DateTime;
+
+/// A pull-request review independent of GraphQL decoding.
+#[derive(Debug, Clone)]
+pub struct PullRequestReview {
+    /// Review body in Markdown.
+    pub body: String,
+    /// Submission time when GitHub provides one.
+    pub submitted_at: Option<DateTime>,
+    /// Review state, including unknown future values.
+    pub state: String,
+    /// Review author when available.
+    pub author: Option<User>,
+}
 
 /// Retrieve all reviews for a pull request by paging through the GitHub
 /// GraphQL API.
@@ -22,16 +35,7 @@ use wire::{ReviewData, reviews_query};
 ///   repositories) or the API may return partial data that fails to
 ///   deserialise.
 ///
-/// ```no_run
-/// use vk::{GraphQLClient, ref_parser::RepoInfo};
-///
-/// # async fn run() -> Result<(), vk::VkError> {
-/// let client = GraphQLClient::new("token", None).expect("client");
-/// let repo = RepoInfo { owner: "octocat".into(), name: "hello-world".into() };
-/// let reviews = vk::reviews::fetch_reviews(&client, &repo, 1).await?;
-/// # Ok(())
-/// # }
-/// ```
+/// For example, fetching pull request 1 returns its review decisions.
 ///
 /// # Errors
 ///
@@ -42,30 +46,7 @@ pub async fn fetch_reviews(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
-    // cannot be valid, so range-check as `i32` before widening.
-    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
-
-    let variables = reviews_query::Variables {
-        owner: repo.owner.clone(),
-        name: repo.name.clone(),
-        number: gql_number,
-        cursor: None,
-    };
-    client
-        .paginate_operation_as::<ReviewsQuery, ReviewData, PullRequestReview, _, crate::missing_resource::PageFailure>(
-            variables,
-            None,
-            |data: ReviewData| {
-                let repository = data.repository.ok_or(MissingResource::Repository)?;
-                let pull_request = repository
-                    .pull_request
-                    .ok_or(MissingResource::PullRequest(number))?;
-                let conn = pull_request.reviews;
-                Ok((conn.nodes, conn.page_info))
-            },
-        )
-        .await.map_err(|error| error.for_pull_request(number))
+    wire::fetch_reviews(client, repo, number).await
 }
 
 /// Determine whether `new` should replace `existing` when collating reviews.
@@ -110,27 +91,7 @@ fn is_dominated(new: &PullRequestReview, existing: &PullRequestReview) -> bool {
 /// If you require a deterministic order, sort the returned vector by
 /// `submitted_at` at the call site.
 ///
-/// ```
-/// use chrono::Utc;
-/// use vk::reviews::{latest_reviews, PullRequestReview};
-///
-/// let reviews = vec![
-///     PullRequestReview {
-///         body: String::new(),
-///         submitted_at: Some(Utc::now()),
-///         state: "COMMENTED".into(),
-///         author: None,
-///     },
-///     PullRequestReview {
-///         body: String::new(),
-///         submitted_at: Some(Utc::now()),
-///         state: "COMMENTED".into(),
-///         author: None,
-///     },
-/// ];
-/// let latest = latest_reviews(reviews);
-/// assert_eq!(latest.len(), 2);
-/// ```
+/// Two reviews by one author contribute only their latest decision.
 pub fn latest_reviews(reviews: Vec<PullRequestReview>) -> Vec<PullRequestReview> {
     let mut latest: HashMap<String, PullRequestReview> = HashMap::new();
     let mut anonymous = Vec::new();

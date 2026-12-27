@@ -129,7 +129,7 @@ mod tests {
             "../../tests/fixtures/review_threads_multiple_files.json"
         ))
         .expect("valid thread fixture");
-        let threads: Vec<ReviewThread> = serde_json::from_value(
+        let threads: Vec<ReviewThread> = crate::review_threads::decode_fixture_threads(
             data.pointer("/data/repository/pullRequest/reviewThreads/nodes")
                 .expect("fixture has review threads")
                 .clone(),

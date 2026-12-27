@@ -153,16 +153,27 @@ aggregate `reviewDecision`, which `vk` does not request. The helper
 `fetch_review_threads_with_options` accepts a `FetchOptions` struct. For an
 unfragmented listing, it skips outdated threads before comment pagination unless
 `--show-outdated` is set, avoiding unnecessary requests. A fragment includes
-outdated threads before pagination so the comment can be found, then applies
-the visibility rule to the match. After fetching the data, `write_pr` emits the
-`code review` banner, summary and reviews. It emits the `review comments`
-banner only when there are threads to render with `write_thread`. The final
-banner reads `end of code review`. Each writer stops at the first error. Both
-`pr` and `issue` flush before returning success. The shared `finish_output`
-boundary treats a broken pipe as successful termination and propagates other
-write and flush failures as `VkError::Io`. Review threads missing the GraphQL
-`isOutdated` field are treated as current (client-side default) to preserve
-legacy fixture compatibility.
+outdated threads in the search so the comment can be found. If the initial page
+already identifies a hidden outdated match, it reports the outdated result
+without loading that thread's remaining comments. Otherwise it applies the
+visibility rule after the search. Ordinary listings select by resolution,
+outdated state and file before loading comment continuations. An explicit
+discussion search first checks every initial comment page for a known owner. If
+none contains the target, it loads candidate continuations until it finds the
+comment. A hidden outdated match stops on the page where it appears; a visible
+discussion loads every remaining page. A known match does not depend on
+unrelated continuations. The selected domain thread holds plain comments
+without pagination metadata. Its `CommentLoadState` marks a hidden outdated
+match as potentially partial; visible discussions are complete. The command
+projection rechecks file selection for callers that supply in-memory threads.
+After fetching the data, `write_pr` emits the `code review` banner, summary and
+reviews. It emits the `review comments` banner only when there are threads to
+render with `write_thread`. The final banner reads `end of code review`. Each
+writer stops at the first error. Both `pr` and `issue` flush before returning
+success. The shared `finish_output` boundary treats a broken pipe as successful
+termination and propagates other write and flush failures as `VkError::Io`.
+Review threads missing the GraphQL `isOutdated` field are treated as current
+(client-side default) to preserve legacy fixture compatibility.
 
 ### Watching CI and describing commands
 
