@@ -367,3 +367,21 @@ fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
         );
     }
 }
+
+#[rstest]
+#[case("See <https://example.com>.", "<https://example.com>")]
+#[case("Email <mona@example.com>.", "<mona@example.com>")]
+#[case("```\nfirst\n\n\nlast\n```", "first\n\n\nlast")]
+#[case("    first\n\n\n    last", "first\n\n\nlast")]
+fn review_preserves_markdown_literals(#[case] body: &str, #[case] expected: &str) {
+    let mut out = Vec::new();
+    let comment = diff_comment(body, "https://example.com/review");
+    write_formattable(&mut out, &MadSkin::default(), &comment).expect("write comment");
+    let plain = strip_ansi_codes(&String::from_utf8(out).expect("UTF-8 review"));
+    let text = plain
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains(expected), "expected {expected:?} in {text:?}");
+}

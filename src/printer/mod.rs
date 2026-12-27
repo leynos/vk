@@ -93,7 +93,7 @@ fn collapse_excessive_newlines(input: String) -> String {
     }
 
     let mut buf = String::with_capacity(input.len());
-    let mut code = crate::html::code_ranges(&input).peekable();
+    let mut code = crate::html::literal_ranges(&input).peekable();
     let mut newline_count = 0;
     for (index, ch) in input.char_indices() {
         while code.next_if(|range| range.end <= index).is_some() {}

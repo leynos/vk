@@ -32,25 +32,36 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
     Cow::Owned(owned)
 }
 
-/// Split Markdown at code boundaries without rewriting the source syntax.
+/// Split Markdown at code and autolink boundaries without rewriting the source syntax.
 ///
 /// HTML decoding and whitespace normalization both need these boundaries.
 /// For example, the code in `    Vec<T>` must survive both stages verbatim.
-pub(crate) fn code_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
-    use pulldown_cmark::{Event, Parser, Tag};
+pub(crate) fn literal_ranges(input: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    use pulldown_cmark::{Event, LinkType, Parser, Tag};
     Parser::new(input)
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            matches!(event, Event::Code(_) | Event::Start(Tag::CodeBlock(_))).then_some(range)
+            matches!(
+                event,
+                Event::Code(_)
+                    | Event::Start(
+                        Tag::CodeBlock(_)
+                            | Tag::Link {
+                                link_type: LinkType::Autolink | LinkType::Email,
+                                ..
+                            }
+                    )
+            )
+            .then_some(range)
         })
 }
 
-/// Escape literal code before HTML parsing, retaining its Markdown delimiters.
-fn protect_code(input: &str) -> String {
+/// Escape code and autolinks before HTML parsing, retaining its Markdown delimiters.
+fn protect_literals(input: &str) -> String {
     // An explicit body also preserves indentation before the first code block.
     let mut output = String::from("<body>");
     let mut cursor = 0;
-    for range in code_ranges(input) {
+    for range in literal_ranges(input) {
         output.push_str(input.get(cursor..range.start).unwrap_or_default());
         let code = input.get(range.clone()).unwrap_or_default();
         output.push_str(&code.replace('&', "&amp;").replace('<', "&lt;"));
@@ -76,7 +87,7 @@ fn protect_code(input: &str) -> String {
 #[must_use]
 pub fn collapse_details(input: &str) -> String {
     let normalised = normalize_line_endings(input);
-    let protected = protect_code(&normalised);
+    let protected = protect_literals(&normalised);
     let dom = parse_document(RcDom::default(), ParseOpts::default()).one(protected);
     let mut out = String::new();
     for child in dom.document.children.borrow().iter() {
