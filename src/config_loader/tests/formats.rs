@@ -217,10 +217,9 @@ fn assert_disabled_format_fails(
             .expect_err("the disabled subcommand format must fail");
 
     for rendered in [format!("{global_error}"), format!("{subcommand_error}")] {
-        assert!(
-            rendered.contains(name),
-            "the diagnostic must name the selected file: {rendered}",
-        );
+        if !rendered.contains(name) {
+            return Err(format!("diagnostic must name {name}: {rendered}").into());
+        }
     }
 
     Ok(())
