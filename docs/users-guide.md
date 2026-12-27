@@ -24,7 +24,7 @@ cargo install --path .
 `vk pr`, `vk issue`, and `vk resolve` use a GitHub App installation token when
 the host has a configured App (`watch-host.toml`; see
 [Set up the GitHub App](#set-up-the-github-app)). The token covers one
-repository and only the permissions that command needs. If no App is
+repository and the permissions listed for that command. If no App is
 configured, or an invocation supplies a non-empty `--github-token`, they use a
 personal token from one of these sources, listed from highest to lowest
 precedence:
@@ -568,9 +568,11 @@ Each command mints an installation token for one repository:
 The `vk pr` grant also covers finding the pull request for the current branch
 when no reference is given. Watch grants remain read-only. Approving
 `contents: write` means a holder of the App private key can mint a token that
-can change repository contents; keep the key readable by its owner only. A
-private-repository check confirmed that `resolveReviewThread` needs this
-contents grant even when pull request write access is available.
+can change repository contents. Keep the key readable by its owner only. In a
+private repository, GitHub refused `resolveReviewThread` with `metadata: read`
+and `pull_requests: write`. It succeeded on a fresh thread with
+`metadata: read`, `pull_requests: read`, and `contents: write`. These checks
+establish a working combination without establishing a minimum grant.
 
 ### Shared request allowance
 
