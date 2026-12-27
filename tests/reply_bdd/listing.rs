@@ -125,3 +125,23 @@ fn successful_post_on_another_pull_is_unverified(#[case] scenario: &str) -> std:
     );
     Ok(())
 }
+
+/// A failed verification cannot erase the permalink confirmed by the POST.
+#[test]
+fn failed_read_back_keeps_accepted_url() -> std::io::Result<()> {
+    let result = sandbox::run("a missing server timestamp", "issuecomment-4002", false)?;
+    assert_eq!(result.code, 5, "the reply must be unverified");
+    assert_eq!(
+        result.document.get("code"),
+        Some(&json!("read_back_failed")),
+        "the POST must have succeeded before verification failed"
+    );
+    assert_eq!(
+        result.document.get("reply_url"),
+        Some(&json!(
+            "https://github.com/acme/widgets/pull/123#issuecomment-6001"
+        )),
+        "the accepted reply must remain discoverable"
+    );
+    Ok(())
+}
