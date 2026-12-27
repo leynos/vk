@@ -147,6 +147,16 @@ mod tests {
 
     proptest! {
         #[test]
+        fn excerpts_respect_the_character_bound(
+            body in prop::collection::vec(any::<char>(), 0..1200),
+        ) {
+            let body: String = body.into_iter().collect();
+            let excerpt = safe_body_snippet(&body);
+            prop_assert!(excerpt.chars().count() <= BODY_SNIPPET_LEN + "...".len(),
+                "excerpt must fit the character budget plus truncation marker");
+        }
+
+        #[test]
         fn response_data_never_enters_a_safe_snippet(secret in any::<String>()) {
             let body = json!({"data": {"private": secret}, "errors": [{"message": "failed"}]}).to_string();
             prop_assert_eq!(safe_body_snippet(&body), "response body omitted",

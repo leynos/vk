@@ -16,7 +16,7 @@ use super::Issue;
 ///
 /// Generated from `graphql/issue.graphql` and validated against the vendored
 /// schema at compile time. The generated module `issue_query` provides the
-/// `Variables` and `ResponseData` types consumed by [`fetch_issue`].
+/// variables and the selected issue fields used by [`fetch_issue`].
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",
@@ -25,16 +25,24 @@ use super::Issue;
 )]
 struct IssueQuery;
 
-/// Convert an `IssueQuery` response into the public [`Issue`] type.
-///
-/// A missing `repository` or `issue` node (both nullable in the schema) means
-/// the requested issue does not exist; this is surfaced as a [`VkError`] rather
-/// than a panic, matching the pre-codegen behaviour where the required-field
-/// deserialization failed on a null issue.
-pub(super) fn issue_from_response(
-    data: issue_query::ResponseData,
-    number: u64,
-) -> Result<Issue, VkError> {
+/// Keep required keys distinct from explicit nulls before mapping resources.
+#[derive(serde::Deserialize)]
+pub(super) struct IssueData {
+    /// Nullable repository selected by the query.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
+    repository: Option<IssueRepository>,
+}
+
+/// The generated issue payload is valid only beneath a selected issue key.
+#[derive(serde::Deserialize)]
+struct IssueRepository {
+    /// An explicit null indicates an unavailable issue.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
+    issue: Option<issue_query::IssueQueryRepositoryIssue>,
+}
+
+/// Map explicit nulls to missing resources and a present issue to its domain value.
+pub(super) fn issue_from_response(data: IssueData, number: u64) -> Result<Issue, VkError> {
     let repository = data.repository.ok_or(MissingResource::Repository)?;
     let issue = repository.issue.ok_or(MissingResource::Issue(number))?;
     Ok(Issue {
@@ -66,7 +74,7 @@ pub(super) async fn fetch_issue(
 ) -> Result<Issue, VkError> {
     let variables = issue_variables(repo, number)?;
     let data = client
-        .run_operation::<IssueQuery>(variables)
+        .run_operation_as::<IssueQuery, IssueData>(variables)
         .await
         .map_err(|error| MissingResource::Issue(number).classify(error))?;
     issue_from_response(data, number)
@@ -111,8 +119,8 @@ mod tests {
 
     #[test]
     fn issue_from_response_maps_the_selected_fields() {
-        let data = issue_query::ResponseData {
-            repository: Some(issue_query::IssueQueryRepository {
+        let data = IssueData {
+            repository: Some(IssueRepository {
                 issue: Some(issue_query::IssueQueryRepositoryIssue {
                     title: "Issue title".into(),
                     body: "Issue body".into(),
@@ -133,7 +141,7 @@ mod tests {
 
     #[test]
     fn issue_from_response_reports_a_missing_issue() {
-        let data = issue_query::ResponseData { repository: None };
+        let data = IssueData { repository: None };
 
         let error = issue_from_response(data, 42).expect_err("missing issue");
 
@@ -148,8 +156,8 @@ mod tests {
 
     #[test]
     fn issue_from_response_reports_a_missing_issue_node() {
-        let data = issue_query::ResponseData {
-            repository: Some(issue_query::IssueQueryRepository { issue: None }),
+        let data = IssueData {
+            repository: Some(IssueRepository { issue: None }),
         };
 
         let error = issue_from_response(data, 42).expect_err("missing issue node");

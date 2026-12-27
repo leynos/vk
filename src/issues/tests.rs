@@ -51,44 +51,23 @@ async fn issue_query_sends_its_operation_and_variables() {
     let _ = join.await;
 }
 
+#[rstest::rstest]
+#[case::repository(json!(null), MissingResource::Repository)]
+#[case::issue(json!({"issue": null}), MissingResource::Issue(42))]
 #[tokio::test]
-async fn missing_issue_returns_a_semantic_error() {
-    let TestClient { client, join, .. } =
-        start_server(vec![json!({"data": {"repository": null}}).to_string()]);
-
+async fn missing_issue_resource_is_typed(
+    #[case] repository: serde_json::Value,
+    #[case] expected: MissingResource,
+) {
+    let body = json!({"data": {"repository": repository}});
+    let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
     let result = fetch_issue(&client, &repo(), 42).await;
-
-    assert!(
-        matches!(
-            &result,
-            Err(VkError::ResourceNotFound(MissingResource::Repository))
-        ),
-        "absent repository must report MissingResource::Repository: {result:?}"
-    );
     join.abort();
     let _ = join.await;
-}
-
-#[tokio::test]
-async fn missing_issue_node_returns_a_semantic_error() {
-    let TestClient { client, join, .. } = start_server(vec![
-        json!({
-            "data": {"repository": {"issue": null}}
-        })
-        .to_string(),
-    ]);
-
-    let result = fetch_issue(&client, &repo(), 42).await;
-
     assert!(
-        matches!(
-            &result,
-            Err(VkError::ResourceNotFound(MissingResource::Issue(42)))
-        ),
-        "absent issue must report MissingResource::Issue(42): {result:?}"
+        matches!(&result, Err(VkError::ResourceNotFound(actual)) if *actual == expected),
+        "explicit null must identify {expected:?}: {result:?}"
     );
-    join.abort();
-    let _ = join.await;
 }
 
 #[tokio::test]
@@ -137,4 +116,21 @@ async fn not_found_requires_a_matching_null(
             "unrelated errors must remain API errors, got {error:?}"
         );
     }
+}
+
+#[rstest::rstest]
+#[case::repository(json!({}), "repository")]
+#[case::issue(json!({"repository": {}}), "issue")]
+#[tokio::test]
+async fn omitted_issue_resource_is_malformed(#[case] data: serde_json::Value, #[case] field: &str) {
+    let TestClient { client, join, .. } = start_server(vec![json!({"data": data}).to_string()]);
+    let error = fetch_issue(&client, &repo(), 42)
+        .await
+        .expect_err("omitted field must fail");
+    join.abort();
+    let _ = join.await;
+    assert!(
+        matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains(field)),
+        "omitted {field} must fail decoding: {error:?}"
+    );
 }

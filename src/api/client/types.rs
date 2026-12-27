@@ -146,8 +146,9 @@ mod property_tests {
                 "[a-z]{0,12}".prop_map(Value::from),
             ],
             path_case in 0_u8..5,
+            layers in prop::collection::vec(any::<bool>(), 0..9),
         ) {
-            let path = match path_case {
+            let mut path = match path_case {
                 0 => vec![json!(key.clone()), json!(0)],
                 1 => vec![json!(key.clone()), json!(1)],
                 2 => vec![json!(format!("{key}_absent")), json!(0)],
@@ -157,7 +158,17 @@ mod property_tests {
             let expected = path_case == 0 && value.is_null();
             let mut fields = serde_json::Map::new();
             fields.insert(key, json!([value]));
-            let data = Value::Object(fields);
+            let mut data = Value::Object(fields);
+            // Build the oracle from the inside out, independent of path traversal.
+            for array in layers {
+                if array {
+                    data = json!([null, data, 7]);
+                    path.insert(0, json!(1));
+                } else {
+                    data = json!({"child": data, "other": null});
+                    path.insert(0, json!("child"));
+                }
+            }
             let mut response = GraphQLResponse {
                 data: Some(data),
                 errors: Some(vec![problem(path)]),

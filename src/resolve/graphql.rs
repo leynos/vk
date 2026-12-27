@@ -34,9 +34,8 @@ use graphql_client::GraphQLQuery;
 /// first 100 comments) so [`get_thread_id`] can locate the thread owning a
 /// comment database id.
 ///
-/// Uses the generated `ResponseData` directly: the fetcher trait below is the
-/// only consumer, its unit tests construct the generated types via [`tests`]
-/// helpers, and the integration stubs supply every selected field.
+/// The wire envelope requires both resource keys before handing the
+/// selected pull request to the generated decoder.
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "graphql/schema.docs.graphql",
@@ -58,7 +57,24 @@ pub(crate) struct ThreadForCommentQuery;
 pub(crate) struct ResolveReviewThreadMutation;
 
 /// One page of thread-for-comment data as returned by the API.
-pub(crate) type ThreadPage = thread_for_comment_query::ResponseData;
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct ThreadPage {
+    /// Null means inaccessible, while omission means a malformed response.
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
+    repository: Option<ThreadRepository>,
+}
+
+/// Require the pull request key before decoding the generated connection.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct ThreadRepository {
+    /// The pull request owning the selected review threads.
+    #[serde(
+        rename = "pullRequest",
+        deserialize_with = "crate::api::deserialize::present_or_null"
+    )]
+    pull_request: Option<thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequest>,
+}
+
 /// Generated review-thread connection used during thread lookup.
 type ReviewThreads =
     thread_for_comment_query::ThreadForCommentQueryRepositoryPullRequestReviewThreads;
@@ -115,7 +131,7 @@ impl ReviewCommentsFetcher for GraphQLClient {
             number,
             after: query.after,
         };
-        self.run_operation::<ThreadForCommentQuery>(variables)
+        self.run_operation_as::<ThreadForCommentQuery, ThreadPage>(variables)
             .await
             .map_err(|error| MissingResource::PullRequest(query.number).classify(error))
     }

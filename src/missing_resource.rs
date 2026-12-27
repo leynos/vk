@@ -156,12 +156,23 @@ mod tests {
                 extensions: None,
             }).collect();
             let result = resource.classify(GraphQlError::ApiErrors { errors, has_data: true });
-            let should_classify = problem_count == 1 && is_not_found && is_null
-                && (path_case == 0 || (resource_kind == 1 && path_case == 1)
-                    || (resource_kind == 2 && path_case == 2));
-            let did_classify = matches!(result, VkError::ResourceNotFound(MissingResource::Partial(_)));
-            prop_assert_eq!(did_classify, should_classify,
-                "resource {}, path {}, count {} classified incorrectly", resource_kind, path_case, problem_count);
+            let expected = match (problem_count, is_not_found, is_null, resource_kind, path_case) {
+                (1, true, true, _, 0) => Some(MissingResource::Repository),
+                (1, true, true, 1, 1) => Some(MissingResource::Issue(42)),
+                (1, true, true, 2, 2) => Some(MissingResource::PullRequest(42)),
+                _ => None,
+            };
+            match (expected, result) {
+                (Some(wanted), VkError::ResourceNotFound(MissingResource::Partial(inner))) => {
+                    prop_assert_eq!(*inner, wanted, "wrong partial resource");
+                }
+                (None, VkError::ApiErrors(message)) => {
+                    let messages = vec!["controlled"; problem_count].join(", ");
+                    prop_assert_eq!(&*message, format!("{messages} (partial data discarded)"),
+                        "fallback must retain the complete API diagnostic");
+                }
+                (wanted, actual) => prop_assert!(false, "expected {:?}, got {:?}", wanted, actual),
+            }
         }
     }
 }

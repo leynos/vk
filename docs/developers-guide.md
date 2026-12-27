@@ -523,6 +523,12 @@ the query, while `serde_path_to_error` deserializes the response into the
 chosen target. This preserves documented leniency, such as missing `isOutdated`
 fields being treated as current and review states retaining their wire value.
 
+Issue and review-thread lookups use `run_operation_as` with small wire
+envelopes for the required `repository` and `issue` or `pullRequest` keys.
+Generated optional fields alone cannot distinguish omission from explicit null.
+The adapters use `present_or_null` for those keys and retain generated types
+for the selected issue and pull request payloads.
+
 Paginated operations implement the internal `CursorVariables` trait for their
 generated variables and use `paginate_operation_as`. The helper clones the base
 variables, replaces the cursor for each request, stops at the first page
