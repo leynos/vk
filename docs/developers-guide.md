@@ -125,6 +125,18 @@ that exercises the behaviour:
   `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
   what a user of the binary observes, such as an exit code or a document.
 
+The general-purpose scripted HTTP server lives in
+[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
+listener, bounded request capture, and response script are shared by the binary
+unit tests through `vk::test_utils::scripted_http` and by integration tests.
+Use it for ordinary request/response scenarios. Keep a scenario's specialized
+socket or stream helper where a stalled connection, truncated body, or other
+protocol failure is the behaviour under test. The shared Git repository builder
+lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
+`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
+helpers own only fixture setup and observation. Domain assertions remain in the
+test that states the behaviour.
+
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in
@@ -455,13 +467,34 @@ repository, comment, route, or raw-error values to metric cardinality. The
 module records metrics through the configured recorder and does not install a
 global recorder itself.
 
+### Integration test helpers
+
+Each integration binary includes only the helpers it calls. The shared
+`tests/support/scripted_http.rs` owns the loopback listener, scripted responses
+and shutdown. The wrappers in `tests/utils/mod.rs` adapt the listener for tests
+that install a responder after binding. Include `capture.rs` beside it to
+inspect request bodies, `sequential.rs` to script plain responses, and
+`command.rs` to configure the executable. Request payload assertions specific
+to the end-to-end suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so
+that flag cannot select individual consumers.
+
 ### GraphQL transport
 
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the `backon` retry loop; the transport
-only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+transcripts, non-2xx classification, and the retry loop using `backon` delays;
+the transport only executes one HTTP attempt and maps typed transport failures
+into `VkError::RequestContext`. The parser in
+`src/api/client/operation_kind.rs` permits retries only for a matched named
+query; unknown operations use a single attempt. Ordinary completed HTTP status
+failures use numeric `VkError::HttpStatus`. A rate limit or HTTP 5xx with a
+server-directed wait retains the numeric status in a typed source under
+`VkError::RequestContext`; the latter is a server refusal, not a rate limit.
+
+The GraphQL pool disables Hyper's implicit cancelled-request replay. The
+client's operation-aware loop is the only owner of GraphQL retries, so a
+mutation cannot be resent below its single-attempt policy.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read
@@ -471,7 +504,18 @@ unbounded body.
 
 The transport's private context and collection helpers are only composed by one
 transport attempt. Do not call them from `GraphQLClient`: it retains ownership
-of retry, transcript, and HTTP-status policy.
+of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
+and headers before body collection consumes the response; it is used only to
+classify that attempt's incomplete body. `ServerRetryAfter` carries a 5xx
+status and wait from the response boundary to the GraphQL retry loop. Other
+adapters retain their own wait policy.
+
+The typed `Endpoint` rejects unsupported schemes before client construction.
+The transport reports ordinary HTTP 4xx failures from headers except for 403
+and 429, where rate-limit classification may need the body. For a 401 response,
+if its `Content-Length` already exceeds the collection cap, the diagnostic
+names both authentication and the advertised size limit. An unknown chunked
+body size cannot be established without delaying that permanent status.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
@@ -930,6 +974,21 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+## Bounded HTTP responses
+
+The GraphQL, watch and reply adapters use `src/bounded_http.rs` to build
+separate Hyper pools. Each adapter owns its credentials, request deadlines and
+error mapping. Reply sets a connection timeout and disables automatic replay of
+cancelled requests, preserving ADR 005. Watch and GraphQL keep their overall
+deadlines and Hyper's default cancellation policy. The global connection
+timeout remains a REST option. GraphQL callers need a single operation budget
+across attempts before accepting a separate connection limit.
+
+The shared collector checks the advertised length before reading and bounds the
+received bytes to one MiB even without a length. Adapters must keep body read
+errors distinct from size violations. A watch event stream remains an
+incremental reader with its own frame limits.
 
 ### Authenticated API destinations
 

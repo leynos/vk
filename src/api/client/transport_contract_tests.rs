@@ -1,13 +1,14 @@
 //! Loopback request-contract tests for the GraphQL HTTP transport.
 
-use super::tests::{loopback_retry, start_loopback_server, stop_loopback_server};
+use super::tests::{body, loopback_retry, start_loopback_server, stop_loopback_server};
 use crate::api::GraphQLClient;
+use http_body_util::BodyExt;
+use hyper::{Method, Request, Response, body::Incoming};
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     sync::{Arc, Mutex},
 };
-use third_wheel::hyper::{Body, Method, Request, Response, body::to_bytes};
 use tokio::{sync::oneshot, time::Duration};
 
 #[derive(Debug)]
@@ -24,10 +25,11 @@ struct CapturedRequest {
 
 impl CapturedRequest {
     /// Read a loopback request into the fields asserted by the contract test.
-    async fn from_request(request: Request<Body>) -> Self {
+    async fn from_request(request: Request<Incoming>) -> Self {
         let (parts, body) = request.into_parts();
-        let payload = serde_json::from_slice(&to_bytes(body).await.expect("read request body"))
-            .expect("parse request JSON");
+        let payload =
+            serde_json::from_slice(&body.collect().await.expect("read request body").to_bytes())
+                .expect("parse request JSON");
         Self {
             method: parts.method,
             path: parts.uri.path().to_string(),
@@ -63,9 +65,16 @@ impl CapturedRequest {
 
 /// Assert the bounded request shape sent to a loopback endpoint override.
 fn assert_graphql_request_contract(captured: &CapturedRequest) {
-    assert_eq!(captured.method, Method::POST);
-    assert_eq!(captured.path, "/graphql-test");
-    assert_eq!(captured.content_type.as_deref(), Some("application/json"));
+    assert_eq!(captured.method, Method::POST, "GraphQL uses POST");
+    assert_eq!(
+        captured.path, "/graphql-test",
+        "client should use the overridden endpoint"
+    );
+    assert_eq!(
+        captured.content_type.as_deref(),
+        Some("application/json"),
+        "request should carry JSON content type"
+    );
     assert_eq!(
         captured.user_agent.as_deref(),
         Some(concat!("vk/", env!("CARGO_PKG_VERSION"))),
@@ -78,16 +87,22 @@ fn assert_graphql_request_contract(captured: &CapturedRequest) {
     );
     assert_eq!(
         captured.accept.as_deref(),
-        Some("application/vnd.github+json")
+        Some("application/vnd.github+json"),
+        "request should negotiate GitHub JSON"
     );
-    assert_eq!(captured.authorization.as_deref(), Some("Bearer test-token"));
+    assert_eq!(
+        captured.authorization.as_deref(),
+        Some("Bearer test-token"),
+        "request should send the supplied token"
+    );
     assert_eq!(
         captured.payload,
         json!({
             "query": "query RequestContract($id: ID!) { viewer { login } }",
             "variables": {"id": "42"},
             "operationName": "RequestContract",
-        })
+        }),
+        "request payload should match the typed operation"
     );
 }
 
@@ -106,7 +121,7 @@ async fn transport_posts_graphql_contract_to_the_endpoint_override() {
                 .expect("capture one request")
                 .send(captured)
                 .expect("receive captured request");
-            Ok::<_, Infallible>(Response::new(Body::from(
+            Ok::<_, Infallible>(Response::new(body(
                 json!({"data": {"viewer": {"login": "octocat"}}}).to_string(),
             )))
         }
@@ -130,6 +145,10 @@ async fn transport_posts_graphql_contract_to_the_endpoint_override() {
         .expect("execute GraphQL query");
     let captured = capture_receiver.await.expect("receive capture");
     stop_loopback_server(server_task).await;
-    assert_eq!(result, json!({"viewer": {"login": "octocat"}}));
+    assert_eq!(
+        result,
+        json!({"viewer": {"login": "octocat"}}),
+        "response should decode the viewer"
+    );
     assert_graphql_request_contract(&captured);
 }

@@ -51,6 +51,7 @@ impl Phase {
 #[case::stalled_refusal(Phase::Post, "401 stalled", (3, "authentication_failed"))]
 #[case::preflight_stalled_forbidden(Phase::Preflight, "403 stalled", (3, "permission_denied"))]
 #[case::stalled_forbidden(Phase::Post, "403 stalled", (3, "permission_denied"))]
+#[case::dropped_preflight(Phase::Preflight, "200 truncated", (7, "response_read_failed"))]
 #[case::truncated_forbidden(Phase::Post, "403 truncated", (3, "permission_denied"))]
 #[case::gone(Phase::Post, "410", (4, "target_gone"))]
 #[case::validation(Phase::Post, "422", (1, "rejected"))]
@@ -138,6 +139,30 @@ fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Res
         result.document.get("retry_after_seconds"),
         Some(&json!(60)),
         "keep the server's retry delay"
+    );
+    Ok(())
+}
+
+#[rstest]
+#[case(Phase::Post, "429 primary")]
+#[case(Phase::Preflight, "403 invalid delay")]
+#[case(Phase::Post, "403 invalid delay")]
+fn primary_limit_keeps_reset_without_reposting(
+    #[case] phase: Phase,
+    #[case] signal: &str,
+) -> std::io::Result<()> {
+    let script = format!("{} status {signal}", phase.prefix());
+    let result = sandbox::run(&script, "issuecomment-4002", false)?;
+    assert_eq!(
+        result.record.routes,
+        phase.routes(false),
+        "no extra write after a refusal"
+    );
+    assert_eq!(result.code, 6, "an expired reset is still a refusal");
+    assert_eq!(
+        result.document.get("retry_after_seconds"),
+        Some(&json!(0)),
+        "a past primary reset gives a known zero delay"
     );
     Ok(())
 }

@@ -88,6 +88,7 @@ mod tests {
     //! Tests for REST reply metrics.
 
     use super::*;
+    use crate::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
     use crate::{
         ref_parser::RepoInfo,
         resolve::{
@@ -95,20 +96,13 @@ mod tests {
             rest::{RestClient, post_reply},
         },
     };
-    use bytes::Bytes;
-    use http_body_util::Full;
-    use hyper::{Response, service::service_fn};
-    use hyper_util::{
-        rt::{TokioExecutor, TokioIo},
-        server::conn::auto,
-    };
     use metrics::{Key, Label, with_local_recorder};
     use metrics_util::{
         MetricKind,
         debugging::{DebugValue, DebuggingRecorder},
     };
     use rstest::rstest;
-    use std::{convert::Infallible, time::Duration};
+    use std::time::Duration;
     use tokio::{net::TcpListener, runtime::Builder};
 
     #[derive(Copy, Clone)]
@@ -139,33 +133,62 @@ mod tests {
             matches!(self, Self::Timeout)
         }
 
-        async fn serve(self, listener: TcpListener) {
-            let (stream, _) = listener.accept().await.expect("accept REST request");
-            match self {
-                Self::Success => serve_response(stream, StatusCode::OK).await,
-                Self::NotFound => serve_response(stream, StatusCode::NOT_FOUND).await,
-                Self::Failure => serve_response(stream, StatusCode::INTERNAL_SERVER_ERROR).await,
-                Self::Timeout => {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    drop(stream);
+        async fn exercise(self) -> Result<(), crate::VkError> {
+            let status = match self {
+                Self::Success => 200,
+                Self::NotFound => 404,
+                Self::Failure => 500,
+                Self::Timeout | Self::TransportFailure => return self.socket_failure().await,
+            };
+            let server = ScriptedServer::start(vec![ScriptedReply::json(status, "{}")])
+                .expect("bind REST metrics listener");
+            let result = send_reply(&server.url()).await;
+            let hits = server.hits();
+            server.shutdown().await;
+            assert_eq!(hits, 1, "each outcome requires exactly one REST request");
+            result
+        }
+
+        /// Only a raw socket can model a peer that never sends a response head.
+        async fn socket_failure(self) -> Result<(), crate::VkError> {
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind raw REST stub");
+            let address = listener.local_addr().expect("read raw REST address");
+            let url = format!("http://{address}");
+            let peer = async {
+                let (stream, _) = listener.accept().await.expect("accept REST request");
+                if self.is_timeout() {
+                    std::future::pending::<()>().await;
                 }
-                Self::TransportFailure => drop(stream),
+                drop(stream);
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                result = send_reply(&url) => result,
+                () = peer => unreachable!("peer is held until the request completes"),
             }
         }
     }
 
-    async fn serve_response(stream: tokio::net::TcpStream, status: StatusCode) {
-        let service = service_fn(move |_| async move {
-            Ok::<_, Infallible>(
-                Response::builder()
-                    .status(status)
-                    .body(Full::new(Bytes::new()))
-                    .expect("build REST response"),
-            )
-        });
-        let _ = auto::Builder::new(TokioExecutor::new())
-            .serve_connection(TokioIo::new(stream), service)
-            .await;
+    async fn send_reply(url: &str) -> Result<(), crate::VkError> {
+        let rest = RestClient::new(
+            "token",
+            Some(url),
+            Duration::from_millis(100),
+            Duration::from_secs(1),
+        )
+        .expect("build REST client");
+        let repo = RepoInfo {
+            owner: "octocat".into(),
+            name: "hello-world".into(),
+        };
+        let reference = CommentRef {
+            repo: &repo,
+            pull_number: 1,
+            comment_id: 42,
+        };
+        post_reply(&rest, reference, "reply").await.map(|_| ())
     }
 
     #[rstest]
@@ -182,34 +205,12 @@ mod tests {
                 .enable_all()
                 .build()
                 .expect("build test runtime");
-            let result = runtime.block_on(async {
-                let listener = TcpListener::bind("127.0.0.1:0")
-                    .await
-                    .expect("bind REST stub");
-                let address = listener.local_addr().expect("get REST stub address");
-                let server = tokio::spawn(attempt.serve(listener));
-                let rest = RestClient::new(
-                    "token",
-                    Some(&format!("http://{address}")),
-                    Duration::from_millis(100),
-                    Duration::from_secs(1),
-                )
-                .expect("build REST client");
-                let repo = RepoInfo {
-                    owner: "octocat".into(),
-                    name: "hello-world".into(),
-                };
-                let reference = CommentRef {
-                    repo: &repo,
-                    pull_number: 1,
-                    comment_id: 42,
-                };
-                let result = post_reply(&rest, reference, "reply").await;
-                server.abort();
-                let _ = server.await;
-                result
-            });
-            assert_eq!(result.is_ok(), attempt.should_succeed());
+            let result = runtime.block_on(attempt.exercise());
+            assert_eq!(
+                result.is_ok(),
+                attempt.should_succeed(),
+                "unexpected REST outcome: {result:?}"
+            );
         });
 
         let snapshot = snapshotter.snapshot().into_vec();
@@ -219,25 +220,35 @@ mod tests {
             Label::new("status_class", status_class),
             Label::new("failure_category", failure_category),
         ];
-        assert!(snapshot.iter().any(|(key, _, _, value)| {
-            *key == metrics_util::CompositeKey::new(
-                MetricKind::Counter,
-                Key::from_parts(REQUEST_COUNT, reply_labels.clone()),
-            ) && *value == DebugValue::Counter(1)
-        }));
-        assert!(snapshot.iter().any(|(key, unit, _, value)| {
-            *key == metrics_util::CompositeKey::new(
-                MetricKind::Histogram,
-                Key::from_parts(REQUEST_DURATION, reply_labels.clone()),
-            ) && *unit == Some(Unit::Seconds)
-                && matches!(value, DebugValue::Histogram(samples) if samples.len() == 1)
-        }));
+        assert!(
+            snapshot.iter().any(|(key, _, _, value)| {
+                *key == metrics_util::CompositeKey::new(
+                    MetricKind::Counter,
+                    Key::from_parts(REQUEST_COUNT, reply_labels.clone()),
+                ) && *value == DebugValue::Counter(1)
+            }),
+            "expected one labelled request count"
+        );
+        assert!(
+            snapshot.iter().any(|(key, unit, _, value)| {
+                *key == metrics_util::CompositeKey::new(
+                    MetricKind::Histogram,
+                    Key::from_parts(REQUEST_DURATION, reply_labels.clone()),
+                ) && *unit == Some(Unit::Seconds)
+                    && matches!(value, DebugValue::Histogram(samples) if samples.len() == 1)
+            }),
+            "expected a single duration sample in seconds"
+        );
         let has_timeout_counter = snapshot.iter().any(|(key, _, _, value)| {
             *key == metrics_util::CompositeKey::new(
                 MetricKind::Counter,
                 Key::from_name(TIMEOUT_COUNT),
             ) && *value == DebugValue::Counter(1)
         });
-        assert_eq!(has_timeout_counter, attempt.is_timeout());
+        assert_eq!(
+            has_timeout_counter,
+            attempt.is_timeout(),
+            "only a timeout increments the timeout counter"
+        );
     }
 }

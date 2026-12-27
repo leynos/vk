@@ -33,21 +33,39 @@ async fn issue_query_sends_its_operation_and_variables() {
         .await
         .expect("fetch issue");
 
-    assert_eq!(issue.title, "Issue title");
-    assert_eq!(issue.body, "Issue body");
+    assert_eq!(
+        issue.title, "Issue title",
+        "issue query sends its operation and variables"
+    );
+    assert_eq!(
+        issue.body, "Issue body",
+        "issue query sends its operation and variables"
+    );
     {
         let requests = requests.lock().expect("lock requests");
         let request = requests.first().expect("one request");
-        assert_eq!(request.get("operationName"), Some(&json!("IssueQuery")));
-        assert_eq!(request.pointer("/variables/owner"), Some(&json!("owner")));
+        assert_eq!(
+            request.get("operationName"),
+            Some(&json!("IssueQuery")),
+            "issue query sends its operation and variables"
+        );
+        assert_eq!(
+            request.pointer("/variables/owner"),
+            Some(&json!("owner")),
+            "issue query sends its operation and variables"
+        );
         assert_eq!(
             request.pointer("/variables/name"),
-            Some(&json!("repository"))
+            Some(&json!("repository")),
+            "issue query sends its operation and variables"
         );
-        assert_eq!(request.pointer("/variables/number"), Some(&json!(42)));
+        assert_eq!(
+            request.pointer("/variables/number"),
+            Some(&json!(42)),
+            "issue query sends its operation and variables"
+        );
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -58,10 +76,10 @@ async fn missing_issue_returns_a_semantic_error() {
     let result = fetch_issue(&client, &repo(), 42).await;
 
     assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
+        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found"),
+        "missing issue returns a semantic error"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -76,10 +94,10 @@ async fn missing_issue_node_returns_a_semantic_error() {
     let result = fetch_issue(&client, &repo(), 42).await;
 
     assert!(
-        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found")
+        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "issue #42 not found"),
+        "missing issue node returns a semantic error"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -90,8 +108,14 @@ async fn out_of_range_issue_number_does_not_send_a_request() {
 
     let result = fetch_issue(&client, &repo(), i32::MAX as u64 + 1).await;
 
-    assert!(matches!(result, Err(VkError::InvalidNumber)));
-    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
-    join.abort();
-    let _ = join.await;
+    assert!(
+        matches!(result, Err(VkError::InvalidNumber)),
+        "out of range issue number does not send a request"
+    );
+    assert_eq!(
+        hits.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "out of range issue number does not send a request"
+    );
+    join.shutdown().await;
 }

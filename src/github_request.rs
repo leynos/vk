@@ -18,35 +18,6 @@ pub(crate) fn bearer(token: &str) -> Result<HeaderValue, InvalidHeaderValue> {
     Ok(value)
 }
 
-/// Build an independent pool for one adapter. Never replay a cancelled write.
-pub(crate) fn write_pool<B>(
-    connect_timeout: std::time::Duration,
-) -> hyper_util::client::legacy::Client<
-    hyper_timeout::TimeoutConnector<
-        hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
-    >,
-    B,
->
-where
-    B: hyper::body::Body + Send + Unpin + 'static,
-    B::Data: Send,
-    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-{
-    use hyper_timeout::TimeoutConnector;
-    use hyper_util::client::legacy::Client;
-    use hyper_util::rt::TokioExecutor;
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http()
-        .enable_http1()
-        .build();
-    let mut connector = TimeoutConnector::new(https);
-    connector.set_connect_timeout(Some(connect_timeout));
-    Client::builder(TokioExecutor::new())
-        .retry_canceled_requests(false)
-        .build(connector)
-}
-
 #[cfg(test)]
 mod tests {
     //! Exercise the header shared by both REST adapters, GraphQL and watch.

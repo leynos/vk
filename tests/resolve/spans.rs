@@ -6,7 +6,7 @@ async fn resolve_request_spans_are_children_of_resolve_comment() {
     let replies = super::ScriptReplies {
         rest_status: hyper::StatusCode::NOT_FOUND,
         mutation_response: r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
-        retry_each_query: true,
+        retry_lookup: true,
     };
     let (calls, stdout, stderr, status) =
         super::run_script(replies, "", Vec::new(), Some("debug")).await;
@@ -37,8 +37,7 @@ async fn resolve_request_spans_are_children_of_resolve_comment() {
             "POST /graphql",
             "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
-            "POST /graphql",
         ],
-        "the stub must drive a reply and transient retries for both GraphQL requests"
+        "only the lookup may retry; the mutation is sent once"
     );
 }

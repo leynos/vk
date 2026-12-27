@@ -87,8 +87,9 @@ impl RestClient {
             ),
         ];
         let Ok(client) = octocrab::OctocrabBuilder::new_empty()
-            .with_service(crate::github_request::write_pool::<octocrab::OctoBody>(
-                connect_timeout,
+            .with_service(crate::bounded_http::client::<octocrab::OctoBody>(
+                Some(connect_timeout),
+                crate::bounded_http::RetryCancelled::Disabled,
             ))
             .with_layer(&ExtraHeadersLayer::new(std::sync::Arc::new(headers)))
             .with_layer(&BaseUriLayer::new(base.clone()))

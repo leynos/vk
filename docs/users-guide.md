@@ -33,6 +33,19 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+When GitHub limits a GraphQL read, `vk` retries only if the server supplies a
+usable delay within its retry budget. Otherwise it reports whether the limit is
+primary, secondary or unspecified and includes a known delay. `Retry-After`
+applies to any limit; only a primary limit uses the reset timestamp. Wait for
+that delay before repeating the command. A bad token produces an immediate
+authentication error; ordinary HTTP 4xx responses report promptly from their
+headers, except 403 and 429, whose bodies may identify a rate limit. An
+ordinary 403 waits at most 250 ms for body-only rate-limit evidence before
+reporting permission failure; a later signal cannot enable a retry. `vk reply`
+stops after a rate-limited write and reports its retry delay. For a GraphQL
+read, HTTP 5xx with `Retry-After` observes the same wait budget; an excessive
+wait is shown in the error instead of triggering an early retry.
+
 ### Choose a trusted API destination
 
 By default, `pr`, `issue`, and `resolve` use GitHub's GraphQL endpoint.
@@ -225,9 +238,10 @@ other GraphQL commands. The default log filter shows errors only; set
 
 The GraphQL client sends requests directly through Hyper and rustls. It does
 not honour the `HTTP_PROXY` or `HTTPS_PROXY` environment variables, and it does
-not follow redirects. Use a directly reachable GraphQL endpoint; this
-deliberate transport boundary is recorded in
-[ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
+not follow redirects. Use an absolute, directly reachable GraphQL endpoint;
+relative paths are rejected before sending. This deliberate transport boundary
+is recorded in [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and
+explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
 ## Reply to a comment (experimental)
@@ -236,6 +250,11 @@ deliberate transport boundary is recorded in
 checks the stored comment. It leaves the thread open. Support for deleted users
 and mannequins still awaits live verification. An unusable author cannot be
 mentioned.
+
+If the connection drops while reading a successful identity check, `vk reply`
+reports `response_read_failed`. A response body exceeding one MiB at this step
+reports `response_too_large`. A known refusal such as HTTP 403 takes precedence
+over a failed read. In each case the command stops before posting.
 
 Set up a [dedicated credential](github-token.md) and add this table to
 `$XDG_CONFIG_HOME/vk/config.toml` or, when that variable is unset,

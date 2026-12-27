@@ -125,6 +125,7 @@ mod tests {
     #[case("http://127.0.0.1:3030/graphql", true)]
     #[case("http://[::1]:3030/", true)]
     #[case("http://example.org/graphql", false)]
+    #[case("ftp://127.0.0.1/graphql", false)]
     #[case("https://user:private@example.org", false)]
     #[case("https://example.org/?secret", false)]
     #[case("https://example.org/#fragment", false)]

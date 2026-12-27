@@ -189,8 +189,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
         "the second request must resume from the returned cursor"
     );
 
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -269,8 +268,7 @@ async fn accepts_max_i32_number() {
             "the first request must start without a cursor"
         );
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -300,8 +298,7 @@ async fn deserializes_null_submitted_at() {
         reviews.iter().any(|r| r.submitted_at.is_some()),
         "the submitted review's timestamp must deserialise, got {reviews:?}"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[test]

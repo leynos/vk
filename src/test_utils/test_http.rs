@@ -1,102 +1,68 @@
-//! HTTP stub server used by GraphQL client tests.
-//!
-//! Exposes a small Hyper-based echo server that returns each of a list of
-//! response bodies in turn and counts the number of requests received. Used
-//! by `reviews` and `review_threads` tests to exercise the
-//! [`crate::api::GraphQLClient`] without touching GitHub.
+//! Scripted GraphQL client fixture shared with command integration tests.
 
+use super::scripted_http::{ScriptedReply, ScriptedServer};
 use crate::api::{GraphQLClient, RetryConfig};
 use serde_json::Value;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
-};
-use third_wheel::hyper::{
-    Body, Request, Response, Server, StatusCode,
-    service::{make_service_fn, service_fn},
-};
-use tokio::{task::JoinHandle, time::Duration};
+use std::sync::{Arc, Mutex, atomic::AtomicUsize};
+use tokio::time::Duration;
 
-/// Stub client and server handle for HTTP tests.
+/// GraphQL client and observables for one loopback server.
 pub struct TestClient {
-    /// Client targeting the stub server.
+    /// Client targeting the scripted server.
     pub client: GraphQLClient,
-    /// Handle for stopping the server task.
-    pub join: JoinHandle<()>,
-    /// Count of HTTP requests received.
+    /// Server task to abort after the test.
+    pub join: vk::test_utils::scripted_http::Listener,
+    /// Number of received HTTP requests.
     pub hits: Arc<AtomicUsize>,
-    /// JSON GraphQL requests received in order.
+    /// Parsed JSON request bodies in arrival order.
     pub requests: Arc<Mutex<Vec<Value>>>,
 }
 
-/// Start a stub HTTP server returning each body in `responses` sequentially.
+/// Start a GraphQL server returning each body in order.
 ///
-/// Returns a [`GraphQLClient`] targeting the server and a [`JoinHandle`] for
-/// the server task.
+/// # Panics
+///
+/// Panics when the loopback listener cannot bind or the client endpoint is invalid.
 ///
 /// # Examples
 ///
-/// ```no_run
-/// use vk::test_utils::start_server;
-///
-/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
-/// let body = String::from("{}");
-/// let server = start_server(vec![body]);
-/// server.join.abort();
-/// let _ = server.join.await;
-/// # });
-/// ```
+/// In a Tokio test, `start_server(vec![r#"{"data":{}}"#.to_owned()])`
+/// returns a client and a server task that the caller can abort.
 pub fn start_server(responses: Vec<String>) -> TestClient {
-    let responses = Arc::new(responses);
-    let counter = Arc::new(AtomicUsize::new(0));
-    let requests = Arc::new(Mutex::new(Vec::new()));
-    let svc_counter = Arc::clone(&counter);
-    let svc_requests = Arc::clone(&requests);
-    let svc = make_service_fn(move |_conn| {
-        let responses = Arc::clone(&responses);
-        let counter = Arc::clone(&svc_counter);
-        let requests = Arc::clone(&svc_requests);
-        async move {
-            Ok::<_, std::convert::Infallible>(service_fn(move |req: Request<Body>| {
-                let idx = counter.fetch_add(1, Ordering::SeqCst);
-                let requests = Arc::clone(&requests);
-                let body = responses
-                    .get(idx)
-                    .cloned()
-                    .unwrap_or_else(|| "{}".to_string());
-                async move {
-                    let bytes = third_wheel::hyper::body::to_bytes(req.into_body())
-                        .await
-                        .expect("read GraphQL request");
-                    let request = serde_json::from_slice(&bytes).expect("parse GraphQL request");
-                    requests.lock().expect("lock requests").push(request);
-                    Ok::<_, std::convert::Infallible>(
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header("Content-Type", "application/json")
-                            .body(Body::from(body))
-                            .expect("response"),
-                    )
-                }
-            }))
-        }
-    });
-    let server = Server::bind(&"127.0.0.1:0".parse().expect("parse addr")).serve(svc);
-    let addr = server.local_addr();
-    let join = tokio::spawn(async move {
-        let _ = server.await;
-    });
+    start_scripted(
+        responses
+            .into_iter()
+            .map(|body| ScriptedReply::json(200, body))
+            .collect(),
+    )
+}
+
+/// Start a GraphQL client against an exact response script.
+/// For example, a 503 response followed by a 200 response exercises the
+/// client's retry path while `hits` records both attempts.
+pub(crate) fn start_scripted(responses: Vec<ScriptedReply>) -> TestClient {
+    start_scripted_with_fallback(responses, ScriptedReply::json(200, "{}"))
+}
+
+/// Start a script whose exhausted responses preserve the requested status.
+/// For example, retries after a 503 response continue to receive 503.
+pub(crate) fn start_scripted_with_fallback(
+    responses: Vec<ScriptedReply>,
+    fallback: ScriptedReply,
+) -> TestClient {
+    let server =
+        ScriptedServer::start_with_fallback(responses, fallback).expect("bind GraphQL stub");
     let retry = RetryConfig {
         base_delay: Duration::from_millis(1),
         jitter: false,
         ..RetryConfig::default()
     };
-    let client = GraphQLClient::with_endpoint_retry("token", format!("http://{addr}"), None, retry)
+    let client = GraphQLClient::with_endpoint_retry("token", server.url(), None, retry)
         .expect("create client");
     TestClient {
         client,
-        join,
-        hits: counter,
-        requests,
+        join: server.join,
+        hits: server.hits,
+        requests: server.requests,
     }
 }
