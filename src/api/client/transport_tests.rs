@@ -1,12 +1,17 @@
 //! Loopback behavioural tests for the GraphQL HTTP transport.
 
 use super::MAX_RESPONSE_BODY_BYTES;
+use crate::test_utils::scripted_http::serve_loopback;
 use crate::{
     VkError,
     api::{GraphQLClient, RetryConfig},
 };
-use bytes::Bytes;
-use futures::future::join_all;
+use futures::{StreamExt, future::join_all};
+use http_body_util::{BodyExt, Full, StreamBody};
+use hyper::{
+    Request, Response, StatusCode,
+    body::{Bytes, Frame, Incoming},
+};
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
@@ -14,39 +19,29 @@ use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use third_wheel::hyper::{
-    Body, Request, Response, Server, StatusCode,
-    body::to_bytes,
-    service::{make_service_fn, service_fn},
-};
 use tokio::{
-    sync::oneshot,
     task::JoinHandle,
     time::{Duration, sleep},
 };
-/// Start a loopback GraphQL stub and return its address and task handle.
-pub(super) fn start_loopback_server<F, Fut>(handler: F) -> (SocketAddr, JoinHandle<()>)
+
+/// Full body for a normal scripted response.
+pub(super) fn body(data: impl Into<Bytes>) -> Full<Bytes> {
+    Full::new(data.into())
+}
+
+/// Start a loopback server for the transport edge case under test.
+pub(super) fn start_loopback_server<F, Fut, B>(handler: F) -> (SocketAddr, JoinHandle<()>)
 where
-    F: Fn(Request<Body>) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = Result<Response<Body>, Infallible>> + Send + 'static,
+    F: Fn(Request<Incoming>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Response<B>, Infallible>> + Send + 'static,
+    B: hyper::body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let handler = Arc::new(handler);
-    let service = make_service_fn(move |_connection| {
-        let handler = Arc::clone(&handler);
-        async move {
-            Ok::<_, Infallible>(service_fn(move |request| {
-                let handler = Arc::clone(&handler);
-                async move { handler(request).await }
-            }))
-        }
-    });
-    let server =
-        Server::bind(&"127.0.0.1:0".parse().expect("parse loopback address")).serve(service);
-    let address = server.local_addr();
-    let task = tokio::spawn(async move {
-        let _ = server.await;
-    });
-    (address, task)
+    serve_loopback(move |request| {
+        let response = handler(request);
+        async move { response.await.expect("infallible test response") }
+    })
+    .expect("bind loopback server")
 }
 /// Stop a loopback stub after the client has completed its assertion path.
 pub(super) async fn stop_loopback_server(task: JoinHandle<()>) {
@@ -92,7 +87,11 @@ fn assert_transcript_pairs(transcript: &str, operations: &[&str]) {
         .lines()
         .map(|line| serde_json::from_str(line).expect("parse transcript line"))
         .collect();
-    assert_eq!(entries.len(), operations.len());
+    assert_eq!(
+        entries.len(),
+        operations.len(),
+        "each operation should have one transcript pair"
+    );
     for operation in operations {
         let matching_entries = entries
             .iter()
@@ -143,7 +142,7 @@ async fn transport_preserves_non_success_status_and_body_snippet() {
         Ok::<_, Infallible>(
             Response::builder()
                 .status(StatusCode::BAD_GATEWAY)
-                .body(Body::from("upstream is unavailable"))
+                .body(body("upstream is unavailable"))
                 .expect("build failure response"),
         )
     });
@@ -168,7 +167,7 @@ async fn transport_preserves_non_success_status_and_body_snippet() {
 async fn transport_times_out_before_receiving_response_headers() {
     let (address, server_task) = start_loopback_server(|_request| async {
         sleep(Duration::from_millis(100)).await;
-        Ok::<_, Infallible>(Response::new(Body::from("{}")))
+        Ok::<_, Infallible>(Response::new(body("{}")))
     });
     let client = GraphQLClient::with_endpoint_retry(
         "token",
@@ -196,7 +195,7 @@ async fn transport_rejects_response_bodies_over_the_limit() {
             Ok::<_, Infallible>(
                 Response::builder()
                     .status(StatusCode::SERVICE_UNAVAILABLE)
-                    .body(Body::from(oversized_body))
+                    .body(body(oversized_body))
                     .expect("build oversized response"),
             )
         }
@@ -220,35 +219,18 @@ async fn transport_rejects_response_bodies_over_the_limit() {
 }
 #[tokio::test]
 async fn transport_reports_non_timeout_response_body_read_failures() {
-    let (body_sender, body) = Body::channel();
-    let body_sender = Arc::new(Mutex::new(Some(body_sender)));
-    let body = Arc::new(Mutex::new(Some(body)));
-    let (sender_task_sender, sender_task_receiver) = oneshot::channel();
-    let sender_task_sender = Arc::new(Mutex::new(Some(sender_task_sender)));
+    let first = futures::stream::once(async {
+        Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(b"{\"data\":")))
+    });
+    let broken = futures::stream::once(async {
+        // Let Hyper flush the status and first frame before breaking the body.
+        sleep(Duration::from_millis(30)).await;
+        Err::<Frame<Bytes>, _>(std::io::Error::other("deliberately broken response body"))
+    });
+    let body = Arc::new(Mutex::new(Some(StreamBody::new(first.chain(broken)))));
     let (address, server_task) = start_loopback_server(move |_request| {
-        let body_sender = Arc::clone(&body_sender);
         let body = Arc::clone(&body);
-        let sender_task_sender = Arc::clone(&sender_task_sender);
         async move {
-            let mut body_sender = body_sender
-                .lock()
-                .expect("lock body sender")
-                .take()
-                .expect("send one response body");
-            let sender_task = tokio::spawn(async move {
-                body_sender
-                    .send_data(Bytes::from_static(b"{\"data\":"))
-                    .await
-                    .expect("send initial response body data");
-                body_sender.abort();
-            });
-            sender_task_sender
-                .lock()
-                .expect("lock sender-task channel")
-                .take()
-                .expect("send one sender task")
-                .send(sender_task)
-                .expect("receive sender task");
             Ok::<_, Infallible>(
                 Response::builder()
                     .status(StatusCode::SERVICE_UNAVAILABLE)
@@ -275,11 +257,6 @@ async fn transport_reports_non_timeout_response_body_read_failures() {
         .run_payload::<Value>(&payload, "BrokenBody")
         .await
         .expect_err("body read failure fails the request");
-    sender_task_receiver
-        .await
-        .expect("receive sender task")
-        .await
-        .expect("complete sender task");
     stop_loopback_server(server_task).await;
 
     assert_request_context(&error, &["BrokenBody", "status 503"]);
@@ -292,9 +269,12 @@ async fn transport_reports_non_timeout_response_body_read_failures() {
 async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() {
     let (address, server_task) = start_loopback_server(|request| async move {
         let payload: Value = serde_json::from_slice(
-            &to_bytes(request.into_body())
+            &request
+                .into_body()
+                .collect()
                 .await
-                .expect("read request body"),
+                .expect("read request body")
+                .to_bytes(),
         )
         .expect("parse GraphQL request");
         let operation = payload
@@ -302,7 +282,7 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
             .and_then(Value::as_str)
             .expect("request operation name")
             .to_string();
-        Ok::<_, Infallible>(Response::new(Body::from(
+        Ok::<_, Infallible>(Response::new(body(
             json!({"data": {"operation": operation}}).to_string(),
         )))
     });
@@ -333,7 +313,11 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
     stop_loopback_server(server_task).await;
 
     for (operation, response) in results {
-        assert_eq!(response, json!({"operation": operation}));
+        assert_eq!(
+            response,
+            json!({"operation": operation}),
+            "pooled responses should match their requests"
+        );
     }
     assert_transcript_pairs(&transcript, &operations);
 }
