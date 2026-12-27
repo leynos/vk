@@ -135,51 +135,6 @@ async fn a_late_graphql_report_charges_only_the_unreserved_difference(
 
 #[rstest]
 #[tokio::test]
-async fn an_expired_old_window_charge_does_not_pay_a_new_window_report(state_home: TempDir) {
-    let clock = FakeClock::new();
-    let first = budget(&state_home, &clock);
-    answered(
-        &first,
-        GRAPHQL,
-        &RateReport {
-            points: Some(6),
-            ..reporting(80)
-        },
-    )
-    .await;
-    let pending = admitted(&first, GRAPHQL).await;
-    clock.advance(Duration::from_secs(46));
-    first
-        .store()
-        .update(|ledger| ledger.prune(clock.now()))
-        .expect("charge expired lease to old window");
-    let second = budget(&state_home, &clock);
-    first.settle(
-        pending,
-        Some(&RateReport {
-            points: Some(6),
-            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
-            ..RateReport::default()
-        }),
-    );
-    answered(
-        &second,
-        GRAPHQL,
-        &RateReport {
-            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
-            ..reporting(56)
-        },
-    )
-    .await;
-    assert_eq!(
-        deferral(&second, GRAPHQL).await,
-        Some(DeferralReason::Reserve),
-        "old-window payment cannot cover the new window's six-point cost"
-    );
-}
-
-#[rstest]
-#[tokio::test]
 async fn expired_probe_debits_the_first_balance_before_late_settlement(state_home: TempDir) {
     let clock = FakeClock::new();
     let first = budget(&state_home, &clock);

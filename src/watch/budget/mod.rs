@@ -108,6 +108,8 @@ pub(crate) struct Reservation {
     key: String,
     /// Identifies the reservation within that allowance.
     lease_id: String,
+    /// Exact cost retained when a local reset removes the ledger lease.
+    cost: u32,
 }
 
 /// A future that borrows its budget.
@@ -161,6 +163,7 @@ pub(crate) mod fake {
                 Ok(Reservation {
                     key: String::new(),
                     lease_id,
+                    cost: 1,
                 })
             })
         }

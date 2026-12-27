@@ -34,6 +34,18 @@ pub(crate) struct Lease {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
+/// A completed lease and its original admitted cost, retained by its sender.
+///
+/// Only settlement uses this in-memory receipt; the ledger still persists
+/// [`Lease`] values while they are active.
+#[derive(Clone, Copy)]
+pub(crate) struct LeaseReceipt<'a> {
+    /// Identifies the lease to settle.
+    pub(crate) id: &'a str,
+    /// Cost admitted before any local reset removed the lease.
+    pub(crate) admitted_cost: u32,
+}
+
 use super::{Deferral, DeferralReason};
 
 /// What a response said about the allowance it was charged to.
@@ -243,7 +255,7 @@ impl Allowance {
     /// have been counted by GitHub, so its cost stays charged.
     pub(crate) fn settle(
         &mut self,
-        receipt: &str,
+        receipt: LeaseReceipt<'_>,
         observed: Option<&Observed>,
         now: DateTime<Utc>,
     ) {
@@ -255,13 +267,14 @@ impl Allowance {
             (self.reset_at, observed.and_then(|seen| seen.reset_at)),
             (Some(known), Some(reported)) if reported > known
         );
-        let cost = if let Some(index) = self.leases.iter().position(|lease| lease.id == receipt) {
+        let cost = if let Some(index) = self.leases.iter().position(|lease| lease.id == receipt.id)
+        {
             let reserved = self.leases.remove(index).cost;
             points.unwrap_or(reserved)
         } else {
-            let paid = self.expired.remove(receipt).unwrap_or_default();
+            let paid = self.expired.remove(receipt.id).unwrap_or_default();
             let paid = if paid_in_old_window { 0 } else { paid };
-            points.unwrap_or_default().saturating_sub(paid)
+            points.unwrap_or(receipt.admitted_cost).saturating_sub(paid)
         };
         let Some(observed) = observed else {
             self.charge(cost);

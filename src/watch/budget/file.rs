@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use super::model::{Allowance, Lease, Observed, Policy};
+use super::model::{Allowance, Lease, LeaseReceipt, Observed, Policy};
 use super::store::LedgerStore;
 use super::{
     Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, RateReport, Reservation,
@@ -127,11 +127,16 @@ impl<'a, C: Clock> FileBudget<'a, C> {
             if bucket.family == Family::Graphql {
                 lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
             }
-            allowance.admit(lease, now, policy)
+            let cost = lease.cost;
+            (allowance.admit(lease, now, policy), cost)
         });
         match admitted {
-            Ok(Ok(())) => Ok(Reservation { key, lease_id }),
-            Ok(Err(refused)) => Err(refused),
+            Ok((Ok(()), cost)) => Ok(Reservation {
+                key,
+                lease_id,
+                cost,
+            }),
+            Ok((Err(refused), _)) => Err(refused),
             Err(error) => {
                 // Without the ledger this process cannot know what others
                 // have spent, so it sends nothing.
@@ -190,7 +195,14 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
                 .allowances
                 .entry(reservation.key.clone())
                 .or_insert_with(Allowance::default)
-                .settle(&reservation.lease_id, observed.as_ref(), now);
+                .settle(
+                    LeaseReceipt {
+                        id: &reservation.lease_id,
+                        admitted_cost: reservation.cost,
+                    },
+                    observed.as_ref(),
+                    now,
+                );
         });
         if observed
             .as_ref()

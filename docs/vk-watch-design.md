@@ -449,14 +449,19 @@ The ledger carries uncertain charges forward until the first balance arrives.
 It records up to 64 expiry charges per bucket by lease ID, evicting the
 lexicographically first ID when full. A very late response after eviction may
 be charged in full. Resetting the balance clears these records. A late response
-without a usable remaining header pays its full reported cost if the prior
-estimate was charged against an earlier balance or reset window. An estimate
-paid by the old window cannot offset a partial response that first names a
-newer reset; its cost stays pending until that window reports a balance. A
-rate-limited read or installation token exchange carries its cooldown into
-timeout diagnostics, using a 60-second local pause when GitHub gives no usable
-delay. The checks-page specification and policy branch are local inputs to one
-operation each, not shared ports or persistence formats.
+without a usable remaining header pays its full reported cost, or its admitted
+cost when the report omits cost, if the prior estimate was charged against an
+earlier balance or reset window. The sending process retains the admitted cost
+after a local ledger reset; the ledger format does not change. An estimate paid
+by the old window cannot offset a partial response that first names a newer
+reset; its cost stays pending until that window reports a balance. The
+`LeaseReceipt` is internal to budget settlement and is constructed from the
+sending process's reservation by the file adapter. Admission and ledger
+persistence continue to use `Lease`. A rate-limited read or installation token
+exchange carries its cooldown into timeout diagnostics, using a 60-second local
+pause when GitHub gives no usable delay. The checks-page specification and
+policy branch are local inputs to one operation each, not shared ports or
+persistence formats.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining

@@ -373,3 +373,5 @@ async fn a_cooldown_is_counted_by_whether_the_ledger_kept_it(
 
 #[path = "cost_tests.rs"]
 mod costs;
+#[path = "cost_window_tests.rs"]
+mod windows;
