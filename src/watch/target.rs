@@ -160,22 +160,22 @@ pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
     if !is_name(owner) || !is_name(repo) {
         return Err(TargetError::NotCanonical);
     }
-    let (owner, repo) = ((*owner).to_owned(), (*repo).to_owned());
+    let (owned_owner, owned_repo) = ((*owner).to_owned(), (*repo).to_owned());
     match resource {
         ["pull", number] => Ok(Target::PullRequest(PullRequestTarget {
-            owner,
-            repo,
+            owner: owned_owner,
+            repo: owned_repo,
             number: parse_number(number)?,
         })),
         ["actions", "runs", run_id] => Ok(Target::Run(RunTarget {
-            owner,
-            repo,
+            owner: owned_owner,
+            repo: owned_repo,
             run_id: parse_number(run_id)?,
             attempt: None,
         })),
         ["actions", "runs", run_id, "attempts", attempt] => Ok(Target::Run(RunTarget {
-            owner,
-            repo,
+            owner: owned_owner,
+            repo: owned_repo,
             run_id: parse_number(run_id)?,
             attempt: Some(parse_number(attempt)?),
         })),

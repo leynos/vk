@@ -193,7 +193,7 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
         .pointer(&format!("/allowances/{}/remaining", graphql_key(&harness)))
         .and_then(Value::as_u64);
     assert!(
-        believed.is_some_and(|believed| believed <= 1000),
+        believed.is_some_and(|revision| revision <= 1000),
         "the ledger never offers more than the reserve that is left: {text}"
     );
 }

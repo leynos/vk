@@ -31,7 +31,7 @@ async fn pr_auto_detects_from_branch() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
 
     // Track which request we're on to only assert on the first (PR lookup) request
     let request_count = Arc::new(AtomicUsize::new(0));
@@ -122,7 +122,7 @@ async fn pr_fragment_only_auto_detects_pr() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
 
     let repo = GitRepoWithFetchHead::new(
@@ -279,7 +279,7 @@ async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
 
     // Create a repo WITHOUT origin remote - only FETCH_HEAD

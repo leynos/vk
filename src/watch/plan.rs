@@ -197,7 +197,7 @@ impl WatchPlan {
                 requirements_unavailable(PolicyLoss::ProtectionInaccessible)
                     .with_human_detail(error.to_string())
             }
-            error => Diagnostic::from(error),
+            other => Diagnostic::from(other),
         }
     }
 }

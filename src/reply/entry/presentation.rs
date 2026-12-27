@@ -51,7 +51,7 @@ impl Delivery<'_> {
             Err(error) => error.failure.author_is_reply_author,
         };
         let status = match result {
-            Ok(result) => self.deliver(result).await,
+            Ok(outcome) => self.deliver(outcome).await,
             Err(error) => {
                 write_diagnostic(self.json, &error.diagnostic(run_id), &self.streams.error)
             }
@@ -133,21 +133,21 @@ fn write_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>, sink: &super
 fn render_diagnostic(json: bool, error: &diagnostic::Diagnostic<'_>) -> Vec<u8> {
     let mut out = Vec::new();
     if json {
-        let _ = serde_json::to_writer(&mut out, error);
-        let _ = writeln!(out);
+        let _json_result = serde_json::to_writer(&mut out, error);
+        let _newline_result = writeln!(out);
     } else {
-        let _ = writeln!(out, "Error: {} ({})", error.message, error.write_state);
+        let _message_result = writeln!(out, "Error: {} ({})", error.message, error.write_state);
         if let Some(id) = error.run_id {
-            let _ = writeln!(out, "Run-ID: {id}");
+            let _run_result = writeln!(out, "Run-ID: {id}");
         }
         if let Some(delay) = error.retry_after_seconds {
-            let _ = writeln!(out, "Retry after {delay} seconds.");
+            let _delay_result = writeln!(out, "Retry after {delay} seconds.");
         }
         if let Some(id) = &error.tracking_id {
-            let _ = writeln!(out, "Tracking-ID: {id}");
+            let _tracking_result = writeln!(out, "Tracking-ID: {id}");
         }
         if let Some(url) = &error.reply_url {
-            let _ = writeln!(out, "{url}");
+            let _url_result = writeln!(out, "{url}");
         }
     }
     out
@@ -162,8 +162,8 @@ async fn finish(trace: Option<telemetry::Trace>, same_author: bool, delivery: &D
             b"Warning: the posting account also wrote the target comment. Check the reference.\n",
         );
     }
-    if let Some(trace) = trace {
-        trace.append_to(&mut bytes);
+    if let Some(active_trace) = trace {
+        active_trace.append_to(&mut bytes);
     }
     if bytes.is_empty() {
         return;
@@ -183,24 +183,24 @@ async fn finish(trace: Option<telemetry::Trace>, same_author: bool, delivery: &D
 async fn write_optional(bytes: Vec<u8>, sink: super::Sink) {
     let (done, receiver) = tokio::sync::oneshot::channel();
     write_stderr(bytes, sink, move || {
-        let _ = done.send(());
+        let _send_result = done.send(());
     });
-    let _ = receiver.await;
+    let _completion = receiver.await;
 }
 
 /// Give even a timeout diagnostic one short chance to reach the caller.
 fn diagnose(bytes: Vec<u8>, sink: super::Sink) {
     let (done, receiver) = mpsc::sync_channel(1);
     write_stderr(bytes, sink, move || {
-        let _ = done.send(());
+        let _send_result = done.send(());
     });
-    let _ = receiver.recv_timeout(STDERR_GRACE);
+    let _timeout_result = receiver.recv_timeout(STDERR_GRACE);
 }
 
 /// If thread creation fails, dropping the completion sender releases the receiver.
 fn write_stderr(bytes: Vec<u8>, sink: super::Sink, complete: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().spawn(move || {
-        let _ = sink(&bytes);
+    let _completion = std::thread::Builder::new().spawn(move || {
+        let _write_result = sink(&bytes);
         complete();
     });
 }

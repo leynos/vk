@@ -156,11 +156,12 @@ async fn interruption_preserves_dispatch(
 }
 
 #[tokio::test]
-async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
-    let run = Run::with_stdout("human preview", &["--dry-run"], Stdio::piped())?;
-    let output = run.finish().await?;
+async fn human_preview_and_trace() {
+    let run = Run::with_stdout("human preview", &["--dry-run"], Stdio::piped())
+        .expect("prepare the test fixture");
+    let output = run.finish().await.expect("prepare the test fixture");
     assert!(output.status.success(), "preview should succeed");
-    let trace = String::from_utf8(output.stderr)?;
+    let trace = String::from_utf8(output.stderr).expect("prepare the test fixture");
     for field in [
         "run_id",
         "identity_preflight",
@@ -181,7 +182,7 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         assert!(!trace.contains(private), "trace exposed a private field");
     }
-    let stdout = String::from_utf8(output.stdout)?;
+    let stdout = String::from_utf8(output.stdout).expect("prepare the test fixture");
     assert!(
         stdout.contains("Posting as: @writer"),
         "preview must name the verified posting login"
@@ -199,19 +200,18 @@ async fn human_preview_and_trace() -> Result<(), Box<dyn std::error::Error>> {
     Posting as: @LOGIN
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
-    Ok(())
 }
 
 #[tokio::test]
-async fn human_verified_reply() -> Result<(), Box<dyn std::error::Error>> {
-    let run = Run::with_stdout("human write", &[], Stdio::piped())?;
-    let output = run.finish().await?;
+async fn human_verified_reply() {
+    let run =
+        Run::with_stdout("human write", &[], Stdio::piped()).expect("prepare the test fixture");
+    let output = run.finish().await.expect("prepare the test fixture");
     assert!(output.status.success(), "verified write should succeed");
-    insta::assert_snapshot!(String::from_utf8(output.stdout)?, @r"
+    insta::assert_snapshot!(String::from_utf8(output.stdout).expect("prepare the test fixture"), @r"
     https://github.com/acme/widgets/pull/123#issuecomment-6001
     Tracking-ID: 6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a
     ");
-    Ok(())
 }
 
 #[cfg(unix)]

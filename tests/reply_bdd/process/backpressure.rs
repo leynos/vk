@@ -24,7 +24,7 @@ async fn full_stderr_cannot_strand_the_command(
     #[case] exit: i32,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (peer, stderr) = unavailable_stream(true)?;
-    let peer = peer.ok_or("stderr must stay open")?;
+    let open_peer = peer.ok_or("stderr must stay open")?;
     let stdout = if exit == 1 {
         unavailable_stream(false)?.1
     } else {
@@ -37,7 +37,7 @@ async fn full_stderr_cannot_strand_the_command(
     let run = Run::with_streams(case, &args, stdout, stderr)?;
     let record = Arc::clone(&run.record);
     let output = timeout(WATCHDOG, run.finish()).await??;
-    drop(peer);
+    drop(open_peer);
     assert_eq!(
         output.status.code(),
         Some(exit),
@@ -60,6 +60,10 @@ async fn full_stderr_cannot_strand_the_command(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[tokio::test]
 async fn stalled_preview_reader_receives_only_a_json_prefix()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -109,11 +113,15 @@ async fn stalled_preview_reader_receives_only_a_json_prefix()
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[tokio::test]
 async fn blocked_self_warning_cannot_consume_preview_budget()
 -> Result<(), Box<dyn std::error::Error>> {
     let (peer, stderr) = unavailable_stream(true)?;
-    let peer = peer.ok_or("the blocked peer must stay alive")?;
+    let blocked_peer = peer.ok_or("the blocked peer must stay alive")?;
     let run = Run::with_streams(
         "same author",
         &["--dry-run", "--timeout", "100ms"],
@@ -121,7 +129,7 @@ async fn blocked_self_warning_cannot_consume_preview_budget()
         stderr,
     )?;
     let output = timeout(WATCHDOG, run.finish()).await??;
-    drop(peer);
+    drop(blocked_peer);
     assert!(
         output.status.success(),
         "a blocked warning cannot change preview status: {:?}",

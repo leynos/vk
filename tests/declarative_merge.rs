@@ -105,7 +105,7 @@ proptest! {
         for files in &layers {
             let value = files.as_ref().map_or_else(
                 || json!({"files": null}),
-                |files| json!({"files": files}),
+                |patterns| json!({"files": patterns}),
             );
             composer.push_layer(file_layer(value));
         }

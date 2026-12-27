@@ -42,8 +42,8 @@ async fn issue_query_sends_its_operation_and_variables() {
         "issue query sends its operation and variables"
     );
     {
-        let requests = requests.lock().expect("lock requests");
-        let request = requests.first().expect("one request");
+        let captured_requests = requests.lock().expect("lock requests");
+        let request = captured_requests.first().expect("one request");
         assert_eq!(
             request.get("operationName"),
             Some(&json!("IssueQuery")),

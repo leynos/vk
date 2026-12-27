@@ -154,17 +154,17 @@ pub(crate) struct RequestCounts {
 
 impl RequestCounts {
     /// REST requests so far.
-    pub(crate) fn rest(&self) -> u32 {
+    pub(crate) const fn rest(&self) -> u32 {
         self.rest.get()
     }
 
     /// GraphQL requests so far.
-    pub(crate) fn graphql(&self) -> u32 {
+    pub(crate) const fn graphql(&self) -> u32 {
         self.graphql.get()
     }
 
     /// GraphQL points charged so far.
-    pub(crate) fn graphql_points(&self) -> u32 {
+    pub(crate) const fn graphql_points(&self) -> u32 {
         self.graphql_points.get()
     }
 
@@ -314,7 +314,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
     /// Settle `reservation` with what its response reported, counting a
     /// response of `family` that asked the watch to stay away.
     fn settle(&self, reservation: Reservation, report: Option<&RateReport>, family: &'static str) {
-        if report.is_some_and(|report| report.pause.is_some()) {
+        if report.is_some_and(|observed| observed.pause.is_some()) {
             telemetry::record_rate_limited(family);
         }
         self.budget.settle(reservation, report);

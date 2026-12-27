@@ -125,7 +125,7 @@ impl Ledger {
 
 impl Allowance {
     /// Whether nothing is known and nothing is in flight.
-    fn is_blank(&self) -> bool {
+    const fn is_blank(&self) -> bool {
         self.remaining.is_none() && self.cooldown_until.is_none() && self.leases.is_empty()
     }
 
@@ -231,11 +231,11 @@ impl Allowance {
         // A reservation that already expired was charged when it expired.
         let position = self.leases.iter().position(|lease| lease.id == lease_id);
         let cost = position.map_or(0, |index| self.leases.remove(index).cost);
-        let Some(observed) = observed else {
+        let Some(measurement) = observed else {
             self.charge(cost);
             return;
         };
-        self.record(cost, observed);
+        self.record(cost, measurement);
     }
 
     /// Fold what a response reported into the allowance.
@@ -256,8 +256,8 @@ impl Allowance {
             // so it is not kept.
             let reported = self.reset_at.and(observed.remaining);
             self.remaining = match (self.remaining, reported) {
-                (Some(known), Some(reported)) => Some(known.min(reported)),
-                (known, reported) => known.or(reported),
+                (Some(known), Some(latest)) => Some(known.min(latest)),
+                (known, incoming) => known.or(incoming),
             };
         }
         self.limit = observed.limit.or(self.limit);

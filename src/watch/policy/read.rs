@@ -91,8 +91,8 @@ struct Refusal {
 
 /// The app a requirement is bound to, when the policy names a real one.
 fn binding(id: Option<i64>) -> Option<u64> {
-    id.and_then(|id| u64::try_from(id).ok())
-        .filter(|id| *id > 0)
+    id.and_then(|value| u64::try_from(value).ok())
+        .filter(|value| *value > 0)
 }
 
 impl Rule {

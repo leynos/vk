@@ -84,7 +84,7 @@ proptest! {
                     break;
                 }
                 Ok(Some(cursor)) => {
-                    let is_new = expected_seen.insert(cursor.to_string());
+                    let is_new = expected_seen.insert(cursor.to_owned());
                     let result = history.record_next(cursor);
                     prop_assert_eq!(result.is_ok(), is_new);
                     if !is_new {

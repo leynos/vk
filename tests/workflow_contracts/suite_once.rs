@@ -148,6 +148,10 @@ fn pull_request_workflows(workflows: &[Workflow]) -> Vec<&Workflow> {
         .collect()
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn every_pull_request_workflow_runs_the_suite_only_in_coverage(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -176,6 +180,10 @@ fn every_pull_request_workflow_runs_the_suite_only_in_coverage(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn the_feature_job_runs_its_target_and_lints_the_feature(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -196,14 +204,14 @@ fn the_feature_job_runs_its_target_and_lints_the_feature(
 }
 
 #[test]
-fn the_feature_target_runs_only_the_features_own_tests() -> Result<(), WorkflowError> {
-    let recipe = Makefile(&repository_makefile()?).recipe(FEATURE_TARGET);
+fn the_feature_target_runs_only_the_features_own_tests() {
+    let recipe =
+        Makefile(&repository_makefile().expect("prepare the test fixture")).recipe(FEATURE_TARGET);
     assert!(
         !recipe.0.is_empty(),
         "the Makefile has no `{FEATURE_TARGET}` recipe"
     );
     assert_eq!(recipe.faults(), Vec::<String>::new());
-    Ok(())
 }
 
 /// A pull-request workflow written the way this repository deploys it, with
@@ -235,15 +243,14 @@ fn conforming(extra: &str) -> Result<Workflow, WorkflowError> {
 const BUILD_GOAL: &str = "build";
 
 #[test]
-fn the_deployed_shape_reports_no_violation() -> Result<(), WorkflowError> {
-    let workflow = conforming("")?;
+fn the_deployed_shape_reports_no_violation() {
+    let workflow = conforming("").expect("prepare the test fixture");
     assert_eq!(
         violations(&workflow, DefaultGoal(BUILD_GOAL)),
         Vec::<String>::new()
     );
     assert!(runs_the_feature_target(&workflow));
     assert!(lints_the_feature(&workflow));
-    Ok(())
 }
 
 #[rstest]
@@ -256,15 +263,17 @@ fn the_deployed_shape_reports_no_violation() -> Result<(), WorkflowError> {
 #[case::login_shell("      - name: Shell\n        run: bash -lc 'cargo test'\n")]
 #[case::run_block("      - name: Block\n        run: |\n          set -eu\n          make test\n")]
 #[case::wrapped("      - name: Wrapped\n        run: timeout 20m make test\n")]
-fn a_second_suite_run_is_rejected(#[case] step: &str) -> Result<(), WorkflowError> {
-    let found = violations(&conforming(step)?, DefaultGoal(BUILD_GOAL));
+fn a_second_suite_run_is_rejected(#[case] step: &str) {
+    let found = violations(
+        &conforming(step).expect("prepare the test fixture"),
+        DefaultGoal(BUILD_GOAL),
+    );
     assert!(
         found
             .iter()
             .any(|fault| fault.contains("runs the suite outside coverage")),
         "{found:?}"
     );
-    Ok(())
 }
 
 #[rstest]
@@ -277,14 +286,16 @@ fn a_second_suite_run_is_rejected(#[case] step: &str) -> Result<(), WorkflowErro
 #[case::feature_target_again(
     "      - name: Again\n        run: CARGO=\"cargo --locked\" make test-unstable-rest-resolve\n"
 )]
-fn a_harmless_step_is_accepted(#[case] step: &str) -> Result<(), WorkflowError> {
-    let found = violations(&conforming(step)?, DefaultGoal(BUILD_GOAL));
+fn a_harmless_step_is_accepted(#[case] step: &str) {
+    let found = violations(
+        &conforming(step).expect("prepare the test fixture"),
+        DefaultGoal(BUILD_GOAL),
+    );
     assert_eq!(found, Vec::<String>::new());
-    Ok(())
 }
 
 #[test]
-fn a_guarded_coverage_step_is_rejected() -> Result<(), WorkflowError> {
+fn a_guarded_coverage_step_is_rejected() {
     let workflow = parse_workflow(
         "coverage.yml",
         concat!(
@@ -292,35 +303,35 @@ fn a_guarded_coverage_step_is_rejected() -> Result<(), WorkflowError> {
             "      - uses: leynos/shared-actions/.github/actions/generate-coverage@abc\n",
             "        if: github.event_name == 'push'\n",
         ),
-    )?;
+    )
+    .expect("prepare the test fixture");
     assert_eq!(
         violations(&workflow, DefaultGoal(BUILD_GOAL)),
         vec!["coverage.yml:a coverage step carries an `if:`".to_owned()]
     );
-    Ok(())
 }
 
 #[rstest]
 #[case::echoed("      - name: Say\n        run: echo make test-unstable-rest-resolve\n")]
 #[case::other_target("      - name: Other\n        run: make test-scripts\n")]
-fn a_step_that_does_not_run_the_feature_target_does_not_count(
-    #[case] step: &str,
-) -> Result<(), WorkflowError> {
+fn a_step_that_does_not_run_the_feature_target_does_not_count(#[case] step: &str) {
     let workflow = parse_workflow(
         "coverage.yml",
         &format!("on: pull_request\njobs:\n  a:\n    steps:\n{step}"),
-    )?;
+    )
+    .expect("prepare the test fixture");
     assert!(!runs_the_feature_target(&workflow));
-    Ok(())
 }
 
 #[test]
-fn a_bare_make_is_a_suite_run_where_the_default_goal_runs_the_suite() -> Result<(), WorkflowError> {
+fn a_bare_make_is_a_suite_run_where_the_default_goal_runs_the_suite() {
     let step = "      - name: Bare\n        run: make\n";
-    let found = violations(&conforming(step)?, DefaultGoal("all"));
+    let found = violations(
+        &conforming(step).expect("prepare the test fixture"),
+        DefaultGoal("all"),
+    );
     assert!(
         found.iter().any(|fault| fault.contains("outside coverage")),
         "{found:?}"
     );
-    Ok(())
 }

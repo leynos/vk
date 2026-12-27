@@ -156,11 +156,11 @@ mod tests {
     #[test]
     fn merge_prefers_cli_github_token() {
         let mut config = GlobalArgs {
-            github_token: Some("config-token".to_string()),
+            github_token: Some("config-token".to_owned()),
             ..GlobalArgs::default()
         };
         let cli = GlobalArgs {
-            github_token: Some("cli-token".to_string()),
+            github_token: Some("cli-token".to_owned()),
             ..GlobalArgs::default()
         };
 
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn merge_keeps_config_github_token_when_cli_missing() {
         let mut config = GlobalArgs {
-            github_token: Some("config-token".to_string()),
+            github_token: Some("config-token".to_owned()),
             ..GlobalArgs::default()
         };
         let cli = GlobalArgs::default();

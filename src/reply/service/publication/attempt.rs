@@ -31,7 +31,7 @@ pub(super) enum PostPhase {
 
 impl<'a> PostAttempt<'a> {
     /// Start before the POST future is first polled.
-    pub(super) fn new(body: &'a str) -> Self {
+    pub(super) const fn new(body: &'a str) -> Self {
         Self {
             body,
             phase: Cell::new(PostPhase::Idle),
@@ -56,7 +56,7 @@ impl<'a> PostAttempt<'a> {
         self.refusal.borrow_mut().take()
     }
     /// Snapshot the phase when a timeout or interruption cancels the future.
-    pub(super) fn phase(&self) -> PostPhase {
+    pub(super) const fn phase(&self) -> PostPhase {
         self.phase.get()
     }
 }

@@ -34,11 +34,14 @@ fn conclusion_state(conclusion: Option<&str>) -> CheckState {
 /// The REST and GraphQL APIs name the same states in different cases, and a
 /// run that has not been given a status yet is still pending.
 pub(super) fn rest_state(status: Option<&str>, conclusion: Option<&str>) -> CheckState {
-    let Some(status) = status else {
+    let Some(current_status) = status else {
         return CheckState::Pending;
     };
-    let conclusion = conclusion.map(str::to_ascii_uppercase);
-    check_run_state(&status.to_ascii_uppercase(), conclusion.as_deref())
+    let normalized_conclusion = conclusion.map(str::to_ascii_uppercase);
+    check_run_state(
+        &current_status.to_ascii_uppercase(),
+        normalized_conclusion.as_deref(),
+    )
 }
 
 /// Classify a commit status context from its state.

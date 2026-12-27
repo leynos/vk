@@ -88,19 +88,19 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString>,
 {
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let terminator = args
+    let collected_args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    let terminator = collected_args
         .iter()
         .position(|arg| arg == "--")
-        .unwrap_or(args.len());
-    let (before_terminator, _) = args.split_at(terminator);
-    let mut args = before_terminator.iter().cloned();
-    let mut filtered = vec![args.next().unwrap_or_else(|| OsString::from("vk"))];
+        .unwrap_or(collected_args.len());
+    let (before_terminator, _) = collected_args.split_at(terminator);
+    let mut options = before_terminator.iter().cloned();
+    let mut filtered = vec![options.next().unwrap_or_else(|| OsString::from("vk"))];
 
     // `--` ends option parsing: everything after it is a literal positional
     // argument, including a file filter that spells `--config-path=...`.
-    while let Some(arg) = args.next() {
-        append_discovery_argument(arg, &mut args, &mut filtered);
+    while let Some(arg) = options.next() {
+        append_discovery_argument(arg, &mut options, &mut filtered);
     }
 
     filtered

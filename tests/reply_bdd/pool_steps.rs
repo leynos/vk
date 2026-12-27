@@ -19,16 +19,16 @@ struct ReplyStep {
 
 #[given("a two-account token pool with {case:string}")]
 fn two_account_pool(world: &RefCell<World>, case: &str) {
-    let mut world = world.borrow_mut();
-    case.clone_into(&mut world.case);
-    world.pool = sandbox::TokenPool::Two;
+    let mut scenario = world.borrow_mut();
+    case.clone_into(&mut scenario.case);
+    scenario.pool = sandbox::TokenPool::Two;
 }
 
 #[given("a single-entry token pool with {case:string}")]
 fn single_entry_pool(world: &RefCell<World>, case: &str) {
-    let mut world = world.borrow_mut();
-    case.clone_into(&mut world.case);
-    world.pool = sandbox::TokenPool::One;
+    let mut scenario = world.borrow_mut();
+    case.clone_into(&mut scenario.case);
+    scenario.pool = sandbox::TokenPool::One;
 }
 
 #[when("I reply as {credential:string} to {fragment:string}")]
@@ -46,17 +46,17 @@ fn repeat_as(world: &RefCell<World>, #[step_args] step: ReplyStep) -> std::io::R
 #[when("I preview as {credential:string} to {fragment:string}")]
 fn preview_as(world: &RefCell<World>, #[step_args] step: ReplyStep) -> std::io::Result<()> {
     {
-        let mut world = world.borrow_mut();
-        world.selector = Some(step.credential);
-        world.dry_run = true;
+        let mut scenario = world.borrow_mut();
+        scenario.selector = Some(step.credential);
+        scenario.dry_run = true;
     }
     invoke(world, &step.fragment, false)
 }
 
 #[then("the preview names {login:string} without writing")]
 fn preview_names(world: &RefCell<World>, login: &str) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(result.code, 0, "a valid preview must succeed");
     assert_eq!(
         result.document.get("kind"),

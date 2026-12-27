@@ -29,7 +29,7 @@ pub(crate) struct EarlyMode {
 
 impl EarlyMode {
     /// These commands guarantee a diagnostic document on grammar errors.
-    fn supports_json(self) -> bool {
+    const fn supports_json(self) -> bool {
         self.is_watch || self.is_reply
     }
 }

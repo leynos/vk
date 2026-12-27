@@ -42,8 +42,8 @@ fn context_describes_command(world: &RefCell<World>, command: &str) {
 
 #[then("it takes the operand {name:string}")]
 fn command_takes_operand(world: &RefCell<World>, name: &str) {
-    let world = world.borrow();
-    let description = described(&world);
+    let scenario = world.borrow();
+    let description = described(&scenario);
     let found = inputs(description)
         .into_iter()
         .find(|input| input.pointer("/name") == Some(&json!(name)));
@@ -59,8 +59,8 @@ fn command_takes_operand(world: &RefCell<World>, name: &str) {
 
 #[then("it has no option {long:string}")]
 fn command_has_no_option(world: &RefCell<World>, long: &str) {
-    let world = world.borrow();
-    let description = described(&world);
+    let scenario = world.borrow();
+    let description = described(&scenario);
     assert!(
         !inputs(description)
             .iter()
@@ -71,8 +71,8 @@ fn command_has_no_option(world: &RefCell<World>, long: &str) {
 
 #[then("it writes the output modes {modes:string}")]
 fn command_writes_modes(world: &RefCell<World>, modes: &str) {
-    let world = world.borrow();
-    let description = described(&world);
+    let scenario = world.borrow();
+    let description = described(&scenario);
     let expected: Vec<&str> = modes.split(", ").collect();
     assert_eq!(
         description.pointer("/output_modes"),
@@ -83,8 +83,8 @@ fn command_writes_modes(world: &RefCell<World>, modes: &str) {
 
 #[then("it is promised no machine output")]
 fn command_is_promised_no_machine_output(world: &RefCell<World>) {
-    let world = world.borrow();
-    let description = described(&world);
+    let scenario = world.borrow();
+    let description = described(&scenario);
     assert_eq!(
         description.pointer("/output"),
         None,

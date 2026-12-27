@@ -15,7 +15,7 @@ fn next_cursor(
         return Ok(None);
     };
     cursor_history.record_next(next)?;
-    Ok(Some(next.to_string()))
+    Ok(Some(next.to_owned()))
 }
 
 impl GraphQLClient {
@@ -171,7 +171,7 @@ mod tests {
     #[test]
     fn set_cursor_replaces_the_cursor_field() {
         let mut vars = page_test_query::Variables { cursor: None };
-        vars.set_cursor(Some("after-1".to_string()));
+        vars.set_cursor(Some("after-1".to_owned()));
         assert_eq!(
             vars.cursor.as_deref(),
             Some("after-1"),
@@ -191,7 +191,7 @@ mod tests {
         let items = result.expect("pagination succeeds");
         assert_eq!(
             items,
-            vec!["a".to_string(), "b".to_string()],
+            vec!["a".to_owned(), "b".to_owned()],
             "paginate operation concatenates all pages"
         );
         assert_eq!(hits, 2, "paginate operation concatenates all pages");
@@ -212,7 +212,7 @@ mod tests {
                 page_test_query::Variables {
                     cursor: prior.map(ToOwned::to_owned),
                 },
-                Some("fresh".to_string()),
+                Some("fresh".to_owned()),
                 |_page| {
                     Ok((
                         Vec::new(),

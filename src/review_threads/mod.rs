@@ -99,12 +99,12 @@ pub async fn fetch_review_threads_with_options(
 ) -> Result<Vec<ReviewThread>, VkError> {
     // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
     // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let graphql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
 
     let variables = threads_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number,
+        number: graphql_number,
         cursor: None,
     };
 
@@ -119,17 +119,17 @@ pub async fn fetch_review_threads_with_options(
         )
         .await?;
 
-    let mut threads = if options.include_resolved {
+    let mut selected_threads = if options.include_resolved {
         threads
     } else {
         filter_unresolved_threads(threads)
     };
 
     if !options.include_outdated {
-        threads = exclude_outdated_threads(threads);
+        selected_threads = exclude_outdated_threads(selected_threads);
     }
 
-    for thread in &mut threads {
+    for thread in &mut selected_threads {
         let initial = std::mem::take(&mut thread.comments);
         thread.comments = fetch_all_comments(client, &thread.id, initial).await?;
         for (idx, comment) in thread.comments.nodes.iter().enumerate() {
@@ -141,7 +141,7 @@ pub async fn fetch_review_threads_with_options(
             }
         }
     }
-    Ok(threads)
+    Ok(selected_threads)
 }
 
 /// Fetch all comments for a thread, following pagination when required.
@@ -160,13 +160,13 @@ async fn fetch_all_comments(
     } = initial;
     if let Some(cursor) = page_info.next_cursor()? {
         let variables = comment_query::Variables {
-            id: thread_id.to_string(),
+            id: thread_id.to_owned(),
             cursor: None,
         };
         let more = client
             .paginate_operation_as::<CommentQuery, NodeWrapper<CommentNode>, ReviewComment, _>(
                 variables,
-                Some(cursor.to_string()),
+                Some(cursor.to_owned()),
                 |wrapper: NodeWrapper<CommentNode>| {
                     let conn = wrapper
                         .node

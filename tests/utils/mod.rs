@@ -49,9 +49,9 @@ pub fn start_mitm() -> impl Future<Output = io::Result<(SocketAddr, Handler, Shu
         *response.status_mut() = hyper::StatusCode::NOT_FOUND;
         response
     })));
-    let shared = Arc::clone(&handler);
+    let responder_pool = Arc::clone(&handler);
     let result = serve_loopback(move |request| {
-        let shared = Arc::clone(&shared);
+        let shared = Arc::clone(&responder_pool);
         async move {
             let mut responder = shared
                 .lock()

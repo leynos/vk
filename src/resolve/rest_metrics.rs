@@ -33,7 +33,7 @@ pub(super) enum ReplyAttemptOutcome {
 
 impl ReplyAttemptOutcome {
     /// Return the bounded metric labels for this outcome.
-    fn labels(self) -> (&'static str, &'static str, &'static str) {
+    const fn labels(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Response {
                 status,
@@ -55,11 +55,11 @@ impl ReplyAttemptOutcome {
 
 /// Records one REST reply attempt and its elapsed duration.
 pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOutcome) {
-    let (outcome, status_class, failure_category) = outcome.labels();
+    let (outcome_label, status_class, failure_category) = outcome.labels();
     counter!(
         description: "Count REST review-comment reply attempts by bounded outcome.",
         REQUEST_COUNT,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -68,7 +68,7 @@ pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOut
         description: "Measure elapsed seconds for REST review-comment reply attempts.",
         unit: Unit::Seconds,
         REQUEST_DURATION,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -161,11 +161,11 @@ mod tests {
                     std::future::pending::<()>().await;
                 }
                 drop(stream);
-                std::future::pending::<()>().await;
+                std::future::pending::<std::convert::Infallible>().await
             };
             tokio::select! {
                 result = send_reply(&url) => result,
-                () = peer => unreachable!("peer is held until the request completes"),
+                never = peer => match never {},
             }
         }
     }

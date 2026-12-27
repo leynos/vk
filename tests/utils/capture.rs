@@ -30,13 +30,13 @@ pub fn start_mitm_capture()
         *response.status_mut() = hyper::StatusCode::NOT_FOUND;
         response
     })));
-    let shared = Arc::clone(&handler);
+    let responder_pool = Arc::clone(&handler);
     let result = serve_loopback(move |request: Request<Incoming>| {
-        let shared = Arc::clone(&shared);
+        let shared = Arc::clone(&responder_pool);
         async move {
             let (parts, body) = request.into_parts();
             let bytes = match Limited::new(body, 1_048_576).collect().await {
-                Ok(body) => body.to_bytes(),
+                Ok(collected) => collected.to_bytes(),
                 Err(error) => {
                     let mut rejection = Response::new(Full::new(Bytes::new()));
                     *rejection.status_mut() = if error.is::<http_body_util::LengthLimitError>() {
@@ -47,11 +47,11 @@ pub fn start_mitm_capture()
                     return rejection;
                 }
             };
-            let request = Request::from_parts(parts, bytes);
+            let captured = Request::from_parts(parts, bytes);
             let responder = shared
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (responder)(&request)
+            (responder)(&captured)
         }
     })
     .map(|(address, join)| (address, handler, ShutdownHandle::new(join)));

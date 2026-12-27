@@ -51,7 +51,7 @@ impl MergeEnv {
             .with_var("VK_CONFIG_PATH", config_path.as_os_str());
         let map = env
             .iter()
-            .filter_map(|(key, value)| value.map(|value| (*key, value)))
+            .filter_map(|(key, value)| value.map(|present_value| (*key, present_value)))
             .fold(base, |map, (key, value)| map.with_var(key, value));
         Self {
             _dir: dir,

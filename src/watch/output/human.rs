@@ -186,9 +186,9 @@ impl ProgressSink for HumanProgress<'_> {
             Progress::Pinned { head_sha, attempt } => {
                 let revision = for_display(&short_sha(head_sha));
                 match attempt {
-                    Some(attempt) => {
+                    Some(attempt_number) => {
                         self.subject = Subject::Run;
-                        writeln!(self.out, "Revision {revision}, attempt {attempt}")
+                        writeln!(self.out, "Revision {revision}, attempt {attempt_number}")
                     }
                     None => writeln!(self.out, "Revision {revision}"),
                 }

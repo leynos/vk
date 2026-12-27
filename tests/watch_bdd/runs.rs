@@ -41,8 +41,8 @@ fn github_reports_run_that_passes(world: &RefCell<World>, attempt: u64) {
 
 #[given("GitHub reports a workflow run on attempt {attempt:u64} that fails")]
 fn github_reports_run_that_fails(world: &RefCell<World>, attempt: u64) {
-    let mut world = world.borrow_mut();
-    world.github().enqueue_run(
+    let mut scenario = world.borrow_mut();
+    scenario.github().enqueue_run(
         &run_state(attempt, "completed", Some("failure")),
         &[("build", "completed", Some("failure"))],
     );
@@ -55,8 +55,8 @@ fn github_reports_rerun(world: &RefCell<World>) {
 
 #[then("the result is for attempt {attempt:u64} of workflow run {run_id:string}")]
 fn result_is_for_attempt(world: &RefCell<World>, attempt: u64, run_id: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stdout_document();
     assert_eq!(
         (
             document.pointer("/target/type"),

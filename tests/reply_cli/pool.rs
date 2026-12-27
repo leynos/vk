@@ -33,11 +33,16 @@ fn home(
     files: &[(&str, &str)],
 ) -> Result<(TempDir, StubServer), Box<dyn std::error::Error>> {
     let stub = StubServer::start();
-    let config = config.replace("http://127.0.0.1:9", stub.url());
+    let rewritten_config = config.replace("http://127.0.0.1:9", stub.url());
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     dir.create_dir("vk")?;
-    write_file(&dir, Path::new("vk/config.toml"), config.as_bytes(), 0o600)?;
+    write_file(
+        &dir,
+        Path::new("vk/config.toml"),
+        rewritten_config.as_bytes(),
+        0o600,
+    )?;
     for (name, contents) in files {
         write_file(&dir, Path::new(name), contents.as_bytes(), 0o600)?;
     }
@@ -170,8 +175,8 @@ fn rejects_invalid_host_pool_configuration(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (home, stub) = home(config, &SECRETS)?;
     let mut command = command(&home);
-    if let Some(selector) = selector {
-        command.args(["--posting-credential", selector]);
+    if let Some(selected_path) = selector {
+        command.args(["--posting-credential", selected_path]);
     }
     let output = command.args(["-m", "hello"]).output()?;
     let error = diagnostic(&output, exit)?;
@@ -233,27 +238,29 @@ fn rejects_invalid_unselected_pool_members(
 
 #[cfg(unix)]
 #[test]
-fn rejects_permissive_unselected_pool_member() -> Result<(), Box<dyn std::error::Error>> {
+fn rejects_permissive_unselected_pool_member() {
     use cap_std::fs::{Permissions, PermissionsExt};
 
-    let (home, stub) = home(POOL, &SECRETS)?;
-    let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
-    dir.set_permissions("reply-b", Permissions::from_mode(0o640))?;
+    let (home, stub) = home(POOL, &SECRETS).expect("prepare the test fixture");
+    let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())
+        .expect("prepare the test fixture");
+    dir.set_permissions("reply-b", Permissions::from_mode(0o640))
+        .expect("prepare the test fixture");
     let output = command(&home)
         .args(["--posting-credential", "reply-a", "-m", "hello"])
-        .output()?;
-    let error = diagnostic(&output, 3)?;
+        .output()
+        .expect("capture command output");
+    let error = diagnostic(&output, 3).expect("prepare the test fixture");
     assert_safe_diagnostic(&error, "token_file_too_permissive", &["synthetic-secret-a"]);
     let message = error
         .get("message")
         .and_then(Value::as_str)
-        .ok_or("missing message")?;
+        .expect("missing message");
     assert!(
         message.contains("640") && message.contains("chmod 600"),
         "missing safe permissions remedy: {message}"
     );
     assert_no_requests(&stub);
-    Ok(())
 }
 
 #[test]

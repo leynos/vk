@@ -32,9 +32,9 @@ impl Stages for InterruptAfterPoll {
         _: &'static str,
         operation: impl Future<Output = T>,
     ) -> Result<T, Failure> {
-        let mut operation = std::pin::pin!(operation);
+        let mut pinned_operation = std::pin::pin!(operation);
         poll_fn(|cx| {
-            let _ = operation.as_mut().poll(cx);
+            let _poll_result = pinned_operation.as_mut().poll(cx);
             Poll::Ready(Err(Failure::new("interrupted", "interrupted")))
         })
         .await
@@ -63,7 +63,7 @@ async fn cancellation_before_poll_reports_not_posted() {
 async fn cancellation_between_stages_keeps_post_unpolled() {
     let (send, receive) = tokio::sync::oneshot::channel::<()>();
     let cancel = runtime::cancellation(async move {
-        let _ = receive.await;
+        let _completion = receive.await;
     });
     let stages = runtime::Stages::for_test(&cancel);
     stages

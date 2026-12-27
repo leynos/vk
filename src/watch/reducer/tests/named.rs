@@ -24,16 +24,16 @@ fn a_terminal_candidate_is_verified_before_it_is_published(
     );
     let (ticket, purpose) = fetched(&effects);
     assert_eq!(purpose, Purpose::Verification, "a candidate is re-read");
-    let effects = state.step(Input::Snapshot {
+    let result_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(HEAD, states),
     });
     assert!(
         matches!(
-            finished(&effects),
+            finished(&result_effects),
             Some(Outcome::Completed { verdict: published, .. }) if *published == verdict
         ),
-        "verification publishes {verdict:?}: {effects:?}"
+        "verification publishes {verdict:?}: {result_effects:?}"
     );
 }
 
@@ -41,13 +41,13 @@ fn a_terminal_candidate_is_verified_before_it_is_published(
 fn a_verification_that_disagrees_is_not_published() {
     let (mut state, effects) = started_with(None, snapshot(HEAD, &[CheckState::Success]));
     let (ticket, _) = fetched(&effects);
-    let effects = state.step(Input::Snapshot {
+    let next_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(HEAD, &[CheckState::Success, CheckState::Pending]),
     });
     assert!(
-        finished(&effects).is_none() && effects.contains(&Effect::Wait(Cadence::Routine)),
-        "a new pending check returns the observation to waiting: {effects:?}"
+        finished(&next_effects).is_none() && next_effects.contains(&Effect::Wait(Cadence::Routine)),
+        "a new pending check returns the observation to waiting: {next_effects:?}"
     );
 }
 
@@ -92,16 +92,16 @@ fn a_head_change_after_pinning_is_superseded() {
         "observation paces"
     );
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
-    let effects = state.step(Input::Snapshot {
+    let completed_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(OTHER_HEAD, &[CheckState::Success]),
     });
     assert!(
         matches!(
-            finished(&effects),
+            finished(&completed_effects),
             Some(Outcome::Stopped(Stop::Superseded { .. }))
         ),
-        "the default policy pins the first head: {effects:?}"
+        "the default policy pins the first head: {completed_effects:?}"
     );
 }
 
@@ -194,13 +194,13 @@ fn a_deferred_read_is_waited_out_and_named_if_the_deadline_comes() {
         ],
         "a deferral is reported and waited out; it is not a failure of the target"
     );
-    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
-    let effects = state.step(Input::FetchFailed {
-        ticket,
+    let (poll_ticket, _) = fetched(&state.step(Input::TickElapsed));
+    let failure_effects = state.step(Input::FetchFailed {
+        ticket: poll_ticket,
         failure: FetchFailure::Deferred(reason),
     });
     assert_eq!(
-        effects,
+        failure_effects,
         [Effect::Wait(Cadence::Routine)],
         "an unchanged reason is not reported again"
     );
@@ -272,11 +272,11 @@ fn a_complete_read_after_a_partial_first_read_is_reported_once() {
         "a partial first read reports its head but no checks: {effects:?}"
     );
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
-    let effects = state.step(Input::Snapshot {
+    let read_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(HEAD, &[CheckState::Pending]),
     });
-    let reports: Vec<_> = effects
+    let reports: Vec<_> = read_effects
         .iter()
         .filter_map(|effect| match effect {
             Effect::Report(progress @ (Progress::Checks { .. } | Progress::Pinned { .. })) => {

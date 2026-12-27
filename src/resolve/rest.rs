@@ -110,8 +110,8 @@ pub(crate) async fn post_reply(
     reference: CommentRef<'_>,
     body: &str,
 ) -> Result<(), VkError> {
-    let body = body.trim();
-    if body.is_empty() {
+    let trimmed_body = body.trim();
+    if trimmed_body.is_empty() {
         // Avoid GitHub 422s by skipping empty replies.
         return Ok(());
     }
@@ -126,11 +126,11 @@ pub(crate) async fn post_reply(
     let response = tokio::time::timeout(
         rest.timeout,
         rest.client
-            ._post(route.as_str(), Some(&json!({ "body": body }))),
+            ._post(route.as_str(), Some(&json!({ "body": trimmed_body }))),
     )
     .await;
-    let response = match response {
-        Ok(Ok(response)) => response,
+    let reply = match response {
+        Ok(Ok(received)) => received,
         Ok(Err(error)) => {
             record_reply_attempt(started_at, ReplyAttemptOutcome::TransportFailure);
             return Err(VkError::RequestContext {
@@ -146,7 +146,7 @@ pub(crate) async fn post_reply(
             });
         }
     };
-    handle_reply_response(response.status(), started_at, reference, route.as_str())
+    handle_reply_response(reply.status(), started_at, reference, route.as_str())
 }
 
 /// Record and map a completed reply response according to its HTTP status.

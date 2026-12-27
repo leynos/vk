@@ -191,10 +191,10 @@ where
 
     for (value, layer_path) in chain.values {
         if let Some(section) = subcommand_section(&value, &name) {
-            let mut section = section.clone();
-            drop_replaced_values(&mut section, &environment);
-            drop_replaced_values(&mut section, &cli_value);
-            composer.push_file(section, Some(layer_path));
+            let mut merged_section = section.clone();
+            drop_replaced_values(&mut merged_section, &environment);
+            drop_replaced_values(&mut merged_section, &cli_value);
+            composer.push_file(merged_section, Some(layer_path));
         }
     }
 
@@ -244,8 +244,8 @@ where
 /// Render the environment namespace a selected subcommand's provider reads.
 fn subcommand_env_prefix(prefix: &str, name: &str) -> String {
     let raw = prefix.strip_suffix('_').unwrap_or(prefix);
-    let name = name.replace('-', "_").to_ascii_uppercase();
-    format!("{raw}_CMDS_{name}_")
+    let environment_name = name.replace('-', "_").to_ascii_uppercase();
+    format!("{raw}_CMDS_{environment_name}_")
 }
 
 /// Build the error discovery reports for a required selector that is absent.

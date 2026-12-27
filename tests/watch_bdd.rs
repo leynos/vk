@@ -44,16 +44,16 @@ const HEAD: &str = "1111111111111111111111111111111111111111";
 
 #[given("GitHub reports a check that is pending and then succeeds")]
 fn github_reports_pending_then_success(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
+    let mut scenario = world.borrow_mut();
+    let github = scenario.github();
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 }
 
 #[given("GitHub reports a failed check on the second page")]
 fn github_reports_failure_on_second_page(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
+    let mut scenario = world.borrow_mut();
+    let github = scenario.github();
     // The routine read and its verification each fetch both pages.
     for _ in 0..2 {
         github.enqueue_page(
@@ -67,24 +67,24 @@ fn github_reports_failure_on_second_page(world: &RefCell<World>) {
 
 #[given("GitHub reports a passing check at head {head:string}")]
 fn github_reports_pass_at_head(world: &RefCell<World>, head: &str) {
-    let mut world = world.borrow_mut();
-    world
+    let mut scenario = world.borrow_mut();
+    scenario
         .github()
         .enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
 }
 
 #[given("GitHub reports a pending check and then a passing check at head {head:string}")]
 fn github_reports_push_while_running(world: &RefCell<World>, head: &str) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
+    let mut scenario = world.borrow_mut();
+    let github = scenario.github();
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
 }
 
 #[given("GitHub reports a check that never finishes")]
 fn github_reports_endless_check(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
-    world
+    let mut scenario = world.borrow_mut();
+    scenario
         .github()
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
 }
@@ -105,33 +105,33 @@ fn run_watch(world: &RefCell<World>, options: &str) {
 
 #[when("I run vk with {arguments:string}")]
 fn run_vk(world: &RefCell<World>, arguments: &str) {
-    let arguments: Vec<&str> = arguments.split_whitespace().collect();
-    world.borrow_mut().invoke(&arguments);
+    let argv: Vec<&str> = arguments.split_whitespace().collect();
+    world.borrow_mut().invoke(&argv);
 }
 
 #[then("the exit code is {code:i32}")]
 fn exit_code_is(world: &RefCell<World>, code: i32) {
-    let world = world.borrow();
-    let run = world.last_run();
+    let scenario = world.borrow();
+    let run = scenario.last_run();
     assert_eq!(run.code, code, "unexpected exit code: {run:?}");
 }
 
 #[then("stdout is empty")]
 fn stdout_is_empty(world: &RefCell<World>) {
-    let world = world.borrow();
-    assert_eq!(world.last_run().stdout, "", "stdout must be empty");
+    let scenario = world.borrow();
+    assert_eq!(scenario.last_run().stdout, "", "stdout must be empty");
 }
 
 #[then("stderr is empty")]
 fn stderr_is_empty(world: &RefCell<World>) {
-    let world = world.borrow();
-    assert_eq!(world.last_run().stderr, "", "stderr must be empty");
+    let scenario = world.borrow();
+    assert_eq!(scenario.last_run().stderr, "", "stderr must be empty");
 }
 
 #[then("stdout is one result document with verdict {verdict:string}")]
 fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stdout_document();
     assert_eq!(
         field(&document, "kind"),
         "vk.watch.result",
@@ -146,8 +146,8 @@ fn stdout_is_result(world: &RefCell<World>, verdict: &str) {
 
 #[then("stdout is a stream of records ending with verdict {verdict:string}")]
 fn stdout_is_stream_ending_with(world: &RefCell<World>, verdict: &str) {
-    let world = world.borrow();
-    let records = world.stdout_records();
+    let scenario = world.borrow();
+    let records = scenario.stdout_records();
     let results: Vec<_> = records
         .iter()
         .filter(|record| field(record, "kind") == "vk.watch.result")
@@ -170,8 +170,8 @@ fn stdout_is_stream_ending_with(world: &RefCell<World>, verdict: &str) {
 
 #[then("stdout is a stream of records with no result")]
 fn stdout_is_stream_without_result(world: &RefCell<World>) {
-    let world = world.borrow();
-    let records = world.stdout_records();
+    let scenario = world.borrow();
+    let records = scenario.stdout_records();
     assert!(
         !records.is_empty()
             && records
@@ -183,8 +183,8 @@ fn stdout_is_stream_without_result(world: &RefCell<World>) {
 
 #[then("the result is for head {head:string}")]
 fn result_is_for_head(world: &RefCell<World>, head: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stdout_document();
     assert_eq!(
         document.pointer("/target/head_sha"),
         Some(&serde_json::json!(head)),
@@ -194,8 +194,8 @@ fn result_is_for_head(world: &RefCell<World>, head: &str) {
 
 #[then("no request to GitHub carries {secret:string}")]
 fn no_request_carries(world: &RefCell<World>, secret: &str) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
+    let scenario = world.borrow();
+    let requests = scenario.started_github().requests();
     assert!(
         !requests.is_empty(),
         "the App credential path was attempted"
@@ -210,9 +210,9 @@ fn no_request_carries(world: &RefCell<World>, secret: &str) {
 
 #[then("no checks were read")]
 fn no_checks_were_read(world: &RefCell<World>) {
-    let world = world.borrow();
+    let scenario = world.borrow();
     assert_eq!(
-        world.started_github().graphql_requests(),
+        scenario.started_github().graphql_requests(),
         0,
         "no GraphQL request may be made without an installation token"
     );
@@ -220,8 +220,8 @@ fn no_checks_were_read(world: &RefCell<World>) {
 
 #[then("stderr is one diagnostic document with code {code:string}")]
 fn stderr_is_diagnostic(world: &RefCell<World>, code: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stderr_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stderr_document();
     assert_eq!(
         field(&document, "kind"),
         "vk.watch.diagnostic",
@@ -236,8 +236,8 @@ fn stderr_is_diagnostic(world: &RefCell<World>, code: &str) {
 
 #[then("the diagnostic accepts {value:string}")]
 fn diagnostic_accepts(world: &RefCell<World>, value: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stderr_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stderr_document();
     let accepted = field(&document, "accepted")
         .as_array()
         .expect("diagnostic lists accepted values");
@@ -249,8 +249,8 @@ fn diagnostic_accepts(world: &RefCell<World>, value: &str) {
 
 #[then("stderr does not contain {text:string}")]
 fn stderr_lacks(world: &RefCell<World>, text: &str) {
-    let world = world.borrow();
-    let stderr = &world.last_run().stderr;
+    let scenario = world.borrow();
+    let stderr = &scenario.last_run().stderr;
     assert!(
         !stderr.contains(text),
         "stderr must not contain {text}: {stderr}"
@@ -259,8 +259,8 @@ fn stderr_lacks(world: &RefCell<World>, text: &str) {
 
 #[then("stderr starts with {prefix:string}")]
 fn stderr_starts_with(world: &RefCell<World>, prefix: &str) {
-    let world = world.borrow();
-    let stderr = &world.last_run().stderr;
+    let scenario = world.borrow();
+    let stderr = &scenario.last_run().stderr;
     assert!(
         stderr.starts_with(prefix),
         "stderr must start with {prefix:?}: {stderr}"

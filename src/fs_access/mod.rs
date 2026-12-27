@@ -198,8 +198,8 @@ pub(super) fn read_bounded(reader: impl Read) -> Result<Zeroizing<String>, Priva
     match String::from_utf8(bytes) {
         Ok(text) => Ok(Zeroizing::new(text)),
         Err(error) => {
-            let mut bytes = Zeroizing::new(error.into_bytes());
-            bytes.zeroize();
+            let mut invalid_bytes = Zeroizing::new(error.into_bytes());
+            invalid_bytes.zeroize();
             Err(invalid_utf8())
         }
     }

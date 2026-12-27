@@ -35,9 +35,9 @@ pub(super) fn start_async_mitm()
             response
         })
     })));
-    let shared = Arc::clone(&handler);
+    let responder_pool = Arc::clone(&handler);
     let result = serve_loopback(move |request| {
-        let shared = Arc::clone(&shared);
+        let shared = Arc::clone(&responder_pool);
         async move {
             let future = {
                 let mut responder = shared

@@ -64,8 +64,8 @@ pub(super) async fn read_page<H: HttpPort>(
 
 /// Classify a transport result and decode the response data.
 fn decode(response: Result<Response<Bytes>, ApiError>) -> Result<Data, FetchFailure> {
-    let response = usable(response)?;
-    let envelope: Envelope = serde_json::from_slice(response.body()).map_err(|error| {
+    let accepted = usable(response)?;
+    let envelope: Envelope = serde_json::from_slice(accepted.body()).map_err(|error| {
         tracing::debug!(%error, "the checks response did not have the expected shape");
         FetchFailure::Protocol
     })?;

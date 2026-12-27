@@ -120,7 +120,7 @@ pub fn fork_disambiguation_responses(fork_prs: &[(u64, &str)]) -> (String, Strin
     })
     .to_string();
 
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
 
     (pr_lookup_body, threads_body, reviews_body)
 }

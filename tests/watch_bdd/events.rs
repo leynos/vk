@@ -21,8 +21,8 @@ fn assert_request_count(
     expected: usize,
     expectation: &str,
 ) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
+    let scenario = world.borrow();
+    let requests = scenario.started_github().requests();
     let counted = requests
         .iter()
         .filter(|request| is_counted(request))
@@ -40,8 +40,8 @@ fn github_streams_an_event(world: &RefCell<World>) {
 
 #[given("GitHub reports a check that is pending twice and then succeeds")]
 fn github_reports_pending_twice_then_success(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
-    let github = world.github();
+    let mut scenario = world.borrow_mut();
+    let github = scenario.github();
     // Running on two reads, so the watch is in its long pause when the
     // stream hangs up; only the loss can cause the third read.
     for _ in 0..2 {
@@ -60,8 +60,8 @@ fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) {
 
 #[then("the stream reports the transport became {transport:string} because {reason:string}")]
 fn stream_reports_transport_change(world: &RefCell<World>, transport: &str, reason: &str) {
-    let world = world.borrow();
-    let records = world.stdout_records();
+    let scenario = world.borrow();
+    let records = scenario.stdout_records();
     let change = records
         .iter()
         .find(|record| field(record, "event") == "transport_changed")
@@ -93,8 +93,8 @@ fn github_received_stream_requests(world: &RefCell<World>, count: usize) {
 
 #[then("the result names the transport {transport:string}")]
 fn result_names_transport(world: &RefCell<World>, transport: &str) {
-    let world = world.borrow();
-    let document = world.last_run().stdout_document();
+    let scenario = world.borrow();
+    let document = scenario.last_run().stdout_document();
     assert_eq!(
         field(&document, "transport"),
         transport,

@@ -177,9 +177,9 @@ async fn fetches_every_page_before_collating_latest_reviews() {
     // cursor. The guard is scoped to this block so it is released before the
     // await below.
     let second_cursor = {
-        let requests = requests.lock().expect("lock requests");
-        assert_eq!(requests.len(), 2, "both pages must be requested");
-        requests
+        let captured_requests = requests.lock().expect("lock requests");
+        assert_eq!(captured_requests.len(), 2, "both pages must be requested");
+        captured_requests
             .get(1)
             .and_then(|request| request.pointer("/variables/cursor").cloned())
     };
@@ -240,8 +240,8 @@ async fn accepts_max_i32_number() {
         "an empty reviews page must yield no reviews, got {reviews:?}"
     );
     {
-        let requests = requests.lock().expect("lock requests");
-        let request = requests.first().expect("one request");
+        let recorded_requests = requests.lock().expect("lock requests");
+        let request = recorded_requests.first().expect("one request");
         assert_eq!(
             request.get("operationName"),
             Some(&serde_json::json!("ReviewsQuery")),
@@ -274,7 +274,7 @@ async fn accepts_max_i32_number() {
 #[tokio::test]
 async fn deserializes_null_submitted_at() {
     let body = include_str!("../../tests/fixtures/reviews_null_date.json");
-    let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
+    let TestClient { client, join, .. } = start_server(vec![body.to_owned()]);
     let reviews = fetch_reviews(
         &client,
         &RepoInfo {
@@ -334,16 +334,16 @@ fn latest_reviews_prefers_timestamp_over_none() {
         "the timestamped review must win when it comes first, got {latest:?}"
     );
 
-    let latest = latest_reviews(vec![without_ts, with_ts]);
+    let selected_reviews = latest_reviews(vec![without_ts, with_ts]);
     assert_eq!(
-        latest.len(),
+        selected_reviews.len(),
         1,
-        "one review per author must survive, got {latest:?}"
+        "one review per author must survive, got {selected_reviews:?}"
     );
     assert_eq!(
-        latest.first().expect("one review").submitted_at,
+        selected_reviews.first().expect("one review").submitted_at,
         Some(ts),
-        "the timestamped review must win when it comes last, got {latest:?}"
+        "the timestamped review must win when it comes last, got {selected_reviews:?}"
     );
 }
 

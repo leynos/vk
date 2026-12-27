@@ -61,15 +61,19 @@ fn repeat(world: &RefCell<World>, fragment: &str) -> std::io::Result<()> {
 }
 
 /// Verify the common transport contract whatever the provider answered.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 fn invoke(world: &RefCell<World>, fragment: &str, repeat: bool) -> std::io::Result<()> {
-    let mut world = world.borrow_mut();
-    let selector = world.selector.clone();
+    let mut scenario = world.borrow_mut();
+    let selector = scenario.selector.clone();
     let options = sandbox::Options {
         selector: selector.as_deref(),
-        pool: world.pool,
-        dry_run: world.dry_run,
+        pool: scenario.pool,
+        dry_run: scenario.dry_run,
     };
-    let result = sandbox::run_with(&world.case, fragment, repeat, options)?;
+    let result = sandbox::run_with(&scenario.case, fragment, repeat, options)?;
     assert_eq!(
         result.record.bad_headers, 0,
         "every request must use a dedicated credential and pinned API version"
@@ -88,7 +92,7 @@ fn invoke(world: &RefCell<World>, fragment: &str, repeat: bool) -> std::io::Resu
         Some(&json!(result.code)),
         "the process and document must agree"
     );
-    world.result = result;
+    scenario.result = result;
     Ok(())
 }
 
@@ -99,12 +103,12 @@ fn single(world: &RefCell<World>, code: i32, count: usize) {
 
 #[then("the command exits {code:i32} after {count:usize} writes")]
 fn outcome(world: &RefCell<World>, code: i32, count: usize) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(
         result.code, code,
         "wrong exit for {}: {}",
-        world.case, result.document
+        scenario.case, result.document
     );
     let routes = &result.record.routes;
     let posts = routes
@@ -133,8 +137,8 @@ fn outcome(world: &RefCell<World>, code: i32, count: usize) {
 
 #[then("the reply asks the bot to quote its tracking ID")]
 fn bot(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     let id = result
         .document
         .pointer("/tracking/id")
@@ -165,8 +169,8 @@ fn bot(world: &RefCell<World>) {
 
 #[then("the person receives a mention and a hidden marker")]
 fn person(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     let id = result
         .document
         .pointer("/tracking/id")
@@ -188,8 +192,8 @@ fn person(world: &RefCell<World>) {
 
 #[then("the reply is attached to root 5001")]
 fn nested(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert!(
         result
             .record
@@ -210,8 +214,8 @@ fn nested(world: &RefCell<World>) {
 
 #[then("the diagnostic reports {code:string} and {state:string}")]
 fn diagnostic(world: &RefCell<World>, code: &str, state: &str) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(
         result.document.get("code"),
         Some(&json!(code)),
@@ -261,14 +265,14 @@ fn reconcile(world: &RefCell<World>) {
 
 #[then("the earlier reply was identified")]
 fn duplicate(world: &RefCell<World>) {
-    let world = world.borrow();
+    let scenario = world.borrow();
     assert_eq!(
-        world.result.document.get("deduplicated"),
+        scenario.result.document.get("deduplicated"),
         Some(&json!(true)),
         "the original wins over an echo"
     );
     assert_eq!(
-        world.result.document.pointer("/reply/author"),
+        scenario.result.document.pointer("/reply/author"),
         Some(&json!(github::LOGIN_A)),
         "deduplication must return the original author"
     );
@@ -276,8 +280,8 @@ fn duplicate(world: &RefCell<World>) {
 
 #[then("the redirected origin was never contacted")]
 fn redirect(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(
         result.record.routes,
         ["GET /user"],

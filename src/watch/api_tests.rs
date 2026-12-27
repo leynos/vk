@@ -210,7 +210,7 @@ async fn a_limit_named_in_a_body_reaches_the_budget_as_a_pause() {
         .settled
         .borrow()
         .iter()
-        .map(|report| report.and_then(|report| report.pause))
+        .map(|report| report.and_then(|observed| observed.pause))
         .collect();
     assert_eq!(
         pauses,

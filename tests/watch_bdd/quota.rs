@@ -38,9 +38,9 @@ fn github_leaves_reads_unanswered(world: &RefCell<World>) {
 /// bound only ends a run in which the read is never sent.
 #[when("I interrupt vk watch once GitHub is holding its read")]
 fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
+    let mut scenario = world.borrow_mut();
     let mut watch = Reaped(Some(
-        world
+        scenario
             .sandbox
             .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
             .stdout(Stdio::piped())
@@ -49,7 +49,7 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
             .expect("start vk"),
     ));
     let is_held = (0..12_000).any(|_| {
-        let is_held = world.started_github().graphql_in_flight() > 0;
+        let is_held = scenario.started_github().graphql_in_flight() > 0;
         if !is_held {
             thread::sleep(Duration::from_millis(5));
         }
@@ -68,7 +68,7 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
         .expect("the watch is still held")
         .wait_with_output()
         .expect("collect vk output");
-    world.run = Some(WatchRun::from_output(output));
+    scenario.run = Some(WatchRun::from_output(output));
 }
 
 /// Kills and reaps a watch that a failed step leaves running, which dropping
@@ -87,8 +87,8 @@ impl Drop for Reaped {
 
 #[given("the quota ledger is damaged")]
 fn quota_ledger_is_damaged(world: &RefCell<World>) {
-    let world = world.borrow();
-    let directory = world.sandbox.home().join(".local/state/vk");
+    let scenario = world.borrow();
+    let directory = scenario.sandbox.home().join(".local/state/vk");
     Dir::create_ambient_dir_all(&directory, ambient_authority()).expect("create state directory");
     Dir::open_ambient_dir(&directory, ambient_authority())
         .expect("open state directory")
@@ -98,8 +98,8 @@ fn quota_ledger_is_damaged(world: &RefCell<World>) {
 
 #[then("the watch timed out blocked on {reason:string}")]
 fn timed_out_blocked_on(world: &RefCell<World>, reason: &str) {
-    let world = world.borrow();
-    let run = world.last_run();
+    let scenario = world.borrow();
+    let run = scenario.last_run();
     assert_eq!(run.stdout, "", "a timeout is not a result: {run:?}");
     let document = run.stderr_document();
     assert_eq!(
@@ -116,8 +116,8 @@ fn timed_out_blocked_on(world: &RefCell<World>, reason: &str) {
 
 #[then("GitHub received {count:usize} checks read")]
 fn github_received_checks_reads(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
-    let github = world.started_github();
+    let scenario = world.borrow();
+    let github = scenario.started_github();
     assert_eq!(
         github.graphql_requests(),
         count,
@@ -128,9 +128,9 @@ fn github_received_checks_reads(world: &RefCell<World>, count: usize) {
 
 #[then("GitHub is left holding {count:usize} checks read")]
 fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
+    let scenario = world.borrow();
     assert_eq!(
-        world.started_github().graphql_in_flight(),
+        scenario.started_github().graphql_in_flight(),
         count,
         "the read the watch abandoned was its only one"
     );
@@ -138,8 +138,8 @@ fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
 
 #[then("GitHub received no requests")]
 fn github_received_nothing(world: &RefCell<World>) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
+    let scenario = world.borrow();
+    let requests = scenario.started_github().requests();
     assert!(
         requests.is_empty(),
         "nothing may be sent without a ledger: {requests:?}"

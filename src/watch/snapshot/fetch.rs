@@ -93,21 +93,21 @@ fn record(context: Option<RollupNode>) -> (Option<RunIdentity>, CheckRecord) {
                 kind: CheckKind::CheckRun,
                 state: check_run_state(&status, conclusion.as_deref()),
                 url: details_url,
-                app_id: app.as_ref().and_then(|app| app.database_id),
-                app: app.map(|app| app.slug),
+                app_id: app.as_ref().and_then(|integration| integration.database_id),
+                app: app.map(|integration| integration.slug),
                 is_required,
             };
             (identity, check)
         }
         Some(RollupNode::StatusContext {
-            context,
+            context: status_context,
             state,
             is_required,
             target_url,
         }) => (
             None,
             CheckRecord {
-                name: context,
+                name: status_context,
                 kind: CheckKind::Status,
                 state: status_state(&state),
                 url: target_url,
@@ -181,7 +181,7 @@ fn superseded_suites(page: &PullRequest) -> Option<HashSet<u64>> {
 }
 
 /// `completeness`, unless the suites could not all be listed.
-fn bounded_by_suites(
+const fn bounded_by_suites(
     completeness: Completeness,
     superseded: Option<&HashSet<u64>>,
 ) -> Completeness {
@@ -189,7 +189,7 @@ fn bounded_by_suites(
         (Completeness::Complete, None) => {
             Completeness::Incomplete(IncompleteReason::CollectionLimit)
         }
-        (completeness, _) => completeness,
+        (previous, _) => previous,
     }
 }
 
@@ -210,10 +210,10 @@ fn current_runs(
     let is_current = |identity: &Option<RunIdentity>| {
         identity.as_ref().is_none_or(|(suite, name, run)| {
             !superseded.contains(suite)
-                && run.is_none_or(|run| {
+                && run.is_none_or(|current_run| {
                     newest
                         .get(&(*suite, name.as_str()))
-                        .is_none_or(|latest| run >= *latest)
+                        .is_none_or(|latest| current_run >= *latest)
                 })
         })
     };
@@ -293,13 +293,13 @@ fn admit(
         )));
     }
     // A further page without a cursor cannot be requested.
-    let cursor = cursor.ok_or(FetchFailure::Protocol)?;
-    if !cursors.insert(cursor.clone()) {
+    let next_cursor = cursor.ok_or(FetchFailure::Protocol)?;
+    if !cursors.insert(next_cursor.clone()) {
         return Ok(Step::End(Completeness::Incomplete(
             IncompleteReason::InconsistentRead,
         )));
     }
-    Ok(Step::Next(Some(cursor)))
+    Ok(Step::Next(Some(next_cursor)))
 }
 
 /// Whether anything has reported on the test merge commit itself.

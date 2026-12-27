@@ -59,7 +59,7 @@ struct FilterCase {
 })]
 fn file_filter_precedence(#[case] case: FilterCase) {
     let (_dir, env, path) = sandbox_with(&TestFile::new("selected.toml", case.content));
-    let env = match case.env {
+    let case_env = match case.env {
         Some((key, value)) => Arc::new((*env).clone().with_var(key, value)),
         None => env,
     };
@@ -72,8 +72,8 @@ fn file_filter_precedence(#[case] case: FilterCase) {
         ..PrArgs::default()
     };
 
-    let merged =
-        load_subcommand_args_with_env(&cli, Some(&path), env).expect("load the file-filter case");
+    let merged = load_subcommand_args_with_env(&cli, Some(&path), case_env)
+        .expect("load the file-filter case");
     let expected: Vec<String> = case
         .expected
         .iter()

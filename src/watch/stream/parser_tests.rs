@@ -21,9 +21,9 @@ fn parse_in_pieces(stream: &[u8], cuts: &[usize]) -> Result<Vec<Item>, FrameTooL
     let mut start = 0;
     let ends = cuts.iter().copied().chain([stream.len()]);
     for end in ends {
-        let end = end.clamp(start, stream.len());
-        items.extend(parser.feed(stream.get(start..end).unwrap_or_default())?);
-        start = end;
+        let bounded_end = end.clamp(start, stream.len());
+        items.extend(parser.feed(stream.get(start..bounded_end).unwrap_or_default())?);
+        start = bounded_end;
     }
     Ok(items)
 }
@@ -120,7 +120,7 @@ fn streams() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec((piece, ending), 0..24).prop_map(|lines| {
         lines
             .into_iter()
-            .flat_map(|(line, ending)| format!("{line}{ending}").into_bytes())
+            .flat_map(|(line, terminator)| format!("{line}{terminator}").into_bytes())
             .collect()
     })
 }

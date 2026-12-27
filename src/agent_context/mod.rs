@@ -161,10 +161,10 @@ fn without_nulls(value: Value) -> Value {
 fn carried<T: Serialize, U: DeserializeOwned + Default>(
     declared: Option<&T>,
 ) -> serde_json::Result<U> {
-    let Some(declared) = declared else {
+    let Some(declaration) = declared else {
         return Ok(U::default());
     };
-    let value = without_nulls(serde_json::to_value(declared)?);
+    let value = without_nulls(serde_json::to_value(declaration)?);
     if value.is_null() {
         return Ok(U::default());
     }
@@ -177,8 +177,8 @@ fn renderer(metadata: &DocMetadata) -> serde_json::Result<RendererContract> {
     let Some(declared) = metadata.renderer.as_ref() else {
         return Ok(fallback);
     };
-    let record = |declared: Option<&_>, fallback: RendererRecord| {
-        declared.map_or(Ok(fallback), |record| carried(Some(record)))
+    let record = |candidate: Option<&_>, default_record: RendererRecord| {
+        candidate.map_or(Ok(default_record), |record| carried(Some(record)))
     };
     Ok(RendererContract {
         human: record(declared.human.as_ref(), fallback.human)?,
@@ -188,7 +188,7 @@ fn renderer(metadata: &DocMetadata) -> serde_json::Result<RendererContract> {
 
 /// The output modes a command with this `output` claim supports.
 fn output_modes(output: Option<&OutputContract>) -> Vec<String> {
-    let supports_json = output.and_then(|output| output.supports_json) == Some(true);
+    let supports_json = output.and_then(|preferences| preferences.supports_json) == Some(true);
     let modes: &[&str] = if supports_json {
         &["human", "json"]
     } else {
@@ -231,8 +231,8 @@ fn describe(command: &Command, declaration: &Declaration) -> serde_json::Result<
         examples: declaration
             .examples
             .iter()
-            .map(|(command, mode)| AgentExample {
-                command: (*command).to_owned(),
+            .map(|(example_command, mode)| AgentExample {
+                command: (*example_command).to_owned(),
                 output_mode: Some((*mode).to_owned()),
             })
             .collect(),
@@ -345,7 +345,7 @@ pub(crate) fn agent_context(
 }
 
 #[cfg(test)]
-#[path = "agent_context_tests.rs"]
+#[path = "../agent_context_tests.rs"]
 mod tests;
 
 /// Write the agent context of this binary's command tree to `out`.

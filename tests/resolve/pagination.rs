@@ -107,7 +107,7 @@ fn resolve_graphql_response(
             Some(&Value::Number(83.into()))
         );
         let page = pages.pop_front().expect("non-empty script");
-        *expected_after = page.end_cursor.map(std::string::ToString::to_string);
+        *expected_after = page.end_cursor.map(str::to_owned);
         page.body()
     }
 }
@@ -116,8 +116,8 @@ fn resolve_graphql_response(
 async fn run_resolve_flow(pages: Vec<Page>, expected_posts: usize) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
-    let pages = Arc::new(Mutex::new(VecDeque::from(pages)));
-    let expected_thread_id = pages
+    let shared_pages = Arc::new(Mutex::new(VecDeque::from(pages)));
+    let expected_thread_id = shared_pages
         .lock()
         .expect("lock scripted pages")
         .back()
@@ -125,15 +125,15 @@ async fn run_resolve_flow(pages: Vec<Page>, expected_posts: usize) {
         .thread_id;
     let expected_after = Arc::new(Mutex::new(None::<String>));
     let calls_clone = Arc::clone(&calls);
-    let pages_clone = Arc::clone(&pages);
+    let pages_clone = Arc::clone(&shared_pages);
     let expected_after_clone = Arc::clone(&expected_after);
     *handler.lock().expect("lock handler") = Box::new(move |req| {
         let mut vec = calls_clone.lock().expect("lock");
         vec.push(format!("{} {}", req.method(), req.uri().path()));
         let body = if req.uri().path() == "/graphql" {
             let mut after = expected_after_clone.lock().expect("lock after");
-            let mut pages = pages_clone.lock().expect("lock pages");
-            resolve_graphql_response(req, &mut after, &mut pages, expected_thread_id)
+            let mut pending_pages = pages_clone.lock().expect("lock pages");
+            resolve_graphql_response(req, &mut after, &mut pending_pages, expected_thread_id)
         } else {
             "{}".to_owned()
         };

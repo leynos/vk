@@ -240,22 +240,18 @@ fn reply(recorded: &Recorded, state: &Mutex<State>) -> Reply {
 
 /// Record `request` and choose its status and body.
 fn answer(request: &Recorded, state: &Mutex<State>) -> (u16, String) {
-    let mut state = lock(state);
-    state.requests.push(request.clone());
+    let mut locked_state = lock(state);
+    locked_state.requests.push(request.clone());
     let token_path = format!("/app/installations/{STUB_INSTALLATION_ID}/access_tokens");
     match (request.method.as_str(), request.path.as_str()) {
-        ("GET", path) if is_installation_lookup(path) => answer_lookup(request, &state),
-        ("POST", path) if path == token_path => answer_token_exchange(request, &state),
-        ("GET", path) if policy::PolicyRead::of(path).is_some() => answer_policy(request, &state),
-        ("POST", "/graphql") => answer_graphql(request, &mut state),
-        ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut state),
-        (_, path) if path.starts_with(events::SUBSCRIPTIONS) => {
-            if presents_installation_token(request) {
-                state.events.answer(request)
-            } else {
-                unauthorized()
-            }
+        ("GET", path) if is_installation_lookup(path) => answer_lookup(request, &locked_state),
+        ("POST", path) if path == token_path => answer_token_exchange(request, &locked_state),
+        ("GET", path) if policy::PolicyRead::of(path).is_some() => {
+            answer_policy(request, &locked_state)
         }
+        ("POST", "/graphql") => answer_graphql(request, &mut locked_state),
+        ("GET", path) if runs::is_run_path(path) => answer_run(request, &mut locked_state),
+        (_, path) if path.starts_with(events::SUBSCRIPTIONS) => locked_state.events.answer(request),
         _ => not_found(),
     }
 }

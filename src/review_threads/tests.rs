@@ -69,19 +69,10 @@ pub(super) async fn pagination_client() -> TestClient {
     start_server(vec![thread_body, comment_body])
 }
 
-#[expect(
-    clippy::unused_async,
-    reason = "fixture remains async for symmetry with other variants"
-)]
-#[allow(
-    unfulfilled_lint_expectations,
-    reason = "clippy::unused_async may not trigger in all toolchains"
-)]
 #[fixture]
-async fn path_variant_client(
+fn path_variant_client(
     #[default(serde_json::Value::Null)] path_value: serde_json::Value,
 ) -> TestClient {
-    // Intentionally async: other variants await I/O.
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
@@ -216,11 +207,9 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 async fn comment_path_validation_error(
     repo: RepoInfo,
     #[case] path_value: &str,
-    #[future]
-    #[with(serde_json::Value::String(path_value.to_string()))]
-    path_variant_client: TestClient,
+    #[with(serde_json::Value::String(path_value.to_owned()))] path_variant_client: TestClient,
 ) {
-    let TestClient { client, join, .. } = path_variant_client.await;
+    let TestClient { client, join, .. } = path_variant_client;
     let err =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -239,11 +228,9 @@ async fn comment_path_validation_error(
 #[tokio::test]
 async fn null_comment_path_is_error(
     repo: RepoInfo,
-    #[future]
-    #[with(serde_json::Value::Null)]
-    path_variant_client: TestClient,
+    #[with(serde_json::Value::Null)] path_variant_client: TestClient,
 ) {
-    let TestClient { client, join, .. } = path_variant_client.await;
+    let TestClient { client, join, .. } = path_variant_client;
     let err =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -362,14 +349,12 @@ fn filter_functions_exclude_matching_threads<F, S, G>(
     S: Fn(&mut ReviewThread, bool),
     G: Fn(&ReviewThread) -> bool,
 {
-    let mut threads = vec![ReviewThread::default(), ReviewThread::default()];
-    let [first, second] = &mut threads[..] else {
-        unreachable!()
-    };
+    let mut threads = [ReviewThread::default(), ReviewThread::default()];
+    let [first, second] = &mut threads;
     set_field(first, true);
     set_field(second, false);
 
-    let filtered = filter_fn(threads);
+    let filtered = filter_fn(Vec::from(threads));
     assert_eq!(
         filtered.len(),
         1,

@@ -27,12 +27,12 @@ pub fn set_sequential_responder_with_assert<F>(
 {
     let responses = Arc::new(Mutex::new(VecDeque::from(bodies.into())));
     let responses_clone = Arc::clone(&responses);
-    let assert_fn = Arc::new(assert_fn);
+    let shared_assertion = Arc::new(assert_fn);
     *handler.lock().expect("lock handler") = Box::new(move |req: &Request<Bytes>| {
         let body_bytes = req.body();
         let json = serde_json::from_slice::<serde_json::Value>(body_bytes)
             .expect("invalid JSON request body");
-        assert_fn(&json);
+        shared_assertion(&json);
         let body = responses_clone
             .lock()
             .expect("lock responses")

@@ -29,13 +29,13 @@ fn failures() -> [(u8, Failure); 9] {
 fn diagnostic_documents_by_exit_class() {
     let mut lines = Vec::new();
     for (exit, failure) in failures() {
-        let failure = crate::reply::entry::diagnostic::Diagnostic::from(&failure);
-        assert_eq!(failure.exit_code, exit, "wrong process exit class");
+        let diagnostic = crate::reply::entry::diagnostic::Diagnostic::from(&failure);
+        assert_eq!(diagnostic.exit_code, exit, "wrong process exit class");
         assert_eq!(
-            failure.kind, "vk.reply.diagnostic",
+            diagnostic.kind, "vk.reply.diagnostic",
             "errors have their own document type"
         );
-        lines.push(serde_json::to_string(&failure).expect("serialize machine diagnostic"));
+        lines.push(serde_json::to_string(&diagnostic).expect("serialize machine diagnostic"));
     }
     insta::assert_snapshot!(lines.join("\n"), @r#"
     {"schema_version":"1","kind":"vk.reply.diagnostic","class":"failed","code":"rejected","exit_code":1,"retryable":false,"message":"rejected","write_state":"not_posted"}

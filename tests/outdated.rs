@@ -86,8 +86,8 @@ fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Select
 /// Run one case against a fresh server and configuration sandbox.
 async fn run_pr_case(case: PrCase) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body = case.threads.to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
+    let threads_body = case.threads.to_owned();
+    let reviews_body = include_str!("fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![threads_body, reviews_body]);
 
     task::spawn_blocking(move || {
@@ -109,11 +109,11 @@ async fn run_pr_case(case: PrCase) {
             .assert()
             .success()
             .stdout(contains(case.expected_stdout));
-        let assert = match case.unexpected_stdout {
+        let checked = match case.unexpected_stdout {
             Some(text) => assert.stdout(contains(text).not()),
             None => assert,
         };
-        assert.stderr(predicates::str::is_empty());
+        checked.stderr(predicates::str::is_empty());
     })
     .await
     .expect("spawn blocking");

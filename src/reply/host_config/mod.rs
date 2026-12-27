@@ -130,7 +130,7 @@ pub(super) async fn load(
         .get("CREDENTIALS_DIRECTORY")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
-    let selector = selector.map(str::to_owned);
+    let owned_selector = selector.map(str::to_owned);
     let config = directory.join("vk/config.toml");
     timeout_at(
         deadline,
@@ -140,7 +140,7 @@ pub(super) async fn load(
                 home: home.as_deref(),
                 credentials_directory: credentials_directory.as_deref(),
             };
-            read_host(&paths, selector.as_deref(), reader)
+            read_host(&paths, owned_selector.as_deref(), reader)
         }),
     )
     .instrument(tracing::info_span!("credential_read"))

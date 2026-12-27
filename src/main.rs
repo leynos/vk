@@ -47,8 +47,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use thiserror::Error;
 
 use agent_context::write_context;
@@ -355,11 +354,12 @@ async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
 
 /// Report a failed sub-command and exit with the code that classifies it.
 fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkError) -> ! {
+    use std::io::Write as _;
     if early_mode.is_watch {
         let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
         std::process::exit(code.into());
     }
-    eprintln!("Error: {error}");
+    let _diagnostic = writeln!(std::io::stderr().lock(), "Error: {error}");
     let code = match error {
         VkError::MissingAuth => 2,
         VkError::CommentNotFound { .. } => 3,

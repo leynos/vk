@@ -18,7 +18,7 @@ fn not_protected() -> Value {
 
 /// One ruleset rule requiring `checks`, as `(context, integration_id)`.
 fn status_rule(checks: &[(&str, Option<u64>)]) -> Value {
-    let checks: Vec<Value> = checks
+    let json_checks: Vec<Value> = checks
         .iter()
         .map(|(context, app)| json!({ "context": context, "integration_id": app }))
         .collect();
@@ -27,7 +27,7 @@ fn status_rule(checks: &[(&str, Option<u64>)]) -> Value {
         "ruleset_id": 4,
         "parameters": {
             "strict_required_status_checks_policy": false,
-            "required_status_checks": checks
+            "required_status_checks": json_checks
         }
     })
 }

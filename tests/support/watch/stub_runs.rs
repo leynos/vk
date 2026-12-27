@@ -57,7 +57,7 @@ impl RunScript {
             "head_sha": state.head,
             "html_url": "https://github.com/leynos/example/actions/runs/42"
         });
-        let jobs: Vec<Value> = jobs
+        let json_jobs: Vec<Value> = jobs
             .iter()
             .map(|(name, status, conclusion)| {
                 json!({
@@ -70,7 +70,7 @@ impl RunScript {
             .collect();
         self.reads.push_back(RunRead {
             run: run.to_string(),
-            jobs: json!({ "total_count": jobs.len(), "jobs": jobs }).to_string(),
+            jobs: json!({ "total_count": json_jobs.len(), "jobs": json_jobs }).to_string(),
         });
     }
 
@@ -83,7 +83,7 @@ impl RunScript {
         };
         body.map_or_else(
             || (500, json!({ "message": "no run scripted" }).to_string()),
-            |body| (200, body),
+            |payload| (200, payload),
         )
     }
 

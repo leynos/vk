@@ -25,9 +25,9 @@ impl StubServer {
     /// Panics when the loopback listener cannot bind or report its address.
     pub fn start() -> Self {
         let request_lines = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&request_lines);
+        let history = Arc::clone(&request_lines);
         let listener = ProcessListener::start(move |request| {
-            let recorded = Arc::clone(&recorded);
+            let recorded = Arc::clone(&history);
             async move {
                 let line = format!(
                     "{} {} {:?}",

@@ -102,8 +102,8 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
         }
         let renewed = self.provider.installation_token(self.scope).await;
         telemetry::record_token_renewal(renewal_outcome(renewed.as_ref().err()));
-        let renewed = renewed.map_err(|error| fetch_failure(&error))?;
-        self.credential.replace(renewed);
+        let credential = renewed.map_err(|error| fetch_failure(&error))?;
+        self.credential.replace(credential);
         Ok(())
     }
 }
@@ -116,7 +116,7 @@ impl<C: Clock, P: TokenProvider> Tokens<'_, C, P> {
 /// distinct so the diagnostic names the real cause, and the match is
 /// exhaustive so a new [`AuthError`] cannot be folded into "access denied" by
 /// accident.
-fn fetch_failure(error: &AuthError) -> FetchFailure {
+const fn fetch_failure(error: &AuthError) -> FetchFailure {
     match error {
         AuthError::Deferred(reason) => FetchFailure::Deferred(*reason),
         AuthError::Unavailable => FetchFailure::Transient,

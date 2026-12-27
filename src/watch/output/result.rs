@@ -150,7 +150,10 @@ impl TargetSection {
                 url,
                 run_id: run.run_id.to_string(),
                 attempt: snapshot.attempt,
-                state: snapshot.checks.first().map(|run| run.state.as_str()),
+                state: snapshot
+                    .checks
+                    .first()
+                    .map(|evidence| evidence.state.as_str()),
                 head_sha,
             },
         }

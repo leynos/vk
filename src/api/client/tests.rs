@@ -113,7 +113,7 @@ fn payload_for(op_name: &str) -> Value {
 #[tokio::test]
 async fn run_payload_retries_missing_data() {
     let responses = vec![
-        "{}".to_string(),
+        "{}".to_owned(),
         serde_json::json!({"data": {"x": 1}}).to_string(),
     ];
     let TestClient { client, join, .. } = start_server(responses);
@@ -192,9 +192,9 @@ async fn run_payload_retains_status_when_response_body_times_out() {
     let requests = Arc::new(AtomicUsize::new(0));
     let server_requests = Arc::clone(&requests);
     let (address, server_task) = serve_loopback(move |_request| {
-        let requests = Arc::clone(&server_requests);
+        let counter = Arc::clone(&server_requests);
         async move {
-            requests.fetch_add(1, Ordering::SeqCst);
+            counter.fetch_add(1, Ordering::SeqCst);
             let delayed = futures::stream::once(async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"{}")))

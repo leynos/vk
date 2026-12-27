@@ -46,17 +46,17 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
 
 /// Verify the API owner URL against the repository and comment family.
 fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
-    let owner_url = if reference.kind == CommentKind::Issue {
+    let owner_field = if reference.kind == CommentKind::Issue {
         "issue_url"
     } else {
         "pull_request_url"
     };
     let owner = value
-        .get(owner_url)
+        .get(owner_field)
         .and_then(Value::as_str)
         .ok_or_else(|| Failure::target("target_mismatch"))?;
-    let owner = url::Url::parse(owner).map_err(|_| Failure::target("target_mismatch"))?;
-    if !is_github_api_url(&owner) {
+    let owner_url = url::Url::parse(owner).map_err(|_| Failure::target("target_mismatch"))?;
+    if !is_github_api_url(&owner_url) {
         return Err(Failure::target("target_mismatch"));
     }
     let expected = if reference.kind == CommentKind::Issue {
@@ -64,7 +64,7 @@ fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
     } else {
         "pulls"
     };
-    let path = owner
+    let path = owner_url
         .path_segments()
         .ok_or_else(|| Failure::target("target_mismatch"))?
         .collect::<Vec<_>>();

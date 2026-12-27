@@ -87,11 +87,17 @@ impl Model {
         match action {
             Action::Answer(check) => {
                 let snapshot = snapshot(HEAD, std::slice::from_ref(check));
-                ticket.map(|ticket| Input::Snapshot { ticket, snapshot })
+                ticket.map(|read_ticket| Input::Snapshot {
+                    ticket: read_ticket,
+                    snapshot,
+                })
             }
             Action::Fail => {
                 let failure = FetchFailure::Transient;
-                ticket.map(|ticket| Input::FetchFailed { ticket, failure })
+                ticket.map(|failed_ticket| Input::FetchFailed {
+                    ticket: failed_ticket,
+                    failure,
+                })
             }
             Action::Tick => Some(Input::TickElapsed),
             Action::Stream(signal) => Some(Input::Stream(*signal)),
@@ -243,18 +249,18 @@ fn an_overtaken_first_read_binds_and_reports_nothing() {
         !reports_a_read(&effects) && reads(&effects),
         "an overtaken read is discarded and repeated at once: {effects:?}"
     );
-    let (ticket, _) = fetched(&effects);
-    let effects = state.step(Input::Snapshot {
-        ticket,
+    let (next_ticket, _) = fetched(&effects);
+    let reply_effects = state.step(Input::Snapshot {
+        ticket: next_ticket,
         snapshot: snapshot(HEAD, &[CheckState::Pending]),
     });
     assert!(
-        finished(&effects).is_none()
-            && effects.contains(&Effect::Report(Progress::Pinned {
+        finished(&reply_effects).is_none()
+            && reply_effects.contains(&Effect::Report(Progress::Pinned {
                 head_sha: HEAD.to_owned(),
                 attempt: None,
             })),
-        "the fresh read, not the overtaken one, pins the head: {effects:?}"
+        "the fresh read, not the overtaken one, pins the head: {reply_effects:?}"
     );
 }
 
@@ -266,11 +272,11 @@ fn an_overtaken_read_of_another_head_does_not_end_a_pinned_watch() {
         ticket,
         snapshot: snapshot(HEAD, &[CheckState::Pending]),
     });
-    let (ticket, _) = fetched(&state.step(Input::TickElapsed));
+    let (poll_ticket, _) = fetched(&state.step(Input::TickElapsed));
     state.step(Input::Stream(StreamSignal::Hint));
 
     let effects = state.step(Input::Snapshot {
-        ticket,
+        ticket: poll_ticket,
         snapshot: snapshot(OTHER_HEAD, &[CheckState::Pending]),
     });
     assert!(

@@ -81,9 +81,9 @@ fn environment_value_overrides_the_selected_file() {
         "selected.toml",
         "[cmds.pr]\nshow_outdated = true\n",
     ));
-    let env = Arc::new((*env).clone().with_var("VK_CMDS_PR_SHOW_OUTDATED", "false"));
+    let command_env = Arc::new((*env).clone().with_var("VK_CMDS_PR_SHOW_OUTDATED", "false"));
 
-    let merged = load_pr(env, Some(&path)).expect("load merged subcommand values");
+    let merged = load_pr(command_env, Some(&path)).expect("load merged subcommand values");
 
     assert!(
         !merged.show_outdated,
@@ -156,9 +156,9 @@ fn selected_extends_chain_appends_vectors() {
 fn selected_file_without_a_subcommand_section_uses_environment_values() {
     let (_dir, env, path) =
         sandbox_with(&TestFile::new("selected.toml", "repo = \"owner/repo\"\n"));
-    let env = Arc::new((*env).clone().with_var("VK_CMDS_PR_REFERENCE", "from-env"));
+    let command_env = Arc::new((*env).clone().with_var("VK_CMDS_PR_REFERENCE", "from-env"));
 
-    let merged = load_pr(env, Some(&path)).expect("load environment subcommand value");
+    let merged = load_pr(command_env, Some(&path)).expect("load environment subcommand value");
 
     assert_eq!(
         merged.reference.as_deref(),
@@ -173,11 +173,12 @@ fn environment_selector_names_the_selected_file() {
         "selected.toml",
         "[cmds.pr]\nshow_outdated = true\n",
     ));
-    let env = Arc::new((*env).clone().with_var("VK_CONFIG_PATH", &path));
+    let selected_env = Arc::new((*env).clone().with_var("VK_CONFIG_PATH", &path));
 
-    let selected = selected_config_path_with_env(None, env.as_ref())
+    let selected = selected_config_path_with_env(None, selected_env.as_ref())
         .expect("resolve the environment selector");
-    let merged = load_pr(env, selected.as_deref()).expect("load the environment-selected file");
+    let merged =
+        load_pr(selected_env, selected.as_deref()).expect("load the environment-selected file");
 
     assert_eq!(selected.as_deref(), Some(path.as_path()));
     assert!(

@@ -36,8 +36,8 @@ async fn repository_in(dir: &Path) -> io::Result<Option<String>> {
     let Some(path) = git(dir, Query::FetchPath).await? else {
         return Ok(None);
     };
-    let path = dir.join(path);
-    let upstream = tokio::task::spawn_blocking(move || fetch_head(&path)).await??;
+    let absolute_path = dir.join(path);
+    let upstream = tokio::task::spawn_blocking(move || fetch_head(&absolute_path)).await??;
     let repo = match upstream {
         Some(repo) => Some(repo),
         None => git(dir, Query::Origin)
@@ -45,7 +45,7 @@ async fn repository_in(dir: &Path) -> io::Result<Option<String>> {
             .as_deref()
             .and_then(remote_repository),
     };
-    Ok(repo.map(|repo| format!("{}/{}", repo.owner, repo.name)))
+    Ok(repo.map(|resolved_repo| format!("{}/{}", resolved_repo.owner, resolved_repo.name)))
 }
 
 /// Only absence or a complete file without a matching remote permits fallback.
@@ -105,7 +105,7 @@ enum Query {
 
 impl Query {
     /// A fixed argument vector keeps reference text out of Git invocations.
-    fn args(self) -> [&'static str; 3] {
+    const fn args(self) -> [&'static str; 3] {
         match self {
             Self::FetchPath => ["rev-parse", "--git-path", "FETCH_HEAD"],
             Self::Origin => ["remote", "get-url", "origin"],

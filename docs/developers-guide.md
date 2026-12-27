@@ -50,6 +50,20 @@ installs it through the shared `install-whitaker` action, pinned to a revision
 concordat QG-002 approves, in the `build-test` job. The feature-gated job runs
 `make lint-clippy` alone, so the suite runs once per pull request.
 
+The package lint tables follow the Netsuke baseline, retaining the stricter
+private documentation and unexpected configuration checks. Cargo recognises the
+declared features and target conditions. The additional tool conditions are
+`kani` and `dylint_lib`. Netsuke's runtime condition does not apply to VK.
+
+Keep nested modules in `mod.rs` and give transformed values distinct names. The
+synchronous review path fixture no longer needs an unused async exemption. The
+generated mocks compile without the former reference-to-option exemption.
+Recheck both with `make lint-clippy`. Test assertions may use `expect` with a
+diagnostic. Fallible fixtures propagate their setup errors. A test that must
+also assert a contract can document that distinction with an item-level
+`panic_in_result_fn` expectation. A misplaced expectation on a parameterized
+`rstest` wrapper fails the same lint gate as an unfulfilled expectation.
+
 Cognitive complexity is not gated by Clippy. Clippy's `cognitive_complexity`
 scores code after macro expansion, so it counts branching a macro generated, and
 `clippy.toml` does not set `cognitive-complexity-threshold`. Whitaker's
@@ -110,6 +124,14 @@ To debug, set `CARGO_PROFILE_DEV_DEBUG=true`; to rebuild incrementally, set
 `[unstable] embed-metadata = false`, the native Cargo key for nightlies from
 2026-07-31.
 
+Netsuke and VK both deny `expect_used` and set `allow-expect-in-tests` to
+`true`. This lets an assertion explain the failed expectation, as specified in
+`AGENTS.md`. To reproduce the distinction, temporarily set the option to
+`false` and run `make lint-clippy`. Clippy then reports diagnostic assertions
+in test bodies as well. Restore the option before committing. Clippy also
+classifies modules gated by `cfg(test)` as test code, so review fixture setup
+there explicitly. Propagate fallible setup with `?` even inside those modules.
+
 ## Test expectations
 
 Add or update tests whenever behaviour changes. Use the smallest test layer
@@ -140,16 +162,16 @@ test that states the behaviour.
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in
-`src/auth.rs` and `locale_is_utf8` in `src/commands.rs`). Pin a working
+`src/auth.rs` and `locale_is_utf8` in `src/commands/mod.rs`). Pin a working
 directory with `MapEnv::with_current_dir`. Tests that exercise the binary end
 to end set variables on the child with `Command::env`.
 
 ## Configuration development
 
-CLI and configuration structures live in [src/cli_args.rs](../src/cli_args.rs).
-Global configuration loading lives in
-[src/config_loader.rs](../src/config_loader.rs), which preserves configuration
-discovery inputs before subcommand parsing.
+CLI and configuration structures live in
+[src/cli_args/mod.rs](../src/cli_args/mod.rs). Global configuration loading
+lives in [src/config_loader/mod.rs](../src/config_loader/mod.rs), which
+preserves configuration discovery inputs before subcommand parsing.
 
 When adding a user-facing option:
 
@@ -173,7 +195,7 @@ Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
 `VK_CONFIG_PATH` unset or empty to use automatic discovery; an empty
 `--config-path=` is rejected because the option requires a non-empty path.
-`src/config_loader.rs` preserves the generated `--config-path` argument and
+`src/config_loader/mod.rs` preserves the generated `--config-path` argument and
 filters the empty CLI flatten group, while `ortho_config` v0.12.0 owns the
 required-candidate and path-anchoring rules. The outer `Cli` in `src/main.rs`
 exposes the hidden, global `--config-path` option so the selector is reachable
@@ -216,12 +238,12 @@ developer document.
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
-reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
+reaches files through `src/fs_access/mod.rs` (`create_file`, `read_to_string`,
 `open_file`, `read_private_file`, and `open_owned_dir`). The `open_file` helper
 opens through the parent capability and rejects non-regular files. On Unix it
 uses non-blocking and no-controlling-terminal flags. The reply body reader in
-`src/reply/entry.rs` and the `FETCH_HEAD` reader in
-`src/reply/entry/discovery.rs` use `open_file`. The host configuration and
+`src/reply/entry/mod.rs` and the `FETCH_HEAD` reader in
+`src/reply/entry/discovery/mod.rs` use `open_file`. The host configuration and
 token reader uses `read_private_file`. Other permitted callers are the GraphQL
 client's transcript writer, the `FETCH_HEAD` reader in `ref_parser/git.rs`, the
 `vk watch` key loader in `watch/auth/local_key.rs`, and the quota ledger in
@@ -400,9 +422,9 @@ file with mode `0600` before loading it.
 
 ### Agent context
 
-`src/agent_context.rs` assembles the document `vk context` writes. Inputs come
-from the built `clap` command, and behaviour, renderer, and output claims from
-the `OrthoConfigDocs` metadata of each argument struct, carried into
+`src/agent_context/mod.rs` assembles the document `vk context` writes. Inputs
+come from the built `clap` command, and behaviour, renderer, and output claims
+from the `OrthoConfigDocs` metadata of each argument struct, carried into
 `ortho_config::agent_context` types through their shared serialized form.
 `declarations()` pairs each command with its metadata, its examples, and the
 defaults it applies to options the grammar leaves absent until configuration is
@@ -871,7 +893,7 @@ added, renamed, or removed.
 
 ## Maintaining comment replies
 
-The binary routes `Commands::Reply` through `src/reply/entry.rs` before
+The binary routes `Commands::Reply` through `src/reply/entry/mod.rs` before
 personal authentication. Keep body sources, the reference, the tracking ID,
 preview selection and `--posting-credential` on the command line. Only ordinary
 preferences enter the subcommand merge. The checked host file independently

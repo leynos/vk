@@ -67,13 +67,11 @@ fn print_reviews_formats_authors_and_states() {
 }
 
 #[rstest]
-#[case(Some("bob"), "bob", "CHANGES_REQUESTED")]
-#[case(None, "(unknown)", "APPROVED")]
-fn write_review_formats_banner(
-    #[case] login: Option<&str>,
-    #[case] expected_login: &str,
-    #[case] state: &str,
-) {
+#[case(Some("bob"))]
+#[case(None)]
+fn write_review_formats_banner(#[case] login: Option<&str>) {
+    let state = login.map_or("APPROVED", |_| "CHANGES_REQUESTED");
+    let expected_login = login.unwrap_or("(unknown)");
     let review = PullRequestReview {
         body: "Nice".into(),
         submitted_at: Some(Utc::now()),
@@ -144,7 +142,7 @@ fn write_comment_body_collapses_details() {
 #[case("a\n\n\n\nb", "a\n\nb")]
 #[case("a\n\n\nb\n\n\nc", "a\n\nb\n\nc")]
 fn collapse_excessive_newlines_handles_edge_cases(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(collapse_excessive_newlines(input.to_string()), expected);
+    assert_eq!(collapse_excessive_newlines(input.to_owned()), expected);
 }
 
 #[test]

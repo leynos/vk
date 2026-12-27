@@ -204,14 +204,18 @@ fn execute(
     let output = runtime.block_on(runtime.spawn_blocking(move || command.output()))??;
     server.abort();
     drop(runtime);
-    let record = Arc::into_inner(record)
+    let recorded = Arc::into_inner(record)
         .ok_or_else(|| io::Error::other("HTTP worker still active"))?
         .into_inner()
         .map_err(|_| io::Error::other("request log poisoned"))?;
-    Ok((output, record))
+    Ok((output, recorded))
 }
 
 /// Decode exactly one JSON document on the correct stream.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 fn decode(output: Output, record: Record, redirected: bool) -> io::Result<Outcome> {
     let code = output
         .status

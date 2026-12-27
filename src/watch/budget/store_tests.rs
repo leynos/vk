@@ -19,8 +19,8 @@ fn state_home() -> TempDir {
 
 /// A store whose state home is `home`.
 fn store_in(home: &Path) -> LedgerStore {
-    let home = home.to_str().expect("temporary path is UTF-8");
-    LedgerStore::locate(&MapEnv::new().with_var("XDG_STATE_HOME", home))
+    let home_text = home.to_str().expect("temporary path is UTF-8");
+    LedgerStore::locate(&MapEnv::new().with_var("XDG_STATE_HOME", home_text))
 }
 
 /// The `vk` state directory under `home`, created if need be.
@@ -210,8 +210,8 @@ fn concurrent_updates_are_not_lost(state_home: TempDir) {
     record(&store_in(&path), "bucket", 0).expect("write");
     let workers: Vec<_> = (0..4)
         .map(|_| {
-            let path = path.clone();
-            std::thread::spawn(move || increment_batch(&store_in(&path)))
+            let worker_path = path.clone();
+            std::thread::spawn(move || increment_batch(&store_in(&worker_path)))
         })
         .collect();
     for worker in workers {

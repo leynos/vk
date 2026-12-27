@@ -43,12 +43,11 @@ fn only_job(workflow: &Workflow) -> &Job {
     RunnerSelection::Group { group: Some("g".into()), labels: vec!["paid".into()] }
 )]
 #[case::delegated("    uses: ./.github/workflows/y.yml\n", RunnerSelection::Delegated)]
-fn every_runner_form_is_read(
-    #[case] body: &str,
-    #[case] expected: RunnerSelection,
-) -> Result<(), WorkflowError> {
-    assert_eq!(only_job(&workflow("push", "j", body)?).runs_on, expected);
-    Ok(())
+fn every_runner_form_is_read(#[case] body: &str, #[case] expected: RunnerSelection) {
+    assert_eq!(
+        only_job(&workflow("push", "j", body).expect("prepare the test fixture")).runs_on,
+        expected
+    );
 }
 
 #[test]
@@ -60,13 +59,13 @@ fn a_runs_on_of_no_accepted_shape_is_an_error() {
 }
 
 #[test]
-fn a_paid_label_in_a_sequence_is_in_use() -> Result<(), WorkflowError> {
-    let workflows = [workflow("push", "j", "    runs-on: [self-hosted, paid]\n")?];
+fn a_paid_label_in_a_sequence_is_in_use() {
+    let workflows = [workflow("push", "j", "    runs-on: [self-hosted, paid]\n")
+        .expect("prepare the test fixture")];
     assert_eq!(
         labels_in_use(&workflows),
         BTreeSet::from(["self-hosted".to_owned(), "paid".to_owned()])
     );
-    Ok(())
 }
 
 #[rstest]
@@ -105,72 +104,68 @@ fn a_paid_label_in_a_sequence_is_in_use() -> Result<(), WorkflowError> {
     ),
     false
 )]
-fn a_pull_request_lane_must_fall_back_for_a_fork(
-    #[case] runs_on: &str,
-    #[case] is_valid: bool,
-) -> Result<(), WorkflowError> {
+fn a_pull_request_lane_must_fall_back_for_a_fork(#[case] runs_on: &str, #[case] is_valid: bool) {
     let lane = workflow(
         "pull_request",
         "j",
         &format!("    runs-on: \"{runs_on}\"\n"),
-    )?;
+    )
+    .expect("prepare the test fixture");
     assert_eq!(fork_fallback_fault(only_job(&lane)).is_none(), is_valid);
-    Ok(())
 }
 
 #[test]
-fn a_hosted_label_inside_a_runner_group_is_not_hosted() -> Result<(), WorkflowError> {
+fn a_hosted_label_inside_a_runner_group_is_not_hosted() {
     // The group can hold any runner, so a pull-request lane that names one
     // still owes the fork fallback, and an API-bound lane may not use it.
     let grouped = workflow(
         "pull_request",
         "j",
         "    runs-on: {group: shared, labels: ubuntu-latest}\n",
-    )?;
+    )
+    .expect("prepare the test fixture");
     assert!(fork_fallback_fault(only_job(&grouped)).is_some());
-    let plain = workflow("pull_request", "j", "    runs-on: ubuntu-latest\n")?;
+    let plain = workflow("pull_request", "j", "    runs-on: ubuntu-latest\n")
+        .expect("prepare the test fixture");
     assert!(fork_fallback_fault(only_job(&plain)).is_none());
-    Ok(())
 }
 
 #[test]
-fn a_trunk_lane_reverted_to_a_hosted_runner_is_refused() -> Result<(), WorkflowError> {
-    let hosted = [workflow("push", "build", "    runs-on: ubuntu-latest\n")?];
-    let paid = [workflow(
-        "push",
-        "build",
-        "    runs-on: ubicloud-standard-2\n",
-    )?];
+fn a_trunk_lane_reverted_to_a_hosted_runner_is_refused() {
+    let hosted = [workflow("push", "build", "    runs-on: ubuntu-latest\n")
+        .expect("prepare the test fixture")];
+    let paid = [
+        workflow("push", "build", "    runs-on: ubicloud-standard-2\n")
+            .expect("prepare the test fixture"),
+    ];
     assert_eq!(trunk_faults(&hosted).1.len(), 1);
     assert_eq!(trunk_faults(&paid), (1, Vec::new()));
-    Ok(())
 }
 
 #[test]
-fn a_trunk_lane_naming_only_a_runner_group_is_refused() -> Result<(), WorkflowError> {
+fn a_trunk_lane_naming_only_a_runner_group_is_refused() {
     // Valid syntax that names a runner without naming its label: the group
     // could reach any runner, so it does not prove the paid one.
-    let group_only = [workflow(
-        "push",
-        "build",
-        "    runs-on: {group: arbitrary-runners}\n",
-    )?];
+    let group_only = [
+        workflow("push", "build", "    runs-on: {group: arbitrary-runners}\n")
+            .expect("prepare the test fixture"),
+    ];
     assert_eq!(trunk_faults(&group_only).1.len(), 1);
     assert_eq!(labels_in_use(&group_only), BTreeSet::new());
-    Ok(())
 }
 
 #[test]
-fn a_paid_lane_without_measured_bounds_is_refused() -> Result<(), WorkflowError> {
+fn a_paid_lane_without_measured_bounds_is_refused() {
     let unknown = workflow(
         "push",
         "novel",
         "    runs-on: ubicloud-standard-2\n    timeout-minutes: 10\n",
-    )?;
-    let unbounded = workflow("push", "build", "    runs-on: ubicloud-standard-2\n")?;
+    )
+    .expect("prepare the test fixture");
+    let unbounded = workflow("push", "build", "    runs-on: ubicloud-standard-2\n")
+        .expect("prepare the test fixture");
     assert!(ceiling_fault(only_job(&unknown)).is_some());
     assert!(ceiling_fault(only_job(&unbounded)).is_some());
-    Ok(())
 }
 
 /// A label a workflow might plausibly name, quote characters excluded, with

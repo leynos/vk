@@ -606,7 +606,7 @@ setting is `unknown_reply_credential` (both class 2). The selector is read from
 the original command-line arguments, never from merged preferences.
 
 The configuration file and each token file are opened through a `cap_std`
-directory capability on their parent, as `src/fs_access.rs` does for every
+directory capability on their parent, as `src/fs_access/mod.rs` does for every
 user-supplied path, and the checks are made on the open handle so that the file
 checked is the file read:
 
@@ -1690,8 +1690,8 @@ guide describes the command as supported.
 
 [^2]: VK at the inspected revision:
     [`src/main.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/main.rs),
-    [`src/cli_args.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/cli_args.rs),
-    [`src/commands.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/commands.rs),
+    [`src/cli_args/mod.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/cli_args/mod.rs),
+    [`src/commands/mod.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/commands/mod.rs),
     [`src/ref_parser/`](https://github.com/leynos/vk/tree/101744e6d1146933c913cac2c4f8311f814cc4ac/src/ref_parser),
     [`src/resolve/rest.rs`](https://github.com/leynos/vk/blob/101744e6d1146933c913cac2c4f8311f814cc4ac/src/resolve/rest.rs),
     and

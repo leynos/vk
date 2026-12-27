@@ -10,7 +10,7 @@ use rstest::rstest;
 fn locale_env(lc_all: Option<&str>, lc_ctype: Option<&str>, lang: Option<&str>) -> MapEnv {
     [("LC_ALL", lc_all), ("LC_CTYPE", lc_ctype), ("LANG", lang)]
         .into_iter()
-        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .filter_map(|(key, value)| value.map(|present_value| (key, present_value)))
         .fold(MapEnv::new(), |env, (key, value)| env.with_var(key, value))
 }
 
@@ -90,37 +90,41 @@ mod resolve_branch_and_repo_tests {
 
     /// Fixture for a repository on feature-branch with `FETCH_HEAD` only.
     #[fixture]
-    fn git_repo_on_feature_branch() -> ResolverFixture {
+    fn git_repo_on_feature_branch() -> std::io::Result<ResolverFixture> {
         let repo = GitRepoFixture::on_branch("feature-branch")
-            .and_then(|f| f.with_fetch_head(FETCH_HEAD_FALLBACK))
-            .expect("build FETCH_HEAD-only fixture");
-        ResolverFixture::enter(repo)
+            .and_then(|f| f.with_fetch_head(FETCH_HEAD_FALLBACK))?;
+        Ok(ResolverFixture::enter(repo))
     }
 
     /// Fixture for a repo with origin remote pointing to a fork.
     #[fixture]
-    fn git_repo_with_fork_origin() -> ResolverFixture {
+    fn git_repo_with_fork_origin() -> std::io::Result<ResolverFixture> {
         let repo = GitRepoFixture::on_branch("feature-branch")
             .and_then(|f| f.with_fetch_head(FETCH_HEAD_UPSTREAM))
-            .and_then(|f| f.with_origin("https://github.com/fork-owner/repo.git"))
-            .expect("build fork-origin fixture");
-        ResolverFixture::enter(repo)
+            .and_then(|f| f.with_origin("https://github.com/fork-owner/repo.git"))?;
+        Ok(ResolverFixture::enter(repo))
     }
 
     /// Fixture for a fresh worktree: branch and origin set, but no
     /// `FETCH_HEAD` yet. Mirrors a `git worktree add` target before any
     /// `git fetch` has run inside it.
     #[fixture]
-    fn git_repo_with_origin_only() -> ResolverFixture {
+    fn git_repo_with_origin_only() -> std::io::Result<ResolverFixture> {
         let repo = GitRepoFixture::on_branch("feature-branch")
-            .and_then(|f| f.with_origin("https://github.com/leynos/chutoro.git"))
-            .expect("build origin-only fixture");
-        ResolverFixture::enter(repo)
+            .and_then(|f| f.with_origin("https://github.com/leynos/chutoro.git"))?;
+        Ok(ResolverFixture::enter(repo))
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Setup propagates errors and test assertions report mismatches"
+    )]
     #[rstest]
-    fn returns_repo_from_default_repo_when_provided(git_repo_on_feature_branch: ResolverFixture) {
-        let result = git_repo_on_feature_branch.resolve(Some("owner/repo"));
+    fn returns_repo_from_default_repo_when_provided(
+        git_repo_on_feature_branch: std::io::Result<ResolverFixture>,
+    ) -> std::io::Result<()> {
+        let prepared = git_repo_on_feature_branch?;
+        let result = prepared.resolve(Some("owner/repo"));
         let ctx = result.expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "owner", "should use provided repo owner");
         assert_eq!(ctx.repo.name, "repo", "should use provided repo name");
@@ -129,11 +133,19 @@ mod resolve_branch_and_repo_tests {
             "should detect branch from git"
         );
         assert!(ctx.head_owner.is_none(), "no origin remote configured");
+        Ok(())
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Setup propagates errors and test assertions report mismatches"
+    )]
     #[rstest]
-    fn falls_back_to_fetch_head_when_no_default_repo(git_repo_on_feature_branch: ResolverFixture) {
-        let result = git_repo_on_feature_branch.resolve(None);
+    fn falls_back_to_fetch_head_when_no_default_repo(
+        git_repo_on_feature_branch: std::io::Result<ResolverFixture>,
+    ) -> std::io::Result<()> {
+        let prepared = git_repo_on_feature_branch?;
+        let result = prepared.resolve(None);
         let ctx = result.expect("should resolve successfully");
         assert_eq!(
             ctx.repo.owner, "fallback",
@@ -144,11 +156,19 @@ mod resolve_branch_and_repo_tests {
             ctx.branch, "feature-branch",
             "should detect branch from git"
         );
+        Ok(())
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Setup propagates errors and test assertions report mismatches"
+    )]
     #[rstest]
-    fn extracts_head_owner_from_origin_remote(git_repo_with_fork_origin: ResolverFixture) {
-        let result = git_repo_with_fork_origin.resolve(Some("upstream/repo"));
+    fn extracts_head_owner_from_origin_remote(
+        git_repo_with_fork_origin: std::io::Result<ResolverFixture>,
+    ) -> std::io::Result<()> {
+        let prepared = git_repo_with_fork_origin?;
+        let result = prepared.resolve(Some("upstream/repo"));
         let ctx = result.expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "upstream", "target repo from --repo flag");
         assert_eq!(ctx.repo.name, "repo", "target repo name");
@@ -158,17 +178,21 @@ mod resolve_branch_and_repo_tests {
             Some("fork-owner"),
             "head owner from origin remote"
         );
+        Ok(())
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Setup propagates errors and test assertions report mismatches"
+    )]
     #[rstest]
     fn prefers_fetch_head_over_origin_when_both_present(
-        git_repo_with_fork_origin: ResolverFixture,
-    ) {
+        git_repo_with_fork_origin: std::io::Result<ResolverFixture>,
+    ) -> std::io::Result<()> {
+        let prepared = git_repo_with_fork_origin?;
         // FETCH_HEAD identifies the upstream in a fork workflow, so it must
         // win over the user's `origin` remote.
-        let ctx = git_repo_with_fork_origin
-            .resolve(None)
-            .expect("should resolve successfully");
+        let ctx = prepared.resolve(None).expect("should resolve successfully");
         assert_eq!(ctx.repo.owner, "upstream", "FETCH_HEAD takes precedence");
         assert_eq!(ctx.repo.name, "repo");
         assert_eq!(
@@ -176,11 +200,19 @@ mod resolve_branch_and_repo_tests {
             Some("fork-owner"),
             "head owner still comes from origin"
         );
+        Ok(())
     }
 
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Setup propagates errors and test assertions report mismatches"
+    )]
     #[rstest]
-    fn falls_back_to_origin_when_fetch_head_missing(git_repo_with_origin_only: ResolverFixture) {
-        let ctx = git_repo_with_origin_only
+    fn falls_back_to_origin_when_fetch_head_missing(
+        git_repo_with_origin_only: std::io::Result<ResolverFixture>,
+    ) -> std::io::Result<()> {
+        let prepared = git_repo_with_origin_only?;
+        let ctx = prepared
             .resolve(None)
             .expect("origin must be used when FETCH_HEAD is absent");
         assert_eq!(ctx.repo.owner, "leynos", "origin owner");
@@ -191,6 +223,7 @@ mod resolve_branch_and_repo_tests {
             Some("leynos"),
             "head owner still derived from origin"
         );
+        Ok(())
     }
 }
 

@@ -81,7 +81,7 @@ impl RequestErrorContext {
     fn from_payload(payload: &Value) -> Self {
         let snip = payload_snippet(payload);
         let query = payload.get("query").and_then(Value::as_str).unwrap_or("");
-        let operation = operation_name(query).map_or_else(|| snippet(query, 64), str::to_string);
+        let operation = operation_name(query).map_or_else(|| snippet(query, 64), str::to_owned);
         Self {
             base: format!("operation {operation}; {snip}"),
         }
@@ -92,7 +92,7 @@ impl RequestErrorContext {
         // Disambiguate from `BodyExt::boxed`, which is also in scope.
         BoxedStr::boxed(status.map_or_else(
             || self.base.clone(),
-            |status| format!("{}; status {status}", self.base),
+            |status_code| format!("{}; status {status_code}", self.base),
         ))
     }
 }
@@ -157,12 +157,12 @@ impl Transport {
             endpoint,
             headers,
             payload,
-            operation: _,
             timeout,
+            ..
         } = request;
         let context = RequestErrorContext::from_payload(payload);
         let started_at = Instant::now();
-        let request = build_request(endpoint, headers, payload).map_err(|source| {
+        let prepared_request = build_request(endpoint, headers, payload).map_err(|source| {
             record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
             VkError::RequestContext {
                 context: context.with_status(None),
@@ -170,7 +170,7 @@ impl Transport {
             }
         })?;
 
-        let response = tokio::time::timeout(timeout, self.client.request(request))
+        let response = tokio::time::timeout(timeout, self.client.request(prepared_request))
             .await
             .map_err(|_| {
                 record_transport_attempt(
@@ -228,9 +228,12 @@ async fn collect_response_body(
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
     // fails, so only a collection error can surface above.
-    let body = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
+    let response_text = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
     record_transport_attempt(started_at, GraphQLAttemptOutcome::Response { status });
-    Ok(HttpResponse { status, body })
+    Ok(HttpResponse {
+        status,
+        body: response_text,
+    })
 }
 
 /// Reject an oversized advertised body before requesting its stream chunks.
@@ -272,7 +275,7 @@ fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
 }
 
 /// Returns whether an advertised or observed response size exceeds the limit.
-fn response_body_exceeds_limit(body_size: usize) -> bool {
+const fn response_body_exceeds_limit(body_size: usize) -> bool {
     body_size > MAX_RESPONSE_BODY_BYTES
 }
 

@@ -145,15 +145,15 @@ async fn rejects_invalid_pool_configuration_before_token_io(
     #[case] settings: &str,
     #[case] expected: &str,
 ) -> std::io::Result<()> {
-    let host = host?;
-    host.configure(settings)?;
-    let config = host.directory.path().join("vk/config.toml");
+    let fixture = host?;
+    fixture.configure(settings)?;
+    let config = fixture.directory.path().join("vk/config.toml");
     let selector = match expected {
         "unknown_reply_credential" => Some("missing"),
         _ => None,
     };
     let RecordedReader { paths, read } = recording_reader();
-    let error = load(&host.env, deadline(), selector, read)
+    let error = load(&fixture.env, deadline(), selector, read)
         .await
         .expect_err("invalid pool must fail closed");
     assert_eq!(error.code, expected, "wrong diagnostic for {settings}");
@@ -176,12 +176,12 @@ async fn rejects_invalid_pool_configuration_before_token_io(
 async fn oversized_pool_is_rejected_before_token_io(
     host: std::io::Result<Host>,
 ) -> std::io::Result<()> {
-    let host = host?;
+    let fixture = host?;
     let entries = vec!["'~/key'"; super::super::pool::MAX_ENTRIES + 1].join(", ");
-    configure_pool(&host, &format!("[{entries}]"))?;
-    let config = host.directory.path().join("vk/config.toml");
+    configure_pool(&fixture, &format!("[{entries}]"))?;
+    let config = fixture.directory.path().join("vk/config.toml");
     let RecordedReader { paths, read } = recording_reader();
-    let error = load(&host.env, deadline(), None, read)
+    let error = load(&fixture.env, deadline(), None, read)
         .await
         .expect_err("oversized pool must fail closed");
     assert_eq!(
@@ -206,11 +206,11 @@ async fn placeholder_requires_an_absolute_credentials_directory(
     #[case] value: Option<&str>,
     #[case] expected: &str,
 ) -> std::io::Result<()> {
-    let host = host?;
-    configure_pool(&host, "['${CREDENTIALS_DIRECTORY}/reply-reviewer-a']")?;
-    let mut env = host.env.clone();
+    let fixture = host?;
+    configure_pool(&fixture, "['${CREDENTIALS_DIRECTORY}/reply-reviewer-a']")?;
+    let mut env = fixture.env.clone();
     match value {
-        Some(value) => env.insert("CREDENTIALS_DIRECTORY", value),
+        Some(directory) => env.insert("CREDENTIALS_DIRECTORY", directory),
         None => env.remove("CREDENTIALS_DIRECTORY"),
     }
     let error = credentials(&env, None)
@@ -225,16 +225,16 @@ async fn placeholder_requires_an_absolute_credentials_directory(
 async fn expands_credentials_directory_and_selects_by_basename(
     host: std::io::Result<Host>,
 ) -> std::io::Result<()> {
-    let host = host?;
-    let secrets = host.directory.path().join("secrets");
-    host.write_file("secrets/reply-reviewer-a", "  synthetic-a\r\n")?;
-    host.write_file("secrets/reply-reviewer-b", "synthetic-b\n")?;
+    let fixture = host?;
+    let secrets = fixture.directory.path().join("secrets");
+    fixture.write_file("secrets/reply-reviewer-a", "  synthetic-a\r\n")?;
+    fixture.write_file("secrets/reply-reviewer-b", "synthetic-b\n")?;
     configure_pool(
-        &host,
+        &fixture,
         "['${CREDENTIALS_DIRECTORY}/./reply-reviewer-a', \
          '${CREDENTIALS_DIRECTORY}/reply-reviewer-b']",
     )?;
-    let env = host.env_with("CREDENTIALS_DIRECTORY", &secrets);
+    let env = fixture.env_with("CREDENTIALS_DIRECTORY", &secrets);
     let selected = credentials(&env, Some("reply-reviewer-b"))
         .await
         .expect("select the second pool entry");
@@ -284,9 +284,9 @@ async fn single_entry_pool_selects_without_or_with_matching_selector(
     #[case] selector: Option<&str>,
     #[case] expected: &str,
 ) -> std::io::Result<()> {
-    let host = host?;
-    configure_pool(&host, "['~/credential']")?;
-    let selected = credentials(&host.env, selector)
+    let fixture = host?;
+    configure_pool(&fixture, "['~/credential']")?;
+    let selected = credentials(&fixture.env, selector)
         .await
         .expect("one-entry pool uses its sole file");
     assert!(
@@ -301,12 +301,12 @@ async fn single_entry_pool_selects_without_or_with_matching_selector(
 async fn rejects_duplicate_paths_after_expansion(
     host: std::io::Result<Host>,
 ) -> std::io::Result<()> {
-    let host = host?;
+    let fixture = host?;
     configure_pool(
-        &host,
+        &fixture,
         "['~/credential', '${CREDENTIALS_DIRECTORY}/credential']",
     )?;
-    let env = host.env_with("CREDENTIALS_DIRECTORY", host.directory.path());
+    let env = fixture.env_with("CREDENTIALS_DIRECTORY", fixture.directory.path());
     let error = credentials(&env, None)
         .await
         .expect_err("duplicate resolved paths must fail");
@@ -327,12 +327,12 @@ async fn validates_unselected_pool_members(
     #[case] contents: Option<&str>,
     #[case] expected: &str,
 ) -> std::io::Result<()> {
-    let host = host?;
-    configure_pool(&host, "['~/credential', '~/second']")?;
-    if let Some(contents) = contents {
-        host.write_file("second", contents)?;
+    let fixture = host?;
+    configure_pool(&fixture, "['~/credential', '~/second']")?;
+    if let Some(text) = contents {
+        fixture.write_file("second", text)?;
     }
-    let error = credentials(&host.env, Some("credential"))
+    let error = credentials(&fixture.env, Some("credential"))
         .await
         .expect_err("every pool member must validate");
     assert_eq!(error.code, expected, "wrong unselected-member diagnostic");
@@ -346,11 +346,11 @@ async fn validates_unselected_pool_members(
 async fn rejects_unselected_permissive_pool_member(
     host: std::io::Result<Host>,
 ) -> std::io::Result<()> {
-    let host = host?;
-    configure_pool(&host, "['~/credential', '~/second']")?;
-    let second = host.write_file("second", "synthetic-second")?;
+    let fixture = host?;
+    configure_pool(&fixture, "['~/credential', '~/second']")?;
+    let second = fixture.write_file("second", "synthetic-second")?;
     crate::fs_access::set_mode(&second, 0o640)?;
-    let error = credentials(&host.env, Some("credential"))
+    let error = credentials(&fixture.env, Some("credential"))
         .await
         .expect_err("an exposed pool member must stop the command");
     assert_eq!(
@@ -366,10 +366,10 @@ async fn rejects_unselected_permissive_pool_member(
 async fn rejects_duplicate_trimmed_token_values(
     host: std::io::Result<Host>,
 ) -> std::io::Result<()> {
-    let host = host?;
-    configure_pool(&host, "['~/credential', '~/second']")?;
-    host.write_file("second", " synthetic \n")?;
-    let error = credentials(&host.env, Some("credential"))
+    let fixture = host?;
+    configure_pool(&fixture, "['~/credential', '~/second']")?;
+    fixture.write_file("second", " synthetic \n")?;
+    let error = credentials(&fixture.env, Some("credential"))
         .await
         .expect_err("duplicate token values must fail closed");
     assert_eq!(

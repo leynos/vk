@@ -23,7 +23,7 @@ async fn retry_client() -> TestClient {
         }}}}
     })
     .to_string();
-    let error = "{}".to_string();
+    let error = "{}".to_owned();
     let page2 = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
@@ -150,9 +150,13 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
     );
     join.shutdown().await;
 
-    let TestClient { client, join, .. } = start_server(vec![body]);
+    let TestClient {
+        client: active_client,
+        join: server_task,
+        ..
+    } = start_server(vec![body]);
     let unresolved_only = fetch_review_threads_with_options(
-        &client,
+        &active_client,
         &repo,
         1,
         FetchOptions {
@@ -171,7 +175,7 @@ async fn fetch_review_threads_with_options_can_include_resolved(repo: RepoInfo) 
         unresolved_only.first().is_some_and(|t| !t.is_resolved),
         "fetch review threads with options can include resolved"
     );
-    join.shutdown().await;
+    server_task.shutdown().await;
 }
 
 /// Script comment pages only for the threads that survive the outdated filter.

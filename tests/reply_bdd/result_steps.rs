@@ -36,8 +36,8 @@ pub(super) fn redacted_login(document: &Value, login: &str) -> Value {
 
 #[then("the preview contains the requested marker and no write")]
 fn preview(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(result.code, 0, "a valid preview must succeed");
     assert_eq!(
         result.record.routes,
@@ -83,8 +83,8 @@ fn preview(world: &RefCell<World>) {
 
 #[then("only the selected preferences affected the reply")]
 fn preferences(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert!(
         !result.redirected,
         "the selected origin and environment override must be ignored"
@@ -126,8 +126,8 @@ fn target_read(world: &RefCell<World>) {
 
 #[then("the missing target stopped the write without verification")]
 fn missing(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(
         result.record.routes,
         [
@@ -149,8 +149,8 @@ fn missing(world: &RefCell<World>) {
 
 #[then("the default file enabled JSON and an inline mention")]
 fn default_file(world: &RefCell<World>) {
-    let world = world.borrow();
-    let result = &world.result;
+    let scenario = world.borrow();
+    let result = &scenario.result;
     assert_eq!(
         result.document.get("kind"),
         Some(&json!("vk.reply.result")),

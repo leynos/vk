@@ -82,7 +82,7 @@ pub fn print_summary(summary: &[(String, usize)]) {
         if e.kind() == ErrorKind::BrokenPipe {
             return;
         }
-        eprintln!("Failed to write summary: {e}");
+        tracing::error!(error = %e, "Failed to write summary");
     }
 }
 

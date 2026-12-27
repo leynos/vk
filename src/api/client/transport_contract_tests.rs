@@ -31,27 +31,27 @@ impl CapturedRequest {
                 .expect("parse request JSON");
         Self {
             method: parts.method,
-            path: parts.uri.path().to_string(),
+            path: parts.uri.path().to_owned(),
             content_type: parts
                 .headers
                 .get("content-type")
                 .and_then(|value| value.to_str().ok())
-                .map(str::to_string),
+                .map(str::to_owned),
             user_agent: parts
                 .headers
                 .get("user-agent")
                 .and_then(|value| value.to_str().ok())
-                .map(str::to_string),
+                .map(str::to_owned),
             accept: parts
                 .headers
                 .get("accept")
                 .and_then(|value| value.to_str().ok())
-                .map(str::to_string),
+                .map(str::to_owned),
             authorization: parts
                 .headers
                 .get("authorization")
                 .and_then(|value| value.to_str().ok())
-                .map(str::to_string),
+                .map(str::to_owned),
             payload,
         }
     }
@@ -98,12 +98,12 @@ fn assert_graphql_request_contract(captured: &CapturedRequest) {
 #[tokio::test]
 async fn transport_posts_graphql_contract_to_the_endpoint_override() {
     let (capture_sender, capture_receiver) = oneshot::channel();
-    let capture_sender = Arc::new(Mutex::new(Some(capture_sender)));
+    let shared_capture = Arc::new(Mutex::new(Some(capture_sender)));
     let (address, server_task) = start_loopback_server(move |request| {
-        let capture_sender = Arc::clone(&capture_sender);
+        let request_capture = Arc::clone(&shared_capture);
         async move {
             let captured = CapturedRequest::from_request(request).await;
-            capture_sender
+            request_capture
                 .lock()
                 .expect("lock capture sender")
                 .take()

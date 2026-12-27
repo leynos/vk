@@ -67,7 +67,7 @@ fn page(comment_ids: Vec<u64>, end_cursor: Option<&str>, has_next: bool) -> Thre
 #[test]
 fn next_thread_cursor_finishes_without_a_next_page() {
     let page_info = ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
-        end_cursor: Some("unused".to_string()),
+        end_cursor: Some("unused".to_owned()),
         has_next_page: false,
     };
 
@@ -83,15 +83,15 @@ fn next_thread_cursor_finishes_without_a_next_page() {
         end_cursor: None,
         has_next_page: true,
     },
-    Some("previous".to_string()),
+    Some("previous".to_owned()),
     "missing endCursor with hasNextPage"
 )]
 #[case::repeated_cursor(
     ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
-        end_cursor: Some("previous".to_string()),
+        end_cursor: Some("previous".to_owned()),
         has_next_page: true,
     },
-    Some("previous".to_string()),
+    Some("previous".to_owned()),
     "non-progressing pagination (repeated endCursor)"
 )]
 fn next_thread_cursor_rejects_invalid_progress(

@@ -111,6 +111,6 @@ pub(super) fn action() -> impl Strategy<Value = Action> {
         1 => Just(Action::Deadline),
         1 => Just(Action::Cancel),
         24 => (addressee.clone(), any_snapshot()).prop_map(|(to, snap)| Action::Respond(to, snap)),
-        2 => (addressee, failure).prop_map(|(to, failure)| Action::Fail(to, failure)),
+        2 => (addressee, failure).prop_map(|(to, cause)| Action::Fail(to, cause)),
     ]
 }

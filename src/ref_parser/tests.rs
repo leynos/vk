@@ -6,15 +6,14 @@ use rstest::{fixture, rstest};
 
 /// rstest fixture for a repository on a feature branch.
 #[fixture]
-fn feature_branch_repo() -> GitRepoFixture {
+fn feature_branch_repo() -> std::io::Result<GitRepoFixture> {
     GitRepoFixture::from_head_text("ref: refs/heads/feature-branch\n")
-        .expect("init feature-branch fixture")
 }
 
 /// rstest fixture for a repository with detached HEAD.
 #[fixture]
-fn detached_head_repo() -> GitRepoFixture {
-    GitRepoFixture::detached().expect("init detached HEAD fixture")
+fn detached_head_repo() -> std::io::Result<GitRepoFixture> {
+    GitRepoFixture::detached()
 }
 
 #[test]
@@ -54,18 +53,21 @@ fn parse_url_plural_segment() {
 }
 
 #[test]
-fn repo_from_fetch_head_git_suffix() {
-    let fixture = GitRepoFixture::on_branch("main")
-        .and_then(|f| {
-            f.with_fetch_head(
-                "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/foo/bar.git",
-            )
-        })
-        .expect("build FETCH_HEAD fixture");
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup propagates errors and test assertions report mismatches"
+)]
+fn repo_from_fetch_head_git_suffix() -> std::io::Result<()> {
+    let fixture = GitRepoFixture::on_branch("main").and_then(|f| {
+        f.with_fetch_head(
+            "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/foo/bar.git",
+        )
+    })?;
 
     let repo = repo_from_fetch_head_impl(Some(fixture.path())).expect("repo from fetch head");
     assert_eq!(repo.owner, "foo", "repository owner");
     assert_eq!(repo.name, "bar", "repository name");
+    Ok(())
 }
 
 #[test]
@@ -149,21 +151,37 @@ fn parse_pr_thread_reference_rejects_bad_fragment(#[case] input: &str) {
     );
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup propagates errors and test assertions report mismatches"
+)]
 #[rstest]
-fn current_branch_parses_symbolic_ref(feature_branch_repo: GitRepoFixture) {
-    let branch = current_branch_impl(Some(feature_branch_repo.path())).expect("branch from HEAD");
+fn current_branch_parses_symbolic_ref(
+    feature_branch_repo: std::io::Result<GitRepoFixture>,
+) -> std::io::Result<()> {
+    let prepared = feature_branch_repo?;
+    let branch = current_branch_impl(Some(prepared.path())).expect("branch from HEAD");
     assert_eq!(
         branch, "feature-branch",
         "symbolic HEAD should name the feature branch"
     );
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup propagates errors and test assertions report mismatches"
+)]
 #[rstest]
-fn current_branch_returns_none_for_detached_head(detached_head_repo: GitRepoFixture) {
+fn current_branch_returns_none_for_detached_head(
+    detached_head_repo: std::io::Result<GitRepoFixture>,
+) -> std::io::Result<()> {
+    let prepared = detached_head_repo?;
     assert!(
-        current_branch_impl(Some(detached_head_repo.path())).is_none(),
+        current_branch_impl(Some(prepared.path())).is_none(),
         "current branch returns none for detached head"
     );
+    Ok(())
 }
 
 #[rstest]
@@ -208,24 +226,33 @@ fn parse_fragment_only_rejects_invalid_input(#[case] input: &str) {
 }
 
 #[test]
-fn repo_from_origin_extracts_owner_and_name() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup propagates errors and test assertions report mismatches"
+)]
+fn repo_from_origin_extracts_owner_and_name() -> std::io::Result<()> {
     let fixture = GitRepoFixture::on_branch("main")
-        .and_then(|f| f.with_origin("https://github.com/fork-owner/my-repo.git"))
-        .expect("build origin fixture");
+        .and_then(|f| f.with_origin("https://github.com/fork-owner/my-repo.git"))?;
 
     let repo = repo_from_origin_impl(Some(fixture.path())).expect("repo from origin");
     assert_eq!(repo.owner, "fork-owner", "repository owner");
     assert_eq!(repo.name, "my-repo", "repository name");
+    Ok(())
 }
 
 #[test]
-fn repo_from_origin_returns_none_without_remote() {
-    let fixture = GitRepoFixture::on_branch("main").expect("init main fixture");
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Setup propagates errors and test assertions report mismatches"
+)]
+fn repo_from_origin_returns_none_without_remote() -> std::io::Result<()> {
+    let fixture = GitRepoFixture::on_branch("main")?;
 
     assert!(
         repo_from_origin_impl(Some(fixture.path())).is_none(),
         "repo from origin returns none without remote"
     );
+    Ok(())
 }
 
 /// Resolve a bare number as `resource_type` with git run in the fixture's directory.
@@ -244,14 +271,13 @@ fn parse_bare_in(
 
 /// A fresh worktree where `git fetch` has not yet been run: no `FETCH_HEAD`,
 /// but `origin` is configured.
-fn origin_only_fixture() -> GitRepoFixture {
+fn origin_only_fixture() -> std::io::Result<GitRepoFixture> {
     GitRepoFixture::on_branch("feature-branch")
         .and_then(|f| f.with_origin("https://github.com/leynos/chutoro.git"))
-        .expect("build origin-only fixture")
 }
 
 /// A fork workflow: `origin` is the fork and `FETCH_HEAD` names the upstream.
-fn fork_and_upstream_fixture() -> GitRepoFixture {
+fn fork_and_upstream_fixture() -> std::io::Result<GitRepoFixture> {
     GitRepoFixture::on_branch("feature-branch")
         .and_then(|f| f.with_origin("https://github.com/fork/repo.git"))
         .and_then(|f| {
@@ -259,7 +285,6 @@ fn fork_and_upstream_fixture() -> GitRepoFixture {
                 "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/upstream/repo.git",
             )
         })
-        .expect("build fork-and-upstream fixture")
 }
 
 // Issue-number resolution shares the bare-number code path with PRs via
@@ -269,25 +294,35 @@ fn fork_and_upstream_fixture() -> GitRepoFixture {
 #[rstest]
 #[case::pull_request(ResourceType::PullRequest)]
 #[case::issue(ResourceType::Issues)]
-fn bare_number_falls_back_to_origin_without_fetch_head(#[case] resource_type: ResourceType) {
-    let fixture = origin_only_fixture();
+fn bare_number_falls_back_to_origin_without_fetch_head(
+    #[case] resource_type: ResourceType,
+) -> std::io::Result<()> {
+    let fixture = origin_only_fixture()?;
 
     let (repo, number) = parse_bare_in(&fixture, "17", resource_type)
         .expect("origin should resolve repo for a bare number");
-    assert_eq!(repo.owner, "leynos", "repository owner");
-    assert_eq!(repo.name, "chutoro", "repository name");
-    assert_eq!(number, 17, "reference number");
+    check_reference(&repo, number, ("leynos", "chutoro", 17));
+    Ok(())
 }
 
 #[rstest]
 #[case::pull_request(ResourceType::PullRequest)]
 #[case::issue(ResourceType::Issues)]
-fn bare_number_prefers_fetch_head_over_origin(#[case] resource_type: ResourceType) {
-    let fixture = fork_and_upstream_fixture();
+fn bare_number_prefers_fetch_head_over_origin(
+    #[case] resource_type: ResourceType,
+) -> std::io::Result<()> {
+    let fixture = fork_and_upstream_fixture()?;
 
-    let (repo, _) = parse_bare_in(&fixture, "3", resource_type).expect("FETCH_HEAD should win");
-    assert_eq!(repo.owner, "upstream", "repository owner");
-    assert_eq!(repo.name, "repo", "repository name");
+    let (repo, number) =
+        parse_bare_in(&fixture, "3", resource_type).expect("FETCH_HEAD should win");
+    check_reference(&repo, number, ("upstream", "repo", 3));
+    Ok(())
+}
+
+fn check_reference(repo: &RepoInfo, number: u64, (owner, name, expected): (&str, &str, u64)) {
+    assert_eq!(repo.owner, owner, "repository owner");
+    assert_eq!(repo.name, name, "repository name");
+    assert_eq!(number, expected, "reference number");
 }
 
 /// Environment variable that makes the re-executed test binary run the
@@ -301,21 +336,26 @@ const PUBLIC_ENTRY_POINTS_CHILD: &str = "VK_REF_PARSER_PUBLIC_ENTRY_POINTS_CHILD
 #[case::origin_fallback(origin_only_fixture(), "leynos")]
 #[case::fetch_head_precedence(fork_and_upstream_fixture(), "upstream")]
 fn public_entry_points_use_the_process_working_directory(
-    #[case] fixture: GitRepoFixture,
+    #[case] fixture: std::io::Result<GitRepoFixture>,
     #[case] expected_owner: &str,
-) {
+) -> std::io::Result<()> {
+    let prepared = fixture?;
     let test_name = format!(
         "{}::public_entry_points_child",
         module_path!()
             .split_once("::")
             .map_or(module_path!(), |(_, rest)| rest)
     );
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+    let output = std::process::Command::new(std::env::current_exe()?)
         .args(["--exact", &test_name, "--nocapture", "--test-threads=1"])
         .env(PUBLIC_ENTRY_POINTS_CHILD, expected_owner)
-        .current_dir(fixture.path())
-        .output()
-        .expect("spawn the child test process");
+        .current_dir(prepared.path())
+        .output()?;
+    check_child(&output);
+    Ok(())
+}
+
+fn check_child(output: &std::process::Output) {
     assert!(
         output.status.success(),
         "child failed: {}{}",
@@ -335,19 +375,20 @@ fn public_entry_points_child() {
     let Some(expected_owner) = std::env::var_os(PUBLIC_ENTRY_POINTS_CHILD) else {
         return;
     };
-    let expected_owner = expected_owner.to_string_lossy();
+    let owned_owner = expected_owner.to_string_lossy();
     let (pr_repo, pr_number) = parse_pr_reference("5", None).expect("PR number should resolve");
     let (issue_repo, issue_number) =
         parse_issue_reference("5", None).expect("issue number should resolve");
-    assert_eq!(pr_repo.owner, expected_owner, "public entry points child");
-    assert_eq!(
-        issue_repo.owner, expected_owner,
-        "public entry points child"
-    );
+    assert_eq!(pr_repo.owner, owned_owner, "public entry points child");
+    assert_eq!(issue_repo.owner, owned_owner, "public entry points child");
     assert_eq!(
         (pr_number, issue_number),
         (5, 5),
         "public entry points child"
     );
-    println!("public entry points resolved");
+    std::io::Write::write_all(
+        &mut std::io::stdout().lock(),
+        b"public entry points resolved\n",
+    )
+    .expect("report child assertions");
 }

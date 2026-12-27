@@ -84,9 +84,9 @@ where
     /// The policy last read, if it is for `base` and recent.
     fn remembered(&self, base: &Base) -> Option<Vec<Requirement>> {
         let known = self.known.borrow();
-        let known = known.as_ref()?;
-        let age = self.clock.elapsed().saturating_sub(known.read_at);
-        (known.base == *base && age < MAX_POLICY_AGE).then(|| known.requirements.clone())
+        let cached = known.as_ref()?;
+        let age = self.clock.elapsed().saturating_sub(cached.read_at);
+        (cached.base == *base && age < MAX_POLICY_AGE).then(|| cached.requirements.clone())
     }
 
     /// Read the policy for `base` from GitHub and remember it.

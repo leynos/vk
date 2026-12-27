@@ -26,6 +26,10 @@ use crate::reader::{Workflow, WorkflowError, steps};
 const MARKDOWNLINT_ACTION: &str =
     "DavidAnson/markdownlint-cli2-action@21c1be1b93ad9ed58fa840aacc3f279cde2a72ff";
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn markdown_is_linted_only_through_the_pinned_action(
     repository: Result<Vec<Workflow>, WorkflowError>,

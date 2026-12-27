@@ -128,9 +128,9 @@ impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
     /// The jobs read for `run` recently enough to show again.
     fn remembered(&self, run: &RunIdentity) -> Option<Vec<CheckRecord>> {
         let known = self.known.borrow();
-        let known = known.as_ref()?;
-        let age = self.clock.elapsed().saturating_sub(known.read_at);
-        (known.run == *run && age < JOBS_MAX_AGE).then(|| known.jobs.clone())
+        let cached = known.as_ref()?;
+        let age = self.clock.elapsed().saturating_sub(cached.read_at);
+        (cached.run == *run && age < JOBS_MAX_AGE).then(|| cached.jobs.clone())
     }
 
     /// The jobs of `run`, read again unless they are remembered.
@@ -211,8 +211,8 @@ impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
 fn decode<T: DeserializeOwned>(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<T, FetchFailure> {
-    let response = usable(response)?;
-    serde_json::from_slice(response.body()).map_err(|_| FetchFailure::Protocol)
+    let accepted = usable(response)?;
+    serde_json::from_slice(accepted.body()).map_err(|_| FetchFailure::Protocol)
 }
 
 /// Convert one job into a display record.

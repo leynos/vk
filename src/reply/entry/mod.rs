@@ -54,14 +54,16 @@ pub(crate) async fn run_reply(
         cancel: runtime::cancellation(cli_common::cancellation()),
         generate: Uuid::new_v4,
         streams: Streams::terminal(),
-        lookup: |env, deadline, now| Box::pin(host_config::lookup(env, deadline, now)),
+        lookup: |source_env, deadline, now| {
+            Box::pin(host_config::lookup(source_env, deadline, now))
+        },
         env,
     };
     let start = (effects.clock.now)();
     let selected = config_path.map(Path::to_path_buf);
     let load = move |args: &ReplyArgs| preferences(args, selected.as_deref());
     let early_json = cli.json;
-    let (cli, prefs) = match load_preferences(cli, start, &effects.cancel, load).await {
+    let (parsed_cli, prefs) = match load_preferences(cli, start, &effects.cancel, load).await {
         Ok(loaded) => loaded,
         Err(error) => return report(early_json, &error, &effects.streams.error),
     };
@@ -72,7 +74,7 @@ pub(crate) async fn run_reply(
     let trace = telemetry::start(prefs.json, env, telemetry::install);
     execute(
         Invocation {
-            cli,
+            cli: parsed_cli,
             prefs,
             global,
             generate: effects.generate,
