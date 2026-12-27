@@ -131,8 +131,8 @@ fn check_verdict(
         "INV-complete: partial evidence"
     );
     prop_assert_eq!(
-        Some(&snapshot.head_sha),
-        model.pinned.as_ref(),
+        Some(snapshot.head_sha.as_str()),
+        model.pinned.as_deref(),
         "INV-complete: wrong head"
     );
     let expected = match verdict {
@@ -173,7 +173,7 @@ fn check_revision(
     let is_moved = model
         .pinned
         .as_ref()
-        .is_some_and(|pinned| *pinned != delivered.head_sha);
+        .is_some_and(|pinned| pinned != delivered.head_sha.as_str());
     let reports_move = step
         .effects
         .iter()

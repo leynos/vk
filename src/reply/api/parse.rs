@@ -1,6 +1,7 @@
 //! Decode GitHub comments and validate their ownership.
 
 use super::super::{Comment, CommentKind, Failure, Reference};
+use crate::identifiers::{CommentId, ResourceNumber};
 use serde_json::Value;
 
 /// Convert GitHub fields into validated reply data.
@@ -8,6 +9,7 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
     let id = value
         .get("id")
         .and_then(Value::as_u64)
+        .and_then(CommentId::parse)
         .ok_or_else(|| Failure::target("target_unavailable"))?;
     let url =
         string_field(value, "html_url").ok_or_else(|| Failure::target("unexpected_target_url"))?;
@@ -26,9 +28,9 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
         .get("user")
         .ok_or_else(|| Failure::target("target_author_unmentionable"))?;
     let root_id = parse_root_id(value)?;
-    let author = string_field(user, "login").unwrap_or_default();
+    let author = super::super::core::Login::parse_author(user.get("login").and_then(Value::as_str));
     let author_type = author_kind(
-        &author,
+        author.as_str().unwrap_or_default(),
         user.get("type").and_then(Value::as_str).unwrap_or_default(),
     );
     Ok(Comment {
@@ -45,7 +47,7 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
 }
 
 /// Verify the API owner URL against the repository and comment family.
-fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
+fn owner_number(value: &Value, reference: &Reference) -> Result<ResourceNumber, Failure> {
     let owner_url = if reference.kind == CommentKind::Issue {
         "issue_url"
     } else {
@@ -71,14 +73,16 @@ fn owner_number(value: &Value, reference: &Reference) -> Result<u64, Failure> {
     let ["repos", repo_owner, repo_name, resource, number_text] = path.as_slice() else {
         return Err(Failure::target("target_mismatch"));
     };
-    if *resource != expected
-        || !format!("{repo_owner}/{repo_name}").eq_ignore_ascii_case(&reference.repository)
-    {
+    let owner_matches = crate::repo_slug::RepoSlug::new(*repo_owner, *repo_name)
+        .is_some_and(|repo| repo.eq_ignore_ascii_case(&reference.repository));
+    if *resource != expected || !owner_matches {
         return Err(Failure::target("target_mismatch"));
     }
     number_text
-        .parse()
-        .map_err(|_| Failure::target("target_mismatch"))
+        .parse::<u64>()
+        .ok()
+        .and_then(ResourceNumber::parse)
+        .ok_or_else(|| Failure::target("target_mismatch"))
 }
 
 /// Reject owner URLs outside GitHub's canonical API origin.
@@ -93,12 +97,12 @@ fn is_github_api_url(owner: &url::Url) -> bool {
 }
 
 /// Read a positive root identifier when the comment is a nested reply.
-fn parse_root_id(value: &Value) -> Result<Option<u64>, Failure> {
+fn parse_root_id(value: &Value) -> Result<Option<CommentId>, Failure> {
     Ok(match value.get("in_reply_to_id") {
         None | Some(Value::Null) => None,
         Some(raw) => Some(
             raw.as_u64()
-                .filter(|id| *id > 0)
+                .and_then(CommentId::parse)
                 .ok_or_else(|| Failure::target("target_mismatch"))?,
         ),
     })
@@ -122,7 +126,7 @@ pub(super) fn created_at(value: &Value) -> Result<String, Failure> {
 pub(crate) fn author_kind(login: &str, account_type: &str) -> crate::reply::core::AuthorKind {
     use crate::reply::core::AuthorKind;
     let bot = account_type == "Bot" || login.ends_with("[bot]");
-    let supported = matches!(account_type, "User" | "Bot") && login != "ghost";
+    let supported = matches!(account_type, "User" | "Bot") && !login.is_empty() && login != "ghost";
     match (supported, bot) {
         (true, true) => AuthorKind::Bot,
         (true, false) => AuthorKind::User,
@@ -133,9 +137,11 @@ pub(crate) fn author_kind(login: &str, account_type: &str) -> crate::reply::core
 
 #[cfg(test)]
 mod tests {
-    //! Server timestamp validation needed for response correlation.
+    //! GitHub response validation needed for safe composition and correlation.
 
-    use super::created_at;
+    use super::{created_at, parse_comment};
+    use crate::reply::core::Login;
+    use crate::reply::parse_reference;
     use rstest::rstest;
     use serde_json::{Value, json};
 
@@ -149,6 +155,35 @@ mod tests {
             created_at(&value).is_ok(),
             accepted,
             "a verified reply needs a usable GitHub creation time"
+        );
+    }
+
+    #[rstest]
+    #[case::omitted(json!({ "type": "User" }))]
+    #[case::null(json!({ "login": null, "type": "User" }))]
+    #[case::invalid(json!({ "login": "bad login", "type": "User" }))]
+    fn missing_or_invalid_author_is_explicit(#[case] user: Value) {
+        let reference = parse_reference(
+            "https://github.com/mona-cat_octo/tool/pull/12#issuecomment-42",
+            None.into(),
+        )
+        .expect("managed-user repository is valid");
+        let reply = json!({
+            "id": 42,
+            "html_url": "https://github.com/mona-cat_octo/tool/pull/12#issuecomment-42",
+            "issue_url": "https://api.github.com/repos/mona-cat_octo/tool/issues/12",
+            "user": user
+        });
+        let comment = parse_comment(&reply, &reference).expect("matching comment decodes");
+        assert_eq!(
+            comment.author,
+            Login::parse_author(None),
+            "unusable author must remain explicit"
+        );
+        assert_eq!(
+            comment.author_type,
+            crate::reply::core::AuthorKind::Unmentionable,
+            "a missing user login must not be classified as a mentionable user"
         );
     }
 }

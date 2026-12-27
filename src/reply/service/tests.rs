@@ -1,6 +1,7 @@
 //! Verify the domain workflow with injected effects and no runtime dependencies.
 
 use super::*;
+use crate::identifiers::{test_comment_id as cid, test_resource_number as rn};
 use std::{
     cell::Cell,
     future::Future,
@@ -29,7 +30,7 @@ struct PreviewApi {
 }
 
 impl ReplyApi for PreviewApi {
-    fn identity(&self) -> impl Future<Output = Result<String, Failure>> {
+    fn identity(&self) -> impl Future<Output = Result<crate::reply::core::Login, Failure>> {
         std::future::ready(Ok("writer".into()))
     }
     fn target(
@@ -38,8 +39,8 @@ impl ReplyApi for PreviewApi {
     ) -> impl Future<Output = Result<(Comment, Option<SystemTime>), Failure>> {
         std::future::ready(Ok((
             Comment {
-                id: 42,
-                number: 12,
+                id: cid(42),
+                number: rn(12),
                 url: "https://github.com/acme/tool/issues/12#issuecomment-42".into(),
                 author: self.author.into(),
                 author_id: Some(17),
@@ -54,7 +55,7 @@ impl ReplyApi for PreviewApi {
     fn list(
         &self,
         _: &Reference,
-        _: u64,
+        _: ResourceNumber,
         _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
@@ -82,7 +83,7 @@ impl ReplyApi for PreviewApi {
     fn read_back(
         &self,
         _: &Reference,
-        _: u64,
+        _: CommentId,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
         std::future::ready(Err(Failure::new("failed", "unexpected_read")))
     }
@@ -92,9 +93,9 @@ impl ReplyApi for PreviewApi {
 fn example_input(dry_run: bool, explicit_tracking_id: bool) -> RunInput {
     RunInput {
         reference: Reference {
-            repository: "acme/tool".into(),
-            number: Some(12),
-            comment_id: 42,
+            repository: crate::repo_slug::RepoSlug::parse("acme/tool").expect("valid repository"),
+            number: Some(rn(12)),
+            comment_id: cid(42),
             kind: CommentKind::Issue,
         },
         body: "Example".into(),
@@ -200,7 +201,7 @@ async fn existing_reply_skips_publication() {
         .await
         .expect("preview");
     api.existing = Some(Comment {
-        id: 99,
+        id: cid(99),
         author: "writer".into(),
         url: "https://github.com/acme/tool/issues/12#issuecomment-99".into(),
         body: preview.preview.expect("composed body"),
@@ -216,7 +217,7 @@ async fn existing_reply_skips_publication() {
     );
     assert_eq!(
         result.reply.expect("stored reply").comment.id,
-        99,
+        cid(99),
         "wrong existing reply"
     );
     assert_eq!(api.listings.get(), 1, "only replay needs the listing");

@@ -1,9 +1,8 @@
 //! Tests for reading a workflow run through REST.
 
-use std::time::Duration;
-
 use rstest::rstest;
 use serde_json::{Value, json};
+use std::time::Duration;
 
 use super::{JOBS_PER_PAGE, RunSnapshots};
 use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts};
@@ -18,6 +17,8 @@ use crate::watch::snapshot::{
 };
 use crate::watch::target::RunTarget;
 
+#[path = "run_tests/sha.rs"]
+mod sha;
 /// Commit the scripted run was started for.
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
@@ -43,8 +44,7 @@ async fn fetch_after(http: &FakeHttp, pauses: &[Duration]) -> Fetched {
     let clock = FakeClock::new();
     let provider = FakeProvider::issuing("ghs_renewed");
     let target = RunTarget {
-        owner: "octo".to_owned(),
-        repo: "widgets".to_owned(),
+        repository: crate::repo_slug::RepoSlug::new("octo", "widgets").expect("valid repository"),
         run_id: 42,
         attempt: None,
     };
@@ -369,32 +369,5 @@ async fn a_malformed_run_is_a_protocol_error(#[case] body: Value) {
         fetched.result,
         Err(FetchFailure::Protocol),
         "a run that cannot be decoded is never guessed at"
-    );
-}
-
-#[rstest]
-#[case::unchanged(run(1, "in_progress", None), Duration::from_secs(60), 3)]
-#[case::unchanged_for_long(run(1, "in_progress", None), Duration::from_secs(300), 4)]
-#[case::finished(run(1, "completed", Some("success")), Duration::from_secs(60), 4)]
-#[tokio::test]
-async fn jobs_are_read_again_only_when_the_run_changes_or_they_are_old(
-    #[case] second: Value,
-    #[case] pause: Duration,
-    #[case] requests: u32,
-) {
-    let http = FakeHttp::default();
-    let listed = [job("build", "in_progress", None)];
-    http.reply(200, &run(1, "in_progress", None))
-        .reply(200, &jobs(1, &listed))
-        .reply(200, &second)
-        .reply(200, &jobs(1, &listed));
-
-    let fetched = fetch_after(&http, &[Duration::ZERO, pause]).await;
-
-    let snapshot = fetched.result.expect("the run is read");
-    assert_eq!(
-        (fetched.rest_requests, snapshot.jobs.len()),
-        (requests, 1),
-        "an unchanged tick reads the run alone, and the jobs it shows are kept"
     );
 }

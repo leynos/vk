@@ -1,6 +1,9 @@
 //! Verify cancellation at the write boundary.
 
 use super::*;
+use crate::identifiers::{
+    CommentId, ResourceNumber, test_comment_id as cid, test_resource_number as rn,
+};
 use crate::reply::runtime;
 use proptest::prelude::*;
 use rstest::rstest;
@@ -99,7 +102,7 @@ struct MissingAnchor {
 }
 
 impl ReplyApi for MissingAnchor {
-    fn identity(&self) -> impl Future<Output = Result<String, Failure>> {
+    fn identity(&self) -> impl Future<Output = Result<crate::reply::core::Login, Failure>> {
         ready(Ok("writer".into()))
     }
     fn target(
@@ -111,7 +114,7 @@ impl ReplyApi for MissingAnchor {
     fn list(
         &self,
         _: &super::super::super::Reference,
-        _: u64,
+        _: ResourceNumber,
         _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
@@ -130,7 +133,7 @@ impl ReplyApi for MissingAnchor {
     fn read_back(
         &self,
         _: &super::super::super::Reference,
-        _: u64,
+        _: CommentId,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
         ready(Err(Failure::target("unexpected_read")))
     }
@@ -140,9 +143,9 @@ impl ReplyApi for MissingAnchor {
 fn recovery_input() -> RunInput {
     RunInput {
         reference: super::super::super::Reference {
-            repository: "acme/tool".into(),
-            number: Some(12),
-            comment_id: 42,
+            repository: crate::repo_slug::RepoSlug::parse("acme/tool").expect("valid repository"),
+            number: Some(rn(12)),
+            comment_id: cid(42),
             kind: CommentKind::Issue,
         },
         body: "Fixed.".into(),
@@ -291,8 +294,8 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
         .into_iter()
         .map(|(id, author, body, root_id)| ApiComment {
             comment: Comment {
-                id,
-                number: 12,
+                id: cid(id),
+                number: rn(12),
                 url: format!("https://github.com/acme/tool/pull/12#issuecomment-{id}"),
                 author: author.into(),
                 author_id: Some(19),
@@ -302,7 +305,7 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
                 } else {
                     CommentKind::Issue
                 },
-                root_id,
+                root_id: root_id.map(cid),
                 body: body.into(),
             },
             created_at: "2026-12-12T10:11:12Z".into(),
@@ -311,8 +314,8 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
     if include_original {
         comments.push(ApiComment {
             comment: Comment {
-                id: 99,
-                number: 12,
+                id: cid(99),
+                number: rn(12),
                 url: "https://github.com/acme/tool/pull/12#issuecomment-99".into(),
                 author: "writer".into(),
                 author_id: Some(17),
@@ -322,7 +325,7 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
                 } else {
                     CommentKind::Issue
                 },
-                root_id: root,
+                root_id: root.map(cid),
                 body: exact.into(),
             },
             created_at: "2026-12-12T10:11:12Z".into(),
@@ -334,8 +337,8 @@ fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
 /// Vary the target kind while keeping the caller's expected message fixed.
 fn intent_target(is_inline: bool) -> Comment {
     Comment {
-        id: 42,
-        number: 12,
+        id: cid(42),
+        number: rn(12),
         url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
         author: "mona".into(),
         author_id: Some(20),
@@ -345,7 +348,7 @@ fn intent_target(is_inline: bool) -> Comment {
         } else {
             CommentKind::Issue
         },
-        root_id: is_inline.then_some(41),
+        root_id: is_inline.then_some(cid(41)),
         body: String::new(),
     }
 }
@@ -361,7 +364,7 @@ proptest! {
         let target = intent_target(is_inline);
         let input = RunInput {
             reference: super::super::super::Reference {
-                repository: "acme/tool".into(), number: Some(12), comment_id: 42,
+                repository: crate::repo_slug::RepoSlug::parse("acme/tool").expect("valid repository"), number: Some(rn(12)), comment_id: cid(42),
                 kind: target.kind,
             },
             body: "Fixed.".into(), tracking_id: "abc".into(),
@@ -375,7 +378,7 @@ proptest! {
         };
         let mut ranked: Vec<_> = order.into_iter()
             .zip(candidates(is_inline, include_original))
-            .filter(|(_, candidate)| include_conflicts || candidate.comment.id == 99)
+            .filter(|(_, candidate)| include_conflicts || candidate.comment.id == cid(99))
             .collect();
         ranked.sort_by_key(|(rank, _)| *rank);
         let comments = ranked.into_iter().map(|(_, candidate)| candidate).collect();
@@ -383,7 +386,7 @@ proptest! {
         if include_original {
             let found = selection.expect("complete listing should succeed")
                 .expect("eligible original should win");
-            prop_assert_eq!(found.comment.id, 99, "echoes and copies cannot win");
+            prop_assert_eq!(found.comment.id, cid(99), "echoes and copies cannot win");
         } else if !include_conflicts {
             prop_assert!(matches!(selection, Ok(None)), "absence must allow a fresh write");
         } else {

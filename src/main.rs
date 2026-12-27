@@ -22,6 +22,7 @@ mod fs_access;
 mod git_discovery;
 mod github_app;
 mod html;
+mod identifiers;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -29,6 +30,7 @@ mod printer;
 mod ref_parser;
 mod reply;
 mod repo_segment;
+mod repo_slug;
 mod resolve;
 mod review_threads;
 mod reviews;

@@ -18,6 +18,7 @@ use super::response::usable;
 use crate::api::scalars::DateTime;
 use crate::github_app::api::{ApiClient, ApiError, Secret};
 use crate::github_app::http::HttpPort;
+use crate::watch::plan::CommitSha;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
@@ -52,9 +53,9 @@ pub(super) async fn read_page<H: HttpPort>(
     cursor: Option<String>,
 ) -> Result<Data, FetchFailure> {
     let variables = watch_pr_checks::Variables {
-        owner: target.owner.clone(),
-        name: target.repo.clone(),
-        number: i64::try_from(target.number).map_err(|_| FetchFailure::Protocol)?,
+        owner: target.repository.owner.clone(),
+        name: target.repository.name.clone(),
+        number: target.number.graphql(),
         cursor,
     };
     let body = serde_json::to_value(WatchPrChecks::build_query(variables))
@@ -133,6 +134,13 @@ pub(super) struct Repository {
     pub(super) pull_request: Option<PullRequest>,
 }
 
+/// Decode every page before comparing revisions. For example, case differences
+/// alone cannot invalidate a continuation.
+fn commit_sha<'de, D: serde::Deserializer<'de>>(input: D) -> Result<CommitSha, D::Error> {
+    let value = String::deserialize(input)?;
+    CommitSha::parse(&value).ok_or_else(|| serde::de::Error::custom("invalid commit SHA"))
+}
+
 /// Pull request identity and its head commit.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,11 +148,13 @@ pub(super) struct PullRequest {
     /// `OPEN`, `CLOSED`, or `MERGED`.
     pub(super) state: String,
     /// Full SHA of the head.
-    pub(super) head_ref_oid: String,
+    #[serde(deserialize_with = "commit_sha")]
+    pub(super) head_ref_oid: CommitSha,
     /// Name of the base branch.
     pub(super) base_ref_name: String,
     /// Full SHA of the base branch.
-    pub(super) base_ref_oid: String,
+    #[serde(deserialize_with = "commit_sha")]
+    pub(super) base_ref_oid: CommitSha,
     /// The last commit, which carries the rollup.
     pub(super) commits: Commits,
     /// The commit GitHub would create by merging, when it has made one.
@@ -181,7 +191,8 @@ pub(super) struct CommitNode {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Commit {
     /// Full SHA.
-    pub(super) oid: String,
+    #[serde(deserialize_with = "commit_sha")]
+    pub(super) oid: CommitSha,
     /// The commit's check suites, absent from a reply that omits them.
     #[serde(default)]
     pub(super) check_suites: Option<Suites>,

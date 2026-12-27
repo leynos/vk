@@ -100,8 +100,8 @@ proptest! {
             remote
         );
         if let Some(found) = found {
-            prop_assert_eq!(found.owner, owner, "wrong discovered owner");
-            prop_assert_eq!(found.name, repo, "wrong discovered repository");
+            prop_assert_eq!(&found.owner, &owner, "wrong discovered owner");
+            prop_assert_eq!(&found.name, &repo, "wrong discovered repository");
         }
     }
 
@@ -130,8 +130,8 @@ proptest! {
         let selected = fetch_remote(&line).and_then(remote_repository);
         prop_assert!(selected.is_some(), "canonical fetch was not selected");
         let selected = selected.expect("the property established a selected repository");
-        prop_assert_eq!(selected.owner, owner, "wrong fetched owner");
-        prop_assert_eq!(selected.name, repo, "wrong fetched repository");
+        prop_assert_eq!(&selected.owner, &owner, "wrong fetched owner");
+        prop_assert_eq!(&selected.name, &repo, "wrong fetched repository");
     }
 }
 

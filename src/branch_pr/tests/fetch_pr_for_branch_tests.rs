@@ -130,18 +130,12 @@ async fn assert_repeated_cursor_rejected(
 
 #[fixture]
 fn basic_repo() -> RepoInfo {
-    RepoInfo {
-        owner: "owner".into(),
-        name: "repo".into(),
-    }
+    RepoInfo::new("owner", "repo").expect("valid repository fixture")
 }
 
 #[fixture]
 fn upstream_repo() -> RepoInfo {
-    RepoInfo {
-        owner: "upstream".into(),
-        name: "repo".into(),
-    }
+    RepoInfo::new("upstream", "repo").expect("valid repository fixture")
 }
 
 /// Node data for building mock PR lookup responses.

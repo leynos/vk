@@ -66,6 +66,8 @@ _Figure 1: Compact repository tree for contributor orientation._
   shared by command and reply entry points.
 - `src/printer/`: Terminal output formatting and presentation logic.
 - `src/ref_parser/`: Pure GitHub reference parsing and narrow discovery calls.
+- `src/identifiers.rs` and `src/repo_slug.rs`: Pure validated GitHub values
+  constructed by command and API adapters before use cases receive them.
 - `src/reply/` owns comment validation, composition, the reply use case,
   credential checks and the REST adapter. Executable scenarios live in
   `tests/features/reply.feature` and `tests/reply_bdd/`.

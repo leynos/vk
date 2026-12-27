@@ -76,7 +76,7 @@ impl FetchOptions {
 /// use vk::{api::GraphQLClient, ref_parser::RepoInfo};
 /// # async fn run() -> Result<(), vk::VkError> {
 /// let client = GraphQLClient::new("token", None).expect("client");
-/// let repo = RepoInfo { owner: "o".into(), name: "r".into() };
+/// let repo = RepoInfo::new("o", "r").expect("valid repository");
 /// let threads = vk::review_threads::fetch_review_threads_with_options(
 ///     &client,
 ///     &repo,
@@ -108,9 +108,9 @@ pub(crate) async fn fetch_review_threads_with_executor<E: GraphqlExecutor + ?Siz
     number: u64,
     options: FetchOptions,
 ) -> Result<Vec<ReviewThread>, VkError> {
-    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
-    // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let number = crate::identifiers::ResourceNumber::parse(number)
+        .ok_or(VkError::InvalidNumber)?
+        .graphql();
 
     let variables = threads_query::Variables {
         owner: repo.owner.clone(),

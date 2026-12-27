@@ -4,6 +4,7 @@
 //! can fetch pull-request reviews and collate the latest review from each author.
 
 use crate::api::GraphqlExecutor;
+use crate::identifiers::ResourceNumber;
 use crate::{GraphQLClient, VkError, ref_parser::RepoInfo};
 use std::collections::{HashMap, hash_map::Entry};
 
@@ -28,7 +29,7 @@ use wire::{ReviewData, reviews_query};
 ///
 /// # async fn run() -> Result<(), vk::VkError> {
 /// let client = GraphQLClient::new("token", None).expect("client");
-/// let repo = RepoInfo { owner: "octocat".into(), name: "hello-world".into() };
+/// let repo = RepoInfo::new("octocat", "hello-world").expect("valid repository");
 /// let reviews = vk::reviews::fetch_reviews(&client, &repo, 1).await?;
 /// # Ok(())
 /// # }
@@ -52,7 +53,8 @@ pub(crate) async fn fetch_reviews_with<E: GraphqlExecutor + ?Sized>(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    let variables = reviews_variables(repo, reviewed_number(number)?);
+    let number = ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?;
+    let variables = reviews_variables(repo, number.graphql());
     crate::api::paginate_operation_as::<E, ReviewsQuery, ReviewData, PullRequestReview, _>(
         client,
         variables,
@@ -60,15 +62,6 @@ pub(crate) async fn fetch_reviews_with<E: GraphqlExecutor + ?Sized>(
         |data| Ok(review_page(data)),
     )
     .await
-}
-
-/// Convert a pull-request number into the GraphQL `Int` variables expect.
-fn reviewed_number(number: u64) -> Result<i64, VkError> {
-    // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
-    // cannot be valid, so range-check as `i32` before widening.
-    i32::try_from(number)
-        .map(i64::from)
-        .map_err(|_| VkError::InvalidNumber)
 }
 
 /// Build the variables for the first reviews page.

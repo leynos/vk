@@ -6,6 +6,7 @@ use super::auth::{AppCommand, CommandIdentity, token_scope};
 use crate::VkError;
 use crate::cli_args::ResolveArgs;
 use crate::github_app::permissions::RESOLVE_COMMAND_PERMISSIONS;
+use crate::identifiers::{CommentId, ResourceNumber};
 use crate::ref_parser::{discover_repository, parse_pr_thread_reference, resolve_repository};
 use crate::resolve::{self, CommentRef};
 
@@ -43,8 +44,8 @@ pub async fn run_resolve(args: ResolveArgs, inputs: RepositoryCommand<'_>) -> Re
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
     let reference = CommentRef {
         repo: &repo,
-        pull_number: number,
-        comment_id,
+        pull_number: ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?,
+        comment_id: CommentId::parse(comment_id).ok_or(VkError::InvalidRef)?,
     };
     match identity {
         CommandIdentity::Personal(token) => {
@@ -63,9 +64,11 @@ pub async fn run_resolve(args: ResolveArgs, inputs: RepositoryCommand<'_>) -> Re
                 resolve::resolve_comment(
                     &token,
                     reference,
-                    args.message,
-                    http_timeout,
-                    connect_timeout,
+                    resolve::ReplyOptions {
+                        message: args.message,
+                        timeout: http_timeout,
+                        connect_timeout,
+                    },
                 )
                 .await
             }

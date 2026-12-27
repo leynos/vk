@@ -10,10 +10,7 @@ use crate::branch_pr::wire::{PrForBranchFetcher, PrPageRequest};
 /// The injected fetcher must see the cursor sequence the traversal issues.
 #[tokio::test]
 async fn traversal_advances_the_cursor_through_the_injected_fetcher() {
-    let repo = RepoInfo {
-        owner: "owner".into(),
-        name: "repo".into(),
-    };
+    let repo = RepoInfo::new("owner", "repo").expect("valid repository fixture");
     let mut mock = MockPrForBranchFetcher::new();
     mock.expect_fetch_pr_page()
         .times(1)

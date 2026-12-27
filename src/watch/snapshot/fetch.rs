@@ -1,9 +1,7 @@
-//! Read a snapshot through the GraphQL API.
+//! Read revision-bound pull-request check snapshots through GraphQL.
 //!
-//! One snapshot may need several pages. Every page is a separate counted
-//! request, and the read is bound to one revision: if the head moves between
-//! pages, or the collection bound is reached, the snapshot says so instead of
-//! presenting a partial collection as the whole evidence.
+//! Pagination and collection limits prevent moving heads or partial reads
+//! from being reported as complete evidence.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +18,7 @@ use crate::github_app::api::{ApiClient, RequestCounts, Secret};
 use crate::github_app::auth::TokenProvider;
 use crate::github_app::clock::Clock;
 use crate::github_app::http::HttpPort;
+use crate::watch::plan::CommitSha;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::target::PullRequestTarget;
 
@@ -261,7 +260,7 @@ fn take(
     // GitHub hides the commit of a private repository from a token that
     // cannot read its contents.
     let commit = node.ok_or(FetchFailure::AccessDenied)?.commit;
-    if commit.oid != subject.head_sha {
+    if &commit.oid != subject.head_sha {
         return incomplete(IncompleteReason::StaleRollup);
     }
     let Some(rollup) = commit.status_check_rollup else {
@@ -319,7 +318,7 @@ fn has_merge_commit_statuses(page: &PullRequest) -> bool {
 #[derive(Clone, Copy)]
 struct Subject<'a> {
     /// Full SHA of the pull request head.
-    head_sha: &'a str,
+    head_sha: &'a CommitSha,
     /// The base branch and its commit.
     base: &'a Base,
 }
@@ -327,9 +326,9 @@ struct Subject<'a> {
 impl Subject<'_> {
     /// Whether `page` describes this head and base.
     fn describes(self, page: &PullRequest) -> bool {
-        page.head_ref_oid == self.head_sha
+        &page.head_ref_oid == self.head_sha
             && page.base_ref_name == self.base.ref_name
-            && page.base_ref_oid == self.base.sha
+            && page.base_ref_oid.as_str() == self.base.sha
     }
 }
 
@@ -353,7 +352,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let head_sha = first.head_ref_oid.clone();
         let base = Base {
             ref_name: first.base_ref_name.clone(),
-            sha: first.base_ref_oid.clone(),
+            sha: first.base_ref_oid.to_string(),
         };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
         let mut superseded = Some(HashSet::new());
@@ -393,7 +392,6 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         })
     }
 }
-
 #[cfg(test)]
 #[path = "fetch_tests.rs"]
 mod tests;

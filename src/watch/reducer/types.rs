@@ -2,6 +2,7 @@
 
 use super::super::snapshot::{CheckChange, Counts, IncompleteReason, PrState, Snapshot};
 use crate::github_app::budget::DeferralReason;
+use crate::watch::plan::CommitSha;
 
 /// Identifies one snapshot request, so a late response can be recognized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,7 +13,7 @@ pub(crate) struct Ticket(pub(crate) u64);
 pub(crate) enum HeadPolicy {
     /// Observe one head and stop if it moves. `Some` requires that exact
     /// head from the first read; `None` pins whichever head is read first.
-    Pin(Option<String>),
+    Pin(Option<CommitSha>),
     /// Discard the evidence and start again on each new head.
     Follow,
 }

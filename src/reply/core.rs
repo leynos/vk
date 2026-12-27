@@ -1,6 +1,7 @@
 //! Validate and compose replies without depending on GitHub transport.
 
 use super::{CommentKind, Failure, Reference};
+use crate::identifiers::{CommentId, ResourceNumber};
 
 /// Author capabilities normalized by the API adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,17 +16,98 @@ pub(crate) enum AuthorKind {
     UnmentionableBot,
 }
 
+/// A comment author login validated at the GitHub response boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Login(LoginValue);
+
+/// A missing author remains distinct from a valid, non-empty login.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LoginValue {
+    /// GitHub supplied a safe login spelling.
+    Known(String),
+    /// GitHub omitted the author or supplied an unusable spelling.
+    Missing,
+}
+
+impl Login {
+    /// Validate an optional comment author, retaining the bot suffix for display.
+    ///
+    /// For example, `mona[bot]` is retained and a missing field is explicit.
+    pub(crate) fn parse_author(value: Option<&str>) -> Self {
+        match value {
+            Some(login)
+                if valid_login(login) || login.strip_suffix("[bot]").is_some_and(valid_login) =>
+            {
+                Self(LoginValue::Known(login.to_owned()))
+            }
+            _ => Self(LoginValue::Missing),
+        }
+    }
+
+    /// Validate the posting account's login without accepting display suffixes.
+    ///
+    /// For example, `writer` succeeds while `writer[bot]` is unavailable.
+    pub(crate) fn parse_identity(value: Option<&str>) -> Self {
+        match value {
+            Some(login) if valid_login(login) => Self(LoginValue::Known(login.to_owned())),
+            _ => Self(LoginValue::Missing),
+        }
+    }
+
+    /// Borrow a validated login when GitHub supplied one.
+    ///
+    /// For example, a missing login yields `None` instead of an empty string.
+    pub(crate) fn as_str(&self) -> Option<&str> {
+        match &self.0 {
+            LoginValue::Known(value) => Some(value),
+            LoginValue::Missing => None,
+        }
+    }
+
+    /// Compare a present login with the posting identity.
+    ///
+    /// For example, `Writer` matches `writer`; a missing login matches none.
+    pub(crate) fn eq_ignore_ascii_case(&self, other: &str) -> bool {
+        self.as_str()
+            .is_some_and(|login| login.eq_ignore_ascii_case(other))
+    }
+
+    /// Preserve the existing empty-author presentation for missing users.
+    ///
+    /// For example, a missing author yields an empty display field.
+    pub(crate) fn into_display(self) -> String {
+        match self.0 {
+            LoginValue::Known(value) => value,
+            LoginValue::Missing => String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Login {
+    fn from(value: &str) -> Self {
+        Self::parse_author(Some(value))
+    }
+}
+
+#[cfg(test)]
+impl From<String> for Login {
+    fn from(value: String) -> Self {
+        Self::parse_author(Some(&value))
+    }
+}
+
 /// Resolved target comment fields needed to compose and verify a reply.
 #[derive(Clone, Debug)]
 pub(crate) struct Comment {
     /// Correlation identifier.
-    pub(crate) id: u64,
+    pub(crate) id: CommentId,
     /// Owning issue or pull request number.
-    pub(crate) number: u64,
+    pub(crate) number: ResourceNumber,
     /// Canonical public comment URL.
     pub(crate) url: String,
     /// Comment author login.
-    pub(crate) author: String,
+    pub(crate) author: Login,
     /// Stable GitHub author identifier.
     pub(crate) author_id: Option<u64>,
     /// Capabilities for mentions and correlation.
@@ -33,14 +115,14 @@ pub(crate) struct Comment {
     /// Comment or document type.
     pub(crate) kind: CommentKind,
     /// Parent review comment identifier when this is a nested reply.
-    pub(crate) root_id: Option<u64>,
+    pub(crate) root_id: Option<CommentId>,
     /// Normalized caller message.
     pub(crate) body: String,
 }
 
 impl Comment {
     /// Return the first comment in this review thread.
-    pub(crate) fn root_id(&self) -> u64 {
+    pub(crate) fn root_id(&self) -> CommentId {
         self.root_id.unwrap_or(self.id)
     }
     /// Include unmentionable bots in the preview classification.
@@ -123,10 +205,11 @@ pub(crate) fn compose_message(
 
 /// Add the validated mention and canonical target URL when required.
 fn append_mention(message: &mut String, comment: &Comment) -> Result<(), Failure> {
-    let login = comment
+    let raw_login = comment
         .author
-        .strip_suffix("[bot]")
-        .unwrap_or(&comment.author);
+        .as_str()
+        .ok_or_else(|| Failure::target("target_author_unmentionable"))?;
+    let login = raw_login.strip_suffix("[bot]").unwrap_or(raw_login);
     if !is_mentionable(comment, login) {
         return Err(Failure::target("target_author_unmentionable"));
     }

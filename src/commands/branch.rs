@@ -61,7 +61,7 @@ pub(super) async fn resolve_branch_and_repo(
         .map_err(|source| VkError::GitDiscovery {
             source: Box::new(source),
         })?
-        .map(|r| r.owner);
+        .map(|r| r.owner.clone());
     Ok(BranchContext {
         repo,
         branch,

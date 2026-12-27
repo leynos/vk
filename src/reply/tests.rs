@@ -3,8 +3,70 @@
 use super::{
     Comment, CommentKind, ComposeOptions, compose_message, parse_reference, validate_body,
 };
+use crate::identifiers::{test_comment_id as cid, test_resource_number as rn};
 use proptest::prelude::*;
 use rstest::rstest;
+
+#[rstest]
+#[case(None, None)]
+#[case(Some(""), None)]
+#[case(Some("bad login"), None)]
+#[case(Some("mona-cat_octo"), Some("mona-cat_octo"))]
+#[case(Some("review-bot[bot]"), Some("review-bot[bot]"))]
+fn parses_comment_author_at_boundary(#[case] raw: Option<&str>, #[case] expected: Option<&str>) {
+    let login = crate::reply::core::Login::parse_author(raw);
+    assert_eq!(
+        login.as_str(),
+        expected,
+        "only validated author logins may be carried"
+    );
+}
+
+#[rstest]
+#[case::ordinary(Some("writer"), Some("writer"))]
+#[case::managed_user(Some("mona-cat_octo"), Some("mona-cat_octo"))]
+#[case::missing(None, None)]
+#[case::bot_suffix(Some("writer[bot]"), None)]
+#[case::invalid(Some("bad login"), None)]
+#[case::max_len(
+    Some(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ),
+    Some(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    )
+)]
+#[case::too_long(
+    Some(
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ),
+    None
+)]
+fn parses_posting_identity_once(#[case] raw: Option<&str>, #[case] expected: Option<&str>) {
+    let login = crate::reply::core::Login::parse_identity(raw);
+    assert_eq!(
+        login.as_str(),
+        expected,
+        "posting identity must retain its strict rule"
+    );
+}
+
+#[rstest]
+#[case::accepted(100, true)]
+#[case::rejected(101, false)]
+fn login_constructors_enforce_byte_limit(#[case] length: usize, #[case] accepted: bool) {
+    let input = "a".repeat(length);
+    for login in [
+        crate::reply::core::Login::parse_author(Some(&input)),
+        crate::reply::core::Login::parse_identity(Some(&input)),
+    ] {
+        assert_eq!(
+            login.as_str().is_some(),
+            accepted,
+            "a {length}-byte login must have the expected validation result"
+        );
+    }
+}
 
 mod composition;
 mod diagnostics;
@@ -17,14 +79,18 @@ fn parses_comment_references(#[case] input: &str, #[case] number: Option<u64>, #
     let reference =
         parse_reference(input, "acme/tool".into()).expect("valid reference should parse");
     assert_eq!(
-        reference.repository, "acme/tool",
+        reference.repository.to_string(),
+        "acme/tool",
         "repository should be preserved"
     );
     assert_eq!(
-        reference.number, number,
+        reference
+            .number
+            .map(crate::identifiers::ResourceNumber::get),
+        number,
         "number should match the reference"
     );
-    assert_eq!(reference.comment_id, id, "comment ID should match");
+    assert_eq!(reference.comment_id.get(), id, "comment ID should match");
 }
 
 #[rstest]
@@ -106,8 +172,8 @@ fn refuses_unmentionable_issue_authors(#[case] author: AuthorCase) {
 /// Construct a fixed target while varying only author classification.
 fn issue_comment() -> Comment {
     Comment {
-        id: 42,
-        number: 12,
+        id: cid(42),
+        number: rn(12),
         url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
         author: "mona".into(),
         author_id: Some(19),
@@ -122,6 +188,8 @@ fn issue_comment() -> Comment {
 #[case("0#discussion_r42")]
 #[case("12#discussion_r0")]
 #[case("12#discussion_r-1")]
+#[case("2147483648#discussion_r42")]
+#[case("https://github.com/acme/tool/pull/2147483648#discussion_r42")]
 #[case("https://github.com/acme/../pull/12#discussion_r42")]
 #[case("https://github.com/acme/tool/issues/12#discussion_r42")]
 fn rejects_invalid_references(#[case] input: &str) {
@@ -137,8 +205,8 @@ proptest! {
         let input = format!("12#discussion_r{id}");
         let parsed = parse_reference(&input, "acme/tool".into())
             .expect("generated positive ID should parse");
-        prop_assert_eq!(parsed.comment_id, id);
-        prop_assert_eq!(parsed.number, Some(12));
+        prop_assert_eq!(parsed.comment_id.get(), id);
+        prop_assert_eq!(parsed.number, Some(rn(12)));
     }
 }
 
@@ -222,7 +290,7 @@ fn composition_target(is_inline: bool, author_case: u8) -> Comment {
     target.author_type = crate::reply::api::author_kind(author, author_type);
     if is_inline {
         target.kind = CommentKind::Inline;
-        target.root_id = Some(41);
+        target.root_id = Some(cid(41));
         target.url = "https://github.com/acme/tool/pull/12#discussion_r42".into();
     }
     target
@@ -243,7 +311,8 @@ proptest! {
         let id = SUPPLIED_ID;
         let message = compose_message(&target, &body, id, options)
             .expect("generated target has a mentionable author");
-        let mention_name = target.author.strip_suffix("[bot]").unwrap_or(&target.author);
+        let author = target.author.as_str().expect("generated author has a login");
+        let mention_name = author.strip_suffix("[bot]").unwrap_or(author);
         let prefix = if is_inline {
             if options.mention { format!("@{mention_name}\n\n") } else { String::new() }
         } else {

@@ -7,6 +7,7 @@ use crate::github_app::auth::{
     AuthError, PULL_REQUEST_PERMISSIONS, Permission, REQUIRED_CHECKS_PERMISSIONS,
 };
 use crate::watch::diagnostic::Diagnostic;
+use crate::watch::plan::CommitSha;
 use crate::watch::reducer::HeadPolicy;
 use crate::watch::target::Target;
 use rstest::rstest;
@@ -52,7 +53,7 @@ fn normalizes_the_expected_head() {
     let plan = WatchPlan::from_args(&args, false).expect("valid arguments");
     assert_eq!(
         plan.head_policy,
-        HeadPolicy::Pin(Some(SHA.to_owned())),
+        HeadPolicy::Pin(Some(CommitSha::parse(SHA).expect("valid test SHA"))),
         "the expected head is compared in lower case"
     );
 }
@@ -105,7 +106,7 @@ fn rejects_invalid_invocations(
 #[case::default(valid_args(), HeadPolicy::Pin(None))]
 #[case::expected(
     WatchArgs { expect_head: Some(SHA.to_owned()), ..valid_args() },
-    HeadPolicy::Pin(Some(SHA.to_owned()))
+    HeadPolicy::Pin(Some(CommitSha::parse(SHA).expect("valid test SHA")))
 )]
 #[case::follow(WatchArgs { follow_head: true, ..valid_args() }, HeadPolicy::Follow)]
 fn the_head_policy_follows_the_revision_flags(#[case] args: WatchArgs, #[case] policy: HeadPolicy) {

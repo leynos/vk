@@ -79,10 +79,7 @@ pub(crate) struct PrPage {
 /// use crate::branch_pr::fetch_pr_for_branch;
 ///
 /// async fn demo(client: &GraphQLClient) -> Result<(), VkError> {
-///     let repo = RepoInfo {
-///         owner: "upstream".into(),
-///         name: "project".into(),
-///     };
+///     let repo = RepoInfo::new("upstream", "project").expect("valid repository");
 ///     let pr_number = fetch_pr_for_branch(
 ///         client,
 ///         &repo,

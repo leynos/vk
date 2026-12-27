@@ -4,6 +4,8 @@
 //! receive only the typed location of a single comment.
 
 mod inbound;
+use crate::identifiers::{CommentId, ResourceNumber};
+use crate::repo_slug::RepoSlug;
 pub(crate) use inbound::parse_reference;
 
 /// GitHub comment family selected by its URL fragment.
@@ -19,11 +21,11 @@ pub(crate) enum CommentKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Reference {
     /// Repository owner and name.
-    pub(crate) repository: String,
+    pub(crate) repository: RepoSlug,
     /// Owning issue or pull request number.
-    pub(crate) number: Option<u64>,
+    pub(crate) number: Option<ResourceNumber>,
     /// GitHub comment identifier.
-    pub(crate) comment_id: u64,
+    pub(crate) comment_id: CommentId,
     /// Comment or document type.
     pub(crate) kind: CommentKind,
 }

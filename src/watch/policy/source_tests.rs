@@ -56,7 +56,8 @@ impl SnapshotSource for &Observed {
         };
         ready(Ok(Snapshot {
             requirements: None,
-            head_sha: "a".repeat(40),
+            head_sha: crate::watch::plan::CommitSha::parse(&"a".repeat(40))
+                .expect("valid test SHA"),
             attempt: None,
             base: Base {
                 ref_name: "main".to_owned(),
@@ -106,9 +107,9 @@ impl Setting {
             counts: RequestCounts::default(),
             budget: OpenBudget::default(),
             target: PullRequestTarget {
-                owner: "octo".to_owned(),
-                repo: "widgets".to_owned(),
-                number: 7,
+                repository: crate::repo_slug::RepoSlug::new("octo", "widgets")
+                    .expect("valid repository"),
+                number: crate::identifiers::ResourceNumber::parse(7).expect("valid PR number"),
             },
         }
     }

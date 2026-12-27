@@ -9,6 +9,7 @@
 
 use graphql_client::GraphQLQuery;
 use serde::Deserialize;
+use std::fmt;
 
 // `graphql_client` resolves the `DateTime` scalar in `reviews.graphql` to a
 // type of the same name in scope of the derive; the shared alias supplies it.
@@ -23,10 +24,10 @@ use crate::{PageInfo, User};
 /// The response is decoded into the hand-written [`ReviewData`] via
 /// [`paginate_operation_as`](crate::api::paginate_operation_as) rather than the generated
 /// `ResponseData` because the schema types `state` as the enum
-/// `PullRequestReviewState`, whereas the public [`PullRequestReview::state`] is
-/// a `String` that must preserve the wire value verbatim (including any future
-/// or unknown state). Decoding into the hand-written struct avoids an
-/// enum round-trip while still validating the query at compile time.
+/// `PullRequestReviewState`, whereas the public [`PullRequestReview::state`]
+/// preserves future or unknown states verbatim. Decoding into the hand-written
+/// struct avoids an enum round-trip while still validating the query at
+/// compile time.
 ///
 #[derive(GraphQLQuery)]
 #[graphql(
@@ -45,8 +46,8 @@ impl CursorVariables for reviews_query::Variables {
 
 /// Public domain representation of a pull-request review returned by GitHub.
 ///
-/// Its [`state`](Self::state) preserves GitHub's wire value verbatim because
-/// decoding bypasses the generated `PullRequestReviewState` enum.
+/// Its [`state`](Self::state) classifies known states while preserving unknown
+/// GitHub values verbatim because decoding bypasses the generated enum.
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestReview {
@@ -56,11 +57,70 @@ pub struct PullRequestReview {
     ///
     /// This may be `None` when the timestamp is missing or unknown.
     pub submitted_at: Option<DateTime>,
-    /// Review state as returned by GitHub, preserved verbatim because the
-    /// generated enum is bypassed during decoding.
-    pub state: String,
+    /// Review state classified without losing unknown GitHub spellings.
+    pub state: ReviewState,
     /// Review author, when GitHub provides one.
     pub author: Option<User>,
+}
+
+/// A GitHub review state, retaining future wire values without data loss.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+pub enum ReviewState {
+    /// Review was approved.
+    Approved,
+    /// Changes were requested.
+    ChangesRequested,
+    /// Review contains comments without an approval verdict.
+    Commented,
+    /// Review has not been submitted.
+    Pending,
+    /// Review was dismissed.
+    Dismissed,
+    /// A state unknown to this version of vk.
+    Other(String),
+}
+
+impl From<String> for ReviewState {
+    fn from(value: String) -> Self {
+        match value.as_str() {
+            "APPROVED" => Self::Approved,
+            "CHANGES_REQUESTED" => Self::ChangesRequested,
+            "COMMENTED" => Self::Commented,
+            "PENDING" => Self::Pending,
+            "DISMISSED" => Self::Dismissed,
+            _ => Self::Other(value),
+        }
+    }
+}
+
+impl From<&str> for ReviewState {
+    fn from(value: &str) -> Self {
+        Self::from(value.to_owned())
+    }
+}
+
+impl ReviewState {
+    /// Return the unchanged GitHub spelling for JSON and text presentation.
+    ///
+    /// For example, `Approved` yields `APPROVED`, while `Other` yields its
+    /// original wire value.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Approved => "APPROVED",
+            Self::ChangesRequested => "CHANGES_REQUESTED",
+            Self::Commented => "COMMENTED",
+            Self::Pending => "PENDING",
+            Self::Dismissed => "DISMISSED",
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl fmt::Display for ReviewState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_str().fmt(formatter)
+    }
 }
 
 /// Envelope for one reviews query response.

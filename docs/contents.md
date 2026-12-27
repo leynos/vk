@@ -60,6 +60,8 @@
 - [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md) records
   shared GitHub App sign-in, per-command permissions, and identity selection for
   `pr`, `issue`, and `resolve`, plus the `--message` restriction for `resolve`.
+- [ADR 0010](adrs/adr-0010-validated-github-identifiers.md) records the shared
+  validation boundary and typed GitHub identities used by command adapters.
 
 ## Migration guides
 
@@ -99,6 +101,8 @@
     Records repository validation before Git or API work.
   - [Separate reference parsing from discovery](execplans/issue-504-separate-reference-parsing.md):
     Records pure parsing and bounded asynchronous Git discovery.
+  - [Type GitHub identifiers](execplans/issue-502-typed-identifiers.md):
+    Records the boundary validation and type migration for GitHub identifiers.
   - [Support token-file pools for `vk reply`][execplan-474]:
     Records the living plan for explicit pool selection in the reply command.
   - [Authenticate commands as the GitHub App](execplans/issue-469-authenticate-vk-pr-vk-issue-and-vk-resolve-as-the-github-app.md):

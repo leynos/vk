@@ -35,9 +35,8 @@ fn fixture_path(name: &str) -> PathBuf {
 #[fixture]
 fn target() -> PullRequestTarget {
     PullRequestTarget {
-        owner: "octo".to_owned(),
-        repo: "widgets".to_owned(),
-        number: 7,
+        repository: crate::repo_slug::RepoSlug::new("octo", "widgets").expect("valid repository"),
+        number: crate::identifiers::ResourceNumber::parse(7).expect("valid PR number"),
     }
 }
 

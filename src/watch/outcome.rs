@@ -131,7 +131,7 @@ fn timeout_diagnostic(last: Option<&Snapshot>, blocking: Blocking) -> Diagnostic
     diagnostic.retryable = true;
     diagnostic.last_observation = Some(Box::new(LastObservation {
         blocking: blocking.as_str(),
-        head_sha: last.map(|snapshot| snapshot.head_sha.clone()),
+        head_sha: last.map(|snapshot| snapshot.head_sha.to_string()),
         observed_at: last.map(|snapshot| {
             snapshot
                 .observed_at
@@ -159,7 +159,8 @@ mod tests {
     fn pending_snapshot() -> Snapshot {
         Snapshot {
             requirements: None,
-            head_sha: "1".repeat(40),
+            head_sha: crate::watch::plan::CommitSha::parse(&"1".repeat(40))
+                .expect("valid test SHA"),
             pr_state: PrState::Open,
             base: Base::default(),
             attempt: None,

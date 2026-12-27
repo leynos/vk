@@ -136,7 +136,7 @@ impl TargetSection {
     /// Describe `target` as `snapshot` found it.
     fn new(target: &Target, snapshot: &Snapshot) -> Self {
         let url = target.url();
-        let head_sha = snapshot.head_sha.clone();
+        let head_sha = snapshot.head_sha.to_string();
         match target {
             Target::PullRequest(_) => Self::PullRequest {
                 url,

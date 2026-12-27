@@ -7,17 +7,10 @@
 mod tests;
 
 use super::{CommentKind, Reference};
+use crate::identifiers::{CommentId, ResourceNumber};
 use crate::ref_parser::DefaultRepo;
 use crate::reply::Failure;
-
-/// Local owner and repository components validated as one path.
-#[derive(Clone, Copy)]
-struct RepositoryParts<'a> {
-    /// GitHub login or organization name.
-    owner: &'a str,
-    /// Single repository path component.
-    name: &'a str,
-}
+use crate::repo_slug::RepoSlug;
 
 /// Parse a GitHub comment URL or fragment with an optional default repository.
 ///
@@ -39,7 +32,8 @@ pub(crate) fn parse_reference(
     } else {
         return Err(Failure::usage("invalid_reference"));
     };
-    let comment_id = positive_number(id)?;
+    let comment_id = CommentId::parse(positive_number(id)?)
+        .ok_or_else(|| Failure::usage("invalid_reference"))?;
     let (repository, number) = parse_location(prefix, kind, default_repo)?;
     Ok(Reference {
         repository,
@@ -54,7 +48,7 @@ fn parse_location(
     prefix: &str,
     kind: CommentKind,
     default_repo: DefaultRepo<'_>,
-) -> Result<(String, Option<u64>), Failure> {
+) -> Result<(RepoSlug, Option<ResourceNumber>), Failure> {
     if prefix.starts_with("https://") {
         let url = url::Url::parse(prefix).map_err(|_| Failure::usage("invalid_reference"))?;
         if url.as_str() != prefix || !is_allowed_url(&url) {
@@ -65,16 +59,21 @@ fn parse_location(
     let number = if prefix.is_empty() {
         None
     } else {
-        Some(positive_number(prefix)?)
+        Some(resource_number(positive_number(prefix)?)?)
     };
     let repo = default_repo
         .as_text()
         .ok_or_else(|| Failure::usage("repository_unavailable"))?;
-    Ok((validate_repository(repo.as_ref())?, number))
+    let repository =
+        RepoSlug::parse(repo.as_ref()).ok_or_else(|| Failure::usage("invalid_reference"))?;
+    Ok((repository, number))
 }
 
 /// Extract repository and issue number from an absolute GitHub URL.
-fn parse_url_prefix(url: &url::Url, kind: CommentKind) -> Result<(String, Option<u64>), Failure> {
+fn parse_url_prefix(
+    url: &url::Url,
+    kind: CommentKind,
+) -> Result<(RepoSlug, Option<ResourceNumber>), Failure> {
     let parts: Vec<_> = url
         .path_segments()
         .ok_or_else(|| Failure::usage("invalid_reference"))?
@@ -85,8 +84,14 @@ fn parse_url_prefix(url: &url::Url, kind: CommentKind) -> Result<(String, Option
     if !matches_resource(kind, path_kind) {
         return Err(Failure::usage("invalid_reference"));
     }
-    let repository = validate_repository(&format!("{owner}/{name}"))?;
-    Ok((repository, Some(positive_number(number)?)))
+    let repository =
+        RepoSlug::new(*owner, *name).ok_or_else(|| Failure::usage("invalid_reference"))?;
+    Ok((repository, Some(resource_number(positive_number(number)?)?)))
+}
+
+/// Parse an owning issue or pull-request number within GitHub's GraphQL range.
+fn resource_number(value: u64) -> Result<ResourceNumber, Failure> {
+    ResourceNumber::parse(value).ok_or_else(|| Failure::usage("invalid_reference"))
 }
 
 /// A review comment always belongs to a pull request.
@@ -116,30 +121,4 @@ fn positive_number(input: &str) -> Result<u64, Failure> {
         .ok()
         .filter(|n| *n > 0)
         .ok_or_else(|| Failure::usage("invalid_reference"))
-}
-
-/// Reject malformed owner and repository path segments.
-fn validate_repository(input: &str) -> Result<String, Failure> {
-    let (owner, name) = input
-        .split_once('/')
-        .ok_or_else(|| Failure::usage("invalid_reference"))?;
-    if !is_valid_repository(RepositoryParts { owner, name }) {
-        return Err(Failure::usage("invalid_reference"));
-    }
-    Ok(input.to_owned())
-}
-
-/// Check both path segments without permitting traversal or extra separators.
-fn is_valid_repository(parts: RepositoryParts<'_>) -> bool {
-    let RepositoryParts { owner, name } = parts;
-    !owner.is_empty()
-        && !name.is_empty()
-        && !matches!(name, "." | "..")
-        && !name.contains('/')
-        && owner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }

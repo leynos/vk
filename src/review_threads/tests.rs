@@ -8,10 +8,7 @@ use rstest::{fixture, rstest};
 
 #[fixture]
 pub(super) fn repo() -> RepoInfo {
-    RepoInfo {
-        owner: "o".into(),
-        name: "r".into(),
-    }
+    RepoInfo::new("o", "r").expect("valid repository fixture")
 }
 
 #[fixture]
@@ -121,31 +118,6 @@ async fn missing_nodes_are_treated_as_empty(
 }
 
 #[test]
-fn thread_for_comment_returns_slice_starting_at_id() {
-    let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    body: "second".into(),
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    }];
-    let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
-    let body = thread.comments.nodes.first().map(|c| c.body.as_str());
-    assert_eq!(body, Some("second"));
-}
-
-#[test]
 fn thread_for_comment_returns_none_for_missing_id() {
     let threads = vec![ReviewThread {
         comments: CommentConnection {
@@ -191,17 +163,23 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 }
 
 #[rstest]
-#[case(1, 2)]
-#[case(2, 1)]
-fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
+#[case(1, 2, "first")]
+#[case(2, 1, "second")]
+fn thread_for_comment_handles_position(
+    #[case] id: u64,
+    #[case] expected: usize,
+    #[case] expected_body: &str,
+) {
     let threads = vec![ReviewThread {
         comments: CommentConnection {
             nodes: vec![
                 ReviewComment {
+                    body: "first".into(),
                     url: "https://example.com#discussion_r1".into(),
                     ..Default::default()
                 },
                 ReviewComment {
+                    body: "second".into(),
                     url: "https://example.com#discussion_r2".into(),
                     ..Default::default()
                 },
@@ -211,7 +189,20 @@ fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize)
         ..Default::default()
     }];
     let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        expected,
+        "slice starts at matching comment"
+    );
+    assert_eq!(
+        thread
+            .comments
+            .nodes
+            .first()
+            .map(|comment| comment.body.as_str()),
+        Some(expected_body),
+        "first returned comment is the match"
+    );
 }
 
 #[rstest]

@@ -190,7 +190,7 @@ pub(crate) struct Requirement {
 pub(crate) struct Snapshot {
     /// Full SHA of the commit the evidence belongs to: the pull request head
     /// when the read began, or the commit a run was started for.
-    pub(crate) head_sha: String,
+    pub(crate) head_sha: crate::watch::plan::CommitSha,
     /// Attempt of a workflow run that was read; `None` for a pull request.
     pub(crate) attempt: Option<u64>,
     /// What the pull request would merge into when the read began.

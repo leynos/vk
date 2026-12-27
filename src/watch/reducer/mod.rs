@@ -18,6 +18,7 @@
 mod stream;
 mod types;
 
+use super::plan::CommitSha;
 use stream::StreamState;
 pub(crate) use types::{
     Blocking, Cadence, Effect, FetchFailure, HeadPolicy, Input, Outcome, PolicyLoss, Progress,
@@ -65,7 +66,7 @@ enum Binding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WatchState {
     /// Head the observation is bound to, once known.
-    pinned_head: Option<String>,
+    pinned_head: Option<CommitSha>,
     /// Whether a moved head restarts the observation instead of ending it.
     follows_head: bool,
     /// Attempt of a workflow run the observation is bound to, once known.
@@ -221,16 +222,16 @@ impl WatchState {
     }
 
     /// Bind the observation to the head a snapshot reports.
-    fn bind(&mut self, found: &str) -> Binding {
+    fn bind(&mut self, found: &CommitSha) -> Binding {
         let is_first_read = self.last.is_none();
         let pinned_now = Progress::Pinned {
-            head_sha: found.to_owned(),
+            head_sha: found.to_string(),
             attempt: self.pinned_attempt,
         };
-        let Some(pinned) = self.pinned_head.replace(found.to_owned()) else {
+        let Some(pinned) = self.pinned_head.replace(found.clone()) else {
             return Binding::First(pinned_now);
         };
-        if pinned == found {
+        if &pinned == found {
             return if is_first_read {
                 Binding::First(pinned_now)
             } else {
@@ -241,16 +242,16 @@ impl WatchState {
             // Keep the original pin, so a later input cannot adopt the new head.
             self.pinned_head = Some(pinned.clone());
             return Binding::Superseded(Stop::Superseded {
-                pinned,
-                found: found.to_owned(),
+                pinned: pinned.to_string(),
+                found: found.to_string(),
             });
         }
         // Nothing read for the old head says anything about the new one.
         self.last = None;
         self.last_complete = None;
         Binding::Moved(Progress::HeadChanged {
-            from: pinned,
-            to: found.to_owned(),
+            from: pinned.to_string(),
+            to: found.to_string(),
         })
     }
 

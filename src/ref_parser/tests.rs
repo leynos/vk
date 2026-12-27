@@ -137,8 +137,8 @@ fn parse_repo_str_git_suffix() {
         "ssh://git@github.com/a/b.git",
     ] {
         assert_eq!(
-            parse_repo_str(remote).map(|repo| (repo.owner, repo.name)),
-            Some((short.owner.clone(), short.name.clone())),
+            parse_repo_str(remote).as_ref(),
+            Some(&short),
             "remote differs from short form: {remote}"
         );
     }

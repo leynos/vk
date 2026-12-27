@@ -268,7 +268,7 @@ pub(crate) async fn read<H: HttpPort>(
     let reader = Reader {
         api,
         token,
-        repository: format!("/repos/{}/{}", target.owner, target.repo),
+        repository: format!("/repos/{}", target.repository),
         branch: branch_path(branch).ok_or(FetchFailure::Protocol)?,
     };
     let mut requirements = reader.rules().await?;

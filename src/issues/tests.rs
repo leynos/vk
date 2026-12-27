@@ -10,10 +10,7 @@ use serde_json::json;
 
 /// Repository used by every case in this module.
 fn repo() -> RepoInfo {
-    RepoInfo {
-        owner: "owner".into(),
-        name: "repository".into(),
-    }
+    RepoInfo::new("owner", "repository").expect("valid repository fixture")
 }
 
 #[tokio::test]

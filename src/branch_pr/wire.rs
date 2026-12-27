@@ -355,10 +355,7 @@ mod tests {
             requests,
             ..
         } = crate::test_utils::start_server(vec![body]);
-        let repo = RepoInfo {
-            owner: "owner".into(),
-            name: "repository".into(),
-        };
+        let repo = RepoInfo::new("owner", "repository").expect("valid repository fixture");
 
         let page = client
             .fetch_pr_page(PrPageRequest {
