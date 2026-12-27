@@ -9,10 +9,11 @@ async fn an_absolute_pause_uses_the_budget_clock() {
     let http = FakeHttp::default();
     http.reply_with(
         403,
-        &[("retry-after", "Thu, 01 Jan 1970 00:00:30 GMT")],
+        &[("retry-after", "Thu, 01 Jan 1970 00:02:10 GMT")],
         &json!({}),
     );
-    let (origin, counts, budget) = client_parts();
+    let (origin, counts, mut budget) = client_parts();
+    budget.elapsed = Duration::from_secs(100);
     let api = ApiClient::new(&http, &origin, &counts, &budget);
     api.get("/rate_limit", &installation_token())
         .await
@@ -25,6 +26,6 @@ async fn an_absolute_pause_uses_the_budget_clock() {
     assert_eq!(
         report.pause,
         Some(Pause::For(Duration::from_secs(30))),
-        "the test budget observes the response at the Unix epoch"
+        "the date is 30 seconds after the budget observation at 100 seconds"
     );
 }

@@ -148,6 +148,8 @@ pub(crate) mod fake {
     /// Admits every request and records what crossed it.
     #[derive(Default)]
     pub(crate) struct OpenBudget {
+        /// Time since the Unix epoch when observing response headers.
+        pub(crate) elapsed: std::time::Duration,
         /// Buckets reserved, in order.
         pub(crate) reserved: RefCell<Vec<Bucket>>,
         /// Reports settled, in order; `None` for a request without a response.
@@ -156,7 +158,7 @@ pub(crate) mod fake {
 
     impl Budget for OpenBudget {
         fn observed_at(&self) -> std::time::SystemTime {
-            std::time::UNIX_EPOCH
+            std::time::UNIX_EPOCH + self.elapsed
         }
 
         fn reserve(&self, bucket: Bucket) -> Admission<'_> {

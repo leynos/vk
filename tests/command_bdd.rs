@@ -51,7 +51,7 @@ fn script(command: &str, kind: &str) -> Vec<ScriptedReply> {
         ],
         "api" => vec![ScriptedReply::json(
             200,
-            r#"{"errors":[{"message":"rejected"}]}"#,
+            r#"{"errors":[{"message":"fixture rejected the operation"}]}"#,
         )],
         "http" => vec![ScriptedReply::json(401, r#"{"message":"Unauthorized"}"#)],
         _ => vec![
@@ -134,7 +134,7 @@ fn exercise(contract: &RefCell<Contract>) -> TestResult {
 /// Identify the diagnostic that distinguishes each unsuccessful scenario.
 fn failure_detail(case: &str) -> &'static str {
     match case {
-        "api" => "rejected",
+        "api" => "fixture rejected the operation",
         "forbidden" => "403",
         "unknown" => "404",
         "mutation" => "503",
