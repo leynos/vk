@@ -106,7 +106,11 @@ fn assert_transcript_pairs(transcript: &str, operations: &[&str]) {
                     && entry
                         .get("response")
                         .and_then(Value::as_str)
-                        .is_some_and(|body| body.contains(operation))
+                        .is_some_and(|body| {
+                            body.starts_with('\n')
+                                && body.contains(operation)
+                                && body.contains('\u{202e}')
+                        })
             })
             .count();
         assert_eq!(
@@ -302,9 +306,10 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
             .and_then(Value::as_str)
             .expect("request operation name")
             .to_string();
-        Ok::<_, Infallible>(Response::new(Body::from(
-            json!({"data": {"operation": operation}}).to_string(),
-        )))
+        Ok::<_, Infallible>(Response::new(Body::from(format!(
+            "\n{}",
+            json!({"data": {"operation": operation, "note": "\u{202e}"}})
+        ))))
     });
     let transcript_directory = tempfile::tempdir().expect("create transcript directory");
     let transcript_path = transcript_directory.path().join("graphql.jsonl");
@@ -333,7 +338,11 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
     stop_loopback_server(server_task).await;
 
     for (operation, response) in results {
-        assert_eq!(response, json!({"operation": operation}));
+        assert_eq!(
+            response,
+            json!({"operation": operation, "note": "\u{202e}"}),
+            "preserve the decoded response for {operation}"
+        );
     }
     assert_transcript_pairs(&transcript, &operations);
 }

@@ -186,7 +186,7 @@ pub enum VkError {
     #[error("bad response: {0}")]
     BadResponse(Box<str>),
     /// The API returned no data for a successful GraphQL operation.
-    #[error("empty GraphQL response (status {status}) for {operation}: {snippet}")]
+    #[error("empty GraphQL response (status {status}) for {operation}: {}", sanitize::single_line(.snippet))]
     EmptyResponse {
         /// HTTP status returned by the API.
         status: u16,
@@ -196,7 +196,7 @@ pub enum VkError {
         snippet: Box<str>,
     },
     /// The API response could not be deserialized.
-    #[error("malformed response (status {status}): {message} | snippet:{snippet}")]
+    #[error("malformed response (status {status}): {message} | snippet:{}", sanitize::single_line(.snippet))]
     BadResponseSerde {
         /// HTTP status returned by the API.
         status: u16,

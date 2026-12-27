@@ -158,7 +158,7 @@ impl GraphQLClient {
                 context: format!(
                     "HTTP status {} | body snippet: {}",
                     resp.status,
-                    snippet(&resp.body, BODY_SNIPPET_LEN)
+                    crate::sanitize::single_line(&snippet(&resp.body, BODY_SNIPPET_LEN))
                 )
                 .boxed(),
                 source,

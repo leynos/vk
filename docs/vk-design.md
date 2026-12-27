@@ -194,6 +194,12 @@ GraphQL path uses. These transport choices are governed by ADR 001.
 
 ## Utility
 
+The comment renderer protects literal tags and entities inside matching
+backtick runs before HTML parsing. This step belongs to
+`html::collapse_details` only. Response snippets retain their original
+characters for retry decisions and transcript storage. Error formatting
+neutralizes controls for display.
+
 The binary's `sanitize` module owns terminal text filtering. Apply
 `single_line` to external labels and diagnostics and `multiline` to bodies and
 diffs before terminal decoration. Filter HTML-decoded text again because

@@ -32,6 +32,38 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
     Cow::Owned(owned)
 }
 
+/// Preserve literal tags and entities inside Markdown backtick runs.
+/// For example, HTML parsing must leave `Vec<T>` intact in a code span.
+fn protect_code(input: &str) -> Cow<'_, str> {
+    if !input.contains('`') {
+        return Cow::Borrowed(input);
+    }
+    let mut output = String::with_capacity(input.len());
+    let mut rest = input;
+    let mut delimiter = None;
+    while !rest.is_empty() {
+        let run = rest.bytes().take_while(|byte| *byte == b'`').count();
+        if run > 0 {
+            delimiter = match delimiter {
+                Some(size) if size == run => None,
+                Some(size) => Some(size),
+                None => Some(run),
+            };
+            let (ticks, tail) = rest.split_at(run);
+            output.push_str(ticks);
+            rest = tail;
+        }
+        let (text, tail) = rest.split_at(rest.find('`').unwrap_or(rest.len()));
+        if delimiter.is_some() {
+            output.push_str(&text.replace('&', "&amp;").replace('<', "&lt;"));
+        } else {
+            output.push_str(text);
+        }
+        rest = tail;
+    }
+    Cow::Owned(output)
+}
+
 /// Collapse root `<details>` blocks in the given text.
 ///
 /// Each root-level `<details>` tag is replaced by the contents of its direct
@@ -48,7 +80,8 @@ fn normalize_line_endings(input: &str) -> Cow<'_, str> {
 #[must_use]
 pub fn collapse_details(input: &str) -> String {
     let normalised = normalize_line_endings(input);
-    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(normalised.as_ref());
+    let protected = protect_code(&normalised);
+    let dom = parse_document(RcDom::default(), ParseOpts::default()).one(protected.as_ref());
     let mut out = String::new();
     for child in dom.document.children.borrow().iter() {
         collapse_node(child, &mut out, false);

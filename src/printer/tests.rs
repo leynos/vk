@@ -338,3 +338,22 @@ fn github_fields_are_filtered_before_styling(#[case] control: char) {
         "retain the local author styling"
     );
 }
+
+#[test]
+fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
+    let mut comment = diff_comment(
+        "**日本語** 🎉\n\nalpha\tbeta\n\n`Vec<T>`\n\n<details><summary>a&#x202e;b</summary>hidden</details>",
+        "https://example.com",
+    );
+    comment.diff_hunk = "@@ -1 +1 @@\n+last\r".into();
+    let mut out = Vec::new();
+    write_thread(&mut out, &MadSkin::default(), &thread_with(vec![comment]))
+        .expect("display review");
+    let rendered = String::from_utf8(out).expect("UTF-8 review");
+    for expected in ["日本語", "🎉", "alpha", "beta", "Vec<T>", "a�b", "last�"] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected} in {rendered:?}"
+        );
+    }
+}

@@ -29,7 +29,7 @@ pub(super) fn snippet(text: &str, max: usize) -> String {
         return String::new();
     }
     let mut chars = text.chars();
-    let mut out = crate::sanitize::single_line(&chars.by_ref().take(max).collect::<String>());
+    let mut out: String = chars.by_ref().take(max).collect();
     if chars.next().is_some() {
         out.push_str("...");
     }
@@ -81,7 +81,7 @@ pub(super) fn payload_snippet(payload: &Value) -> String {
             "<failed to serialise payload>".into()
         }
     };
-    snippet(&json, REQUEST_SNIPPET_LEN)
+    crate::sanitize::single_line(&snippet(&json, REQUEST_SNIPPET_LEN))
 }
 
 /// Extract the operation name from a GraphQL query string.
