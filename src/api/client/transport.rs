@@ -4,14 +4,10 @@
 //! collection. [`super::GraphQLClient`] owns retries and transcripts.
 //! The following behaviours differ from the former reqwest transport.
 //!
-//! - System proxies are not honoured. reqwest read `HTTP(S)_PROXY` from the
-//!   environment by default; a bare hyper client does not, and this transport
-//!   intentionally does not restore that. GraphQL traffic to GitHub (or a
-//!   loopback test server) does not traverse a proxy in any supported
-//!   deployment, so this is an accepted, untested blind spot.
-//! - Redirects are not followed. reqwest followed up to ten redirects by
-//!   default; the GraphQL POST target never issues one in practice, so a 3xx
-//!   would surface as a non-2xx error exactly like any other unexpected status.
+//! - System proxies are not honoured. The former reqwest transport used
+//!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
+//! - Redirects are not followed. A GraphQL POST receiving 3xx surfaces as an
+//!   unexpected status instead of following reqwest's former redirect policy.
 
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,6 +30,10 @@ use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
 use crate::VkError;
 use crate::boxed::BoxedStr;
+
+/// Allow a 403 body to identify a body-only limit without delaying an ordinary
+/// permission failure for the full request deadline.
+const FORBIDDEN_CLASSIFICATION_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Failure category retained behind the command's request context.
 #[derive(Debug, Error)]
@@ -233,12 +233,8 @@ impl Transport {
 
     /// Send the supplied `request` as a JSON POST and return its status and body.
     ///
-    /// The `timeout` bounds the entire exchange (connection, send, and body
-    /// collection), mirroring reqwest's `.timeout()` scope. A timeout maps to a
-    /// [`VkError::RequestContext`], which the retry classifier treats as
-    /// transient, exactly as a reqwest timeout was treated. Transport and
-    /// body-collection failures reproduce the same context strings the reqwest
-    /// client built.
+    /// The timeout covers connection, send, and bounded body collection.
+    /// Failures retain request context for the retry classifier.
     ///
     /// # Errors
     ///
@@ -319,6 +315,13 @@ async fn collect_response_body(
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let remaining = timeout.saturating_sub(started_at.elapsed());
+    // A body-only 403 limit needs a short classification window. Header hints
+    // survive expiry, while an ordinary denial returns before the full budget.
+    let remaining = if status == http::StatusCode::FORBIDDEN.as_u16() {
+        remaining.min(FORBIDDEN_CLASSIFICATION_TIMEOUT)
+    } else {
+        remaining
+    };
     let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
         .await
         .map_err(|_| {

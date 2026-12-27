@@ -70,6 +70,8 @@ mod client_response_tests;
 #[cfg(test)]
 mod retry_body_tests;
 #[cfg(test)]
+mod retry_count_table_tests;
+#[cfg(test)]
 mod retry_policy_tests;
 #[cfg(test)]
 mod tests;

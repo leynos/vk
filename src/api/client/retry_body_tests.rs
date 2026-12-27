@@ -76,6 +76,7 @@ async fn incomplete_permanent_response_stops_after_one_request(
 #[rstest]
 #[case::unauthorized(StatusCode::UNAUTHORIZED, "authentication")]
 #[case::not_found(StatusCode::NOT_FOUND, "GitHub rejected")]
+#[case::forbidden(StatusCode::FORBIDDEN, "GitHub rejected")]
 #[case::bad_request(StatusCode::BAD_REQUEST, "GitHub rejected")]
 #[case::unprocessable(StatusCode::UNPROCESSABLE_ENTITY, "GitHub rejected")]
 #[tokio::test]
@@ -112,6 +113,34 @@ async fn stalled_permanent_body_reports_status_promptly(
         1,
         "permanent status stops at once"
     );
+    join.abort();
+    let _ = join.await;
+}
+
+#[tokio::test]
+async fn stalled_403_preserves_header_rate_limit_hint_promptly() {
+    let (mut client, join, requests) = create_test_server(move |_| async move {
+        Ok::<_, Infallible>(
+            Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .header("retry-after", "60")
+                .body(failed_body(true))
+                .expect("valid response"),
+        )
+    });
+    client.retry.request_timeout = Duration::from_secs(2);
+    let error = tokio::time::timeout(
+        Duration::from_millis(500),
+        client.run_payload::<Value>(&payload_for("LimitedRead"), "LimitedRead"),
+    )
+    .await
+    .expect("header-classified rate limit must finish promptly")
+    .expect_err("long retry hint must stop within the wait budget");
+    assert!(
+        error.to_string().contains("retry after 60"),
+        "header delay must survive body timeout: {error}"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 1, "limit must not retry");
     join.abort();
     let _ = join.await;
 }
