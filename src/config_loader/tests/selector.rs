@@ -4,12 +4,13 @@
 //! tests pin the selected file's `[cmds.<name>]` layers, their precedence
 //! against environment and CLI values, and the selector's own resolution.
 
-use super::{NoCurrentDir, TestFile, sandbox_env, write_file};
+use super::{NoCurrentDir, TestFile, global_discovery_args_from_iter, sandbox_env, write_file};
 use crate::cli_args::PrArgs;
 use crate::config_loader::subcommand::{
     load_subcommand_args_with_env, selected_config_path_with_env,
 };
 use ortho_config::{EnvSource, OrthoError, OrthoResult, ScanEnvSource};
+use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -284,6 +285,17 @@ fn missing_selected_file_is_reported() {
 
     let error = load_pr(env, Some(&missing)).expect_err("a missing selected file must fail");
 
+    assert!(
+        matches!(
+            error.as_ref(),
+            OrthoError::File { path, source }
+                if path == missing.as_path()
+                    && source.downcast_ref::<std::io::Error>().map(std::io::Error::kind)
+                        == Some(std::io::ErrorKind::NotFound)
+        ),
+        "the missing selector must retain its path and typed not-found cause: {error:?}"
+    );
+
     let rendered = format!("{error}");
     assert!(
         rendered.contains("missing.toml"),
@@ -300,3 +312,26 @@ mod missing_sources;
 
 #[cfg(windows)]
 mod windows;
+
+#[test]
+fn config_path_forms_survive_global_argument_extraction() {
+    let filtered = global_discovery_args_from_iter([
+        OsString::from("vk"),
+        OsString::from("--config-path"),
+        OsString::from("first.toml"),
+        OsString::from("--config-path=second.toml"),
+        OsString::from("pr"),
+        OsString::from("1"),
+    ]);
+
+    assert_eq!(
+        filtered,
+        vec![
+            OsString::from("vk"),
+            OsString::from("--config-path"),
+            OsString::from("first.toml"),
+            OsString::from("--config-path=second.toml"),
+        ],
+        "both selector spellings must survive while subcommand tokens are dropped",
+    );
+}
