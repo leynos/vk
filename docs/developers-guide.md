@@ -470,11 +470,12 @@ classify that attempt's incomplete body. `ServerRetryAfter` carries a 5xx
 status and wait from the response boundary to the GraphQL retry loop. Other
 adapters retain their own wait policy.
 
-The transport reports HTTP 401 as soon as response headers arrive. This avoids
-waiting for an unbounded or stalled authentication-error body. If its
-`Content-Length` already exceeds the collection cap, the diagnostic names both
-authentication and the advertised size limit. An unknown chunked body size
-cannot be established without delaying that permanent status.
+The transport rejects non-HTTP schemes before connecting. It reports HTTP 4xx
+failures from headers except for 403 and 429, where rate-limit classification
+may need the body. For a 401 response, if its `Content-Length` already exceeds
+the collection cap, the diagnostic names both authentication and the advertised
+size limit. An unknown chunked body size cannot be established without delaying
+that permanent status.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),

@@ -76,6 +76,8 @@ async fn incomplete_permanent_response_stops_after_one_request(
 #[rstest]
 #[case::unauthorized(StatusCode::UNAUTHORIZED, "authentication")]
 #[case::not_found(StatusCode::NOT_FOUND, "GitHub rejected")]
+#[case::bad_request(StatusCode::BAD_REQUEST, "GitHub rejected")]
+#[case::unprocessable(StatusCode::UNPROCESSABLE_ENTITY, "GitHub rejected")]
 #[tokio::test]
 async fn stalled_permanent_body_reports_status_promptly(
     #[case] status: StatusCode,

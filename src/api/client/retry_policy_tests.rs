@@ -190,6 +190,7 @@ async fn an_oversized_response_is_not_retried() {
 #[rstest]
 #[case::unparseable("not a valid URI")]
 #[case::relative("/graphql")]
+#[case::unsupported("ftp://127.0.0.1/graphql")]
 #[tokio::test]
 async fn an_invalid_endpoint_is_not_retried(#[case] endpoint: &str) {
     let client = GraphQLClient::with_endpoint_retry(

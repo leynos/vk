@@ -1,12 +1,8 @@
 //! Direct hyper transport for GraphQL requests.
 //!
-//! Replaces the former reqwest client with a pooled `hyper_util` legacy client
-//! layered over a `hyper_rustls` HTTPS connector. This reassembles what reqwest
-//! provided for free — connection pooling, rustls TLS, a total-request timeout,
-//! and body collection — while leaving the surrounding transcript, retry, and
-//! error-context machinery in [`super::GraphQLClient`] untouched.
-//!
-//! Deliberate behavioural differences from the reqwest client it replaces:
+//! The pooled hyper client owns TLS, request deadlines and bounded body
+//! collection. [`super::GraphQLClient`] owns retries and transcripts.
+//! The following behaviours differ from the former reqwest transport.
 //!
 //! - System proxies are not honoured. reqwest read `HTTP(S)_PROXY` from the
 //!   environment by default; a bare hyper client does not, and this transport
@@ -191,7 +187,8 @@ fn immediate_status_failure(response: &Response<Incoming>) -> Option<(VkError, b
     let status = response.status();
     let diagnostic = match status {
         http::StatusCode::UNAUTHORIZED => "authentication failed; check the GitHub token",
-        http::StatusCode::NOT_FOUND => "GitHub rejected the request",
+        http::StatusCode::FORBIDDEN | http::StatusCode::TOO_MANY_REQUESTS => return None,
+        code if code.is_client_error() => "GitHub rejected the request",
         _ => return None,
     };
     let is_advertised_oversized = response
@@ -378,8 +375,8 @@ fn build_request(
     payload: &Value,
 ) -> Result<Request<Full<Bytes>>, BoxError> {
     let uri: Uri = endpoint.as_str().parse()?;
-    if uri.scheme().is_none() || uri.authority().is_none() {
-        return Err("GraphQL endpoint requires an absolute URI".into());
+    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
+        return Err("GraphQL endpoint requires an absolute HTTP or HTTPS URI".into());
     }
     let body = Bytes::from(serde_json::to_vec(payload)?);
     let mut request = Request::new(Full::new(body));
