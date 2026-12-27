@@ -156,6 +156,11 @@ lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
 helpers own only fixture setup and observation. Domain assertions remain in the
 test that states the behaviour.
 
+The watch module's `FakeHttp` is a unit-test transport in `src/watch/http.rs`.
+Its collected-response builder serves the ordinary and stream-response script
+queues only; keep clock and budget assertions in the watch tests that own those
+contracts. Use the shared scripted HTTP server for binary integration tests.
+
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in

@@ -190,6 +190,43 @@ fn a_passing_refusal_is_retried(
     );
 }
 
+#[tokio::test]
+async fn an_absolute_subscription_refusal_uses_the_budget_clock() {
+    let http = FakeHttp::default();
+    http.reply_with(
+        403,
+        &[("retry-after", "Thu, 01 Jan 1970 00:02:10 GMT")],
+        &json!({}),
+    );
+    let budget = OpenBudget {
+        elapsed: Duration::from_secs(100),
+        ..OpenBudget::default()
+    };
+
+    assert_eq!(
+        subscribed(&http, &budget).await,
+        Err(Refusal::Retry {
+            loss: StreamLoss::Disconnected,
+            after: Some(Duration::from_secs(30)),
+        }),
+        "subscription creation interprets the absolute date at the injected time"
+    );
+    let reports = budget.settled.borrow();
+    assert_eq!(
+        reports
+            .first()
+            .and_then(|report| report.as_ref())
+            .and_then(|report| report.pause),
+        Some(crate::watch::budget::Pause::For(Duration::from_secs(30))),
+        "subscription creation settles the same thirty-second pause"
+    );
+    assert_eq!(
+        http.sent().len(),
+        1,
+        "only one subscription request is sent"
+    );
+}
+
 #[rstest]
 #[case::timeout(HttpError::Timeout, Refusal::retry(StreamLoss::Disconnected))]
 #[case::transport(HttpError::Transport, Refusal::retry(StreamLoss::Disconnected))]
