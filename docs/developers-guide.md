@@ -208,6 +208,14 @@ Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
 
+Reference parsing keeps the public `&str` entry points in `ref_parser/mod.rs`.
+Its private `parse` module owns raw repository and discussion reference text;
+`RepoText` and `DiscussionReference` distinguish those two inputs only within
+that module. Do not use them as command arguments or as substitutes for the
+parsed `RepoInfo`. The experimental REST resolver's `ResolveOptions` groups
+reply text and deadlines at its command boundary. It does not own GraphQL
+transport or authentication policy.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code

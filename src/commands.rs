@@ -323,9 +323,11 @@ pub async fn run_resolve(
                 pull_number: number,
                 comment_id,
             },
-            args.message,
-            http_timeout,
-            connect_timeout,
+            resolve::ResolveOptions {
+                message: args.message,
+                timeout: http_timeout,
+                connect_timeout,
+            },
         )
         .await
     }

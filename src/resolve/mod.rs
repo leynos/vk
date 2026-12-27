@@ -29,6 +29,17 @@ pub struct CommentRef<'a> {
     pub comment_id: u64,
 }
 
+/// REST reply settings used when the experimental reply feature is enabled.
+#[cfg(feature = "unstable-rest-resolve")]
+pub struct ResolveOptions {
+    /// Optional reply text posted before resolving the thread.
+    pub message: Option<String>,
+    /// Total deadline for posting the reply.
+    pub timeout: Duration,
+    /// Connection deadline for posting the reply.
+    pub connect_timeout: Duration,
+}
+
 /// Resolve a pull request review comment and optionally post a reply.
 ///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
@@ -43,9 +54,7 @@ pub struct CommentRef<'a> {
 pub async fn resolve_comment(
     token: &str,
     reference: CommentRef<'_>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-    #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
-    #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
+    #[cfg(feature = "unstable-rest-resolve")] options: ResolveOptions,
 ) -> Result<(), VkError> {
     let span = debug_span!(
         "resolve_comment",
@@ -56,8 +65,14 @@ pub async fn resolve_comment(
     );
     let _enter = span.enter();
     #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+    if let Some(body) = options
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        let rest_client =
+            rest::RestClient::new(token, None, options.timeout, options.connect_timeout)?;
         rest::post_reply(&rest_client, reference, body)
             .instrument(debug_span!("post_reply"))
             .await?;
