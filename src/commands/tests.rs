@@ -1,6 +1,5 @@
 //! Tests for command helper utilities.
 
-use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
 use ortho_config::MapEnv;
@@ -41,19 +40,6 @@ fn detect_utf8_locale_cases(
         "the first Unicode-convertible locale variable decides: LC_ALL={lc_all:?} LC_CTYPE={lc_ctype:?} \
          LANG={lang:?}"
     );
-}
-
-#[test]
-fn handle_banner_returns_true_on_broken_pipe() {
-    let broken_pipe =
-        || -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)) };
-    assert!(handle_banner(broken_pipe, "start"));
-}
-
-#[test]
-fn handle_banner_logs_and_returns_false_on_other_errors() {
-    let other_err = || -> std::io::Result<()> { Err(std::io::Error::other("boom")) };
-    assert!(!handle_banner(other_err, "end"));
 }
 
 mod resolve_branch_and_repo_tests {

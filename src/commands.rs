@@ -11,23 +11,15 @@ use crate::ref_parser::{
     parse_pr_thread_reference,
 };
 use crate::review_threads::thread_for_comment;
-use crate::reviews::{PullRequestReview, fetch_reviews};
-use crate::summary::{
-    print_comments_banner, print_end_banner, print_start_banner, print_summary, summarize_files,
-};
+use crate::reviews::fetch_reviews;
 use crate::{
-    FetchOptions, GraphQLClient, ReviewThread, VkError, fetch_issue,
-    fetch_review_threads_with_options, filter_threads_by_files, resolve,
+    FetchOptions, GraphQLClient, VkError, fetch_issue, fetch_review_threads_with_options,
+    filter_threads_by_files, resolve,
 };
 use branch::resolve_branch_and_repo;
 use ortho_config::{EnvSource, ProcessEnv};
-use output::{
-    handle_banner, handle_print_result, is_broken_pipe_kind, print_reviews_block,
-    print_threads_block,
-};
-use std::io::Write;
-use termimad::MadSkin;
-use tracing::{error, warn};
+use output::{finish_output, write_empty, write_issue, write_pr};
+use tracing::warn;
 
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
@@ -113,74 +105,23 @@ async fn resolve_pr_reference(
     }
 }
 
-/// Prepare PR context, validate environment and print the start banner.
-///
-/// Returns `Ok(None)` when standard output is closed before printing.
+/// Resolve the reference before emitting any output.
 async fn setup_pr_output(
     args: &PrArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
-) -> Result<Option<PrContext>, VkError> {
+) -> Result<PrContext, VkError> {
     let token = resolve_github_token(cli_token, global.github_token.as_deref());
     warn_on_missing_token_and_locale(&token);
-    if handle_banner(print_start_banner, "start") {
-        return Ok(None);
-    }
     let client = build_graphql_client(&token, global.transcript.as_ref())?;
     let (repo, number, comment) =
         resolve_pr_reference(args.reference.as_deref(), global.repo.as_deref(), &client).await?;
-    Ok(Some(PrContext {
+    Ok(PrContext {
         repo,
         number,
         comment_id: comment,
         client,
-    }))
-}
-
-/// Print an appropriate message when no threads match and append the end banner.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "returns Result for interface symmetry"
-)]
-fn handle_empty_threads(files: &[String], comment: Option<u64>) -> Result<(), VkError> {
-    let msg = match (comment.is_some(), files.is_empty()) {
-        (true, _) => "No unresolved comments in the requested discussion.",
-        (false, true) => "No unresolved comments.",
-        (false, false) => "No unresolved comments for the specified files.",
-    };
-    if let Err(e) = writeln!(std::io::stdout().lock(), "{msg}") {
-        if is_broken_pipe_kind(e.kind()) {
-            return Ok(());
-        }
-        error!("error writing empty state: {e}");
-    }
-    if handle_banner(print_end_banner, "end") {
-        return Ok(());
-    }
-    Ok(())
-}
-
-/// Render the summary, reviews and threads, then print the closing banner.
-fn generate_pr_output(threads: Vec<ReviewThread>, reviews: Vec<PullRequestReview>) {
-    let summary = summarize_files(&threads);
-    print_summary(&summary);
-
-    let skin = MadSkin::default();
-    if print_reviews_block(&skin, reviews) {
-        return;
-    }
-
-    // Stop if the comments banner cannot be written, usually indicating stdout
-    // has been closed, as printing threads would also fail.
-    if handle_banner(print_comments_banner, "comments") {
-        return;
-    }
-
-    if print_threads_block(&skin, threads) {
-        return;
-    }
-
-    let _ = handle_banner(print_end_banner, "end");
+    })
 }
 
 /// Run the `pr` command and print pull request review threads.
@@ -199,15 +140,12 @@ pub async fn run_pr(
     global: &GlobalArgs,
     cli_token: Option<&str>,
 ) -> Result<(), VkError> {
-    let Some(PrContext {
+    let PrContext {
         repo,
         number,
         comment_id: comment,
         client,
-    }) = setup_pr_output(&args, global, cli_token).await?
-    else {
-        return Ok(());
-    };
+    } = setup_pr_output(&args, global, cli_token).await?;
 
     // When a discussion fragment is given, fetch ALL threads (resolved + unresolved)
     // and filter to the specific thread. Otherwise, fetch only unresolved threads
@@ -234,13 +172,15 @@ pub async fn run_pr(
     })?;
 
     if threads.is_empty() {
-        handle_empty_threads(&args.files, comment)?;
-        return Ok(());
+        return finish_output(write_empty(
+            &mut std::io::stdout().lock(),
+            &args.files,
+            comment,
+        ));
     }
 
     let reviews = fetch_reviews(&client, &repo, number).await?;
-    generate_pr_output(threads, reviews);
-    Ok(())
+    finish_output(write_pr(&mut std::io::stdout().lock(), &threads, reviews))
 }
 
 /// Run the `issue` command and print issue details.
@@ -266,22 +206,7 @@ pub async fn run_issue(
     let client = build_graphql_client(&token, global.transcript.as_ref())?;
     let issue = fetch_issue(&client, &repo, number).await?;
 
-    let skin = MadSkin::default();
-    let stdout = std::io::stdout();
-    let mut handle = stdout.lock();
-    if handle_print_result(
-        skin.write_text_on(&mut handle, &format!("**{}**", issue.title)),
-        "issue title",
-    ) {
-        return Ok(());
-    }
-    if handle_print_result(skin.write_text_on(&mut handle, &issue.body), "issue body") {
-        return Ok(());
-    }
-    if handle_print_result(writeln!(handle), "issue footer") {
-        return Ok(());
-    }
-    Ok(())
+    finish_output(write_issue(&mut std::io::stdout().lock(), &issue))
 }
 
 /// Run the `resolve` command to resolve a pull request comment.

@@ -365,3 +365,18 @@ fn extract_coderabbit_comment_section(stdout: &str) -> String {
         .get(start..end)
         .map_or_else(String::new, |slice| slice.join("\n"))
 }
+
+#[rstest]
+fn invalid_reference_has_no_opening_banner() {
+    let mut command = vk_cmd(SocketAddr::from(([127, 0, 0, 1], 1)));
+    let assertion = command
+        .args(["pr", "not-a-ref"])
+        .assert()
+        .failure()
+        .stdout("");
+    let stderr = String::from_utf8_lossy(&assertion.get_output().stderr);
+    assert!(
+        stderr.contains("invalid reference"),
+        "the empty output must result from reference validation: {stderr}"
+    );
+}
