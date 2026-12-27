@@ -95,6 +95,8 @@
     Records the living plan for the v0.11.0 to v0.12.0 migration.
   - [Implement `vk watch`](execplans/watch-subcommand.md):
     Records the living plan for the stand-alone CI observation command.
+  - [Refuse malformed repository defaults](execplans/issue-481-refuse-malformed-repo.md):
+    Records the dependent fix for repository validation before Git or API work.
   - [Support token-file pools for `vk reply`][execplan-474]:
     Records the living plan for explicit pool selection in the reply command.
   - [Authenticate commands as the GitHub App](execplans/issue-469-authenticate-vk-pr-vk-issue-and-vk-resolve-as-the-github-app.md):

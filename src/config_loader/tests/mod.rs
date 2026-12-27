@@ -10,7 +10,9 @@ use super::{
 };
 use crate::cli_args::GlobalArgs;
 use ortho_config::MapEnv;
+use ortho_config::declarative::{MergeLayer, MergeProvenance};
 use ortho_config::{EnvSource, ScanEnvSource};
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +20,25 @@ use std::sync::Arc;
 mod formats;
 mod properties;
 mod selector;
+
+#[test]
+fn non_string_profile_repo_stays_invalid_if_a_profile_layer_is_supplied() {
+    let input = MergeLayer::profile(Cow::Owned(serde_json::json!({"repo": true})), None);
+    let normalized = super::repository_layer(input);
+    assert_eq!(
+        normalized.provenance(),
+        MergeProvenance::Profile,
+        "profile provenance must survive repository normalization"
+    );
+    assert_eq!(
+        normalized
+            .value()
+            .get("repo")
+            .and_then(serde_json::Value::as_str),
+        Some(""),
+        "a non-string profile repository remains an explicit invalid default"
+    );
+}
 
 /// Environment variable that selects an explicit configuration file.
 const EXPLICIT_CONFIG_PATH_ENV: &str = "VK_CONFIG_PATH";

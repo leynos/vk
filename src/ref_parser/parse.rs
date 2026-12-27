@@ -14,17 +14,15 @@ use crate::VkError;
 use crate::repo_segment::is_valid_segment;
 
 /// Match the owner and repository components of a GitHub URL or remote.
-pub(super) static GITHUB_RE: LazyLock<Result<Regex, regex::Error>> =
-    LazyLock::new(|| Regex::new(r"github\.com[/:](?P<owner>[^/]+)/(?P<repo>[^/]+)"));
+pub(super) static GITHUB_RE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+    Regex::new(
+        r"^(?:(?:(?:https?|git|ssh)://(?:git@)?)?github\.com/|(?:git@)?github\.com:)(?P<owner>[^/]+)/(?P<repo>[^/]+)/?$",
+    )
+});
 
 /// Remove the optional `.git` suffix from a repository name.
 pub(super) fn strip_git_suffix(name: &str) -> &str {
     name.strip_suffix(".git").unwrap_or(name)
-}
-
-/// Render a [`RepoInfo`] as `owner/name` for trace events.
-fn format_repo(repo: &RepoInfo) -> String {
-    format!("{}/{}", repo.owner, repo.name)
 }
 
 /// GitHub resource kind accepted by a reference parser.
@@ -88,43 +86,6 @@ fn parse_url_resource(
     Ok((repo, number))
 }
 
-/// Resolve the repository for a bare-number reference.
-///
-/// An explicit default repository is validated and never falls back to Git.
-/// Without one, `FETCH_HEAD` takes precedence over `origin` because in fork
-/// workflows it identifies the upstream repository while `origin` points at
-/// the user's fork. `origin` is the last resort for a fresh worktree where
-/// `FETCH_HEAD` has not yet been written.
-///
-/// Each `.inspect(...)` fires only when its `Option` is `Some`, so exactly one
-/// `debug!` runs and it identifies the winning source. Mirrors the
-/// instrumentation on `resolve_branch_and_repo` so diagnostics for bare-number
-/// references stay symmetrical with branch-based PR detection.
-///
-/// # Errors
-///
-/// Returns [`VkError::InvalidRef`] when an explicit default repository is
-/// invalid, or [`VkError::RepoNotFound`] when no Git-derived repository exists.
-fn resolve_bare_repo(default_repo: DefaultRepo, dir: Option<&Path>) -> Result<RepoInfo, VkError> {
-    match default_repo.as_option() {
-        Some(text) => {
-            let repo = parse_repo_str(text).ok_or(VkError::InvalidRef)?;
-            tracing::debug!(repo = %format_repo(&repo), "resolved repo from --repo");
-            Ok(repo)
-        }
-        None => super::repo_from_fetch_head_impl(dir)
-            .inspect(|r| {
-                tracing::debug!(repo = %format_repo(r), "resolved repo from FETCH_HEAD");
-            })
-            .or_else(|| {
-                super::repo_from_origin_impl(dir).inspect(|r| {
-                    tracing::debug!(repo = %format_repo(r), "resolved repo from origin remote");
-                })
-            })
-            .ok_or(VkError::RepoNotFound),
-    }
-}
-
 /// Parse a full URL or bare number into a repository and resource number.
 ///
 /// Git lookups for a bare number run in `dir` when it is `Some`, otherwise in
@@ -140,15 +101,15 @@ pub(super) fn parse_reference(
         return res;
     }
     if let Ok(number) = input.parse::<u64>() {
-        return Ok((resolve_bare_repo(default_repo, dir)?, number));
+        return Ok((super::resolve_repository(default_repo, dir)?, number));
     }
     Err(VkError::InvalidRef)
 }
 
 /// Parse a repository string into owner and name components.
 ///
-/// Accepts GitHub URLs (`github.com[/:]owner/repo[.git]`) or short format
-/// (`owner/repo`).
+/// Accepts GitHub URLs (`github.com[/:]owner/repo[.git]`) with an optional
+/// URL username, or short format (`owner/repo`).
 ///
 /// # Examples
 ///
@@ -159,11 +120,42 @@ pub(super) fn parse_reference(
 /// assert_eq!(repo.name, "repo");
 /// ```
 pub fn parse_repo_str(repo: &str) -> Option<RepoInfo> {
+    if repo.contains("://") {
+        return parse_repo_url(repo);
+    }
     let re = GITHUB_RE.as_ref().ok()?;
     let Some(caps) = re.captures(repo) else {
         return parse_short_repo(RepoText::new(repo));
     };
     repo_from_captures(&caps)
+}
+
+/// Check the URL authority before taking repository segments from a remote.
+fn parse_repo_url(text: &str) -> Option<RepoInfo> {
+    let url = Url::parse(text).ok()?;
+    if !is_supported_github_url(&url, RepoText::new(text)) {
+        return None;
+    }
+    let segments: Vec<_> = url.path_segments()?.collect();
+    let (owner, name) = match segments.as_slice() {
+        [owner, name] | [owner, name, ""] => (*owner, *name),
+        _ => return None,
+    };
+    validated_repo(RepoInfo {
+        owner: owner.to_owned(),
+        name: strip_git_suffix(name).to_owned(),
+    })
+}
+
+/// Accept only a canonical GitHub authority before reading path segments.
+fn is_supported_github_url(url: &Url, text: RepoText<'_>) -> bool {
+    matches!(url.scheme(), "http" | "https" | "git" | "ssh")
+        && url.host_str() == Some("github.com")
+        && url.port().is_none()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.as_str() == text.0
 }
 
 /// Raw repository text before owner and name parsing.

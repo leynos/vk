@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use ortho_config::EnvSource;
+use super::RepositoryCommand;
 use termimad::MadSkin;
 use tracing::error;
 
@@ -12,10 +12,10 @@ use super::output::{handle_banner, is_broken_pipe_kind, print_reviews_block, pri
 use super::{build_graphql_client, warn_on_locale, warn_on_missing_token};
 use crate::api::GraphqlExecutor;
 use crate::branch_pr::fetch_pr_for_branch_with;
-use crate::cli_args::{GlobalArgs, PrArgs};
+use crate::cli_args::PrArgs;
 use crate::github_app::permissions::PR_COMMAND_PERMISSIONS;
 use crate::ref_parser::{
-    RepoInfo, is_fragment_only, parse_fragment_only, parse_pr_thread_reference,
+    DefaultRepo, RepoInfo, is_fragment_only, parse_fragment_only, parse_pr_thread_reference,
 };
 use crate::review_threads::{fetch_review_threads_with_executor, thread_for_comment};
 use crate::reviews::{PullRequestReview, fetch_reviews_with};
@@ -47,7 +47,7 @@ enum PreparedReference {
 /// Classify a PR reference without making API requests.
 fn prepare_reference(
     reference: Option<&str>,
-    default_repo: Option<&str>,
+    default_repo: DefaultRepo<'_>,
 ) -> Result<PreparedReference, VkError> {
     match reference {
         None => Ok(PreparedReference::FromBranch {
@@ -209,21 +209,18 @@ fn generate_pr_output(threads: Vec<ReviewThread>, reviews: Vec<PullRequestReview
 ///
 /// Parameters:
 /// - `args`: CLI arguments controlling PR behaviour and filtering.
-/// - `global`: global CLI options, including repository defaults and transcript
-///   output.
-/// - `cli_token`: optional authentication token from the CLI.
-/// - `env`: injected environment used for identity selection and locale
-///   detection.
+/// - `inputs`: parsed repository, merged options, CLI token and environment.
 ///
 /// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
 /// the API request fails. When a discussion comment ID is present, resolved
 /// threads are included; otherwise unresolved threads are filtered by file.
-pub async fn run_pr(
-    args: PrArgs,
-    global: &GlobalArgs,
-    cli_token: Option<&str>,
-    env: &dyn EnvSource,
-) -> Result<(), VkError> {
+pub async fn run_pr(args: PrArgs, inputs: RepositoryCommand<'_>) -> Result<(), VkError> {
+    let RepositoryCommand {
+        global,
+        default_repo,
+        cli_token,
+        env,
+    } = inputs;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
     match identity {
         CommandIdentity::Personal(token) => {
@@ -233,7 +230,7 @@ pub async fn run_pr(
                 return Ok(());
             }
             let client = build_graphql_client(&token, global.transcript.as_ref())?;
-            let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
+            let prepared = prepare_reference(args.reference.as_deref(), default_repo)?;
             let resolved = resolve_reference(prepared, &client).await?;
             finish_pr(&args, &resolved, &client).await
         }
@@ -243,7 +240,7 @@ pub async fn run_pr(
                 return Ok(());
             }
             let app = AppCommand::new(host, env, global.transcript.as_ref())?;
-            let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
+            let prepared = prepare_reference(args.reference.as_deref(), default_repo)?;
             let scope_repo = prepared_repo(&prepared).clone();
             let client = app
                 .graphql(token_scope(&scope_repo, PR_COMMAND_PERMISSIONS))

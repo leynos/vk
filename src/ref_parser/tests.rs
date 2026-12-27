@@ -70,11 +70,25 @@ fn repo_from_fetch_head_git_suffix() {
     assert_eq!(repo.name, "bar");
 }
 
+#[path = "tests/discovery_regressions.rs"]
+mod discovery_regressions;
+
 #[test]
 fn parse_repo_str_git_suffix() {
-    let repo = parse_repo_str("a/b.git").expect("parse repo");
-    assert_eq!(repo.owner, "a");
-    assert_eq!(repo.name, "b");
+    let short = parse_repo_str("a/b.git").expect("parse short name");
+    assert_eq!(short.owner, "a", "preserve the owner");
+    assert_eq!(short.name, "b", "remove the Git suffix");
+    for remote in [
+        "https://github.com/a/b.git",
+        "git@github.com:a/b.git",
+        "ssh://git@github.com/a/b.git",
+    ] {
+        assert_eq!(
+            parse_repo_str(remote).map(|repo| (repo.owner, repo.name)),
+            Some((short.owner.clone(), short.name.clone())),
+            "remote differs from short form: {remote}"
+        );
+    }
 }
 
 #[test]

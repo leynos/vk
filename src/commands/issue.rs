@@ -2,14 +2,14 @@
 
 use std::io::Write;
 
-use ortho_config::EnvSource;
+use super::RepositoryCommand;
 use termimad::MadSkin;
 
 use super::auth::{AppCommand, CommandIdentity, token_scope};
 use super::output::handle_print_result;
 use super::{build_graphql_client, warn_on_locale, warn_on_missing_token};
 use crate::VkError;
-use crate::cli_args::{GlobalArgs, IssueArgs};
+use crate::cli_args::IssueArgs;
 use crate::github_app::permissions::ISSUE_COMMAND_PERMISSIONS;
 use crate::issues::fetch_issue_with;
 use crate::ref_parser::parse_issue_reference;
@@ -18,22 +18,19 @@ use crate::ref_parser::parse_issue_reference;
 ///
 /// Parameters:
 /// - `args`: CLI arguments for selecting an issue reference.
-/// - `global`: global CLI options, including repository defaults and transcript
-///   output.
-/// - `cli_token`: optional authentication token from the CLI.
-/// - `env`: injected environment used for identity selection and locale
-///   detection.
+/// - `inputs`: parsed repository, merged options, CLI token and environment.
 ///
 /// Returns `Ok(())` on success or a `VkError` when the reference is invalid or
 /// the API request fails.
-pub async fn run_issue(
-    args: IssueArgs,
-    global: &GlobalArgs,
-    cli_token: Option<&str>,
-    env: &dyn EnvSource,
-) -> Result<(), VkError> {
+pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result<(), VkError> {
+    let RepositoryCommand {
+        global,
+        default_repo,
+        cli_token,
+        env,
+    } = inputs;
     let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
-    let (repo, number) = parse_issue_reference(reference, global.repo.as_deref())?;
+    let (repo, number) = parse_issue_reference(reference, default_repo)?;
     let identity = CommandIdentity::select(cli_token, global.github_token.as_deref(), env)?;
 
     let issue = match identity {

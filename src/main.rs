@@ -59,6 +59,8 @@ use agent_context::write_context;
 pub use auth::resolve_github_token;
 use commands::{run_issue, run_pr, run_resolve};
 pub use error::VkError;
+use ortho_config::EnvSource;
+use ref_parser::{DefaultRepo, parse_repo_str};
 
 /// Supported top-level command-line subcommands.
 #[derive(Subcommand, Deserialize, Serialize, Clone, Debug)]
@@ -198,44 +200,66 @@ async fn dispatch(
         return run_watch(&invocation).await;
     }
     let mut global = config_loader::load_global_args_without_cli_overrides()?;
+    let has_cli_repo = global_cli.repo.is_some();
     global.merge(global_cli);
+    let repository_source = selected_repository_source(
+        has_cli_repo,
+        global.repo.as_deref(),
+        &ortho_config::ProcessEnv,
+    );
+    let parsed_repo = global
+        .repo
+        .as_deref()
+        .map(|value| {
+            parse_repo_str(value).ok_or(VkError::InvalidRepository {
+                input: repository_source,
+            })
+        })
+        .transpose()?;
+    let inputs = commands::RepositoryCommand {
+        global: &global,
+        default_repo: DefaultRepo::parsed(parsed_repo.as_ref()),
+        cli_token: cli_token.as_deref(),
+        env: &ortho_config::ProcessEnv,
+    };
 
     match command {
         Commands::Pr(pr_cli) => {
             let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-            run_pr(
-                args,
-                &global,
-                cli_token.as_deref(),
-                &ortho_config::ProcessEnv,
-            )
-            .await
+            run_pr(args, inputs).await
         }
         Commands::Issue(issue_cli) => {
             let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-            run_issue(
-                args,
-                &global,
-                cli_token.as_deref(),
-                &ortho_config::ProcessEnv,
-            )
-            .await
+            run_issue(args, inputs).await
         }
         Commands::Resolve(resolve_cli) => {
             let args =
                 config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-            run_resolve(
-                args,
-                &global,
-                cli_token.as_deref(),
-                &ortho_config::ProcessEnv,
-            )
-            .await
+            run_resolve(args, inputs).await
         }
         // Answered above, before the global settings are loaded.
         Commands::Watch(_) | Commands::Reply(_) => Ok(()),
         // Answered above, before any configuration is read.
         Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
+    }
+}
+
+/// Name the selected repository setting without exposing its value.
+fn selected_repository_source(
+    has_cli_repo: bool,
+    selected_repo: Option<&str>,
+    env: &dyn EnvSource,
+) -> &'static str {
+    if has_cli_repo {
+        return "--repo";
+    }
+    let environment_repo = env
+        .get("VK_REPO")
+        .map(|value| value.to_string_lossy().into_owned());
+    if environment_repo.as_deref().map(str::trim) == selected_repo && selected_repo.is_some() {
+        "VK_REPO"
+    } else {
+        "configuration repo"
     }
 }
 
@@ -264,7 +288,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
     }
     eprintln!("Error: {error}");
     let code = match error {
-        VkError::MissingAuth => 2,
+        VkError::MissingAuth | VkError::InvalidRepository { .. } => 2,
         VkError::CommentNotFound { .. } => 3,
         _ => 1,
     };

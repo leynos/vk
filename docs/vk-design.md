@@ -398,20 +398,46 @@ sequenceDiagram
 
 ### Repository resolution order
 
-Both `resolve_branch_and_repo` (in `commands/branch.rs`) and `parse_reference`
-(in `ref_parser/parse.rs`) consult the same three sources, in this priority
-order, when they have to map a bare PR or issue number to a GitHub repository:
+The command boundary validates the selected default once for `pr`, `issue`, and
+`resolve`, even when the reference is a full URL. Dispatch passes the parsed
+`DefaultRepo` to these three adapters in a borrowed `RepositoryCommand`. It
+keeps the CLI token separate from the merged settings so identity selection
+retains the source of the credential. Only dispatch constructs these inputs.
+The configuration loader's `repository_layer` preserves a non-string file value
+as an explicitly invalid empty repository until the highest priority source is
+selected. Its normalization also covers a profile layer if one is supplied,
+although `GlobalArgs` does not currently enable named profiles. This keeps a
+valid override effective and lets the command report a repository usage error
+for a selected non-string value. Both `resolve_branch_and_repo` (in
+`commands/branch.rs`) and `parse_reference` (in `ref_parser/parse.rs`) call
+`resolve_repository` to apply this priority order for bare references:
 
 1. **`--repo` flag or `VK_REPO`** — the configured default, parsed via
    `parse_repo_str`. Highest precedence because the user has stated it
-   explicitly. A value that fails validation is an error; it never falls
-   through to the Git-derived sources.
-2. **`.git/FETCH_HEAD`** — populated by `git fetch`. In fork workflows it
-   continues to point at the upstream repository where pull requests live, so
-   it must beat `origin`.
-3. **`origin` remote URL** — the last-resort fallback. This lets `vk pr`
-   succeed in a fresh `git worktree add` target where `git fetch` has not yet
-   been run inside the worktree, so `FETCH_HEAD` does not yet exist.
+   explicitly. A value that fails validation produces a usage error naming the
+   setting, before any Git lookup or API request.
+2. **`.git/FETCH_HEAD`** — populated by `git fetch`. Only GitHub remote URLs
+   count; a local fetch path such as `upstream/repo.git` does not. In fork
+   workflows a GitHub fetch continues to point at the upstream repository where
+   pull requests live, so it must beat `origin`.
+3. **`origin` remote URL** — the last-resort fallback, also restricted to
+   GitHub remotes. This lets `vk pr` succeed in a fresh `git worktree add`
+   target where `git fetch` has not yet been run inside the worktree, so
+   `FETCH_HEAD` does not yet exist.
+
+`ref_parser::git::parse_github_remote` owns this Git-detected-remote check. Its
+`fetch_remote` helper removes the object, merge marker and recognized named ref
+description from a fetch record. Bare quoted refs must begin with `refs/`, and
+all names must have safe segments and a single `' of` separator. It keeps the
+whole remote field so a local directory containing spaces cannot supply a
+GitHub-looking suffix. `FETCH_HEAD` does not encode whether a description is a
+ref or a local path: a path can copy even a canonical description exactly. The
+parser therefore treats these forms as a discovery heuristic, discards
+ambiguous records and leaves explicit `--repo` as the reliable choice for an
+untrusted checkout. The repository parser checks the URL authority before
+accepting an optional HTTPS username and owner/name path. Call
+`parse_github_remote` only for `FETCH_HEAD` and `origin`; explicit `--repo`
+input continues through the repository parser at the command boundary.
 
 `resolve_branch_and_repo` calls `repo_from_origin_impl` lazily. On the happy
 path, when `--repo` resolves the repository, it spawns `git` twice: once for

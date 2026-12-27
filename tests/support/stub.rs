@@ -1,16 +1,35 @@
 //! Local HTTP stub for process tests that need to observe requests.
 //!
-//! The stub records the request line of every connection and answers with a
+//! The stub records each request line and body and answers with a
 //! 500 so a test can distinguish "the merge succeeded and the client ran" from
 //! "configuration failed before any request". Dropping the stub wakes the
 //! accept loop and joins its worker.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
+
+fn read_body(reader: &mut BufReader<TcpStream>) -> Vec<u8> {
+    let mut line = String::new();
+    let mut body_len = 0;
+    while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            body_len = value.trim().parse::<usize>().unwrap_or(0).min(64 * 1024);
+        }
+        line.clear();
+    }
+    let mut body = vec![0; body_len];
+    if reader.read_exact(&mut body).is_ok() {
+        body
+    } else {
+        Vec::new()
+    }
+}
 
 /// Local HTTP stub that records the request line of every connection it accepts.
 pub struct StubServer {
@@ -51,15 +70,12 @@ impl StubServer {
                 if reader.read_line(&mut first).is_err() {
                     continue;
                 }
-                recorded
-                    .lock()
-                    .expect("stub request log")
-                    .push(first.trim_end().to_owned());
-                // Drain the headers so the client sees a well-formed exchange.
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
-                    line.clear();
-                }
+                let body = read_body(&mut reader);
+                recorded.lock().expect("stub request log").push(format!(
+                    "{}\n{}",
+                    first.trim_end(),
+                    String::from_utf8_lossy(&body)
+                ));
                 // The client may already have gone; there is nobody to tell.
                 drop(reader.get_mut().write_all(
                     b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
@@ -75,7 +91,7 @@ impl StubServer {
         }
     }
 
-    /// Request lines received so far.
+    /// Request records received so far, each with a line and bounded body.
     ///
     /// # Panics
     ///

@@ -6,10 +6,9 @@
 
 use crate::VkError;
 use crate::ref_parser::{
-    RepoInfo, current_branch_impl, parse_repo_str, repo_from_fetch_head_impl, repo_from_origin_impl,
+    DefaultRepo, RepoInfo, current_branch_impl, repo_from_origin_impl, resolve_repository,
 };
 use std::path::Path;
-use tracing::debug;
 
 /// Context for branch-based PR auto-detection.
 pub(super) struct BranchContext {
@@ -50,37 +49,15 @@ pub(super) struct BranchContext {
 /// state, `VkError::InvalidRef` when an explicit `--repo` is invalid, or
 /// `VkError::RepoNotFound` when the repository cannot be determined.
 pub(super) fn resolve_branch_and_repo(
-    default_repo: Option<&str>,
+    default_repo: DefaultRepo<'_>,
     dir: Option<&Path>,
 ) -> Result<BranchContext, VkError> {
     let branch = current_branch_impl(dir).ok_or(VkError::DetachedHead)?;
-    // Each `.inspect(...)` fires only when its `Option` is `Some`, so exactly
-    // one `debug!` runs and it identifies the winning source. The chain stops
-    // short-circuiting at the first match, so subsequent sources are not
-    // consulted (and not logged).
-    let repo = match default_repo {
-        Some(text) => {
-            let repo = parse_repo_str(text).ok_or(VkError::InvalidRef)?;
-            debug!(repo = %format_repo(&repo), "resolved repo from --repo");
-            repo
-        }
-        None => repo_from_fetch_head_impl(dir)
-            .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from FETCH_HEAD"))
-            .or_else(|| {
-                repo_from_origin_impl(dir)
-                    .inspect(|r| debug!(repo = %format_repo(r), "resolved repo from origin remote"))
-            })
-            .ok_or(VkError::RepoNotFound)?,
-    };
+    let repo = resolve_repository(default_repo, dir)?;
     let head_owner = repo_from_origin_impl(dir).map(|r| r.owner);
     Ok(BranchContext {
         repo,
         branch,
         head_owner,
     })
-}
-
-/// Format a repository as its `owner/name` path.
-pub(super) fn format_repo(repo: &RepoInfo) -> String {
-    format!("{}/{}", repo.owner, repo.name)
 }
