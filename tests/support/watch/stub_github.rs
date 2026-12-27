@@ -186,7 +186,16 @@ impl StubGitHub {
     /// Enrol the account in the Event Streams preview. The first stream
     /// attached follows `steps`; every stream then idles on heartbeats.
     pub fn stream_events(&self, steps: &[StreamStep]) {
-        lock(&self.state).events.enable(steps);
+        self.stream_events_with_close_gate(steps, None);
+    }
+
+    /// Script a stream close that optionally waits for a test-owned signal.
+    pub fn stream_events_with_close_gate(
+        &self,
+        steps: &[StreamStep],
+        close_gate: Option<Arc<AtomicBool>>,
+    ) {
+        lock(&self.state).events.enable(steps, close_gate);
     }
 
     /// Enrol the account, but answer the stream request with plain JSON.

@@ -7,9 +7,13 @@
 
 use rstest::rstest;
 use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::stub_github::StreamStep;
-use super::watch_support::field;
+use super::watch_support::{PR_URL, WatchRun, field};
 use super::{HEAD, Harness, harness};
 
 /// Path of the request that creates a subscription.
@@ -43,6 +47,41 @@ fn pending_then_passing(harness: &Harness) {
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+}
+
+/// Release the scripted disconnect only after the first progress line arrives.
+fn watch_until_started_then_disconnect(harness: &Harness, signal: &AtomicBool) -> WatchRun {
+    let mut command =
+        harness
+            .sandbox
+            .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "20s"]);
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start vk watch");
+    let stdout = child.stdout.take().expect("capture watch stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut bytes = Vec::new();
+    let first_read = reader.read_until(b'\n', &mut bytes);
+    let first_record = serde_json::from_slice::<Value>(&bytes);
+    // Signal even on a read or parse failure, so the stream worker can finish.
+    signal.store(true, Ordering::SeqCst);
+    let remaining = reader.read_to_end(&mut bytes);
+    let mut output = child.wait_with_output().expect("wait for vk watch");
+    first_read.expect("read the first progress line");
+    remaining.expect("read the remaining progress lines");
+    let first_record = first_record.expect("the first progress line is JSON");
+    assert_eq!(
+        (
+            field(&first_record, "event"),
+            field(&first_record, "transport")
+        ),
+        (&json!("started"), &json!("sse")),
+        "the stream was still attached when the first record was flushed: {first_record}"
+    );
+    output.stdout = bytes;
+    WatchRun::from_output(output)
 }
 
 #[rstest]
@@ -182,12 +221,16 @@ fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(harness: Har
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
-    harness.github.stream_events(&[
-        StreamStep::EventAfterReads(1),
-        StreamStep::CloseAfterReads(2),
-    ]);
+    let disconnect = Arc::new(AtomicBool::new(false));
+    harness.github.stream_events_with_close_gate(
+        &[
+            StreamStep::EventAfterReads(1),
+            StreamStep::CloseAfterReads(2),
+        ],
+        Some(Arc::clone(&disconnect)),
+    );
 
-    let run = harness.watch(&["--json", "--stream", "--timeout", "20s"]);
+    let run = watch_until_started_then_disconnect(&harness, &disconnect);
 
     assert_eq!(
         run.code, 0,
