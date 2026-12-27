@@ -145,6 +145,8 @@ pub(crate) enum StreamLoss {
     Protocol,
     /// Local request construction failed.
     InvalidRequest,
+    /// A renewal failed locally, retaining the historical token failure reason.
+    InvalidRenewal,
     /// The shared request budget is holding the subscription back.
     Deferred,
     /// The connection failed, went quiet, or was closed.
@@ -159,7 +161,7 @@ impl StreamLoss {
         match self {
             Self::NotEnabled => "event_streams_not_enabled",
             Self::SubscriptionLimit => "subscription_limit",
-            Self::Forbidden => "event_stream_forbidden",
+            Self::Forbidden | Self::InvalidRenewal => "event_stream_forbidden",
             Self::NotFound => "event_stream_not_found",
             Self::SubscriptionEnded => "subscription_ended",
             Self::Protocol | Self::InvalidRequest => "event_stream_protocol",
@@ -178,6 +180,7 @@ impl StreamLoss {
             Self::NotFound => "GitHub found nothing to subscribe to",
             Self::SubscriptionEnded => "GitHub ended the event subscription",
             Self::InvalidRequest => "vk could not build the event stream request",
+            Self::InvalidRenewal => "vk could not build the token renewal request",
             Self::Protocol => "the event stream was not in the expected form",
             Self::Deferred => "the shared request budget is holding the event stream back",
             Self::Disconnected => "the event stream is disconnected",

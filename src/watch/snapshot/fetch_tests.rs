@@ -33,6 +33,22 @@ struct Fetched {
 
 /// Fetch one snapshot against `http` with a long-lived token.
 async fn fetch(http: &FakeHttp) -> Fetched {
+    fetch_number(http, 7).await
+}
+
+#[tokio::test]
+async fn oversized_number_is_a_local_request_error() {
+    let http = FakeHttp::default();
+    let fetched = fetch_number(&http, u64::MAX).await;
+    assert_eq!(
+        fetched.result.expect_err("number exceeds the wire type"),
+        FetchFailure::InvalidRequest,
+        "local conversion failed"
+    );
+    assert_eq!(http.sent(), [], "no request should reach GitHub");
+}
+
+async fn fetch_number(http: &FakeHttp, number: u64) -> Fetched {
     let provider = FakeProvider::issuing("ghs_renewed");
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
@@ -41,7 +57,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     let target = PullRequestTarget {
         owner: "octo".to_owned(),
         repo: "widgets".to_owned(),
-        number: 7,
+        number,
     };
     let held = credential("ghs_first", 3600);
     let tokens = Tokens::new(&clock, &provider, target.token_scope(), held);
