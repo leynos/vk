@@ -353,15 +353,20 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
 }
 
 #[rstest]
-#[case(None, "/home/example/.config/vk/config.toml")]
-#[case(Some(""), "/home/example/.config/vk/config.toml")]
-#[case(Some("checkout"), "/home/example/.config/vk/config.toml")]
-#[case(Some("/trusted"), "/trusted/vk/config.toml")]
+#[case(None, "home/example/.config/vk/config.toml")]
+#[case(Some(""), "home/example/.config/vk/config.toml")]
+#[case(Some("checkout"), "home/example/.config/vk/config.toml")]
+#[case(Some("/trusted"), "trusted/vk/config.toml")]
 #[tokio::test]
 async fn reply_uses_absolute_host_paths(#[case] xdg: Option<&str>, #[case] expected: &str) {
-    let mut env = MapEnv::new().with_var("HOME", "/home/example");
+    let root = tempfile::tempdir().expect("create host path sandbox");
+    let mut env = MapEnv::new().with_var("HOME", root.path().join("home/example"));
     if let Some(value) = xdg {
-        env = env.with_var("XDG_CONFIG_HOME", value);
+        let path = value.strip_prefix('/').map_or_else(
+            || std::path::PathBuf::from(value),
+            |relative| root.path().join(relative),
+        );
+        env = env.with_var("XDG_CONFIG_HOME", path);
     }
     let (sender, paths) = std::sync::mpsc::channel();
     let result = load(&env, deadline(), None, move |path| {
@@ -375,7 +380,7 @@ async fn reply_uses_absolute_host_paths(#[case] xdg: Option<&str>, #[case] expec
     );
     assert_eq!(
         paths.into_iter().collect::<Vec<_>>(),
-        [std::path::PathBuf::from(expected)],
+        [root.path().join(expected)],
         "wrong host path for {xdg:?}"
     );
 }

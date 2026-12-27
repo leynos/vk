@@ -30,12 +30,18 @@ fn host_file(contents: &str) -> (TempDir, PathBuf) {
     "/h/.config/vk/watch-host.toml"
 )]
 fn locates_the_host_file(#[case] variables: &[(&str, &str)], #[case] expected: &str) {
-    let env = variables
-        .iter()
-        .fold(MapEnv::new(), |env, (key, value)| env.with_var(*key, value));
+    let root = tempfile::tempdir().expect("create host path sandbox");
+    let native = |value: &str| {
+        value
+            .strip_prefix('/')
+            .map_or_else(|| PathBuf::from(value), |path| root.path().join(path))
+    };
+    let env = variables.iter().fold(MapEnv::new(), |env, (key, value)| {
+        env.with_var(*key, native(value))
+    });
     assert_eq!(
         locate(&env),
-        Ok(PathBuf::from(expected)),
+        Ok(native(expected)),
         "unexpected host configuration location"
     );
 }
