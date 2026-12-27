@@ -8,7 +8,7 @@ use termimad::MadSkin;
 use crate::diff::format_comment_diff;
 use crate::html::collapse_details;
 use crate::reviews::PullRequestReview;
-use crate::sanitize::{multiline, single_line};
+use crate::sanitize::{markdown_body, multiline, single_line};
 use crate::{ReviewComment, ReviewThread};
 use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK, ICON_REVIEW};
 
@@ -119,7 +119,7 @@ fn write_formattable<W: std::io::Write, T: Formattable>(
     let suffix = item.suffix();
     write_author_line(&mut out, item.icon(), item.author_login(), &suffix)?;
     // HTML decoding can introduce controls through numeric entities.
-    let collapsed = multiline(&collapse_details(&multiline(item.body())));
+    let collapsed = multiline(&collapse_details(&markdown_body(item.body())));
     let collapsed = collapse_excessive_newlines(collapsed);
     let formatted = skin.text(&collapsed, None);
     std::io::Write::write_fmt(&mut out, format_args!("{formatted}"))

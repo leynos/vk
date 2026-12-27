@@ -1,11 +1,12 @@
-//! HTML utilities for comment rendering.
+//! Collapse HTML details without decoding literal Markdown code, links or
+//! duplicate or multiline reference definitions. The printer filters controls
+//! after `collapse_details` decodes the remaining HTML.
 
 use html5ever::driver::ParseOpts;
 use html5ever::parse_document;
 use html5ever::tendril::TendrilSink as _;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use std::borrow::Cow;
-use std::default::Default;
 /// Carriage-return character normalized from input text.
 const CARRIAGE_RETURN: char = '\r';
 /// Line-feed character used as the normalized line ending.
@@ -252,35 +253,10 @@ mod tests {
     //! Property tests for the HTML rendering helpers.
 
     use super::*;
-    use proptest::prelude::*;
     use std::borrow::Cow;
 
-    proptest! {
-        #[test]
-        fn collapse_preserves_inline_summary_text_order(
-            prefix in "[a-z]{1,20}",
-            before_nested in "[a-z]{1,20}",
-            nested in "[a-z]{1,20}",
-            after_nested in "[a-z]{1,20}",
-            suffix in "[a-z]{1,20}",
-        ) {
-            let input = format!(
-                concat!(
-                    "<details><summary>{}<span>{}",
-                    "<em>{}</em>{}</span>{}",
-                    "</summary>hidden</details>"
-                ),
-                prefix,
-                before_nested,
-                nested,
-                after_nested,
-                suffix,
-            );
-            let expected = format!("\u{25B6} {prefix}{before_nested}{nested}{after_nested}{suffix}\n");
-
-            prop_assert_eq!(collapse_details(&input), expected);
-        }
-    }
+    #[path = "properties.rs"]
+    mod properties;
 
     #[rstest::rstest]
     #[case(r#"[label](<https://example.com> "example](title")"#)]

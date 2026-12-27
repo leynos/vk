@@ -1,9 +1,14 @@
-//! Neutralize untrusted text before it reaches a terminal or a diagnostic.
+//! Neutralize untrusted display text without changing stored GitHub values.
 //!
-//! Check names, branch names, and rejected arguments come from outside the
-//! program. A control character in one of them could rewrite the transcript a
-//! human is reading, so every control character is replaced before display,
-//! and so is every character that reorders the text around it.
+//! Use `single_line` for fields, `markdown_body` for raw Markdown and
+//! `multiline` for formatted diffs or decoded HTML. All replace control and
+//! bidirectional formatting characters. The multiline paths retain tabs and
+//! line feeds. Only raw Markdown normalizes CRLF pairs. Watch diagnostics
+//! use `for_display` to bound a sanitized field and mark truncation.
+//!
+//! The printer, commands, summaries, API diagnostics and watch share this
+//! policy. Filter before rendering Markdown and never truncate a body using
+//! the bounded watch adapter.
 
 /// Longest sanitized value shown to a reader, in characters.
 const MAX_DISPLAY_CHARS: usize = 200;
@@ -11,6 +16,16 @@ const MAX_DISPLAY_CHARS: usize = 200;
 /// Replace controls in a single field, for example a file name or login.
 pub(crate) fn single_line(text: &str) -> String {
     text.chars().map(visible).collect()
+}
+
+/// Normalize CRLF in raw Markdown before filtering, for example `"a\r\nb"`.
+/// Formatted diffs already have synthesized line feeds and must skip this step.
+pub(crate) fn markdown_body(text: &str) -> String {
+    if text.contains("\r\n") {
+        multiline(&text.replace("\r\n", "\n"))
+    } else {
+        multiline(text)
+    }
 }
 
 /// Preserve Markdown layout, including tabs and line feeds in code blocks.
@@ -59,10 +74,48 @@ const fn is_bidirectional_control(character: char) -> bool {
 mod tests {
     //! Tests for display sanitization.
 
-    use super::{MAX_DISPLAY_CHARS, for_display, multiline, single_line};
+    use super::{MAX_DISPLAY_CHARS, for_display, markdown_body, multiline, single_line};
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn cleaned_text_is_stable_and_keeps_only_allowed_layout(input in any::<String>()) {
+            let field = single_line(&input);
+            let formatted = multiline(&input);
+            let bounded = for_display(&input);
+            let expected = field.chars().take(MAX_DISPLAY_CHARS).collect::<String>();
+            if input.chars().count() > MAX_DISPLAY_CHARS {
+                prop_assert_eq!(bounded, format!("{}…", expected));
+            } else {
+                prop_assert_eq!(bounded, expected);
+            }
+            prop_assert_eq!(formatted.chars().count(), input.chars().count());
+            for (raw, shown) in input.chars().zip(formatted.chars()) {
+                let replace = (raw.is_control() && !matches!(raw, '\t' | '\n'))
+                    || super::is_bidirectional_control(raw);
+                prop_assert_eq!(shown, if replace { '�' } else { raw });
+            }
+            let body = markdown_body(&input);
+            prop_assert_eq!(single_line(&field), field.as_str());
+            prop_assert_eq!(markdown_body(&body), body.as_str());
+            prop_assert!(!field.chars().any(char::is_control));
+            prop_assert!(!body.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n')));
+            prop_assert!(!field.chars().chain(body.chars()).any(super::is_bidirectional_control));
+            let layout = |text: &str| text.chars().filter(|c| matches!(c, '\t' | '\n')).collect::<String>();
+            prop_assert_eq!(layout(&input), layout(&body));
+            prop_assert_eq!(field.chars().count(), input.chars().count());
+            prop_assert_eq!(body.chars().count(), input.chars().count() - input.matches("\r\n").count());
+        }
+    }
 
     #[test]
     fn multiline_preserves_layout_and_long_unicode_bodies() {
+        assert_eq!(
+            markdown_body("x\r\n\r\ny\rz\r\r\n"),
+            "x\n\ny�z�\n",
+            "only paired CRLF may insert a line break"
+        );
         let body = "**東京** 😀\n\tcode".repeat(50);
         assert_eq!(multiline(&body), body, "preserve Markdown and Unicode");
         assert_eq!(

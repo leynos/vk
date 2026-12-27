@@ -30,28 +30,22 @@ fn parse_diff_lines<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    // Each side advances independently. A coordinate outside GraphQL's
-    // signed range cannot match a comment, but the other side may still do so.
-    let advance = |position: &mut Option<i32>| {
-        let current = *position;
-        *position = current.and_then(|line| line.checked_add(1));
-        current
-    };
-    lines
-        .map(|line| match line.as_bytes().first() {
-            Some(b'\\') => (None, None, line.to_owned()),
-            Some(b'+') => (None, advance(&mut new_line), line.to_owned()),
-            Some(b'-') => (advance(&mut old_line), None, line.to_owned()),
-            _ => {
-                let text = line.strip_prefix(' ').unwrap_or(line);
-                (
-                    advance(&mut old_line),
-                    advance(&mut new_line),
-                    format!(" {text}"),
-                )
-            }
-        })
-        .collect()
+    let mut parsed = Vec::new();
+    for line in lines {
+        if line.starts_with('+') {
+            parsed.push((None, new_line, line.to_owned()));
+            new_line = new_line.map(|number| number + 1);
+        } else if line.starts_with('-') {
+            parsed.push((old_line, None, line.to_owned()));
+            old_line = old_line.map(|number| number + 1);
+        } else {
+            let text = line.strip_prefix(' ').unwrap_or(line);
+            parsed.push((old_line, new_line, format!(" {text}")));
+            old_line = old_line.map(|number| number + 1);
+            new_line = new_line.map(|number| number + 1);
+        }
+    }
+    parsed
 }
 
 /// Format a line number for the fixed-width diff gutter.
@@ -153,6 +147,19 @@ mod tests {
 
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn diff_keeps_lone_carriage_returns_for_the_terminal_filter() {
+        let data = include_str!("../tests/fixtures/review_comment.json");
+        let mut comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
+        comment.diff_hunk = "@@ -1 +1 @@\r\n-old\r\n+new\r".into();
+        let diff = format_comment_diff(&comment).expect("format mixed endings");
+        assert!(diff.contains("-old\n"), "a CRLF pair ends a line: {diff:?}");
+        assert!(
+            diff.contains("+new\r\n"),
+            "keep lone CR before the generated LF: {diff:?}"
+        );
+    }
 
     #[test]
     fn format_comment_diff_sample() {

@@ -279,7 +279,7 @@ pub async fn run_issue(
         return Ok(());
     }
     if handle_print_result(
-        skin.write_text_on(&mut handle, &crate::sanitize::multiline(&issue.body)),
+        skin.write_text_on(&mut handle, &crate::sanitize::markdown_body(&issue.body)),
         "issue body",
     ) {
         return Ok(());

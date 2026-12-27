@@ -1,4 +1,7 @@
-//! Regression cases for preserving Markdown through terminal rendering.
+//! Exercise the review printer with literal Markdown, HTML and mixed endings.
+//!
+//! These cases reuse the parent printer fixtures and complement its field
+//! filtering checks by comparing the rendered review body.
 
 use super::*;
 
@@ -73,5 +76,26 @@ fn review_collapses_details_inside_html_after_a_reference_definition() {
     assert!(
         !plain.contains("hidden content"),
         "details body must stay hidden: {plain:?}"
+    );
+}
+
+#[test]
+fn review_preserves_crlf_paragraphs_and_code() {
+    let render = |body: &str| {
+        let mut out = Vec::new();
+        let comment = diff_comment(body, "https://example.com/review");
+        write_formattable(&mut out, &MadSkin::default(), &comment).expect("render review");
+        String::from_utf8(out).expect("UTF-8 review")
+    };
+    let markdown = "**first**\n\n```\ncode\n```\n\nlast\rfield";
+    let expected = render(markdown);
+    assert!(
+        expected.contains("last�field"),
+        "neutralize lone CR: {expected:?}"
+    );
+    assert_eq!(
+        render(&markdown.replace('\n', "\r\n")),
+        expected,
+        "CRLF must preserve the same rendered Markdown as LF"
     );
 }

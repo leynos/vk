@@ -92,6 +92,7 @@ async fn e2e_missing_nodes_are_treated_as_empty() {
 #[tokio::test]
 async fn pr_discussion_reference_fetches_resolved_thread() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let controls = "a\u{1b}\u{7}\u{9b}\u{202e}b";
     let threads_body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
@@ -101,7 +102,14 @@ async fn pr_discussion_reference_fetches_resolved_thread() {
                 "comments": {
                     "nodes": [
                         { "body": "first", "diffHunk": "@@ -1 +1 @@\n-old\n+new\n", "originalPosition": null, "position": null, "path": "file.rs", "url": "https://github.com/o/r/pull/1#discussion_r1", "author": null },
-                        { "body": "second", "diffHunk": "@@ -1 +1 @@\n-old\n+new\n", "originalPosition": null, "position": null, "path": "file.rs", "url": "https://github.com/o/r/pull/1#discussion_r2", "author": null }
+                        {
+                            "body": format!("second\r\n\r\n**日本語**\rfield {controls}\n\nalpha\tbeta"),
+                            "diffHunk": format!("@@ -1 +1 @@\n-old\n+diff{controls}\n"),
+                            "originalPosition": null, "position": null,
+                            "path": format!("file{controls}.rs"),
+                            "url": "https://github.com/o/r/pull/1#discussion_r2",
+                            "author": { "login": format!("user{controls}") }
+                        }
                     ],
                     "pageInfo": { "hasNextPage": false, "endCursor": null }
                 }
@@ -131,6 +139,13 @@ async fn pr_discussion_reference_fetches_resolved_thread() {
                 .assert()
                 .success()
                 .stdout(contains("second"))
+                .stdout(contains("second�").not())
+                .stdout(contains("�field a����b"))
+                .stdout(contains("filea����b.rs"))
+                .stdout(contains("usera����b"))
+                .stdout(contains("+diffa����b"))
+                .stdout(contains("alpha\tbeta"))
+                .stdout(contains("\x1b[1m日本語\x1b[0m"))
                 .stdout(contains("first").not());
         }),
     )

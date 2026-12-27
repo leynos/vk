@@ -210,10 +210,12 @@ Response snippets retain their original characters for retry decisions and
 transcript storage. Error formatting neutralizes controls for display.
 
 The binary's `sanitize` module owns terminal text filtering. Apply
-`single_line` to external labels and diagnostics and `multiline` to bodies and
-diffs before terminal decoration. Filter HTML-decoded text again because
-entities can introduce controls. Watch retains its bounded `for_display`
-adapter. Keep raw values for identity, matching and transcript storage.
+`single_line` to external labels and diagnostics. Use `markdown_body` for raw
+bodies to normalize CRLF before replacing lone carriage returns. Formatted
+diffs use `multiline` directly because the formatter adds line feeds after
+splitting the original lines. Filter HTML-decoded text again because entities
+can introduce controls. Watch retains its bounded `for_display` adapter. Keep
+raw values for identity, matching and transcript storage.
 
 Splitting the printing logic into reusable `write_*` functions enables testing
 without capturing stdout. The behavioural test `write_thread_emits_diff_once`

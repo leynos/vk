@@ -74,7 +74,7 @@ async fn issue_reports_a_missing_issue_node() {
 async fn issue_neutralizes_controls_in_title_and_body() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let controls = "a\u{1b}\u{7}\u{9b}\r\u{202e}b";
-    let response = json!({"data":{"repository":{"issue":{"title":controls,"body":format!("{controls}\n\n**日本語** 🎉\n\nalpha\tbeta\n\n`Vec<T>`")}}}});
+    let response = json!({"data":{"repository":{"issue":{"title":controls,"body":format!("{controls}\r\n\r\n**日本語** 🎉\n\nalpha\tbeta\n\n`Vec<T>`")}}}});
     set_sequential_responder(&handler, vec![response.to_string()]);
     let output = tokio::task::spawn_blocking(move || {
         vk_cmd(addr)
@@ -89,6 +89,11 @@ async fn issue_neutralizes_controls_in_title_and_body() {
     assert!(
         text.contains("\x1b[1m日本語\x1b[0m"),
         "issue body Markdown bold styling must survive filtering: {text:?}"
+    );
+    assert_eq!(
+        text.matches('�').count(),
+        10,
+        "CRLF must not add replacement characters: {text:?}"
     );
     for expected in ["日本語", "🎉", "alpha\tbeta", "Vec<T>"] {
         assert!(text.contains(expected), "missing {expected} in {text:?}");
