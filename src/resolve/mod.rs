@@ -18,6 +18,8 @@ mod rest;
 mod rest_invariants;
 #[cfg(feature = "unstable-rest-resolve")]
 mod rest_metrics;
+#[cfg(test)]
+mod span_suspension_tests;
 
 /// Comment location within a pull request review thread.
 #[derive(Copy, Clone, Debug)]
