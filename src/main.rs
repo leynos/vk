@@ -14,10 +14,13 @@ mod commands;
 mod config_loader;
 mod diff;
 mod error;
+pub use error::VkError;
 mod fs_access;
 mod github_rate_limit;
+mod github_request;
 mod graphql_error_adapter;
 mod html;
+mod http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -34,7 +37,6 @@ mod test_utils;
 mod watch;
 
 pub use crate::api::{GraphQLClient, PageInfo};
-pub use error::VkError;
 pub use issues::{Issue, fetch_issue};
 pub use missing_resource::MissingResource;
 pub use review_threads::{
@@ -49,11 +51,11 @@ use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
-use agent_context::write_context;
-pub use auth::resolve_github_token;
-use commands::{run_issue, run_pr, run_resolve};
+mod dispatch;
+
+use dispatch::dispatch;
 
 /// Supported top-level command-line subcommands.
 #[derive(Subcommand, Deserialize, Serialize, Clone, Debug)]
@@ -148,89 +150,43 @@ async fn run() -> Result<(), VkError> {
     if !early_mode.is_reply {
         init_tracing(early_mode);
     }
-    let Cli {
-        command,
-        global: global_cli,
-        config_path,
-    } = match Cli::try_parse_from(&raw_arguments) {
+    let cli = match Cli::try_parse_from(&raw_arguments) {
         Ok(cli) => cli,
         Err(error) => exit_on_parse_failure(early_mode, &error),
     };
 
-    if let Err(error) = dispatch(command, global_cli, config_path.as_deref()).await {
+    if let Err(error) = dispatch(Arc::new(ortho_config::ProcessEnv), raw_arguments, cli).await {
         exit_on_failure(early_mode, &error);
     }
     Ok(())
 }
 
-/// Load configuration and run the selected sub-command.
-async fn dispatch(
-    command: Commands,
-    global_cli: GlobalArgs,
-    config_path: Option<&std::path::Path>,
-) -> Result<(), VkError> {
-    if let Commands::Context(arguments) = &command {
-        // Describing the commands needs no configuration, and must work
-        // when the configuration is broken.
-        return write_context(arguments, &mut std::io::stdout().lock());
+/// Apply the documented command contract independently of presentation.
+fn exit_code(error: &VkError) -> u8 {
+    match error {
+        VkError::Reference(_)
+        | VkError::InvalidNumber
+        | VkError::Config(_)
+        | VkError::InvalidEndpoint
+        | VkError::UnsupportedTimeout
+        | VkError::ReplyUnavailable
+        | VkError::MissingAuth => 2,
+        VkError::ResourceNotFound(_) => 3,
+        VkError::Context(_)
+        | VkError::ContextEncoding(_)
+        | VkError::RequestContext { .. }
+        | VkError::HttpStatus(..)
+        | VkError::EmptyCommentPath { .. }
+        | VkError::Pagination(_)
+        | VkError::TruncatedDiscussion { .. }
+        | VkError::IncompleteDiscussion { .. }
+        | VkError::MissingThreadNode { .. }
+        | VkError::MissingResolveResult { .. }
+        | VkError::EmptyResponse { .. }
+        | VkError::BadResponseSerde { .. }
+        | VkError::ApiErrors(_)
+        | VkError::Io(_) => 1,
     }
-    if let Commands::Reply(cli) = command {
-        let code =
-            reply::entry::run_reply(cli, global_cli, config_path, &ortho_config::ProcessEnv).await;
-        exit_unless_success(code);
-        return Ok(());
-    }
-    let cli_token = global_cli.github_token.clone();
-    let selected_config = config_loader::selected_config_path(config_path)?;
-    if let Commands::Watch(cli) = command {
-        // Answered before the global settings are loaded: they hold the
-        // personal token, which a watch must never read.
-        let invocation = watch::Invocation {
-            cli,
-            selected_config: selected_config.as_deref(),
-            has_cli_personal_token: cli_token.is_some(),
-        };
-        return run_watch(&invocation).await;
-    }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
-    global.merge(global_cli);
-
-    match command {
-        Commands::Pr(pr_cli) => {
-            let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-            run_pr(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Issue(issue_cli) => {
-            let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-            run_issue(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Resolve(resolve_cli) => {
-            let args =
-                config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-            run_resolve(args, &global, cli_token.as_deref()).await
-        }
-        // Answered above, before the global settings are loaded.
-        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
-        // Answered above, before any configuration is read.
-        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
-    }
-}
-
-/// Watch a pull request on the process's own streams, exiting with the
-/// code that classifies the outcome unless the watch was satisfied.
-async fn run_watch(invocation: &watch::Invocation<'_>) -> Result<(), VkError> {
-    // The handles are left unlocked: an observation spans awaits, and a
-    // held lock would block log events written from other threads.
-    let mut stdout = std::io::stdout();
-    let mut stderr = std::io::stderr();
-    let mut streams = watch::Streams {
-        is_stdout_terminal: std::io::IsTerminal::is_terminal(&stdout),
-        stdout: &mut stdout,
-        stderr: &mut stderr,
-    };
-    let exit_code = watch::run(invocation, &ortho_config::ProcessEnv, &mut streams).await;
-    exit_unless_success(exit_code);
-    Ok(())
 }
 
 /// Report a failed sub-command and exit with the code that classifies it.
@@ -240,11 +196,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
         std::process::exit(code.into());
     }
     eprintln!("Error: {error}");
-    let code = match error {
-        VkError::MissingAuth => 2,
-        VkError::CommentNotFound { .. } => 3,
-        _ => 1,
-    };
+    let code = i32::from(exit_code(error));
     std::process::exit(code);
 }
 
@@ -276,5 +228,27 @@ fn exit_on_parse_failure(early_mode: cli_common::early_mode::EarlyMode, error: &
 fn exit_unless_success(code: u8) {
     if code != 0 {
         std::process::exit(code.into());
+    }
+}
+
+/// Supply the child process environment to isolated test entry points.
+#[cfg(test)]
+fn child_environment() -> impl ortho_config::EnvSource {
+    ortho_config::ProcessEnv
+}
+
+/// Process paths supplied to tests at the binary composition root.
+#[cfg(test)]
+struct TestProcessPaths {
+    executable: std::io::Result<std::path::PathBuf>,
+    temporary_directory: std::path::PathBuf,
+}
+
+/// Read process paths once for a test that needs to spawn or locate files.
+#[cfg(test)]
+fn test_process_paths() -> TestProcessPaths {
+    TestProcessPaths {
+        executable: std::env::current_exe(),
+        temporary_directory: std::env::temp_dir(),
     }
 }

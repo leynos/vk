@@ -3,7 +3,7 @@
 mod helpers;
 mod http;
 mod metrics;
-pub(crate) use metrics::status_class;
+
 mod operation_kind;
 mod pagination;
 mod request_loop;
@@ -16,6 +16,7 @@ mod types;
 // submodule, which would otherwise shadow it.
 use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 use tracing::warn;
@@ -23,7 +24,6 @@ use tracing::warn;
 use crate::api::{EnvelopeKind, GraphQlError, HttpGraphQlDetails};
 use crate::boxed::BoxedStr;
 use crate::github_rate_limit;
-use vk::environment;
 
 use self::helpers::{BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, snippet};
 use self::http::{HttpResponse, http_status_error, response_error_context};
@@ -78,6 +78,8 @@ fn malformed_envelope_error(status: u16, body: &str, error: &serde_json::Error) 
 }
 
 #[cfg(test)]
+mod builder_tests;
+#[cfg(test)]
 mod client_response_tests;
 #[cfg(test)]
 mod http_error_tests;
@@ -89,6 +91,37 @@ mod retry_count_table_tests;
 mod retry_policy_tests;
 #[cfg(test)]
 mod tests;
+
+/// Create a [`GraphQLClient`], falling back to no transcript on failure.
+///
+/// This attempts to initialize the client with the provided `transcript`.
+/// If the transcript cannot be created, it emits a `WARN` event (visible when
+/// `RUST_LOG` enables warnings) and retries without one.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use crate::api::build_graphql_client;
+/// # fn demo(token: &str, transcript: Option<&std::path::Path>) -> Result<(), crate::api::GraphQlError> {
+/// let client = build_graphql_client(token, transcript, &crate::api::Endpoint::default())?;
+/// # let _ = client;
+/// # Ok(())
+/// # }
+/// ```
+pub(crate) fn build_graphql_client(
+    token: &str,
+    transcript: Option<&Path>,
+    endpoint: &Endpoint,
+) -> Result<GraphQLClient, GraphQlError> {
+    match GraphQLClient::with_endpoint(token, endpoint, transcript.map(Path::to_path_buf)) {
+        Ok(client) => Ok(client),
+        Err(error @ GraphQlError::TranscriptIo(_)) => {
+            warn!("failed to create transcript: {error}");
+            GraphQLClient::with_endpoint(token, endpoint, None)
+        }
+        Err(error) => Err(error),
+    }
+}
 
 /// Client for communicating with the GitHub GraphQL API.
 ///
@@ -122,8 +155,7 @@ impl GraphQLClient {
         transcript: Option<std::path::PathBuf>,
     ) -> Result<Self, GraphQlError> {
         let token = token.into();
-        let endpoint = environment::var("GITHUB_GRAPHQL_URL")
-            .map_or_else(|_| Endpoint::default(), Endpoint::new);
+        let endpoint = Endpoint::default();
         Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
     }
 
@@ -138,7 +170,7 @@ impl GraphQLClient {
     /// authorization header cannot be constructed.
     pub fn with_endpoint(
         token: impl Into<Token>,
-        endpoint: impl Into<Endpoint>,
+        endpoint: impl AsRef<str>,
         transcript: Option<std::path::PathBuf>,
     ) -> Result<Self, GraphQlError> {
         Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
@@ -152,12 +184,12 @@ impl GraphQLClient {
     /// authorization header cannot be constructed.
     pub fn with_endpoint_retry(
         token: impl Into<Token>,
-        endpoint: impl Into<Endpoint>,
+        endpoint: impl AsRef<str>,
         transcript: Option<std::path::PathBuf>,
         retry: RetryConfig,
     ) -> Result<Self, GraphQlError> {
         let token = token.into();
-        let endpoint = endpoint.into();
+        let endpoint = Endpoint::new(endpoint.as_ref())?;
         let transcript = transcript
             .map(|p| {
                 crate::fs_access::create_file(&p)
@@ -167,7 +199,7 @@ impl GraphQLClient {
             .map_err(|e| GraphQlError::TranscriptIo(Box::new(e)))?;
         let headers = build_headers(&token)?;
         Ok(Self {
-            transport: Transport::new()?,
+            transport: Transport::new(SystemTime::now)?,
             headers,
             endpoint,
             transcript,
@@ -197,7 +229,7 @@ impl GraphQLClient {
             })
             .await?;
         self.log_transcript(payload, operation, &resp).await;
-        let observed = SystemTime::now();
+        let observed = (self.transport.wall_time)();
         if let Some(limit) = github_rate_limit::classify(
             ::http::StatusCode::from_u16(resp.status).map_err(|_| {
                 GraphQlError::MalformedEnvelope {

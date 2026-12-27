@@ -25,9 +25,9 @@ impl Transport {
         origin: &str,
         connect_timeout: Duration,
     ) -> Result<Self, Failure> {
-        let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
+        let authorization = crate::github_request::bearer(token)
             .map_err(|_| Failure::authentication("token_file_invalid"))?;
-        authorization.set_sensitive(true);
+
         let client = bounded_http::client(Some(connect_timeout), RetryCancelled::Disabled);
         Ok(Self {
             origin: origin.to_owned(),
@@ -46,11 +46,8 @@ impl Transport {
             .uri(format!("{}{route}", self.origin))
             .header(header::AUTHORIZATION, &self.authorization)
             .header(header::ACCEPT, "application/vnd.github+json")
-            .header(
-                header::USER_AGENT,
-                concat!("vk/", env!("CARGO_PKG_VERSION")),
-            )
-            .header("x-github-api-version", "2022-11-28");
+            .header(header::USER_AGENT, crate::github_request::USER_AGENT_VALUE)
+            .header("x-github-api-version", crate::github_request::API_VERSION);
         if body.is_some() {
             builder = builder
                 .method(Method::POST)

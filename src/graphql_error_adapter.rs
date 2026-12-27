@@ -79,6 +79,7 @@ fn serde_error(status: u16, message: Box<str>, snippet: Box<str>) -> VkError {
 impl From<GraphQlError> for VkError {
     fn from(error: GraphQlError) -> Self {
         match error {
+            GraphQlError::InvalidEndpoint => Self::InvalidEndpoint,
             GraphQlError::RequestBuild { context, source } => {
                 contextual_error(context, TransportFailure::Build(source))
             }
@@ -139,7 +140,7 @@ impl From<GraphQlError> for VkError {
                 operation,
                 snippet,
             },
-            GraphQlError::Pagination(cause) => Self::BadResponse(cause.to_string().boxed()),
+            GraphQlError::Pagination(cause) => Self::Pagination(cause),
             GraphQlError::TranscriptIo(source) => Self::Io(source),
         }
     }

@@ -1,6 +1,5 @@
 //! Tests for command helper utilities.
 
-use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
 use ortho_config::MapEnv;
@@ -43,26 +42,13 @@ fn detect_utf8_locale_cases(
     );
 }
 
-#[test]
-fn handle_banner_returns_true_on_broken_pipe() {
-    let broken_pipe =
-        || -> std::io::Result<()> { Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe)) };
-    assert!(handle_banner(broken_pipe, "start"));
-}
-
-#[test]
-fn handle_banner_logs_and_returns_false_on_other_errors() {
-    let other_err = || -> std::io::Result<()> { Err(std::io::Error::other("boom")) };
-    assert!(!handle_banner(other_err, "end"));
-}
-
 mod resolve_branch_and_repo_tests {
 
     //! Tests for branch and repository auto-detection.
 
     use super::super::branch::BranchContext;
     use super::super::resolve_branch_and_repo;
-    use crate::VkError;
+    use crate::ref_parser::ReferenceError;
     use crate::test_utils::GitRepoFixture;
     use rstest::{fixture, rstest};
 
@@ -78,7 +64,7 @@ mod resolve_branch_and_repo_tests {
             Self { repo }
         }
 
-        fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, VkError> {
+        fn resolve(&self, default_repo: Option<&str>) -> Result<BranchContext, ReferenceError> {
             resolve_branch_and_repo(default_repo, Some(self.repo.path()))
         }
     }
@@ -203,4 +189,18 @@ fn an_unavailable_locale_pattern_matches_nothing() {
 fn a_compiled_locale_pattern_recognises_utf8() {
     assert!(is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.UTF-8"));
     assert!(!is_utf8_locale(crate::UTF8_RE.as_ref(), "en_GB.ISO-8859-1"));
+}
+
+#[test]
+fn failed_outdated_hint_reports_output_failure() {
+    let mut full = [];
+    let failure = super::output::finish_output(super::output::write_pr(
+        &mut full.as_mut_slice(),
+        &super::review::Report::Empty(super::review::Empty::Outdated),
+    ))
+    .expect_err("a full output sink cannot deliver the outdated hint");
+    assert!(
+        matches!(failure, crate::VkError::Io(ref source) if source.kind() == std::io::ErrorKind::WriteZero),
+        "preserve the failed hint write: {failure:?}"
+    );
 }

@@ -44,7 +44,7 @@ async fn e2e_pr_42() {
 }
 
 #[tokio::test]
-async fn e2e_missing_nodes_are_treated_as_empty() {
+async fn e2e_missing_nodes_report_incomplete_review() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     *handler.lock().expect("lock handler") = Box::new(move |_req| {
         let body = serde_json::json!({
@@ -79,8 +79,9 @@ async fn e2e_missing_nodes_are_treated_as_empty() {
                 .env("GITHUB_TOKEN", "dummy")
                 .args(["pr", "https://github.com/leynos/cmd-mox/pull/25"])
                 .assert()
-                .success()
-                .stdout(contains("No unresolved comments"));
+                .failure()
+                .code(1)
+                .stderr(contains("missing field `nodes`"));
         }),
     )
     .await

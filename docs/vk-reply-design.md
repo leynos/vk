@@ -255,11 +255,14 @@ are not read from configuration files or the environment.
 _Table 3: Options of `vk reply`._
 
 The global `--http-timeout` and `--connect-timeout` bound each request as they
-do for `resolve`. `--github-token` with `reply` is a usage error, and the
-environment and configuration tokens are not read: a personal token has no role
-in this command (§7). `--transcript` with `reply` is also a usage error,
-because the transcript writer was built for GraphQL payloads and has no
-contract for authenticated REST traffic.
+do for `resolve`. A second, deadline-only configuration read runs in the
+existing blocking preference task under the same invocation deadline. Explicit
+options override environment values, which override file settings.
+`--github-token` with `reply` is a usage error, and the environment and
+configuration tokens are not read: a personal token has no role in this command
+(§7). `--transcript` with `reply` is also a usage error, because the transcript
+writer was built for GraphQL payloads and has no contract for authenticated
+REST traffic.
 
 The `--timeout` deadline also covers the `gh` child of the lifecycle lookup
 (§7), which is killed when the deadline expires.

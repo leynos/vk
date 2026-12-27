@@ -67,7 +67,7 @@ pub(crate) struct PrPage {
 ///
 /// # Errors
 ///
-/// Returns [`VkError::NoPrForBranch`] if no PR exists for the branch (or no PR
+/// Returns [`crate::MissingResource::Branch`] if no PR exists for the branch (or no PR
 /// matches the specified head owner), or propagates API errors from the
 /// underlying request.
 ///
@@ -142,9 +142,7 @@ pub(crate) async fn find_pr_number(
         cursor_history.record_next(cursor)?;
         after = Some(cursor.to_owned());
     }
-    Err(VkError::NoPrForBranch {
-        branch: branch.into(),
-    })
+    Err(crate::MissingResource::Branch(branch.into()).into())
 }
 
 #[cfg(test)]

@@ -198,3 +198,31 @@ fn other_commands_keep_their_parse_errors(sandbox: WatchSandbox) {
         run.stderr
     );
 }
+
+#[rstest]
+fn unused_rest_timeout_is_a_json_usage_conflict(
+    sandbox: WatchSandbox,
+    #[values("--http-timeout", "--connect-timeout")] option: &str,
+) {
+    let run = sandbox.run(&[option, "1234567", "watch", PR_URL, "--json"]);
+    assert_eq!(
+        run.code, 2,
+        "unsupported timeout must be a usage error: {run:?}"
+    );
+    let document = run.stderr_document();
+    assert_eq!(
+        field(&document, "code"),
+        "argument_conflict",
+        "misleading diagnostic: {document}"
+    );
+    assert!(
+        field(&document, "message")
+            .as_str()
+            .is_some_and(|message| message.contains(option)),
+        "missing {option} in {document}"
+    );
+    assert!(
+        !run.stderr.contains("1234567"),
+        "diagnostic echoed the timeout value"
+    );
+}

@@ -164,8 +164,7 @@ mod tests {
             )
             .await;
         let hits = server.hits.load(std::sync::atomic::Ordering::SeqCst);
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
         (result, hits)
     }
 
@@ -173,9 +172,13 @@ mod tests {
     fn set_cursor_replaces_the_cursor_field() {
         let mut vars = page_test_query::Variables { cursor: None };
         vars.set_cursor(Some("after-1".to_string()));
-        assert_eq!(vars.cursor.as_deref(), Some("after-1"));
+        assert_eq!(
+            vars.cursor.as_deref(),
+            Some("after-1"),
+            "set cursor replaces the cursor field"
+        );
         vars.set_cursor(None);
-        assert_eq!(vars.cursor, None);
+        assert_eq!(vars.cursor, None, "set cursor replaces the cursor field");
     }
 
     #[tokio::test]
@@ -186,8 +189,12 @@ mod tests {
         ])
         .await;
         let items = result.expect("pagination succeeds");
-        assert_eq!(items, vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(hits, 2);
+        assert_eq!(
+            items,
+            vec!["a".to_string(), "b".to_string()],
+            "paginate operation concatenates all pages"
+        );
+        assert_eq!(hits, 2, "paginate operation concatenates all pages");
     }
 
     /// The cursor characterization: the cursor
@@ -218,8 +225,7 @@ mod tests {
             )
             .await
             .expect("single page");
-        join.abort();
-        let _ = join.await;
+        join.shutdown().await;
         super::super::tests::assert_cursor_in_request(&captured, "fresh");
     }
 
@@ -242,8 +248,7 @@ mod tests {
             matches!(result, Err(GraphQlError::ApiErrors { .. })),
             "expected the second page's GraphQL error to abort the traversal, got {result:?}"
         );
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
     }
 
     #[tokio::test]
@@ -262,16 +267,19 @@ mod tests {
             )
             .await;
 
-        assert!(matches!(
-            result,
-            Err(GraphQlError::Pagination(PaginationError::PageLimit { .. }))
-        ));
+        assert!(
+            matches!(
+                result,
+                Err(GraphQlError::Pagination(PaginationError::PageLimit { .. }))
+            ),
+            "pagination must stop at its configured page limit"
+        );
         assert_eq!(
             server.hits.load(std::sync::atomic::Ordering::SeqCst),
-            crate::api::MAX_PAGES
+            crate::api::MAX_PAGES,
+            "paginate operation stops at the page limit"
         );
-        server.join.abort();
-        let _ = server.join.await;
+        server.join.shutdown().await;
     }
 
     #[rstest::rstest]
@@ -287,7 +295,6 @@ mod tests {
             .map(|cursor| page_body("item", true, Some(cursor)))
             .collect();
         let (result, hits) = paginate_page_bodies(pages).await;
-
         assert!(
             matches!(
                 result,

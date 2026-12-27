@@ -369,3 +369,18 @@ async fn a_cooldown_is_counted_by_whether_the_ledger_kept_it(
         "a cooldown is counted once, by whether the ledger kept it"
     );
 }
+
+#[rstest]
+fn response_observation_tracks_the_injected_clock(state_home: TempDir) {
+    let clock = FakeClock::new();
+    clock.advance(Duration::from_secs(100));
+    let allowance = budget(&state_home, &clock);
+    for seconds in [100, 110] {
+        assert_eq!(
+            allowance.observed_at(),
+            std::time::UNIX_EPOCH + Duration::from_secs(seconds),
+            "the observation must follow the ledger clock at {seconds} seconds"
+        );
+        clock.advance(Duration::from_secs(10));
+    }
+}

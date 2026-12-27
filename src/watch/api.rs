@@ -14,17 +14,14 @@ use tracing::Instrument;
 use url::{Host, Url};
 
 use super::budget::{
-    Account, Bucket, Budget, Deferral, Family, RateReport, Reservation, rate_report,
+    Account, Bucket, Budget, Deferral, Family, RateReport, Reservation, rate_report_at,
 };
 use super::http::{HttpError, HttpPort, Opened, StreamPort};
 use super::telemetry::{self, RequestRecord};
 
 /// The production API origin.
 const GITHUB_API_ORIGIN: &str = "https://api.github.com";
-/// REST API version requested on every call.
-const API_VERSION: &str = "2022-11-28";
-/// User agent sent on every call.
-const USER_AGENT_VALUE: &str = concat!("vk/", env!("CARGO_PKG_VERSION"));
+use crate::github_request::{API_VERSION, USER_AGENT_VALUE};
 
 /// Why an API origin was rejected.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -129,9 +126,7 @@ impl Secret {
 
     /// Build the `Authorization` header value, marked sensitive.
     fn bearer(&self) -> Option<HeaderValue> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.value)).ok()?;
-        value.set_sensitive(true);
-        Some(value)
+        crate::github_request::bearer(&self.value).ok()
     }
 }
 
@@ -248,6 +243,11 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         }
     }
 
+    /// Observe absolute retry dates on the quota settlement clock.
+    pub(crate) fn observed_at(&self) -> std::time::SystemTime {
+        self.budget.observed_at()
+    }
+
     /// Send a REST `GET` of `path`.
     pub(crate) async fn get(
         &self,
@@ -288,9 +288,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             .await
     }
 
-    /// Send `request` if the budget admits it, and report how it ended.
-    ///
-    /// A request that is not admitted is neither sent nor counted.
+    /// Send and count only admitted requests, then report the outcome.
     async fn send(
         &self,
         request: Request<Bytes>,
@@ -306,7 +304,10 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
             Err(error) => (error.as_str(), None),
         };
         record.finish(ended, status);
-        let report = outcome.as_ref().ok().map(rate_report);
+        let report = outcome
+            .as_ref()
+            .ok()
+            .map(|response| rate_report_at(response, self.observed_at()));
         self.settle(reservation, report.as_ref(), family.as_str());
         Ok(outcome?)
     }
@@ -359,10 +360,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
 }
 
 impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
-    /// Ask for the event stream at `path`.
-    ///
-    /// Opening a stream is one REST request: it is admitted and counted
-    /// like any other. The events that follow cost nothing.
+    /// Open a stream for one REST request. Later events cost nothing.
     pub(crate) async fn open_stream(
         &self,
         path: &str,
@@ -384,7 +382,8 @@ impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
         let (report, ended, status) = match &outcome {
             Ok(Opened::Refused(response)) => {
                 let status = Some(response.status().as_u16());
-                (Some(rate_report(response)), "response", status)
+                let report = rate_report_at(response, self.observed_at());
+                (Some(report), "response", status)
             }
             Ok(Opened::Stream(_)) => (None, "stream", None),
             Err(error) => (None, error.as_str(), None),

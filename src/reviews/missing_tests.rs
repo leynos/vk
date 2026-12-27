@@ -26,8 +26,7 @@ async fn missing_review_parent_is_typed(
         matches!(error, VkError::ResourceNotFound(resource) if resource == expected),
         "nullable resources must have a semantic error"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -51,6 +50,5 @@ async fn omitted_review_parent_is_a_decode_error(
         matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains(field)),
         "omitted {field} must be a decode failure: {error:?}"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

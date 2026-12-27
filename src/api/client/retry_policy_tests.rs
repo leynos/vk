@@ -1,13 +1,15 @@
 //! Request-count regressions for GraphQL retry policy at the HTTP boundary.
 
 use super::tests::{create_test_server, payload_for};
+use super::transport::tests::body;
 use super::*;
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
+use http_body_util::{BodyExt, StreamBody};
+use hyper::{Response, StatusCode};
 use rstest::rstest;
 use serde_json::Value;
 use std::convert::Infallible;
 use std::sync::atomic::Ordering;
-use third_wheel::hyper::{Body, Response, StatusCode};
 use tokio::time::Duration;
 
 #[rstest]
@@ -26,7 +28,7 @@ async fn status_failures_have_bounded_attempt_counts(
         Ok::<_, Infallible>(
             Response::builder()
                 .status(status)
-                .body(Body::from("{}"))
+                .body(body("{}"))
                 .expect("valid response"),
         )
     });
@@ -49,8 +51,7 @@ async fn status_failures_have_bounded_attempt_counts(
             "HTTP 401 must explain the authentication failure: {error}"
         );
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -71,7 +72,7 @@ async fn explicit_zero_delay_limit_retries_a_read_once(#[case] status: StatusCod
         };
         Ok::<_, Infallible>(
             response
-                .body(Body::from(if attempt == 0 {
+                .body(body(if attempt == 0 {
                     first_body
                 } else {
                     r#"{"data":{}}"#
@@ -89,8 +90,7 @@ async fn explicit_zero_delay_limit_retries_a_read_once(#[case] status: StatusCod
         2,
         "one server-directed retry is expected"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -106,7 +106,7 @@ async fn a_rate_limit_without_a_bounded_hint_stops(
         if let Some(hint) = hint {
             response = response.header("retry-after", hint);
         }
-        Ok::<_, Infallible>(response.body(Body::from("{}")).expect("valid response"))
+        Ok::<_, Infallible>(response.body(body("{}")).expect("valid response"))
     });
     let error = client
         .run_payload::<Value>(&payload_for("LimitedRead"), "LimitedRead")
@@ -121,8 +121,7 @@ async fn a_rate_limit_without_a_bounded_hint_stops(
         1,
         "no unbounded rate-limit retry is allowed"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -136,11 +135,7 @@ async fn repeated_rate_limits_share_one_wait_budget() {
         }
         Ok::<_, Infallible>(
             response
-                .body(Body::from(if attempt < 2 {
-                    "{}"
-                } else {
-                    r#"{"data":{}}"#
-                }))
+                .body(body(if attempt < 2 { "{}" } else { r#"{"data":{}}"# }))
                 .expect("valid response"),
         )
     });
@@ -158,8 +153,7 @@ async fn repeated_rate_limits_share_one_wait_budget() {
         2,
         "the second rate limit must not reset the wait budget"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -168,7 +162,7 @@ async fn an_oversized_response_is_not_retried() {
         Ok::<_, Infallible>(
             Response::builder()
                 .header("content-length", MAX_RESPONSE_BODY_BYTES + 1)
-                .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
+                .body(body(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
                 .expect("valid response"),
         )
     });
@@ -185,8 +179,7 @@ async fn an_oversized_response_is_not_retried() {
         1,
         "permanent body limit must not be retried"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -195,7 +188,7 @@ async fn an_oversized_response_is_not_retried() {
 #[case::unsupported("ftp://127.0.0.1/graphql")]
 #[tokio::test]
 async fn an_invalid_endpoint_is_not_retried(#[case] endpoint: &str) {
-    let client = GraphQLClient::with_endpoint_retry(
+    let result = GraphQLClient::with_endpoint_retry(
         "token",
         endpoint,
         None,
@@ -205,32 +198,29 @@ async fn an_invalid_endpoint_is_not_retried(#[case] endpoint: &str) {
             request_timeout: Duration::from_secs(1),
             jitter: false,
         },
-    )
-    .expect("client construction does not parse endpoint");
-    let error = tokio::time::timeout(
-        Duration::from_secs(2),
-        client.run_payload::<Value>(&payload_for("InvalidEndpoint"), "InvalidEndpoint"),
-    )
-    .await
-    .expect("invalid endpoint must fail without entering retry backoff")
-    .expect_err("request construction must fail");
+    );
     assert!(
-        matches!(error, GraphQlError::RequestBuild { .. }),
-        "invalid endpoint must be a permanent build failure"
+        matches!(result, Err(GraphQlError::InvalidEndpoint)),
+        "malformed or relative destinations must fail before retry: {endpoint}"
     );
 }
 
 #[tokio::test]
 async fn a_broken_body_is_retried_for_a_read() {
     let (client, join, requests) = create_test_server(move |attempt| async move {
-        let body = if attempt == 0 {
-            Body::wrap_stream(futures::stream::once(async {
-                Err::<bytes::Bytes, _>(std::io::Error::other("broken response body"))
+        let response = if attempt == 0 {
+            StreamBody::new(futures::stream::once(async {
+                Err::<hyper::body::Frame<bytes::Bytes>, _>(std::io::Error::other(
+                    "broken response body",
+                ))
             }))
+            .boxed_unsync()
         } else {
-            Body::from(r#"{"data":{}}"#)
+            body(r#"{"data":{}}"#)
+                .map_err(|never| match never {})
+                .boxed_unsync()
         };
-        Ok::<_, Infallible>(Response::new(body))
+        Ok::<_, Infallible>(Response::new(response))
     });
     let data = client
         .run_payload::<Value>(&payload_for("BrokenBodyRead"), "BrokenBodyRead")
@@ -242,8 +232,7 @@ async fn a_broken_body_is_retried_for_a_read() {
         2,
         "body-read failure must retry once"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -252,7 +241,7 @@ async fn a_mutation_is_not_replayed_after_an_ambiguous_server_failure() {
         Ok::<_, Infallible>(
             Response::builder()
                 .status(StatusCode::BAD_GATEWAY)
-                .body(Body::from("{}"))
+                .body(body("{}"))
                 .expect("valid response"),
         )
     });
@@ -270,6 +259,5 @@ async fn a_mutation_is_not_replayed_after_an_ambiguous_server_failure() {
         1,
         "an ambiguous write must never be replayed"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

@@ -4,7 +4,7 @@
 //! Creating it is idempotent: GitHub returns the active subscription for the
 //! same pull request and types instead of making another.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use http::{Response, StatusCode};
 use hyper::body::Bytes;
@@ -122,7 +122,7 @@ impl ErrorReply {
 }
 
 /// Interpret a reply that is neither a subscription nor a stream.
-pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
+pub(crate) fn refusal(response: &Response<Bytes>, observed: SystemTime) -> Refusal {
     let status = response.status();
     // A server error may carry its own `Retry-After`; the listener waits the
     // longer of that and its own backoff.
@@ -132,10 +132,7 @@ pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
     if is_passing {
         return Refusal::Retry {
             loss: StreamLoss::Disconnected,
-            after: crate::github_rate_limit::retry_after(
-                response.headers(),
-                std::time::SystemTime::now(),
-            ),
+            after: crate::github_rate_limit::retry_after(response.headers(), observed),
         };
     }
     let reply = ErrorReply::of(response);
@@ -171,7 +168,7 @@ pub(crate) async fn subscribe<H: HttpPort>(
     let body = json!({ "resource_url": resource_url, "event_types": EVENT_TYPES });
     let response = api.post("/event-subscriptions", token, &body).await?;
     if !response.status().is_success() {
-        return Err(refusal(&response));
+        return Err(refusal(&response, api.observed_at()));
     }
     serde_json::from_slice::<SubscriptionReply>(response.body())
         .ok()

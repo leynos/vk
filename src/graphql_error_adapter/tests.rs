@@ -127,7 +127,7 @@ impl Case {
 )]
 #[case::missing_data(Case::MissingData, "EmptyResponse", "EmptyOp: {}")]
 #[case::undecodable(Case::UndecodableData, "BadResponseSerde", "decode marker")]
-#[case::pagination(Case::Pagination, "BadResponse", "repeated endCursor")]
+#[case::pagination(Case::Pagination, "Pagination", "repeated endCursor")]
 #[case::transcript(Case::TranscriptIo, "Io", "transcript marker")]
 fn conversion_preserves_variant_and_diagnostic(
     #[case] case: Case,
@@ -141,7 +141,7 @@ fn conversion_preserves_variant_and_diagnostic(
         VkError::BadResponseSerde { .. } => "BadResponseSerde",
         VkError::ApiErrors(..) => "ApiErrors",
         VkError::EmptyResponse { .. } => "EmptyResponse",
-        VkError::BadResponse(..) => "BadResponse",
+        VkError::Pagination(..) => "Pagination",
         VkError::Io(..) => "Io",
         _ => "unexpected",
     };

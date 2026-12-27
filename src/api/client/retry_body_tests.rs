@@ -6,17 +6,21 @@ use crate::api::{GraphQlError, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use bytes::Bytes;
 use futures::StreamExt;
+use http_body_util::{BodyExt as _, Full, StreamBody, combinators::UnsyncBoxBody};
+use hyper::{Response, StatusCode, body::Frame};
 use rstest::rstest;
 use serde_json::Value;
 use std::convert::Infallible;
 use std::sync::atomic::Ordering;
-use third_wheel::hyper::{Body, Response, StatusCode};
 use tokio::time::Duration;
 
 /// Produce a body that fails after the server has sent its status and headers.
-fn failed_body(is_stalled: bool) -> Body {
+fn failed_body(is_stalled: bool) -> UnsyncBoxBody<Bytes, std::io::Error> {
     if is_stalled {
-        Body::wrap_stream(futures::stream::pending::<Result<Bytes, std::io::Error>>())
+        StreamBody::new(futures::stream::pending::<
+            Result<Frame<Bytes>, std::io::Error>,
+        >())
+        .boxed_unsync()
     } else {
         let first =
             futures::stream::once(async { Ok::<Bytes, std::io::Error>(Bytes::from_static(b"{")) });
@@ -24,7 +28,7 @@ fn failed_body(is_stalled: bool) -> Body {
             tokio::time::sleep(Duration::from_millis(20)).await;
             Err::<Bytes, _>(std::io::Error::other("broken response body"))
         });
-        Body::wrap_stream(first.chain(failure))
+        StreamBody::new(first.chain(failure).map(|item| item.map(Frame::data))).boxed_unsync()
     }
 }
 
@@ -68,8 +72,7 @@ async fn incomplete_permanent_response_stops_after_one_request(
         1,
         "permanent status must not retry"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -118,8 +121,7 @@ async fn stalled_permanent_body_reports_status_promptly(
         1,
         "permanent status stops at once"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -146,8 +148,7 @@ async fn stalled_403_preserves_header_rate_limit_hint_promptly() {
         "header delay must survive body timeout: {error}"
     );
     assert_eq!(requests.load(Ordering::SeqCst), 1, "limit must not retry");
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -163,7 +164,11 @@ async fn advertised_oversized_permanent_body_retains_both_diagnostics(
             Response::builder()
                 .status(status)
                 .header("content-length", MAX_RESPONSE_BODY_BYTES + 1)
-                .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
+                .body(super::transport::tests::body(vec![
+                    b'x';
+                    MAX_RESPONSE_BODY_BYTES
+                        + 1
+                ]))
                 .expect("valid response"),
         )
     });
@@ -185,8 +190,7 @@ async fn advertised_oversized_permanent_body_retains_both_diagnostics(
         1,
         "HTTP status stops at once"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
@@ -196,7 +200,11 @@ async fn oversized_rate_limit_response_stops_as_a_body_limit() {
             Response::builder()
                 .status(StatusCode::TOO_MANY_REQUESTS)
                 .header("retry-after", "0")
-                .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
+                .body(super::transport::tests::body(vec![
+                    b'x';
+                    MAX_RESPONSE_BODY_BYTES
+                        + 1
+                ]))
                 .expect("valid response"),
         )
     });
@@ -213,8 +221,7 @@ async fn oversized_rate_limit_response_stops_as_a_body_limit() {
         1,
         "body limit must not retry"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -233,7 +240,9 @@ async fn server_refusal_retains_long_retry_hint_and_status(
         let body = if is_broken {
             failed_body(false)
         } else {
-            Body::from("{}")
+            Full::new(Bytes::from_static(b"{}"))
+                .map_err(|never| match never {})
+                .boxed_unsync()
         };
         Ok::<_, Infallible>(
             Response::builder()
@@ -274,8 +283,7 @@ async fn server_refusal_retains_long_retry_hint_and_status(
         1,
         "wait beyond budget must not retry"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[rstest]
@@ -289,9 +297,9 @@ async fn server_refusal_with_zero_wait_retries_one_query(#[case] status: StatusC
             Response::builder()
                 .status(status)
                 .header("retry-after", "0")
-                .body(Body::from("{}"))
+                .body(super::transport::tests::body("{}"))
         } else {
-            Response::builder().body(Body::from(r#"{"data":{}}"#))
+            Response::builder().body(super::transport::tests::body(r#"{"data":{}}"#))
         };
         Ok::<_, Infallible>(response.expect("valid response"))
     });
@@ -305,8 +313,7 @@ async fn server_refusal_with_zero_wait_retries_one_query(#[case] status: StatusC
         2,
         "one bounded retry is expected"
     );
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }
 
 #[tokio::test]
