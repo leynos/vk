@@ -3,12 +3,17 @@
 #![cfg(feature = "unstable-rest-resolve")]
 
 use assert_cmd::prelude::*;
+
 use futures::FutureExt as _;
 use http_body_util::Full;
 use hyper::{Response, StatusCode, header::CONTENT_TYPE};
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
+#[path = "utils/capture.rs"]
+mod capture;
+#[path = "resolve/capture_limits.rs"]
+mod capture_limits;
 #[path = "resolve/partial.rs"]
 mod partial;
 mod resolve_async_mitm;
@@ -17,15 +22,17 @@ mod spans;
 #[path = "support/transcript.rs"]
 mod transcript_support;
 mod utils;
+use capture::start_mitm_capture;
 use transcript_support::isolated_vk_command;
-use utils::{start_mitm, start_mitm_capture};
+use utils::start_mitm;
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
-#[path = "resolve/request.rs"]
-mod request;
 #[path = "resolve/transcript.rs"]
 mod transcript;
+
+#[path = "resolve/request.rs"]
+mod request;
 use request::assert_reply_request;
 
 async fn run_reply_flow(
@@ -43,7 +50,7 @@ async fn run_reply_flow_with_args(
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let replies = ScriptReplies {
         rest_status,
-        retry_each_query: false,
+        retry_lookup: false,
         mutation_response: r#"{"data":{"resolveReviewThread":{"clientMutationId":null}}}"#,
     };
     run_script(replies, api_uri_suffix, global_args, rust_log).await
@@ -51,7 +58,7 @@ async fn run_reply_flow_with_args(
 
 struct ScriptReplies {
     rest_status: StatusCode,
-    retry_each_query: bool,
+    retry_lookup: bool,
     mutation_response: &'static str,
 }
 
@@ -77,9 +84,9 @@ async fn run_script(
             StatusCode::OK
         };
         let body = if req.uri().path() == "/graphql" {
-            if replies.retry_each_query && matches!(gql_calls, 0 | 2) {
+            if replies.retry_lookup && gql_calls == 0 {
                 r#"{"data":null}"#
-            } else if gql_calls == usize::from(replies.retry_each_query) {
+            } else if gql_calls == usize::from(replies.retry_lookup) {
                 r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"endCursor":null,"hasNextPage":false},"nodes":[{"id":"t","comments":{"nodes":[{"fullDatabaseId":"1"}],"pageInfo":{"endCursor":null,"hasNextPage":false}}}]}}}}}"#
             } else {
                 replies.mutation_response
@@ -185,7 +192,7 @@ async fn resolve_flows_reply(
             "stderr: {stderr}"
         );
     }
-    assert_eq!(calls.as_slice(), expected);
+    assert_eq!(calls.as_slice(), expected, "resolve flows reply");
 }
 
 /// Reject an absent comment before attempting either write.
@@ -266,7 +273,8 @@ async fn resolve_normalizes_api_uri_trailing_slashes(#[case] api_uri_suffix: &st
             "POST /graphql",
             "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
-        ]
+        ],
+        "resolve normalizes api uri trailing slashes"
     );
 }
 

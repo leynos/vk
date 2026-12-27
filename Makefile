@@ -113,3 +113,18 @@ nixie: ## Validate Mermaid diagrams
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":"; printf "Available targets:\n"} {printf "  %-20s %s\n", $$1, $$2}'
+
+# Opt-in cross-repository exercise. Keep the ordinary test suite offline.
+RENTANEKO_REV := f7fafa13af8d58e2a8a3581947e84404d2521525
+VK_ARTIFACT_FILTER := [.[] | select(.reason == "compiler-artifact" \
+    and .target.name == "vk" and .target.kind == ["bin"]) \
+    | .executable | strings | select(length > 0)] \
+  | if length == 1 then .[0] else error("expected one vk executable") end
+.PHONY: test-rentaneko
+test-rentaneko: ## Exercise issue and reply against a pinned Rentaneko checkout
+	@test -n "$(RENTANEKO_DIR)" || { echo 'Set RENTANEKO_DIR to a Rentaneko checkout' >&2; exit 1; }
+	@test "$$(git -C "$(RENTANEKO_DIR)" rev-parse HEAD)" = "$(RENTANEKO_REV)" || { echo 'Unexpected Rentaneko revision' >&2; exit 1; }
+	@test -z "$$(git -C "$(RENTANEKO_DIR)" status --porcelain)" || { echo 'Use a clean Rentaneko checkout' >&2; exit 1; }
+	@artifacts="$$($(GATE_RUSTFLAGS) $(CARGO) build --locked --offline --bin vk --message-format=json-render-diagnostics)" && \
+	  executable="$$(printf '%s\n' "$$artifacts" | jq -ers '$(VK_ARTIFACT_FILTER)')" && \
+	  cd "$(RENTANEKO_DIR)" && $(CARGO) run --locked --offline --example reply_simulation -- "$$executable"

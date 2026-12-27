@@ -14,8 +14,11 @@ use std::process::{Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "utils/command.rs"]
+mod command;
 mod utils;
-use utils::{start_mitm, vk_cmd};
+use command::vk_cmd;
+use utils::start_mitm;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 

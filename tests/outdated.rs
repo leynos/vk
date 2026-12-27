@@ -14,8 +14,11 @@ use tokio::task;
 
 #[path = "support/capfs.rs"]
 mod capfs;
+#[path = "utils/sequential.rs"]
+mod sequential;
 mod utils;
-use utils::{set_sequential_responder, start_mitm};
+use sequential::set_sequential_responder;
+use utils::start_mitm;
 
 const PR_URL: &str = "https://github.com/o/r/pull/1";
 const THREADS_BODY: &str = include_str!("fixtures/review_threads_outdated.json");

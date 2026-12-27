@@ -52,6 +52,18 @@ pub struct GitRepoFixture {
 }
 
 impl GitRepoFixture {
+    /// Initialize from a HEAD fixture line and preserve the detached case.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the underlying Git initialization failure.
+    /// For example, `from_head_text("ref: refs/heads/main\n")` creates a
+    /// repository whose symbolic `HEAD` points to `main`.
+    pub fn from_head_text(head: &str) -> io::Result<Self> {
+        head.trim()
+            .strip_prefix("ref: refs/heads/")
+            .map_or_else(Self::detached, Self::on_branch)
+    }
     /// Create a fixture whose HEAD is a symbolic ref to `branch`.
     ///
     /// No commit is required — `git symbolic-ref` is sufficient and keeps the

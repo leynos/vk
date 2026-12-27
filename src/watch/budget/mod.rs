@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 
 pub(crate) use capability::StreamCapability;
 pub(crate) use file::{FileBudget, Reserves};
-pub(crate) use headers::{Pause, RateReport, is_rate_limited, rate_report};
+pub(crate) use headers::{Pause, RateReport, is_rate_limited, rate_report_at};
 pub(crate) use store::{LedgerStore, StoreError};
 
 /// Which of GitHub's allowances a request is charged to.
@@ -116,6 +116,9 @@ pub(crate) type Admission<'a> = Pin<Box<dyn Future<Output = Result<Reservation, 
 /// Permitted callers: `api::ApiClient` only. Every authenticated request
 /// crosses that client, so nothing else needs to reserve.
 pub(crate) trait Budget {
+    /// Interpret absolute response dates on the same clock as quota settlement.
+    fn observed_at(&self) -> std::time::SystemTime;
+
     /// Ask to send one request charged to `bucket`.
     ///
     /// Resolves to a [`Deferral`] when the request must not be sent now.
@@ -145,6 +148,8 @@ pub(crate) mod fake {
     /// Admits every request and records what crossed it.
     #[derive(Default)]
     pub(crate) struct OpenBudget {
+        /// Time since the Unix epoch when observing response headers.
+        pub(crate) elapsed: std::time::Duration,
         /// Buckets reserved, in order.
         pub(crate) reserved: RefCell<Vec<Bucket>>,
         /// Reports settled, in order; `None` for a request without a response.
@@ -152,6 +157,10 @@ pub(crate) mod fake {
     }
 
     impl Budget for OpenBudget {
+        fn observed_at(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH + self.elapsed
+        }
+
         fn reserve(&self, bucket: Bucket) -> Admission<'_> {
             let lease_id = self.reserved.borrow().len().to_string();
             self.reserved.borrow_mut().push(bucket);
@@ -190,6 +199,10 @@ pub(crate) mod fake {
     pub(crate) struct ClosedBudget(pub(crate) DeferralReason);
 
     impl Budget for ClosedBudget {
+        fn observed_at(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH
+        }
+
         fn reserve(&self, _bucket: Bucket) -> Admission<'_> {
             let deferral = Deferral {
                 reason: self.0,

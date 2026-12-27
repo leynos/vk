@@ -156,7 +156,7 @@ fn a_final_refusal_is_named_exactly(
     #[case] expected: StreamLoss,
 ) {
     assert_eq!(
-        refusal(&reply(status, &[], &body)),
+        refusal(&reply(status, &[], &body), std::time::UNIX_EPOCH),
         Refusal::Final(expected),
         "HTTP {status} with {body}"
     );
@@ -168,6 +168,7 @@ fn a_final_refusal_is_named_exactly(
 #[case::secondary_limit(403, &[("retry-after", "30")], Some(30))]
 #[case::primary_limit(403, &[("x-ratelimit-remaining", "0")], None)]
 #[case::server_error(502, &[], None)]
+#[case::absolute(503, &[("retry-after", "Thu, 01 Jan 1970 00:02:10 GMT")], Some(30))]
 #[case::unavailable(503, &[("retry-after", "5")], Some(5))]
 fn a_passing_refusal_is_retried(
     #[case] status: u16,
@@ -177,12 +178,52 @@ fn a_passing_refusal_is_retried(
     let body = json!({ "message": "Event subscriptions are not enabled for this account." });
     let after = after.map(Duration::from_secs);
     assert_eq!(
-        refusal(&reply(status, headers, &body)),
+        refusal(
+            &reply(status, headers, &body),
+            std::time::UNIX_EPOCH + Duration::from_secs(100)
+        ),
         Refusal::Retry {
             loss: StreamLoss::Disconnected,
             after
         },
         "a rate limit or server fault is never mistaken for a missing preview"
+    );
+}
+
+#[tokio::test]
+async fn an_absolute_subscription_refusal_uses_the_budget_clock() {
+    let http = FakeHttp::default();
+    http.reply_with(
+        403,
+        &[("retry-after", "Thu, 01 Jan 1970 00:02:10 GMT")],
+        &json!({}),
+    );
+    let budget = OpenBudget {
+        elapsed: Duration::from_secs(100),
+        ..OpenBudget::default()
+    };
+
+    assert_eq!(
+        subscribed(&http, &budget).await,
+        Err(Refusal::Retry {
+            loss: StreamLoss::Disconnected,
+            after: Some(Duration::from_secs(30)),
+        }),
+        "subscription creation interprets the absolute date at the injected time"
+    );
+    let reports = budget.settled.borrow();
+    assert_eq!(
+        reports
+            .first()
+            .and_then(|report| report.as_ref())
+            .and_then(|report| report.pause),
+        Some(crate::watch::budget::Pause::For(Duration::from_secs(30))),
+        "subscription creation settles the same thirty-second pause"
+    );
+    assert_eq!(
+        http.sent().len(),
+        1,
+        "only one subscription request is sent"
     );
 }
 

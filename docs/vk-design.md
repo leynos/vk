@@ -204,6 +204,21 @@ response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
 
+`src/github_rate_limit.rs` owns GitHub's shared rate-limit interpretation for
+GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
+body, and observation time. It has no transport or credential dependency.
+Adapters may call it after a response arrives, then apply their own policy.
+GraphQL uses a bounded server-directed retry or reports the delay, watch
+updates its allowance and stream pause, and reply stops after a refused write.
+A 403 without a rate-limit signal remains a permission refusal. `Retry-After`
+accepts seconds and HTTP dates, with the reset time as a fallback only for
+primary limits. A primary message also identifies the allowance when the
+remaining header is absent. Watch uses one deadline for the response head and
+bounded body. Its HTTP collector keeps definitive rate-limit headers when the
+body fails. Reply can refine a 429 with an otherwise ambiguous reset before the
+write deadline expires. ADR 0008 records the shared interpretation and amends
+ADR 001's historical retry-preservation constraint for explicit rate limits.
+
 ## Utility
 
 Splitting the printing logic into reusable `write_*` functions enables testing
@@ -280,17 +295,69 @@ classDiagram
 
 ## GraphQL Error Handling
 
-GraphQL requests are retried when a network error occurs or the response lacks
-data. Retry behaviour is configurable through `RetryConfig`, covering the
-number of attempts, the base delay for the exponential backoff, and whether to
-apply jitter. By default, the client tries an operation up to five times,
-waiting `200ms * 2^attempt` with full jitter supplied by `backon` so concurrent
-callers spread out as delays grow. Empty responses include the HTTP status, the
-operation name, and a short response-body snippet to aid triage. Error contexts
-also carry a redacted snippet of the request payload, replacing sensitive
-fields such as `token` with `<redacted>`. Paginated operations discard partial
-results when a later request or mapping fails, preserving all-or-nothing
-semantics.
+Only a parsed, named GraphQL query may retry. `graphql-parser`, already used
+transitively by query code generation, is a direct runtime dependency for this
+decision. A mutation, subscription, malformed document or unmatched operation
+is sent once so an ambiguous write cannot be replayed. ADR 0009 records the
+policy and amends ADR 001 and ADR 0008; ADR 0010 refines prompt authentication
+failure and server-directed waits for other HTTP 5xx refusals.
+
+The internal `request_loop::next_delay` helper owns the pure delay and
+wait-budget decision for this GraphQL query loop. The loop alone records
+retries and sleeps; other adapters retain their own retry rules.
+
+Watch uses the clock held by its budget for absolute response dates. Only the
+API adapter calls `Budget::observed_at` to settle HTTP and refused stream
+responses. Subscription creation obtains that time through
+`ApiClient::observed_at`. The stream listener supplies its injected session
+clock when an attempted connection returns a refusal. Both paths pass the
+observation to `refusal` for absolute retry dates. Refusal checks without a
+delay use `github_rate_limit::limit_kind` to avoid reading a clock. The shared
+classifier adds timing information only when a consumer supplies an observation
+time.
+
+The HTTP transport receives a wall-time function for absolute reset headers.
+Both completed and interrupted bodies use this source. Request deadlines, retry
+sleeps and elapsed measurements use the Tokio runtime clock, so a paused test
+runtime controls monotonic time without coupling the GraphQL client to the
+watch session. The request loop alone uses `wait_for_retry` to charge scheduler
+overshoot on directed waits. The pure budget calculation receives durations and
+never reads a clock.
+
+Typed transport causes distinguish request construction, connection, timeout,
+body limit and body-read failures. A query retries connection, timeout and
+body-read failures, HTTP 5xx, and a response lacking data. A request that
+cannot be built, including an unsupported endpoint URI, fails before sending.
+An oversized body or an ordinary HTTP 4xx is permanent. Completed HTTP failures
+retain their numeric status; 4xx other than 403 and 429 report from headers
+without waiting for a stalled body, so no body excerpt or transcript is
+recorded. The 403 and 429 bodies may contain rate-limit evidence. HTTP 403
+retains at most 250 ms of the remaining request deadline for a body-only limit.
+After that, the diagnostic reports incomplete classification while header
+rate-limit evidence remains typed. This bound favours prompt denials over late
+body-only signals and never permits a guessed retry. An advertised oversized
+early 4xx names both the status and the body limit. HTML-looking malformed
+successful responses retain the historical transient treatment. When an
+explicitly identified GitHub rate limit has a usable delay within the remaining
+`request_timeout` wait budget, the query may retry. `Retry-After` applies to
+any limit, while only a primary limit uses the reset timestamp. Otherwise the
+client reports the primary, secondary or unspecified limit and any known delay.
+A failed body read preserves rate-limit evidence from the status and headers.
+An incomplete 403 or 429 body retains the permanent HTTP status and any known
+diagnostic. An oversized body remains a size-limit failure even with rate-limit
+headers. HTTP 5xx with `Retry-After` retains its status and server-directed
+wait, using the same wait budget without being called a rate limit; a 5xx
+without a usable hint follows ordinary backoff. Unknown chunked 401 body sizes
+are not measured, because authentication is reported from the headers.
+
+`RetryConfig` controls the number of retries, the base exponential delay,
+jitter and the timeout of each HTTP attempt. By default, a query can retry five
+times with a 200 ms base delay and full jitter from `backon`; accumulated
+server-directed rate waits may total at most 30 seconds. Empty responses
+include the HTTP status, operation name and a bounded body snippet. Error
+contexts carry a redacted request snippet, replacing sensitive fields such as
+`token` with `<redacted>`. Paginated operations discard partial results when a
+later request or mapping fails, preserving all-or-nothing semantics.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.
@@ -504,7 +571,7 @@ must not reconstruct discarded review history from the latest reviews.
 
 ### Outbound GitHub requests
 
-Each REST writer owns its own Hyper pool. The shared `github_request` builder
+Each REST writer owns its own Hyper pool. The shared `bounded_http` builder
 configures the connection deadline and disables automatic cancelled-request
 replay. Credentials and destinations remain local to the individual adapters.
 For optional resolve replies, use Octocrab's service builder and its base URI,

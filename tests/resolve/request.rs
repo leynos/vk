@@ -18,23 +18,31 @@ pub(super) fn assert_reply_request(req: &Request<Bytes>) {
         [concat!("vk/", env!("CARGO_PKG_VERSION"))],
         "send the VK release exactly once"
     );
-    assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
+    assert_eq!(
+        req.body().as_ref(),
+        br#"{"body":"done"}"#,
+        "send the requested body"
+    );
     assert_eq!(
         req.headers().get(AUTHORIZATION).expect("authorization"),
-        "Bearer dummy"
+        "Bearer dummy",
+        "authenticate as the supplied account"
     );
     assert_eq!(
         req.headers().get(ACCEPT).expect("accept"),
-        "application/vnd.github+json"
+        "application/vnd.github+json",
+        "negotiate GitHub JSON"
     );
     assert_eq!(
         req.headers()
             .get("x-github-api-version")
             .expect("GitHub API version"),
-        "2022-11-28"
+        "2022-11-28",
+        "pin the API version"
     );
     assert_eq!(
         req.headers().get(CONTENT_TYPE).expect("content type"),
-        "application/json"
+        "application/json",
+        "identify the JSON reply body"
     );
 }
