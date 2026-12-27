@@ -15,6 +15,7 @@ use super::{ContextError, Declaration, agent_context, declarations};
 mod inputs;
 use crate::Cli;
 use crate::cli_args::ContextArgs;
+use crate::watch::Verdict;
 use crate::watch::diagnostic::DiagnosticClass;
 
 /// The context of the real command tree.
@@ -180,7 +181,14 @@ fn the_exit_classes_of_watch_are_the_ones_it_exits_with(context: AgentContext) {
         .map(|class| class.name.as_str())
         .collect();
     // Derive the list from the enum so an unpublished variant cannot be omitted.
-    let mut actual = vec!["satisfied", "checks_failed"];
+    let mut actual: Vec<_> = Verdict::value_variants()
+        .iter()
+        .map(|verdict| match verdict {
+            Verdict::Satisfied => verdict.as_str(),
+            // Context distinguishes failed checks from operational errors.
+            Verdict::Failed => "checks_failed",
+        })
+        .collect();
     actual.extend(
         DiagnosticClass::value_variants()
             .iter()

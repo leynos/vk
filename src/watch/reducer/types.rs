@@ -235,6 +235,7 @@ pub(crate) enum Cadence {
 
 /// A definitive CI verdict for the pinned revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(clap::ValueEnum))]
 pub(crate) enum Verdict {
     /// Complete evidence satisfies the selection.
     Satisfied,

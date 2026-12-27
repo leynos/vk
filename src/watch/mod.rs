@@ -20,6 +20,8 @@ pub(crate) mod output;
 pub(crate) mod plan;
 mod policy;
 mod reducer;
+#[cfg(test)]
+pub(crate) use reducer::Verdict;
 pub(crate) mod sanitize;
 mod session;
 mod snapshot;
