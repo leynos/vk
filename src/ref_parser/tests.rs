@@ -7,7 +7,8 @@ use rstest::{fixture, rstest};
 /// rstest fixture for a repository on a feature branch.
 #[fixture]
 fn feature_branch_repo() -> GitRepoFixture {
-    GitRepoFixture::on_branch("feature-branch").expect("init feature-branch fixture")
+    GitRepoFixture::from_head_text("ref: refs/heads/feature-branch\n")
+        .expect("init feature-branch fixture")
 }
 
 /// rstest fixture for a repository with detached HEAD.

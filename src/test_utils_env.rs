@@ -3,6 +3,9 @@
 //! This module provides helpers for asserting on and normalising terminal
 //! output.
 
+#[path = "../tests/support/scripted_http.rs"]
+pub mod scripted_http;
+
 /// Assert that the provided text does not contain three consecutive newlines.
 ///
 /// # Panics
