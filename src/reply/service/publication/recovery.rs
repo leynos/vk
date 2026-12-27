@@ -11,7 +11,7 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         stages: &impl Stages,
-    ) -> Result<(ApiComment, Option<&'static str>), Failure> {
+    ) -> Result<(ApiComment, Option<crate::reply::outcome::Reconciliation>), Failure> {
         let (posted, reconciliation) = self.dispatch(api, stages).await?;
         self.verify(api, &posted.comment, stages)
             .await
@@ -27,15 +27,15 @@ impl Intent<'_> {
         &self,
         api: &impl ReplyApi,
         stages: &impl Stages,
-    ) -> Result<(ApiComment, Option<&'static str>), Failure> {
+    ) -> Result<(ApiComment, Option<crate::reply::outcome::Reconciliation>), Failure> {
         let attempt = PostAttempt::new(self.body);
-        let write = api.post(&self.input.reference, self.target, &attempt);
+        let write = api.prepare_post(&self.input.reference, self.target, &attempt)?;
         match post_stage(stages, &attempt, write).await? {
             Ok(posted) => Ok((posted, None)),
-            Err(error) if error.write_state == "unknown" => self
+            Err(error) if error.write_state == crate::reply::outcome::WriteState::Unknown => self
                 .reconcile(api, stages)
                 .await
-                .map(|found| (found, Some("matched")))
+                .map(|found| (found, Some(crate::reply::outcome::Reconciliation::Matched)))
                 .map_err(|miss| miss.into_failure(error.retry_after_seconds)),
             Err(error) => Err(error),
         }
@@ -63,10 +63,10 @@ impl Intent<'_> {
     ) -> Result<ApiComment, Failure> {
         let read = api.read_back(&self.input.reference, posted.id);
         let failure = |code, cause: Option<&Failure>| {
-            let mut error = Failure::unverified(code, "posted");
-            error.set_reply_url(Some(posted.url.clone()));
+            let mut error = Failure::unverified(code, crate::reply::outcome::WriteState::Posted);
+
             error.set_retry_after(cause.and_then(|cause| cause.retry_after_seconds));
-            error
+            error.with_url(Some(posted.url.clone()))
         };
         let stored = stages
             .stage("read_back", read)
@@ -85,7 +85,10 @@ impl Intent<'_> {
 
 /// An empty reconciliation response cannot establish that a write failed.
 pub(super) fn unknown() -> Failure {
-    Failure::unverified("write_outcome_unknown", "unknown")
+    Failure::unverified(
+        "write_outcome_unknown",
+        crate::reply::outcome::WriteState::Unknown,
+    )
 }
 
 /// Neither outcome proves that the remote write was refused.
@@ -100,8 +103,14 @@ impl RecoveryMiss {
     /// Prefer the newest available delay without authorizing another POST.
     fn into_failure(self, original_delay: Option<u64>) -> Failure {
         let (outcome, delay) = match self {
-            Self::Missing => ("missing", original_delay),
-            Self::Failed(delay) => ("failed", delay.or(original_delay)),
+            Self::Missing => (
+                crate::reply::outcome::Reconciliation::Missing,
+                original_delay,
+            ),
+            Self::Failed(delay) => (
+                crate::reply::outcome::Reconciliation::Failed,
+                delay.or(original_delay),
+            ),
         };
         let mut failure = unknown();
         failure.set_retry_after(delay);
@@ -126,12 +135,15 @@ mod tests {
     ) {
         let failure = miss.into_failure(Some(30));
         assert_eq!(
-            failure.reconciliation,
+            failure
+                .reconciliation
+                .map(crate::reply::outcome::Reconciliation::as_str),
             Some(outcome),
             "wrong recovery observation"
         );
         assert_eq!(
-            failure.write_state, "unknown",
+            failure.write_state.as_str(),
+            "unknown",
             "absence cannot establish refusal"
         );
         assert_eq!(

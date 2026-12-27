@@ -7,8 +7,7 @@ use transport::Transport;
 
 mod pagination;
 mod parse;
-#[cfg(test)]
-pub(crate) use parse::author_kind;
+
 mod response;
 #[cfg(test)]
 mod tests;
@@ -117,25 +116,15 @@ impl ReplyHttpApi {
         self.requests.fetch_add(1, Ordering::Relaxed);
         let response = tokio::time::timeout_at(deadline, self.client.send(request))
             .await
-            .map_err(|_| Failure::new("upstream_unavailable", "network_timeout"))??;
+            .map_err(|_| {
+                Failure::new(
+                    crate::reply::outcome::FailureClass::UpstreamUnavailable,
+                    "network_timeout",
+                )
+            })??;
         let headers = response.headers().clone();
         let value = response::parse_read(response, deadline, (self.clock.wall)()).await?;
         Ok(Read { value, headers })
-    }
-
-    /// Send the sole write and preserve uncertainty after dispatch.
-    async fn post_json(&self, route: &str, attempt: &PostAttempt<'_>) -> Result<Value, Failure> {
-        let body = serde_json::to_vec(&json!({"body": attempt.body}))
-            .map_err(|_| Failure::usage("invalid_body"))?;
-        let request = self.client.request(route, Some(body))?;
-        self.requests.fetch_add(1, Ordering::Relaxed);
-        let deadline = self.clock.request_deadline(self.timeout)?;
-        attempt.dispatched();
-        tracing::info!(stage = "post", write_state = "unknown", "dispatching reply");
-        let response = tokio::time::timeout_at(deadline, self.client.send(request))
-            .await
-            .map_err(|_| Failure::unverified("write_outcome_unknown", "unknown"))??;
-        decode_post(response, attempt, deadline, (self.clock.wall)()).await
     }
 }
 
@@ -153,11 +142,19 @@ async fn decode_post(
             .await
             .ok()
             .and_then(Result::ok)
-            .ok_or_else(|| Failure::unverified("post_response_invalid", "posted"));
+            .ok_or_else(|| {
+                Failure::unverified(
+                    "post_response_invalid",
+                    crate::reply::outcome::WriteState::Posted,
+                )
+            });
     }
     // A redirect may describe an accepted POST. Never follow Location.
     let Some(refusal) = response::refusal(status, response.headers(), &[], observed) else {
-        return Err(Failure::unverified("write_outcome_unknown", "unknown"));
+        return Err(Failure::unverified(
+            "write_outcome_unknown",
+            crate::reply::outcome::WriteState::Unknown,
+        ));
     };
     // Only a 403 body can refine a header-only refusal to a secondary limit.
     if status != http::StatusCode::FORBIDDEN || refusal.retryable {
@@ -219,14 +216,16 @@ impl ReplyApi for ReplyHttpApi {
                 )
             };
             let response = self.fetch(&route).await?;
-            let array = response
-                .value
-                .as_array()
-                .ok_or_else(|| Failure::unverified("duplicate_check_incomplete", "not_posted"))?;
+            let array = response.value.as_array().ok_or_else(|| {
+                Failure::unverified(
+                    "duplicate_check_incomplete",
+                    crate::reply::outcome::WriteState::NotPosted,
+                )
+            })?;
             if array.len() > 100 {
                 return Err(Failure::unverified(
                     "duplicate_check_incomplete",
-                    "not_posted",
+                    crate::reply::outcome::WriteState::NotPosted,
                 ));
             }
             for value in array {
@@ -238,17 +237,17 @@ impl ReplyApi for ReplyHttpApi {
         }
         Err(Failure::unverified(
             "duplicate_check_incomplete",
-            "not_posted",
+            crate::reply::outcome::WriteState::NotPosted,
         ))
     }
 
     /// Post a conversation or root-thread reply once.
-    async fn post(
+    fn prepare_post(
         &self,
         reference: &Reference,
         target: &Comment,
         attempt: &PostAttempt<'_>,
-    ) -> Result<ApiComment, Failure> {
+    ) -> Result<impl std::future::Future<Output = Result<ApiComment, Failure>>, Failure> {
         let route = if reference.kind == CommentKind::Issue {
             format!(
                 "/repos/{}/issues/{}/comments",
@@ -262,21 +261,39 @@ impl ReplyApi for ReplyHttpApi {
                 target.root_id()
             )
         };
-        let response = self.post_json(&route, attempt).await?;
-        let reply_url = recovery_url(&response, reference, target.number);
-        stored_comment(&response, reference)
-            .and_then(|stored| {
-                if stored.comment.number == target.number {
-                    Ok(stored)
-                } else {
-                    Err(Failure::target("target_mismatch"))
-                }
-            })
-            .map_err(|_| {
-                let mut failure = Failure::unverified("post_response_invalid", "posted");
-                failure.set_reply_url(reply_url);
-                failure
-            })
+        let body = serde_json::to_vec(&json!({"body": attempt.body}))
+            .map_err(|_| Failure::usage("invalid_body"))?;
+        let request = self.client.request(&route, Some(body))?;
+        let deadline = self.clock.request_deadline(self.timeout)?;
+        Ok(async move {
+            self.requests.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(stage = "post", write_state = "unknown", "dispatching reply");
+            let response = tokio::time::timeout_at(deadline, self.client.send(request))
+                .await
+                .map_err(|_| {
+                    Failure::unverified(
+                        "write_outcome_unknown",
+                        crate::reply::outcome::WriteState::Unknown,
+                    )
+                })??;
+            let response = decode_post(response, attempt, deadline, (self.clock.wall)()).await?;
+            let reply_url = recovery_url(&response, reference, target.number);
+            stored_comment(&response, reference)
+                .and_then(|stored| {
+                    if stored.comment.number == target.number {
+                        Ok(stored)
+                    } else {
+                        Err(Failure::target("target_mismatch"))
+                    }
+                })
+                .map_err(|_| {
+                    let failure = Failure::unverified(
+                        "post_response_invalid",
+                        crate::reply::outcome::WriteState::Posted,
+                    );
+                    failure.with_url(reply_url)
+                })
+        })
     }
 
     /// Fetch the newly posted comment by its returned identifier.

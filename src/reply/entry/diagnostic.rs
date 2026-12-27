@@ -1,6 +1,7 @@
 //! Map reply failures to stable CLI status codes and redacted diagnostics.
 
 use super::Failure;
+use crate::reply::outcome::FailureClass;
 use serde::Serialize;
 
 /// Serializable machine diagnostic fields.
@@ -41,13 +42,13 @@ impl<'a> From<&'a Failure> for Diagnostic<'a> {
         Self {
             schema_version: "1",
             kind: "vk.reply.diagnostic",
-            class: error.class,
+            class: error.class.as_str(),
             code: error.code,
             exit_code: exit_code(error.class),
             retryable: error.retryable,
             message: message(error),
-            write_state: error.write_state,
-            tracking_id: error.tracking_id.as_deref(),
+            write_state: error.write_state.as_str(),
+            tracking_id: error.context.tracking_id.as_deref(),
             reply_url: error.reply_url.as_deref(),
             run_id: None,
             retry_after_seconds: error.retry_after_seconds,
@@ -56,17 +57,17 @@ impl<'a> From<&'a Failure> for Diagnostic<'a> {
 }
 
 /// Only this adapter assigns process status values to domain categories.
-fn exit_code(class: &str) -> u8 {
+fn exit_code(class: FailureClass) -> u8 {
     match class {
-        "usage" => 2,
-        "authentication" => 3,
-        "target_unavailable" => 4,
-        "outcome_unverified" => 5,
-        "rate_limited" => 6,
-        "upstream_unavailable" => 7,
-        "timeout" => 8,
-        "interrupted" => 130,
-        _ => 1,
+        FailureClass::Usage => 2,
+        FailureClass::Authentication => 3,
+        FailureClass::TargetUnavailable => 4,
+        FailureClass::OutcomeUnverified => 5,
+        FailureClass::RateLimited => 6,
+        FailureClass::UpstreamUnavailable => 7,
+        FailureClass::Timeout => 8,
+        FailureClass::Interrupted => 130,
+        FailureClass::Failed => 1,
     }
 }
 

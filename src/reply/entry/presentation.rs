@@ -1,6 +1,7 @@
 //! Deliver bounded reply output without changing the remote write classification.
 
 use super::{Cancel, Failure, ReplyResult, diagnostic, telemetry};
+use crate::reply::outcome::{FailureClass, RecoveryContext};
 use std::io::{self, Write};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -48,7 +49,7 @@ impl Delivery<'_> {
     ) -> u8 {
         let same_author = match &result {
             Ok(reply) => reply.target.author_is_reply_author,
-            Err(error) => error.failure.author_is_reply_author,
+            Err(error) => error.failure.context.author_is_reply_author,
         };
         let status = match result {
             Ok(result) => self.deliver(result).await,
@@ -89,12 +90,15 @@ impl Delivery<'_> {
 /// A broken output stream cannot undo a verified remote write. Keep its
 /// recovery information separate from potentially sensitive I/O error text.
 fn output_failure(result: ReplyResult) -> Failure {
-    let mut failure = Failure::new("failed", "output_failed");
-    failure.set_tracking_id(result.tracking.id);
+    let mut failure = Failure::new(FailureClass::Failed, "output_failed");
+
     if let Some(reply) = result.reply {
         failure.mark_posted(reply.url);
     }
-    failure
+    failure.with_context(RecoveryContext {
+        tracking_id: Some(result.tracking.id),
+        author_is_reply_author: result.target.author_is_reply_author,
+    })
 }
 
 /// Render the only stdout record. A hidden marker still needs a recovery ID.

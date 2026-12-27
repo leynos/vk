@@ -26,9 +26,12 @@ const MAX_FETCH_BYTES: usize = 1024 * 1024;
 /// Discover the repository for a short reference such as `#issuecomment-42`.
 /// A fresh worktree without an upstream fetch can still use its origin.
 pub(super) async fn repository() -> Result<Option<String>, Failure> {
-    repository_in(Path::new("."))
-        .await
-        .map_err(|_| Failure::new("failed", "repository_discovery_failed"))
+    repository_in(Path::new(".")).await.map_err(|_| {
+        Failure::new(
+            crate::reply::outcome::FailureClass::Failed,
+            "repository_discovery_failed",
+        )
+    })
 }
 
 /// Consult the fetched upstream before the fork, including in linked worktrees.

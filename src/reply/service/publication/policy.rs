@@ -1,6 +1,7 @@
 //! Select correctly placed replies without trusting copied identifiers.
 
 use super::{ApiComment, Comment, CommentKind, Failure, Intent, Listing, ReplyApi, Stages};
+use crate::reply::outcome::{FailureClass, WriteState};
 
 impl Intent<'_> {
     /// A matching body in a different review thread cannot discharge this request.
@@ -36,8 +37,17 @@ impl Intent<'_> {
             .stage(stage, operation)
             .await
             .map_err(|error| match error.class {
-                "authentication" | "rate_limited" | "timeout" | "interrupted" => error,
-                _ => Failure::unverified("duplicate_check_incomplete", "not_posted"),
+                FailureClass::Authentication
+                | FailureClass::RateLimited
+                | FailureClass::Timeout
+                | FailureClass::Interrupted => error,
+                FailureClass::Usage
+                | FailureClass::Failed
+                | FailureClass::TargetUnavailable
+                | FailureClass::OutcomeUnverified
+                | FailureClass::UpstreamUnavailable => {
+                    Failure::unverified("duplicate_check_incomplete", WriteState::NotPosted)
+                }
             })?;
         self.select(comments, required_writer)
     }

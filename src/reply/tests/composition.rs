@@ -40,7 +40,7 @@ fn either_bot_signal_requires_tracking(#[case] author: (&str, &str)) {
     let (login, kind) = author;
     let bot = Comment {
         author: login.into(),
-        author_type: crate::reply::api::author_kind(login, kind),
+        author_type: crate::reply::core::author_kind(login, kind),
         ..issue_comment()
     };
     assert!(bot.is_bot(), "either bot signal requires a visible trailer");

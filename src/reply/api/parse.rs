@@ -1,6 +1,7 @@
 //! Decode GitHub comments and validate their ownership.
 
 use super::super::{Comment, CommentKind, Failure, Reference};
+use crate::reply::outcome::FailureClass;
 use serde_json::Value;
 
 /// Convert GitHub fields into validated reply data.
@@ -27,7 +28,7 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
         .ok_or_else(|| Failure::target("target_author_unmentionable"))?;
     let root_id = parse_root_id(value)?;
     let author = string_field(user, "login").unwrap_or_default();
-    let author_type = author_kind(
+    let author_type = crate::reply::core::author_kind(
         &author,
         user.get("type").and_then(Value::as_str).unwrap_or_default(),
     );
@@ -112,23 +113,10 @@ pub(super) fn string_field(value: &Value, field: &str) -> Option<String> {
 /// Require a usable server timestamp for response searches and result framing.
 pub(super) fn created_at(value: &Value) -> Result<String, Failure> {
     let timestamp = string_field(value, "created_at")
-        .ok_or_else(|| Failure::new("upstream_unavailable", "invalid_created_at"))?;
+        .ok_or_else(|| Failure::new(FailureClass::UpstreamUnavailable, "invalid_created_at"))?;
     chrono::DateTime::parse_from_rfc3339(&timestamp)
-        .map_err(|_| Failure::new("upstream_unavailable", "invalid_created_at"))?;
+        .map_err(|_| Failure::new(FailureClass::UpstreamUnavailable, "invalid_created_at"))?;
     Ok(timestamp)
-}
-
-/// A bot suffix can establish automation but cannot prove mentionability.
-pub(crate) fn author_kind(login: &str, account_type: &str) -> crate::reply::core::AuthorKind {
-    use crate::reply::core::AuthorKind;
-    let bot = account_type == "Bot" || login.ends_with("[bot]");
-    let supported = matches!(account_type, "User" | "Bot") && login != "ghost";
-    match (supported, bot) {
-        (true, true) => AuthorKind::Bot,
-        (true, false) => AuthorKind::User,
-        (false, false) => AuthorKind::Unmentionable,
-        (false, true) => AuthorKind::UnmentionableBot,
-    }
 }
 
 #[cfg(test)]

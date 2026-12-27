@@ -1,6 +1,7 @@
 //! Decode bounded REST responses and classify HTTP failures.
 
 use super::super::Failure;
+use crate::reply::outcome::FailureClass;
 use http::{HeaderMap, StatusCode};
 use http_body_util::{BodyExt, Limited};
 use hyper::body::{Body, Bytes};
@@ -21,7 +22,7 @@ pub(super) fn refusal(
         return None;
     }
     if is_rate_limited(status, headers, body) {
-        let mut failure = Failure::new("rate_limited", "rate_limited");
+        let mut failure = Failure::new(FailureClass::RateLimited, "rate_limited");
         failure.mark_retryable();
         failure.set_retry_after(retry_after(headers, observed));
         return Some(failure);
@@ -30,7 +31,7 @@ pub(super) fn refusal(
         StatusCode::UNAUTHORIZED => Failure::authentication("authentication_failed"),
         StatusCode::FORBIDDEN => Failure::authentication("permission_denied"),
         StatusCode::NOT_FOUND | StatusCode::GONE => Failure::target("target_gone"),
-        _ => Failure::new("failed", "rejected"),
+        _ => Failure::new(FailureClass::Failed, "rejected"),
     })
 }
 
@@ -104,7 +105,9 @@ where
     tokio::time::timeout_at(deadline, parse_response(response, observed))
         .await
         .map_err(|_| {
-            fallback.unwrap_or_else(|| Failure::new("upstream_unavailable", "network_timeout"))
+            fallback.unwrap_or_else(|| {
+                Failure::new(FailureClass::UpstreamUnavailable, "network_timeout")
+            })
         })?
 }
 
@@ -132,8 +135,9 @@ where
     {
         Ok(body) => body.to_bytes(),
         Err(_) => {
-            return Err(refusal(status, &headers, &[], observed)
-                .unwrap_or_else(|| Failure::new("upstream_unavailable", "response_too_large")));
+            return Err(refusal(status, &headers, &[], observed).unwrap_or_else(|| {
+                Failure::new(FailureClass::UpstreamUnavailable, "response_too_large")
+            }));
         }
     };
     if let Some(failure) = refusal(status, &headers, &body, observed) {
@@ -141,13 +145,15 @@ where
     }
     if !status.is_success() {
         return Err(match status.as_u16() {
-            301 | 302 | 307 | 308 => Failure::new("upstream_unavailable", "unexpected_redirect"),
-            500..=599 => Failure::new("upstream_unavailable", "server_error"),
-            _ => Failure::new("failed", "rejected"),
+            301 | 302 | 307 | 308 => {
+                Failure::new(FailureClass::UpstreamUnavailable, "unexpected_redirect")
+            }
+            500..=599 => Failure::new(FailureClass::UpstreamUnavailable, "server_error"),
+            _ => Failure::new(FailureClass::Failed, "rejected"),
         });
     }
     serde_json::from_slice(&body)
-        .map_err(|_| Failure::new("upstream_unavailable", "invalid_response"))
+        .map_err(|_| Failure::new(FailureClass::UpstreamUnavailable, "invalid_response"))
 }
 
 #[cfg(test)]
@@ -262,7 +268,8 @@ mod tests {
             "401 must survive a stalled body"
         );
         assert_eq!(
-            failure.write_state, "not_posted",
+            failure.write_state.as_str(),
+            "not_posted",
             "401 did not create a reply"
         );
     }
@@ -298,7 +305,8 @@ mod tests {
             .await
             .expect_err("422 is a definite refusal");
         assert_eq!(
-            failure.write_state, "not_posted",
+            failure.write_state.as_str(),
+            "not_posted",
             "unprocessable request was refused"
         );
     }

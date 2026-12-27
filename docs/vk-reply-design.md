@@ -1237,6 +1237,19 @@ supersede its reply path afterwards.
 
 ## 14. Implementation fit
 
+The service owns the dispatch transition. The adapter builds a request without
+sending it and returns a future. The service marks the write as dispatched
+before polling that future. Cancellation before the first poll leaves the write
+unposted. After that point, an interruption without an authoritative response
+leaves the outcome unknown. Only the service may begin dispatch. An adapter can
+record acceptance or refusal when headers arrive.
+
+The service attaches the tracking identifier and observed author match to a
+failure once, at completion. The failure class, write state, and reconciliation
+result are separate enums. Only diagnostics and telemetry convert those values
+to labels. The exit policy explicitly covers every failure class. Mention
+eligibility is a domain rule alongside the author kind.
+
 The binary dispatches `Commands::Reply(ReplyArgs)` before loading global
 credentials. The following modules live under `src/reply/`.
 

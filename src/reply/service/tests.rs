@@ -1,6 +1,7 @@
 //! Verify the domain workflow with injected effects and no runtime dependencies.
 
 use super::*;
+use crate::reply::outcome::FailureClass;
 use std::{
     cell::Cell,
     future::Future,
@@ -67,24 +68,27 @@ impl ReplyApi for PreviewApi {
                         created_at: "2026-12-12T10:11:12Z".into(),
                     }]
                 })
-                .ok_or_else(|| Failure::new("failed", "unexpected_list")),
+                .ok_or_else(|| Failure::new(FailureClass::Failed, "unexpected_list")),
         )
     }
-    fn post(
+    fn prepare_post(
         &self,
         _: &Reference,
         _: &Comment,
         _: &PostAttempt<'_>,
-    ) -> impl Future<Output = Result<ApiComment, Failure>> {
+    ) -> Result<impl Future<Output = Result<ApiComment, Failure>>, Failure> {
         self.posts.set(self.posts.get() + 1);
-        std::future::ready(Err(Failure::new("failed", "unexpected_post")))
+        Ok(std::future::ready(Err(Failure::new(
+            FailureClass::Failed,
+            "unexpected_post",
+        ))))
     }
     fn read_back(
         &self,
         _: &Reference,
         _: u64,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
-        std::future::ready(Err(Failure::new("failed", "unexpected_read")))
+        std::future::ready(Err(Failure::new(FailureClass::Failed, "unexpected_read")))
     }
 }
 
@@ -182,7 +186,7 @@ async fn same_author_is_returned_after_target_read(
     assert_eq!(api.listings.get(), lists, "wrong duplicate queries");
     assert_eq!(api.posts.get(), posts, "wrong number of posts");
     assert!(
-        failure.author_is_reply_author,
+        failure.context.author_is_reply_author,
         "failure must preserve same-author fact"
     );
 }

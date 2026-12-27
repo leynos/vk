@@ -1,5 +1,6 @@
 //! Verify the preference-loading deadline without relying on filesystem timing.
 
+use crate::reply::outcome::{FailureClass, RecoveryContext, WriteState};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -38,11 +39,13 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
         .send(())
         .expect("the blocking read must still be waiting");
     assert_eq!(
-        failure.class, "timeout",
+        failure.class.as_str(),
+        "timeout",
         "a stalled configuration must time out"
     );
     assert_eq!(
-        failure.write_state, "not_posted",
+        failure.write_state.as_str(),
+        "not_posted",
         "loading must precede dispatch"
     );
 }
@@ -85,12 +88,12 @@ async fn tracking_source_is_injected(#[case] supplied: Option<&str>, #[case] exp
 }
 
 #[rstest::rstest]
-#[case("unknown", "outcome=unverified_unknown")]
-#[case("posted", "outcome=unverified_posted")]
-#[case("not_posted", "outcome=unverified_not_posted")]
+#[case(WriteState::Unknown, "outcome=unverified_unknown")]
+#[case(WriteState::Posted, "outcome=unverified_posted")]
+#[case(WriteState::NotPosted, "outcome=unverified_not_posted")]
 #[tokio::test]
 async fn unverified_metrics_preserve_write_state(
-    #[case] state: &'static str,
+    #[case] state: WriteState,
     #[case] expected: &str,
 ) {
     let observations = crate::cli_common::metrics::recorded("vk_reply_attempts_total", || async {
@@ -109,7 +112,12 @@ async fn unverified_metrics_preserve_write_state(
 /// Expose accidental Git lookups as deterministic failures.
 fn failing_discovery() -> futures::future::BoxFuture<'static, Result<Option<String>, super::Failure>>
 {
-    Box::pin(async { Err(super::Failure::new("failed", "repository_discovery_failed")) })
+    Box::pin(async {
+        Err(super::Failure::new(
+            FailureClass::Failed,
+            "repository_discovery_failed",
+        ))
+    })
 }
 
 #[rstest::rstest]
@@ -196,8 +204,11 @@ async fn diagnostic_keeps_write_state_on_injected_streams(
         cancel: &cancel,
         now: Instant::now,
     };
-    let mut failure = super::Failure::unverified("write_outcome_unknown", "unknown");
-    failure.set_author_match(same_author);
+    let failure = super::Failure::unverified("write_outcome_unknown", WriteState::Unknown)
+        .with_context(RecoveryContext {
+            author_is_reply_author: same_author,
+            ..Default::default()
+        });
     let status = delivery.complete(Err(failure.into()), "run", None).await;
     let bytes = receiver.recv_timeout(Duration::from_secs(1))?;
     assert_eq!(status, 5, "uncertain writes require operator attention");

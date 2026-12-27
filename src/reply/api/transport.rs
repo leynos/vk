@@ -1,6 +1,7 @@
 //! Pin the posting origin and trust roots independently of the resolve client.
 
 use super::super::Failure;
+use crate::reply::outcome::{FailureClass, WriteState};
 use http::{HeaderValue, Method, Request, header};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -81,9 +82,9 @@ impl Transport {
         let write = request.method() == Method::POST;
         self.client.request(request).await.map_err(|error| {
             if write && !error.is_connect() {
-                Failure::unverified("write_outcome_unknown", "unknown")
+                Failure::unverified("write_outcome_unknown", WriteState::Unknown)
             } else {
-                Failure::new("upstream_unavailable", "network_error")
+                Failure::new(FailureClass::UpstreamUnavailable, "network_error")
             }
         })
     }

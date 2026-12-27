@@ -87,7 +87,7 @@ struct AuthorCase {
 fn refuses_unmentionable_issue_authors(#[case] author: AuthorCase) {
     let comment = Comment {
         author: author.login.into(),
-        author_type: crate::reply::api::author_kind(author.login, author.user_type),
+        author_type: crate::reply::core::author_kind(author.login, author.user_type),
         ..issue_comment()
     };
     let result = compose_message(
@@ -219,7 +219,7 @@ fn composition_target(is_inline: bool, author_case: u8) -> Comment {
     };
     let mut target = issue_comment();
     target.author = author.into();
-    target.author_type = crate::reply::api::author_kind(author, author_type);
+    target.author_type = crate::reply::core::author_kind(author, author_type);
     if is_inline {
         target.kind = CommentKind::Inline;
         target.root_id = Some(41);

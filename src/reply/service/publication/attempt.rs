@@ -1,6 +1,7 @@
 //! Track the one write and classify cancellation at its dispatch boundary.
 
 use super::{Failure, Stages};
+use crate::reply::outcome::{FailureClass, WriteState};
 use std::{
     cell::{Cell, RefCell},
     future::Future,
@@ -39,7 +40,7 @@ impl<'a> PostAttempt<'a> {
         }
     }
     /// The HTTP request future has started and may have sent bytes.
-    pub(crate) fn dispatched(&self) {
+    fn dispatched(&self) {
         self.phase.set(PostPhase::Dispatched);
     }
     /// GitHub returned HTTP 201, so a comment is known to exist.
@@ -65,11 +66,11 @@ impl<'a> PostAttempt<'a> {
 fn classify_cancel(attempt: &PostAttempt<'_>, error: Failure) -> Failure {
     match attempt.phase() {
         PostPhase::Idle => error,
-        PostPhase::Accepted => Failure::unverified("post_response_invalid", "posted"),
+        PostPhase::Accepted => Failure::unverified("post_response_invalid", WriteState::Posted),
         PostPhase::Dispatched => super::recovery::unknown(),
         PostPhase::Rejected => attempt
             .take_refusal()
-            .unwrap_or_else(|| Failure::new("failed", "rejected")),
+            .unwrap_or_else(|| Failure::new(FailureClass::Failed, "rejected")),
     }
 }
 
@@ -80,7 +81,10 @@ pub(super) async fn post_stage<T>(
     write: impl Future<Output = Result<T, Failure>>,
 ) -> Result<Result<T, Failure>, Failure> {
     stages
-        .bounded("post", write)
+        .bounded("post", async {
+            attempt.dispatched();
+            write.await
+        })
         .await
         .map_err(|error| classify_cancel(attempt, error))
 }

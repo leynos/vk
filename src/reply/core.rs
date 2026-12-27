@@ -15,6 +15,18 @@ pub(crate) enum AuthorKind {
     UnmentionableBot,
 }
 
+/// A bot suffix can establish automation but cannot prove mentionability.
+pub(crate) fn author_kind(login: &str, account_type: &str) -> AuthorKind {
+    let bot = account_type == "Bot" || login.ends_with("[bot]");
+    let supported = matches!(account_type, "User" | "Bot") && login != "ghost";
+    match (supported, bot) {
+        (true, true) => AuthorKind::Bot,
+        (true, false) => AuthorKind::User,
+        (false, false) => AuthorKind::Unmentionable,
+        (false, true) => AuthorKind::UnmentionableBot,
+    }
+}
+
 /// Resolved target comment fields needed to compose and verify a reply.
 #[derive(Clone, Debug)]
 pub(crate) struct Comment {
@@ -81,19 +93,20 @@ pub(crate) fn valid_login(login: &str) -> bool {
 ///
 /// `validate_body("hello  ")` yields `"hello"`.
 pub(crate) fn validate_body(body: &str) -> Result<String, Failure> {
+    if body.len() > 60_000 || body.contains('\0') {
+        return Err(Failure::usage("invalid_body"));
+    }
     let normalized = body.replace("\r\n", "\n");
     let trimmed = normalized.trim_end();
-    if is_invalid_body(body, trimmed) {
+    if is_invalid_body(trimmed) {
         return Err(Failure::usage("invalid_body"));
     }
     Ok(trimmed.into())
 }
 
 /// Check the finite body rejection rules before a credential is read.
-fn is_invalid_body(original: &str, normalized: &str) -> bool {
-    original.len() > 60_000
-        || original.contains('\0')
-        || normalized.trim().is_empty()
+fn is_invalid_body(normalized: &str) -> bool {
+    normalized.trim().is_empty()
         || normalized
             .lines()
             .any(|line| line.starts_with("Tracking-ID:"))
@@ -127,7 +140,7 @@ fn append_mention(message: &mut String, comment: &Comment) -> Result<(), Failure
         .author
         .strip_suffix("[bot]")
         .unwrap_or(&comment.author);
-    if !is_mentionable(comment, login) {
+    if !matches!(comment.author_type, AuthorKind::User | AuthorKind::Bot) || !valid_login(login) {
         return Err(Failure::target("target_author_unmentionable"));
     }
     message.push('@');
@@ -138,11 +151,6 @@ fn append_mention(message: &mut String, comment: &Comment) -> Result<(), Failure
     }
     message.push_str("\n\n");
     Ok(())
-}
-
-/// Check author capabilities and safe mention spelling together.
-fn is_mentionable(comment: &Comment, login: &str) -> bool {
-    matches!(comment.author_type, AuthorKind::User | AuthorKind::Bot) && valid_login(login)
 }
 
 /// Add one visible request or hidden correlation marker.

@@ -1,6 +1,7 @@
 //! Verify cancellation at the write boundary.
 
 use super::*;
+use crate::reply::outcome::{FailureClass, Reconciliation, WriteState};
 use crate::reply::runtime;
 use proptest::prelude::*;
 use rstest::rstest;
@@ -19,7 +20,7 @@ impl Stages for InterruptBeforePoll {
         _: &'static str,
         _: impl Future<Output = T>,
     ) -> impl Future<Output = Result<T, Failure>> {
-        ready(Err(Failure::new("interrupted", "interrupted")))
+        ready(Err(Failure::new(FailureClass::Interrupted, "interrupted")))
     }
 }
 
@@ -35,7 +36,7 @@ impl Stages for InterruptAfterPoll {
         let mut operation = std::pin::pin!(operation);
         poll_fn(|cx| {
             let _ = operation.as_mut().poll(cx);
-            Poll::Ready(Err(Failure::new("interrupted", "interrupted")))
+            Poll::Ready(Err(Failure::new(FailureClass::Interrupted, "interrupted")))
         })
         .await
     }
@@ -52,7 +53,7 @@ async fn cancellation_before_poll_reports_not_posted() {
     });
     let result = post_stage(&InterruptBeforePoll, &attempt, write).await;
     assert!(
-        matches!(result, Err(error) if error.class == "interrupted" && error.write_state == "not_posted"),
+        matches!(result, Err(error) if error.class.as_str() == "interrupted" && error.write_state.as_str() == "not_posted"),
         "cancellation before dispatch must preserve not_posted"
     );
     assert!(!was_polled.get(), "the write future must remain unpolled");
@@ -81,7 +82,7 @@ async fn cancellation_between_stages_keeps_post_unpolled() {
     });
     let result = post_stage(&stages, &attempt, write).await;
     assert!(
-        matches!(result, Err(error) if error.class == "interrupted" && error.write_state == "not_posted"),
+        matches!(result, Err(error) if error.class.as_str() == "interrupted" && error.write_state.as_str() == "not_posted"),
         "cancellation between stages must stop before dispatch"
     );
     assert!(
@@ -115,17 +116,20 @@ impl ReplyApi for MissingAnchor {
         _: Listing,
     ) -> impl Future<Output = Result<Vec<ApiComment>, Failure>> {
         self.listings.set(self.listings.get() + 1);
-        let mut error = Failure::new("rate_limited", "rate_limited");
+        let mut error = Failure::new(FailureClass::RateLimited, "rate_limited");
         error.set_retry_after(self.retry_after_seconds);
         ready(Err(error))
     }
-    fn post(
+    fn prepare_post(
         &self,
         _: &super::super::super::Reference,
         _: &Comment,
         _: &PostAttempt<'_>,
-    ) -> impl Future<Output = Result<ApiComment, Failure>> {
-        ready(Err(Failure::unverified("write_outcome_unknown", "unknown")))
+    ) -> Result<impl Future<Output = Result<ApiComment, Failure>>, Failure> {
+        Ok(ready(Err(Failure::unverified(
+            "write_outcome_unknown",
+            WriteState::Unknown,
+        ))))
     }
     fn read_back(
         &self,
@@ -133,6 +137,25 @@ impl ReplyApi for MissingAnchor {
         _: u64,
     ) -> impl Future<Output = Result<ApiComment, Failure>> {
         ready(Err(Failure::target("unexpected_read")))
+    }
+}
+
+/// Vary the target kind while keeping the caller's expected message fixed.
+fn intent_target(is_inline: bool) -> Comment {
+    Comment {
+        id: 42,
+        number: 12,
+        url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
+        author: "mona".into(),
+        author_id: Some(20),
+        author_type: crate::reply::core::AuthorKind::User,
+        kind: if is_inline {
+            CommentKind::Inline
+        } else {
+            CommentKind::Issue
+        },
+        root_id: is_inline.then_some(41),
+        body: String::new(),
     }
 }
 
@@ -173,9 +196,11 @@ async fn missing_date_blocks_recent_reconciliation() {
     let stages = runtime::Stages::for_test(&cancel);
     let result = intent.publish(&adapter, &stages).await;
     assert_eq!(
-        result
-            .err()
-            .map(|e| (e.code, e.write_state, e.reconciliation)),
+        result.err().map(|e| (
+            e.code,
+            e.write_state.as_str(),
+            e.reconciliation.map(Reconciliation::as_str)
+        )),
         Some(("write_outcome_unknown", "unknown", Some("failed"))),
         "missing Date cannot establish whether the write landed"
     );
@@ -210,13 +235,18 @@ async fn failed_recovery_keeps_unknown_state_and_retry_delay() {
         .err()
         .expect("failed recovery must remain uncertain");
     assert_eq!(
-        failure.class, "outcome_unverified",
+        failure.class.as_str(),
+        "outcome_unverified",
         "write remains uncertain"
     );
-    assert_eq!(failure.write_state, "unknown", "no second post is safe");
+    assert_eq!(
+        failure.write_state.as_str(),
+        "unknown",
+        "no second post is safe"
+    );
     assert_eq!(failure.retry_after_seconds, Some(60), "retain retry hint");
     assert_eq!(
-        failure.reconciliation,
+        failure.reconciliation.map(Reconciliation::as_str),
         Some("failed"),
         "record failed recovery"
     );
@@ -235,7 +265,6 @@ fn never_cancel() -> runtime::Cancel {
 async fn cancellation_after_dispatch(#[case] phase: PostPhase, #[case] expected: &str) {
     let attempt = PostAttempt::new("Example");
     let write = poll_fn(|cx| {
-        attempt.dispatched();
         if matches!(phase, PostPhase::Accepted) {
             attempt.accepted();
         }
@@ -244,7 +273,7 @@ async fn cancellation_after_dispatch(#[case] phase: PostPhase, #[case] expected:
     });
     let result = post_stage(&InterruptAfterPoll, &attempt, write).await;
     assert!(
-        matches!(result, Err(error) if error.class == "outcome_unverified" && error.write_state == expected),
+        matches!(result, Err(error) if error.class.as_str() == "outcome_unverified" && error.write_state.as_str() == expected),
         "interrupted write must retain {expected} state"
     );
 }
@@ -254,8 +283,7 @@ async fn cancellation_after_dispatch(#[case] phase: PostPhase, #[case] expected:
 async fn cancellation_after_refusal_keeps_not_posted() {
     let attempt = PostAttempt::new("Example");
     let write = poll_fn(|cx| {
-        attempt.dispatched();
-        let mut refusal = Failure::new("rate_limited", "rate_limited");
+        let mut refusal = Failure::new(FailureClass::RateLimited, "rate_limited");
         refusal.set_retry_after(Some(60));
         attempt.rejected(refusal);
         cx.waker().wake_by_ref();
@@ -263,8 +291,16 @@ async fn cancellation_after_refusal_keeps_not_posted() {
     });
     let result = post_stage(&InterruptAfterPoll, &attempt, write).await;
     let error = result.expect_err("cancellation must stop the stage");
-    assert_eq!(error.class, "rate_limited", "retain the rate limit");
-    assert_eq!(error.write_state, "not_posted", "retain the refusal");
+    assert_eq!(
+        error.class.as_str(),
+        "rate_limited",
+        "retain the rate limit"
+    );
+    assert_eq!(
+        error.write_state.as_str(),
+        "not_posted",
+        "retain the refusal"
+    );
     assert_eq!(
         error.retry_after_seconds,
         Some(60),
@@ -272,123 +308,5 @@ async fn cancellation_after_refusal_keeps_not_posted() {
     );
 }
 
-/// Build a complete listing with echoes, copied text and another thread.
-fn candidates(is_inline: bool, include_original: bool) -> Vec<ApiComment> {
-    let root = is_inline.then_some(41);
-    let exact = "Fixed.\n\n<!-- vk-reply:abc -->";
-    let cases = [
-        (50, "bot", "Tracking-ID: abc", root),
-        (51, "other", exact, root),
-        (
-            52,
-            if is_inline { "writer" } else { "other" },
-            exact,
-            Some(999),
-        ),
-        (53, "other", "unrelated abc", root),
-    ];
-    let mut comments: Vec<_> = cases
-        .into_iter()
-        .map(|(id, author, body, root_id)| ApiComment {
-            comment: Comment {
-                id,
-                number: 12,
-                url: format!("https://github.com/acme/tool/pull/12#issuecomment-{id}"),
-                author: author.into(),
-                author_id: Some(19),
-                author_type: crate::reply::core::AuthorKind::User,
-                kind: if is_inline {
-                    CommentKind::Inline
-                } else {
-                    CommentKind::Issue
-                },
-                root_id,
-                body: body.into(),
-            },
-            created_at: "2026-12-12T10:11:12Z".into(),
-        })
-        .collect();
-    if include_original {
-        comments.push(ApiComment {
-            comment: Comment {
-                id: 99,
-                number: 12,
-                url: "https://github.com/acme/tool/pull/12#issuecomment-99".into(),
-                author: "writer".into(),
-                author_id: Some(17),
-                author_type: crate::reply::core::AuthorKind::User,
-                kind: if is_inline {
-                    CommentKind::Inline
-                } else {
-                    CommentKind::Issue
-                },
-                root_id: root,
-                body: exact.into(),
-            },
-            created_at: "2026-12-12T10:11:12Z".into(),
-        });
-    }
-    comments
-}
-
-/// Vary the target kind while keeping the caller's expected message fixed.
-fn intent_target(is_inline: bool) -> Comment {
-    Comment {
-        id: 42,
-        number: 12,
-        url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
-        author: "mona".into(),
-        author_id: Some(20),
-        author_type: crate::reply::core::AuthorKind::User,
-        kind: if is_inline {
-            CommentKind::Inline
-        } else {
-            CommentKind::Issue
-        },
-        root_id: is_inline.then_some(41),
-        body: String::new(),
-    }
-}
-
-proptest! {
-    #[test]
-    fn duplicate_selection_respects_writer_and_thread(
-        is_inline in any::<bool>(),
-        include_original in any::<bool>(),
-        order in any::<[u16; 5]>(),
-        include_conflicts in any::<bool>(),
-    ) {
-        let target = intent_target(is_inline);
-        let input = RunInput {
-            reference: super::super::super::Reference {
-                repository: "acme/tool".into(), number: Some(12), comment_id: 42,
-                kind: target.kind,
-            },
-            body: "Fixed.".into(), tracking_id: "abc".into(),
-            explicit_tracking_id: true, options: crate::reply::ComposeOptions::default(),
-            dry_run: false,
-        };
-        let intent = Intent {
-            input: &input, target: &target,
-            body: "Fixed.\n\n<!-- vk-reply:abc -->",
-            login: "writer", observed_at: None,
-        };
-        let mut ranked: Vec<_> = order.into_iter()
-            .zip(candidates(is_inline, include_original))
-            .filter(|(_, candidate)| include_conflicts || candidate.comment.id == 99)
-            .collect();
-        ranked.sort_by_key(|(rank, _)| *rank);
-        let comments = ranked.into_iter().map(|(_, candidate)| candidate).collect();
-        let selection = intent.select(comments, Some("writer"));
-        if include_original {
-            let found = selection.expect("complete listing should succeed")
-                .expect("eligible original should win");
-            prop_assert_eq!(found.comment.id, 99, "echoes and copies cannot win");
-        } else if !include_conflicts {
-            prop_assert!(matches!(selection, Ok(None)), "absence must allow a fresh write");
-        } else {
-            prop_assert!(matches!(selection, Err(error) if error.code == "tracking_id_conflict"),
-                "carriers without a matching original must be a conflict");
-        }
-    }
-}
+#[path = "selection_tests.rs"]
+mod selection;

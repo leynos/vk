@@ -63,7 +63,7 @@ pub(crate) struct Completion {
     /// Verified posting login, present for a preview only.
     pub(crate) posting_login: Option<String>,
     /// Outcome of a recovery listing when one was needed.
-    pub(crate) reconciliation: Option<&'static str>,
+    pub(crate) reconciliation: Option<crate::reply::outcome::Reconciliation>,
 }
 
 impl Completion {
@@ -72,7 +72,7 @@ impl Completion {
         mut self,
         stored: ApiComment,
         deduplicated: bool,
-        reconciliation: Option<&'static str>,
+        reconciliation: Option<crate::reply::outcome::Reconciliation>,
     ) -> Self {
         self.reply = Some(stored);
         self.deduplicated = deduplicated;
@@ -128,13 +128,14 @@ pub(crate) trait ReplyApi {
         number: u64,
         listing: Listing,
     ) -> Result<Vec<ApiComment>, Failure>;
-    /// Dispatch once, with no retries or redirects.
-    async fn post(
+    /// Build the request without sending. Only polling the returned future
+    /// may send bytes. The service marks dispatch immediately before polling.
+    fn prepare_post(
         &self,
         reference: &Reference,
         target: &Comment,
         attempt: &PostAttempt<'_>,
-    ) -> Result<ApiComment, Failure>;
+    ) -> Result<impl Future<Output = Result<ApiComment, Failure>>, Failure>;
     /// Read the stored representation independently of the POST.
     async fn read_back(&self, reference: &Reference, id: u64) -> Result<ApiComment, Failure>;
 }
@@ -146,36 +147,25 @@ pub(crate) async fn run(
     lifecycle: &str,
     stages: &impl Stages,
 ) -> Result<Completion, Failure> {
-    execute(api, &input, lifecycle, stages)
-        .await
-        .map_err(|mut failure| {
-            failure.set_tracking_id(input.tracking_id);
-            failure
-        })
-}
-
-/// Establish identity before any target read, then compose before checking placement.
-async fn execute(
-    api: &impl ReplyApi,
-    input: &RunInput,
-    lifecycle: &str,
-    stages: &impl Stages,
-) -> Result<Completion, Failure> {
-    let login = stages.stage("identity_preflight", api.identity()).await?;
-    if !super::valid_login(&login) {
-        return Err(Failure::authentication("invalid_identity_response"));
-    }
-    if login.eq_ignore_ascii_case(lifecycle) {
-        return Err(Failure::authentication("unexpected_owner_identity"));
-    }
-    let (target, observed_at) = stages
-        .stage("target_read", api.target(&input.reference))
-        .await?;
-    if !super::core::matches_reference(&target, &input.reference) {
-        return Err(Failure::target("target_mismatch"));
-    }
-    let author_is_reply_author = target.author.eq_ignore_ascii_case(&login);
+    let mut context = crate::reply::outcome::RecoveryContext::default();
+    // Keep the failure boundary around every stage, including identity checks.
     let result = async {
+        let input = &input;
+        let login = stages.stage("identity_preflight", api.identity()).await?;
+        if !super::valid_login(&login) {
+            return Err(Failure::authentication("invalid_identity_response"));
+        }
+        if login.eq_ignore_ascii_case(lifecycle) {
+            return Err(Failure::authentication("unexpected_owner_identity"));
+        }
+        let (target, observed_at) = stages
+            .stage("target_read", api.target(&input.reference))
+            .await?;
+        if !super::core::matches_reference(&target, &input.reference) {
+            return Err(Failure::target("target_mismatch"));
+        }
+        let author_is_reply_author = target.author.eq_ignore_ascii_case(&login);
+        context.author_is_reply_author = author_is_reply_author;
         let body = compose_message(&target, &input.body, &input.tracking_id, input.options)?;
         let result = Completion {
             response_requested: super::core::should_request_response(&target, input.options.track),
@@ -210,8 +200,8 @@ async fn execute(
         Ok(result.verified(stored, false, reconciliation))
     }
     .await;
-    result.map_err(|mut failure: Failure| {
-        failure.set_author_match(author_is_reply_author);
-        failure
+    result.map_err(|failure| {
+        context.tracking_id = Some(input.tracking_id);
+        failure.with_context(context)
     })
 }
