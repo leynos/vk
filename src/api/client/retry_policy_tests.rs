@@ -94,11 +94,12 @@ async fn explicit_zero_delay_limit_retries_a_read_once(#[case] status: StatusCod
 }
 
 #[rstest]
-#[case::no_hint(None, "retry delay unspecified")]
-#[case::beyond_budget(Some("60"), "retry after 60 seconds")]
+#[case::no_hint(None, None, "retry delay unspecified")]
+#[case::beyond_budget(Some("60"), Some(60), "retry after 60 seconds")]
 #[tokio::test]
 async fn a_rate_limit_without_a_bounded_hint_stops(
     #[case] hint: Option<&'static str>,
+    #[case] expected_delay: Option<u64>,
     #[case] diagnostic: &str,
 ) {
     let (client, join, requests) = create_test_server(move |_| async move {
@@ -112,6 +113,10 @@ async fn a_rate_limit_without_a_bounded_hint_stops(
         .run_payload::<Value>(&payload_for("LimitedRead"), "LimitedRead")
         .await
         .expect_err("unbounded limit must stop");
+    assert!(
+        matches!(&error, GraphQlError::RateLimit { status: 429, retry_after_seconds, .. } if *retry_after_seconds == expected_delay),
+        "expected HTTP 429 with delay {expected_delay:?}: {error:?}"
+    );
     assert!(
         error.to_string().contains(diagnostic),
         "rate-limit guidance must retain the server hint: {error}"
@@ -145,6 +150,17 @@ async fn repeated_rate_limits_share_one_wait_budget() {
         .await
         .expect_err("second delay exceeds the accumulated wait budget");
     assert!(
+        matches!(
+            &error,
+            GraphQlError::RateLimit {
+                status: 429,
+                retry_after_seconds: Some(1),
+                ..
+            }
+        ),
+        "the second rate limit must retain the one-second delay: {error:?}"
+    );
+    assert!(
         error.to_string().contains("retry after 1"),
         "the final server delay must remain visible: {error}"
     );
@@ -170,6 +186,10 @@ async fn an_oversized_response_is_not_retried() {
         .run_payload::<Value>(&payload_for("OversizedRead"), "OversizedRead")
         .await
         .expect_err("oversized body must stop");
+    assert!(
+        matches!(&error, GraphQlError::BodyLimit { .. }),
+        "an oversized response must produce a body limit: {error:?}"
+    );
     assert!(
         error.to_string().contains("response body exceeds"),
         "body limit must remain visible: {error}"

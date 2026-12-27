@@ -144,6 +144,17 @@ async fn stalled_403_preserves_header_rate_limit_hint_promptly() {
     .expect("header-classified rate limit must finish promptly")
     .expect_err("long retry hint must stop within the wait budget");
     assert!(
+        matches!(
+            &error,
+            GraphQlError::RateLimit {
+                status: 403,
+                retry_after_seconds: Some(60),
+                ..
+            }
+        ),
+        "the stalled 403 must preserve the header delay: {error:?}"
+    );
+    assert!(
         error.to_string().contains("retry after 60"),
         "header delay must survive body timeout: {error}"
     );
@@ -212,6 +223,10 @@ async fn oversized_rate_limit_response_stops_as_a_body_limit() {
         .run_payload::<Value>(&payload_for("OversizedLimitedRead"), "OversizedLimitedRead")
         .await
         .expect_err("body limit must take precedence over rate-limit retry");
+    assert!(
+        matches!(&error, GraphQlError::BodyLimit { .. }),
+        "an oversized response must produce a body limit: {error:?}"
+    );
     assert!(
         error.to_string().contains("response body exceeds"),
         "the size-limit diagnostic must survive: {error}"
