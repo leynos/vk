@@ -356,5 +356,7 @@ impl GraphQLClient {
 }
 
 #[cfg(test)]
-#[path = "request_loop_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod transport_tests;
