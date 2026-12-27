@@ -3,8 +3,9 @@
 //! This module owns the runtime flow for each subcommand, including token
 //! resolution, API client setup, and rendering output to the terminal.
 
+use crate::api::Endpoint;
 use crate::api::build_graphql_client;
-use crate::auth::resolve_github_token;
+use crate::auth::resolve_github_token_in;
 use crate::branch_pr::fetch_pr_for_branch;
 use crate::cli_args::{GlobalArgs, IssueArgs, PrArgs, ResolveArgs};
 use crate::ref_parser::{
@@ -21,7 +22,7 @@ use crate::{
     fetch_review_threads_with_options, filter_threads_by_files, resolve,
 };
 use branch::resolve_branch_and_repo;
-use ortho_config::{EnvSource, ProcessEnv};
+use ortho_config::EnvSource;
 use output::{
     handle_banner, handle_print_result, is_broken_pipe_kind, print_reviews_block,
     print_threads_block,
@@ -52,12 +53,19 @@ struct PrContext {
     client: GraphQLClient,
 }
 
+/// Read only the endpoint used by the requested operation.
+fn endpoint(env: &dyn EnvSource, key: &str) -> Result<Option<Endpoint>, VkError> {
+    env.get(key)
+        .map(|raw| Endpoint::new(raw.to_str().ok_or(VkError::InvalidEndpoint)?))
+        .transpose()
+}
+
 /// Warn when authentication or a UTF-8 terminal locale is unavailable.
-fn warn_on_missing_token_and_locale(token: &str) {
+fn warn_on_missing_token_and_locale(token: &str, env: &dyn EnvSource) {
     if token.is_empty() {
         warn!("GitHub token not set, using anonymous API access");
     }
-    if !locale_is_utf8(&ProcessEnv) {
+    if !locale_is_utf8(env) {
         warn!("terminal locale is not UTF-8; emojis may not render correctly");
     }
 }
@@ -103,13 +111,18 @@ async fn setup_pr_output(
     args: &PrArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<Option<PrContext>, VkError> {
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
-    warn_on_missing_token_and_locale(&token);
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
+    warn_on_missing_token_and_locale(&token, env);
     if handle_banner(print_start_banner, "start") {
         return Ok(None);
     }
-    let client = build_graphql_client(&token, global.transcript.as_deref())?;
+    let client = build_graphql_client(
+        &token,
+        global.transcript.as_deref(),
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
+    )?;
     let (repo, number, comment) =
         resolve_pr_reference(args.reference.as_deref(), global.repo.as_deref(), &client).await?;
     Ok(Some(PrContext {
@@ -181,13 +194,14 @@ pub async fn run_pr(
     args: PrArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
     let Some(PrContext {
         repo,
         number,
         comment_id: comment,
         client,
-    }) = setup_pr_output(&args, global, cli_token).await?
+    }) = setup_pr_output(&args, global, cli_token, env).await?
     else {
         return Ok(());
     };
@@ -240,13 +254,18 @@ pub async fn run_issue(
     args: IssueArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
     let reference = args.reference.as_deref().ok_or(VkError::InvalidRef)?;
     let (repo, number) = parse_issue_reference(reference, global.repo.as_deref())?;
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
-    warn_on_missing_token_and_locale(&token);
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
+    warn_on_missing_token_and_locale(&token, env);
 
-    let client = build_graphql_client(&token, global.transcript.as_deref())?;
+    let client = build_graphql_client(
+        &token,
+        global.transcript.as_deref(),
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
+    )?;
     let issue = fetch_issue(&client, &repo, number).await?;
 
     let skin = MadSkin::default();
@@ -278,6 +297,8 @@ fn resolve_options(
     resolve::ResolveOptions {
         transcript: global.transcript.as_deref(),
         #[cfg(feature = "unstable-rest-resolve")]
+        rest_endpoint: None,
+        #[cfg(feature = "unstable-rest-resolve")]
         message,
         #[cfg(feature = "unstable-rest-resolve")]
         timeout: Duration::from_secs(global.http_timeout.unwrap_or(DEFAULT_HTTP_TIMEOUT_SECS)),
@@ -306,6 +327,7 @@ pub async fn run_resolve(
     args: ResolveArgs,
     global: &GlobalArgs,
     cli_token: Option<&str>,
+    env: &dyn EnvSource,
 ) -> Result<(), VkError> {
     if !cfg!(feature = "unstable-rest-resolve") && args.message.is_some() {
         return Err(VkError::ReplyUnavailable);
@@ -313,7 +335,7 @@ pub async fn run_resolve(
     let (repo, number, comment) =
         parse_pr_thread_reference(&args.reference, global.repo.as_deref())?;
     let comment_id = comment.ok_or(VkError::InvalidRef)?;
-    let token = resolve_github_token(cli_token, global.github_token.as_deref());
+    let token = resolve_github_token_in(cli_token, global.github_token.as_deref(), env);
     if token.is_empty() {
         return Err(VkError::MissingAuth);
     }
@@ -322,8 +344,24 @@ pub async fn run_resolve(
         #[cfg(feature = "unstable-rest-resolve")]
         args.message,
     );
+    #[cfg(feature = "unstable-rest-resolve")]
+    let rest = if options
+        .message
+        .as_deref()
+        .is_some_and(|body| !body.trim().is_empty())
+    {
+        endpoint(env, "GITHUB_API_URL")?
+    } else {
+        None
+    };
+    #[cfg(feature = "unstable-rest-resolve")]
+    let options = resolve::ResolveOptions {
+        rest_endpoint: rest,
+        ..options
+    };
     resolve::resolve_comment(
         &token,
+        &endpoint(env, "GITHUB_GRAPHQL_URL")?.unwrap_or_default(),
         resolve::CommentRef {
             repo: &repo,
             pull_number: number,

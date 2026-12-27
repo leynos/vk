@@ -276,7 +276,8 @@ fn every_example_is_an_invocation_the_parser_accepts(context: AgentContext) {
 #[case::indented(false, 100)]
 fn the_document_is_json_in_either_layout(#[case] json: bool, #[case] at_least_lines: usize) {
     let mut out = Vec::new();
-    crate::write_context(&ContextArgs { json }, &mut out).expect("the context is written");
+    crate::agent_context::write_context(&ContextArgs { json }, &mut out)
+        .expect("the context is written");
     let text = String::from_utf8(out).expect("the document is UTF-8");
     let document: serde_json::Value = serde_json::from_str(&text).expect("the document is JSON");
     assert_eq!(

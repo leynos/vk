@@ -441,7 +441,12 @@ formats are enabled through the `json5` and `yaml` features on `ortho_config`,
 which pull in the required parsers as transitive dependencies. The `Cargo.toml`
 forwards for `toml`, `json5`, and `yaml` are kept so callers can select formats
 explicitly. The REST API base URL defaults to `https://api.github.com` but can
-be overridden with `GITHUB_API_URL` for testing.
+be overridden with `GITHUB_API_URL` for testing. The command adapter loads that
+override only for a non-empty resolve reply and passes it in `ResolveOptions`.
+Both that adapter and the GraphQL client use `Endpoint` to require HTTPS or
+numeric loopback HTTP. Watch retains its narrower origin policy. Dispatch
+receives the parsed CLI together with the argument list and the environment
+supplied at startup.
 
 Explicit configuration selectors fail closed. A non-empty `--config-path` or
 `VK_CONFIG_PATH` value must name a readable file in an enabled format, even
