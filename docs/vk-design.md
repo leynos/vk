@@ -207,9 +207,12 @@ Adapters may call it after a response arrives, then apply their own policy.
 GraphQL reports a retry delay, watch updates its allowance and stream pause,
 and reply stops after a refused write. A 403 without a rate-limit signal
 remains a permission refusal. `Retry-After` accepts seconds and HTTP dates,
-with a reset time as a fallback. Watch pauses until that reset only when the
-remaining allowance is zero; reply and GraphQL report the delay on a refusal.
-ADR 0008 records the shared interpretation and amends ADR 001's historical
+with the reset time as a fallback only for primary limits. A primary message
+also identifies the allowance when the remaining header is absent. Watch uses
+one deadline for the response head and bounded body. Its HTTP collector keeps
+definitive rate-limit headers when the body fails. Reply can refine a 429 with
+an otherwise ambiguous reset before the write deadline expires. ADR 0008
+records the shared interpretation and amends ADR 001's historical
 retry-preservation constraint for explicit rate limits.
 
 ## Utility
