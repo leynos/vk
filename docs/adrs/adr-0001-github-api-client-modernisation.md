@@ -9,6 +9,8 @@ direct hyper transport inside the bespoke GraphQL client (removing reqwest), and
 
 Amended by ADR-0008 (2026-12-26).
 
+Amended by ADR-0009 (2026-12-26).
+
 ## Date
 
 2026-07-09.
@@ -189,3 +191,7 @@ ADR-0008 narrows the historical retry-preservation requirement for GitHub rate
 limits. A response with explicit rate-limit evidence now reports the server's
 delay instead of entering the GraphQL client's generic retry loop. The original
 transport and code-generation decisions remain in effect.
+
+ADR-0009 replaces the historical retry classification with typed HTTP and
+transport failures and forbids replay of an ambiguous mutation. The earlier
+behaviour-preservation constraint remains a record of the transport migration.

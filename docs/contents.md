@@ -59,6 +59,8 @@
   review timeline for all output modes.
 - [ADR 0008](adrs/adr-0008-classify-github-rate-limits-once.md) shares GitHub
   rate-limit interpretation while retaining command-specific response policy.
+- [ADR 0009](adrs/adr-0009-bound-graphql-read-retries.md) bounds GraphQL read
+  retries and leaves mutations as single-attempt operations.
 
 ## Migration guides
 

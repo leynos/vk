@@ -4,19 +4,20 @@ mod helpers;
 mod http;
 mod metrics;
 pub(crate) use metrics::status_class;
+mod operation_kind;
 mod pagination;
+mod request_loop;
 mod transcript;
 mod transport;
+pub(crate) use transport::TransportFailure;
 mod types;
 
-use backon::Retryable;
 // `::http` disambiguates the extern crate from this module's own `http`
 // submodule, which would otherwise shadow it.
 use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
-use std::time::SystemTime;
-use tokio::time::sleep;
+use std::time::{Duration, SystemTime};
 use tracing::warn;
 
 use crate::VkError;
@@ -28,15 +29,48 @@ use self::helpers::{
     BODY_SNIPPET_LEN, VALUE_SNIPPET_LEN, build_headers, handle_graphql_errors, snippet,
 };
 use self::http::HttpResponse;
-use self::metrics::record_retry;
 use self::transport::{PostJsonRequest, Transport};
 use self::types::GraphQLResponse;
-use super::retry::{RetryConfig, build_retry_builder, should_retry};
+use super::retry::RetryConfig;
 
 pub use self::types::{Endpoint, Token};
 
+/// A server refusal that carries a wait instruction without claiming a rate limit.
+#[derive(Debug, thiserror::Error)]
+#[error("HTTP status {status}; retry after {retry_after:?}")]
+pub(super) struct ServerRetryAfter {
+    /// HTTP status returned by GitHub.
+    pub(super) status: u16,
+    /// Delay requested by the server.
+    pub(super) retry_after: Duration,
+}
+
+/// Retain a bounded server-directed wait on an HTTP 503 refusal.
+fn service_unavailable_wait(resp: &HttpResponse, observed: SystemTime) -> Option<VkError> {
+    if resp.status != 503 {
+        return None;
+    }
+    let retry_after = github_rate_limit::retry_after(&resp.headers, observed)?;
+    Some(VkError::RequestContext {
+        context: format!(
+            "HTTP status {} | body snippet: {}",
+            resp.status,
+            snippet(&resp.body, BODY_SNIPPET_LEN)
+        )
+        .boxed(),
+        source: Box::new(ServerRetryAfter {
+            status: resp.status,
+            retry_after,
+        }),
+    })
+}
+
 #[cfg(test)]
 mod client_response_tests;
+#[cfg(test)]
+mod retry_body_tests;
+#[cfg(test)]
+mod retry_policy_tests;
 #[cfg(test)]
 mod tests;
 
@@ -169,24 +203,23 @@ impl GraphQLClient {
                 )),
             });
         }
+        if let Some(error) = service_unavailable_wait(&resp, observed) {
+            return Err(error);
+        }
         if !(200..300).contains(&resp.status) {
-            // The transport surfaces every completed HTTP response, so a
-            // non-2xx status is classified here. reqwest gave this a
-            // status-specific source error via `error_for_status_ref`; an
-            // `io::Error` carrying the same status reproduces the displayed
-            // information without the reqwest dependency.
-            let source: Box<dyn std::error::Error + Send + Sync> = Box::new(std::io::Error::other(
-                format!("HTTP status {}", resp.status),
-            ));
-            return Err(VkError::RequestContext {
-                context: format!(
-                    "HTTP status {} | body snippet: {}",
-                    resp.status,
+            let cause = if resp.status == 401 {
+                "authentication failed; check the GitHub token"
+            } else {
+                "GitHub rejected the request"
+            };
+            return Err(VkError::HttpStatus(
+                resp.status,
+                format!(
+                    "{cause} | body snippet: {}",
                     snippet(&resp.body, BODY_SNIPPET_LEN)
                 )
                 .boxed(),
-                source,
-            });
+            ));
         }
         Ok(resp)
     }
@@ -241,48 +274,6 @@ impl GraphQLClient {
                 })
             }
         }
-    }
-
-    /// Send `payload` for `operation`, applying the shared retry loop and
-    /// deserializing the successful response into `T`.
-    ///
-    /// This is the common core behind [`run_operation`](Self::run_operation)
-    /// and [`run_operation_as`](Self::run_operation_as): both build the request
-    /// envelope via `graphql_client` codegen and then delegate the POST,
-    /// jittered-backoff retry, transcript logging, and `serde_path_to_error`
-    /// diagnostics to this helper so the machinery is defined once.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`VkError`] if the request fails or the response cannot be
-    /// deserialized.
-    async fn run_payload<T>(
-        &self,
-        payload: &serde_json::Value,
-        operation: &str,
-    ) -> Result<T, VkError>
-    where
-        T: DeserializeOwned,
-    {
-        let builder = build_retry_builder(self.retry);
-        let operation_name = operation.to_owned();
-        (|| async {
-            let resp = self.execute_single_request(payload, operation).await?;
-            Self::process_graphql_response::<T>(&resp, operation)
-        })
-        .retry(builder)
-        .sleep(sleep)
-        .when(should_retry)
-        .notify(move |err: &VkError, dur| {
-            record_retry();
-            warn!(
-                operation = %operation_name,
-                delay_ms = dur.as_millis(),
-                error = %err,
-                "retrying GraphQL query"
-            );
-        })
-        .await
     }
 
     /// Execute a `graphql_client` codegen'd GraphQL operation using this client.

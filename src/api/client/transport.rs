@@ -28,14 +28,33 @@ use hyper::{
     body::{Bytes, Incoming},
 };
 use serde_json::Value;
+use thiserror::Error;
 use tracing::instrument;
 
+use super::ServerRetryAfter;
 use super::helpers::{operation_name, payload_snippet, snippet};
 use super::http::HttpResponse;
 use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
 use crate::VkError;
 use crate::boxed::BoxedStr;
+
+/// Failure category retained behind the command's request context.
+#[derive(Debug, Error)]
+pub(crate) enum TransportFailure {
+    /// The endpoint or request body could not be constructed.
+    #[error("request construction failed: {0}")]
+    Build(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The connection failed before a complete response was available.
+    #[error("request transport failed: {0}")]
+    Send(#[source] Box<dyn std::error::Error + Send + Sync>),
+    /// The request or body deadline elapsed.
+    #[error("request timed out after {0:?}")]
+    Timeout(Duration),
+    /// A completed response body was too large or could not be read.
+    #[error(transparent)]
+    Body(#[from] bounded_http::BodyError),
+}
 
 /// Owns the pooled hyper client used for GraphQL requests.
 pub(super) struct Transport {
@@ -90,6 +109,81 @@ impl RequestErrorContext {
     }
 }
 
+/// Status and server hints captured before consuming a response body.
+struct ResponseFailure<'a> {
+    /// Redacted request context retained if the body cannot be collected.
+    context: &'a RequestErrorContext,
+    /// Status received before body collection started.
+    status: http::StatusCode,
+    /// Clock instant used to interpret rate-limit reset headers.
+    observed: SystemTime,
+    /// Explicit GitHub rate limit observed in the status and headers.
+    limit: Option<crate::github_rate_limit::RateLimit>,
+    /// HTTP 503 wait instruction, independent of rate-limit classification.
+    server_retry_after: Option<Duration>,
+}
+
+impl<'a> ResponseFailure<'a> {
+    /// Capture facts needed if collection later stalls or fails.
+    fn from_response(response: &Response<Incoming>, context: &'a RequestErrorContext) -> Self {
+        let status = response.status();
+        let observed = SystemTime::now();
+        let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
+        let server_retry_after = (status == http::StatusCode::SERVICE_UNAVAILABLE)
+            .then(|| crate::github_rate_limit::retry_after(response.headers(), observed))
+            .flatten();
+        Self {
+            context,
+            status,
+            observed,
+            limit,
+            server_retry_after,
+        }
+    }
+
+    /// Keep permanent status, size-limit, and server wait evidence on body failure.
+    fn classify(self, error: VkError) -> VkError {
+        if matches!(
+            &error,
+            VkError::RequestContext { source, .. }
+                if matches!(source.downcast_ref::<TransportFailure>(), Some(TransportFailure::Body(bounded_http::BodyError::TooLarge)))
+        ) {
+            return error;
+        }
+        if let Some(limit) = self.limit {
+            return VkError::RequestContext {
+                context: self.context.with_status(Some(self.status.as_u16())),
+                source: Box::new(crate::github_rate_limit::RateLimitError::new(
+                    self.status.as_u16(),
+                    limit,
+                    self.observed,
+                )),
+            };
+        }
+        if let Some(retry_after) = self.server_retry_after {
+            return VkError::RequestContext {
+                context: self.context.with_status(Some(self.status.as_u16())),
+                source: Box::new(ServerRetryAfter {
+                    status: self.status.as_u16(),
+                    retry_after,
+                }),
+            };
+        }
+        if self.status.is_client_error() {
+            let cause = if self.status.as_u16() == 401 {
+                "authentication failed; check the GitHub token"
+            } else {
+                "GitHub rejected the request"
+            };
+            return VkError::HttpStatus(
+                self.status.as_u16(),
+                format!("{cause} | response body unavailable: {error}").into(),
+            );
+        }
+        error
+    }
+}
+
 impl Transport {
     /// Build a transport with a pooled client over an HTTPS/HTTP connector.
     ///
@@ -109,7 +203,7 @@ impl Transport {
                   webpki-roots setup happens to be infallible today"
     )]
     pub(super) fn new() -> Result<Self, VkError> {
-        let client = bounded_http::client(None, RetryCancelled::Enabled);
+        let client = bounded_http::client(None, RetryCancelled::Disabled);
         Ok(Self { client })
     }
 
@@ -154,7 +248,7 @@ impl Transport {
             record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
             VkError::RequestContext {
                 context: context.with_status(None),
-                source,
+                source: Box::new(TransportFailure::Build(source)),
             }
         })?;
 
@@ -171,26 +265,13 @@ impl Transport {
                 record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
                 VkError::RequestContext {
                     context: context.with_status(None),
-                    source: Box::new(source),
+                    source: Box::new(TransportFailure::Send(Box::new(source))),
                 }
             })?;
-        // A failed body read must not turn a known limit into a retryable error.
-        let status = response.status();
-        let observed = SystemTime::now();
-        let limit = crate::github_rate_limit::classify(status, response.headers(), &[], observed);
+        let failure = ResponseFailure::from_response(&response, &context);
         collect_response_body(response, &context, timeout, started_at)
             .await
-            .map_err(|error| {
-                let Some(limit) = limit else { return error };
-                VkError::RequestContext {
-                    context: context.with_status(Some(status.as_u16())),
-                    source: Box::new(crate::github_rate_limit::RateLimitError::new(
-                        status.as_u16(),
-                        limit,
-                        observed,
-                    )),
-                }
-            })
+            .map_err(|error| failure.classify(error))
     }
 }
 
@@ -224,7 +305,7 @@ async fn collect_response_body(
             record_transport_attempt(started_at, outcome);
             VkError::RequestContext {
                 context: context.with_status(Some(status)),
-                source: Box::new(source),
+                source: Box::new(TransportFailure::Body(source)),
             }
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
@@ -242,10 +323,7 @@ async fn collect_response_body(
 fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
     VkError::RequestContext {
         context,
-        source: Box::new(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            format!("request timed out after {timeout:?}"),
-        )),
+        source: Box::new(TransportFailure::Timeout(timeout)),
     }
 }
 
