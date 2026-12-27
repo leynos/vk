@@ -149,7 +149,13 @@ async fn pr_fragment_only_auto_detects_pr() {
 
 #[tokio::test]
 async fn pr_no_reference_fails_on_detached_head() {
-    let (addr, _handler, shutdown) = start_mitm().await.expect("start server");
+    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&requests);
+    *handler.lock().expect("lock handler") = Box::new(move |_request| {
+        observed.fetch_add(1, Ordering::SeqCst);
+        hyper::Response::new(http_body_util::Full::from("{}".to_owned()))
+    });
 
     // Initialize git but set HEAD to a detached state (commit SHA)
     let repo = GitRepoWithFetchHead::with_head("abc123def456\n");
@@ -161,13 +167,18 @@ async fn pr_no_reference_fails_on_detached_head() {
                 .current_dir(repo.path())
                 .args(["pr"])
                 .assert()
-                .failure()
+                .code(2)
                 .stderr(contains("detached HEAD state"));
         }),
     )
     .await
     .expect("command timed out")
     .expect("spawn blocking");
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        0,
+        "detached HEAD must fail before an API request"
+    );
     shutdown.shutdown().await;
 }
 

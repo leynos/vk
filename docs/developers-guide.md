@@ -193,13 +193,14 @@ When adding a user-facing option:
    is imported byte-for-byte and must not be edited in place; send upstream
    corrections to `leynos/ortho-config` instead.
 
-Typed subcommand loaders such as `config_loader::load_subcommand_args` and
-`load_subcommand_args_with_env` require `ortho_config::RequiredConfigSchema` in
-addition to `OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`.
-Deriving `OrthoConfig` supplies the schema; a hand-written implementation must
-derive or implement `RequiredConfigSchema` before it can use the typed loaders.
-The generic test helper in `tests/support/subcommand.rs` carries the same
-bound, and `tests/ui/missing_required_schema.rs` pins the compile-time failure.
+The crate-visible `config_loader::load_subcommand_args` alias names
+`load_subcommand_args_with_env` in `src/config_loader/subcommand.rs`. Typed
+subcommand loaders require `ortho_config::RequiredConfigSchema` in addition to
+`OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`. Deriving
+`OrthoConfig` supplies the schema; a hand-written implementation must derive or
+implement `RequiredConfigSchema` before it can use the typed loaders. The
+generic test helper in `tests/support/subcommand.rs` carries the same bound, and
+`tests/ui/missing_required_schema.rs` pins the compile-time failure.
 
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
@@ -227,20 +228,37 @@ or a child process configured with `Command::env`. Format-specific tests are
 gated with `#[cfg(feature = "json5")]` or `#[cfg(feature = "yaml")]` so the
 default, no-default, and individual format feature builds keep compiling.
 
+`src/reply/entry/preferences.rs` owns the private `RequestTimeouts` loader.
+`request_timeouts` reads only `http_timeout` and `connect_timeout` through the
+injected `EnvSource`, without importing personal credentials. CLI values take
+precedence over environment values, which take precedence over file values.
+
 ## API and command boundaries
 
 GitHub API behaviour belongs under [src/api/](../src/api/). Command
 orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
 `commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
-repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
-review threads, reviews and banners. Its writers propagate I/O failures to
-`finish_output`, which treats a closed pipe as success only at the output
-boundary. The `diff`, `main` and `commands` modules hold their literal patterns
-as `Option<Regex>`, with a test that each compiles, and take the pattern as a
-parameter where a test must exercise the unavailable case. Keep changes within
-the module that owns the behaviour unless a shared abstraction has a clear
-reuse policy.
+repository auto-detection for `vk pr`, and `commands/review.rs` owns review
+selection. `review::load` performs the thread and review reads;
+`review::select` and `review::project` are pure. Its `Report` and `Empty` types
+retain the selected data and the reason for an empty result. See
+[Review selection and rendering](vk-design.md#review-selection-and-rendering).
+`commands/output.rs` owns printing review threads, reviews and banners. Its
+writers propagate I/O failures to `finish_output`, which treats a closed pipe
+as success only at the output boundary. The `diff`, `main` and `commands`
+modules hold their literal patterns as `Option<Regex>`, with a test that each
+compiles, and take the pattern as a parameter where a test must exercise the
+unavailable case. Keep changes within the module that owns the behaviour unless
+a shared abstraction has a clear reuse policy.
+
+`ref_parser::ReferenceError` owns reference and Git-state failures; `VkError` in
+`src/error.rs` owns command-boundary failures. The GraphQL client returns typed
+`GraphQlError` values, and `src/graphql_error_adapter.rs` converts them to
+`VkError` for commands. `main::exit_code` assigns the `pr`, `issue` and
+`resolve` exit classes: 2 for usage, configuration and credentials, 3 for a
+confirmed missing target, and 1 for provider or execution failures. The
+exhaustive match requires an explicit mapping when `VkError` gains a variant.
 
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
@@ -331,6 +349,10 @@ Rules that hold across these modules:
   logs, diagnostics, or snapshots.
 - Time comes from `clock::Clock`. Tests use `clock::fake::FakeClock`, which
   advances only when something sleeps on it, so no watch unit test waits.
+- `Budget::observed_at()` supplies the clock for interpreting absolute rate
+  limits. `budget::rate_report_at` and the stream subscription's `refusal`
+  receive that observation time; tests inject the clock to check deadline
+  interpretation without waiting.
 - Unknown values from GitHub become `CheckState::Unknown`, which can never
   contribute to a passing verdict. The GraphQL response is decoded into the
   hand-written shapes in `snapshot/wire.rs` for that reason; the

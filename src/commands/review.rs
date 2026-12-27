@@ -73,7 +73,8 @@ pub(crate) enum Selected {
 ///
 /// # Errors
 ///
-/// Returns [`VkError::CommentNotFound`] when an explicit discussion is absent.
+/// Returns [`VkError::ResourceNotFound`] with [`crate::MissingResource::Comment`]
+/// when an explicit discussion is absent.
 pub(crate) fn select(
     selection: Selection<'_>,
     all: Vec<ReviewThread>,
