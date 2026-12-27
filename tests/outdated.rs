@@ -212,31 +212,82 @@ fn selected_file_output_cases(#[case] case: PrCase) {
     run_case(case);
 }
 
+/// One linked discussion and the visibility outcome expected from the binary.
+struct LinkedDiscussionCase {
+    is_outdated: bool,
+    is_resolved: bool,
+    comment_id: u64,
+    show_outdated: bool,
+    expected_output: &'static str,
+}
+
 #[rstest]
-#[case::current(false, false, 7, false, "obsolete")]
-#[case::current_with_flag(false, false, 7, true, "obsolete")]
-#[case::resolved(false, true, 7, false, "obsolete")]
-#[case::resolved_with_flag(false, true, 7, true, "obsolete")]
-#[case::outdated(true, false, 7, false, "--show-outdated")]
-#[case::outdated_with_flag(true, false, 7, true, "obsolete")]
-#[case::missing(true, false, 8, false, "comment 8 not found")]
-#[case::missing_with_flag(true, false, 8, true, "comment 8 not found")]
+#[case::current(LinkedDiscussionCase {
+    is_outdated: false,
+    is_resolved: false,
+    comment_id: 7,
+    show_outdated: false,
+    expected_output: "obsolete",
+})]
+#[case::current_with_flag(LinkedDiscussionCase {
+    is_outdated: false,
+    is_resolved: false,
+    comment_id: 7,
+    show_outdated: true,
+    expected_output: "obsolete",
+})]
+#[case::resolved(LinkedDiscussionCase {
+    is_outdated: false,
+    is_resolved: true,
+    comment_id: 7,
+    show_outdated: false,
+    expected_output: "obsolete",
+})]
+#[case::resolved_with_flag(LinkedDiscussionCase {
+    is_outdated: false,
+    is_resolved: true,
+    comment_id: 7,
+    show_outdated: true,
+    expected_output: "obsolete",
+})]
+#[case::outdated(LinkedDiscussionCase {
+    is_outdated: true,
+    is_resolved: false,
+    comment_id: 7,
+    show_outdated: false,
+    expected_output: "--show-outdated",
+})]
+#[case::outdated_with_flag(LinkedDiscussionCase {
+    is_outdated: true,
+    is_resolved: false,
+    comment_id: 7,
+    show_outdated: true,
+    expected_output: "obsolete",
+})]
+#[case::missing(LinkedDiscussionCase {
+    is_outdated: true,
+    is_resolved: false,
+    comment_id: 8,
+    show_outdated: false,
+    expected_output: "comment 8 not found",
+})]
+#[case::missing_with_flag(LinkedDiscussionCase {
+    is_outdated: true,
+    is_resolved: false,
+    comment_id: 8,
+    show_outdated: true,
+    expected_output: "comment 8 not found",
+})]
 #[tokio::test]
-async fn linked_discussion_reports_its_visibility(
-    #[case] outdated: bool,
-    #[case] resolved: bool,
-    #[case] requested: u64,
-    #[case] show: bool,
-    #[case] expected: &'static str,
-) {
+async fn linked_discussion_reports_its_visibility(#[case] case: LinkedDiscussionCase) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let mut response: serde_json::Value =
         serde_json::from_str(THREADS_BODY).expect("parse fixture");
     let thread = response
         .pointer_mut("/data/repository/pullRequest/reviewThreads/nodes/0")
         .expect("fixture contains a thread");
-    thread["isOutdated"] = outdated.into();
-    thread["isResolved"] = resolved.into();
+    thread["isOutdated"] = case.is_outdated.into();
+    thread["isResolved"] = case.is_resolved.into();
     *thread
         .pointer_mut("/comments/nodes/0/url")
         .expect("first comment URL") = format!("{PR_URL}#discussion_r7").into();
@@ -252,8 +303,8 @@ async fn linked_discussion_reports_its_visibility(
         let mut cmd = isolated_vk_cmd(addr);
         cmd.current_dir(dir.path())
             .env("HOME", dir.path())
-            .args(["pr", &format!("{PR_URL}#discussion_r{requested}")]);
-        if show {
+            .args(["pr", &format!("{PR_URL}#discussion_r{}", case.comment_id)]);
+        if case.show_outdated {
             cmd.arg("-o");
         }
         cmd.output().expect("run vk pr")
@@ -261,17 +312,17 @@ async fn linked_discussion_reports_its_visibility(
     .await;
     shutdown.shutdown().await;
     let assertion = output.expect("join command").assert();
-    if requested == 8 {
+    if case.comment_id == 8 {
         assertion
             .code(3)
-            .stderr(contains(expected))
+            .stderr(contains(case.expected_output))
             .stdout(contains("obsolete").not());
-    } else if outdated && !show {
+    } else if case.is_outdated && !case.show_outdated {
         assertion
             .success()
-            .stdout(contains(expected))
+            .stdout(contains(case.expected_output))
             .stdout(contains("obsolete").not());
     } else {
-        assertion.success().stdout(contains(expected));
+        assertion.success().stdout(contains(case.expected_output));
     }
 }
