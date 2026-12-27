@@ -43,8 +43,8 @@ identity and explicit token-pool selection.
 - **Outdated threads**: hidden by default; pass `-o` (`--show-outdated`) to
   include them when needed.
 
-- **Error visibility**: Failures encountered while printing a thread are logged
-  to stderr instead of being silently discarded.
+- **Error visibility**: A broken pipe ends output successfully. Other write or
+  flush failures stop the command with an I/O diagnostic and exit status 1.
 
 - **Banners**: Output opens with a `code review` banner
   (`========== code review ==========`) and ends with an `end of code review`
@@ -147,15 +147,15 @@ missed. That selection is per author; it is not the pull request's aggregate
 `reviewDecision`, which `vk` does not request. The helper
 `fetch_review_threads_with_options` accepts a `FetchOptions` struct and skips
 outdated threads before comment pagination unless `--show-outdated` is set,
-avoiding unnecessary requests. After printing a `code review` banner and a
-summary, the reviews are printed, followed by a `review comments` banner and
-the individual threads. If standard output is closed (broken pipe), the run
-terminates early. The comments banner is only emitted when threads will be
-printed; otherwise it is omitted. Other errors from `print_thread` and banner
-printing are surfaced via logging. Once all threads have been printed, a final
-banner reading `end of code review` confirms completion. Review threads missing
-the GraphQL `isOutdated` field are treated as current (client-side default) to
-preserve legacy fixture compatibility.
+avoiding unnecessary requests. After fetching the data, `write_pr` emits the
+`code review` banner, summary and reviews. It emits the `review comments`
+banner only when there are threads to render with `write_thread`. The final
+banner reads `end of code review`. Each writer stops at the first error. Both
+`pr` and `issue` flush before returning success. The shared `finish_output`
+boundary treats a broken pipe as successful termination and propagates other
+write and flush failures as `VkError::Io`. Review threads missing the GraphQL
+`isOutdated` field are treated as current (client-side default) to preserve
+legacy fixture compatibility.
 
 ### Watching CI and describing commands
 
