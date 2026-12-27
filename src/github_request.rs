@@ -1,0 +1,48 @@
+//! Shared GitHub request conventions. Adapters own origin and credential policy.
+
+use http::{HeaderValue, header::InvalidHeaderValue};
+
+/// Identify the exact client release at every GitHub endpoint.
+pub(crate) const USER_AGENT_VALUE: &str = concat!("vk/", env!("CARGO_PKG_VERSION"));
+/// Pinned API contract shared by GraphQL and REST.
+pub(crate) const API_VERSION: &str = "2022-11-28";
+/// Total REST write budget in seconds.
+pub(crate) const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 10;
+/// Connection budget within the total REST deadline in seconds.
+pub(crate) const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
+
+/// Construct a bearer header with debug redaction before returning it.
+pub(crate) fn bearer(token: &str) -> Result<HeaderValue, InvalidHeaderValue> {
+    let mut value = HeaderValue::from_str(&format!("Bearer {token}"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Build an independent pool for one adapter. Never replay a cancelled write.
+pub(crate) fn write_pool<B>(
+    connect_timeout: std::time::Duration,
+) -> hyper_util::client::legacy::Client<
+    hyper_timeout::TimeoutConnector<
+        hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
+    >,
+    B,
+>
+where
+    B: hyper::body::Body + Send + Unpin + 'static,
+    B::Data: Send,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    use hyper_timeout::TimeoutConnector;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+    let https = hyper_rustls::HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let mut connector = TimeoutConnector::new(https);
+    connector.set_connect_timeout(Some(connect_timeout));
+    Client::builder(TokioExecutor::new())
+        .retry_canceled_requests(false)
+        .build(connector)
+}

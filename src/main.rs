@@ -3,21 +3,22 @@
 //! This module defines CLI structure, error types, and the main entry point.
 //! Subcommand execution lives in dedicated modules for clarity.
 
+mod agent_context;
 pub mod api;
+mod auth;
 #[path = "bool_predicates_lib.rs"]
 mod bool_predicates;
 mod boxed;
+mod branch_pr;
 mod cli_args;
 mod cli_common;
 mod commands;
-// configuration helpers have been folded into `ortho_config`
-mod agent_context;
-mod auth;
-mod branch_pr;
 mod config_loader;
 mod diff;
 mod fs_access;
+mod github_request;
 mod html;
+mod http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -51,9 +52,9 @@ use std::sync::Arc;
 use std::sync::LazyLock;
 use thiserror::Error;
 
-use agent_context::write_context;
-pub use auth::resolve_github_token;
-use commands::{run_issue, run_pr, run_resolve};
+mod dispatch;
+
+use dispatch::dispatch;
 
 /// Supported top-level command-line subcommands.
 #[derive(Subcommand, Deserialize, Serialize, Clone, Debug)]
@@ -120,13 +121,16 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 
 /// Error type for the `vk` binary.
 ///
-/// String payloads and external errors are boxed to keep the enum small. A
-/// `Cow<'static, str>` would avoid allocations for static strings but would
-/// enlarge the type and still allocate for dynamic values, so boxing is
-/// preferred.
+/// Box large payloads to keep the error small.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum VkError {
+    /// The selected command has no REST write deadline.
+    #[error("--http-timeout and --connect-timeout require reply or a REST resolve message")]
+    UnsupportedTimeout,
+    /// The endpoint is unsuitable for authenticated requests.
+    #[error("invalid API endpoint (expected HTTPS or loopback HTTP)")]
+    InvalidEndpoint,
     /// The repository could not be determined from the available references.
     #[error("unable to determine repository")]
     RepoNotFound,
@@ -142,6 +146,9 @@ pub enum VkError {
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,
+    /// This build cannot honour a requested reply.
+    #[error("resolve --message unavailable in this build. Use vk reply first")]
+    ReplyUnavailable,
     /// The repository is in detached HEAD state and has no branch to inspect.
     #[error("cannot auto-detect PR: repository is in detached HEAD state")]
     DetachedHead,
@@ -268,72 +275,15 @@ async fn run() -> Result<(), VkError> {
     if !early_mode.is_reply {
         init_tracing(early_mode);
     }
-    let Cli {
-        command,
-        global: global_cli,
-        config_path,
-    } = match Cli::try_parse_from(&raw_arguments) {
+    let cli = match Cli::try_parse_from(&raw_arguments) {
         Ok(cli) => cli,
         Err(error) => exit_on_parse_failure(early_mode, &error),
     };
 
-    if let Err(error) = dispatch(command, global_cli, config_path.as_deref()).await {
+    if let Err(error) = dispatch(Arc::new(ortho_config::ProcessEnv), raw_arguments, cli).await {
         exit_on_failure(early_mode, &error);
     }
     Ok(())
-}
-
-/// Load configuration and run the selected sub-command.
-async fn dispatch(
-    command: Commands,
-    global_cli: GlobalArgs,
-    config_path: Option<&std::path::Path>,
-) -> Result<(), VkError> {
-    if let Commands::Context(arguments) = &command {
-        // Describing the commands needs no configuration, and must work
-        // when the configuration is broken.
-        return write_context(arguments, &mut std::io::stdout().lock());
-    }
-    if let Commands::Reply(cli) = command {
-        let code =
-            reply::entry::run_reply(cli, global_cli, config_path, &ortho_config::ProcessEnv).await;
-        exit_unless_success(code);
-        return Ok(());
-    }
-    let cli_token = global_cli.github_token.clone();
-    let selected_config = config_loader::selected_config_path(config_path)?;
-    if let Commands::Watch(cli) = command {
-        // Answered before the global settings are loaded: they hold the
-        // personal token, which a watch must never read.
-        let invocation = watch::Invocation {
-            cli,
-            selected_config: selected_config.as_deref(),
-            has_cli_personal_token: cli_token.is_some(),
-        };
-        return run_watch(&invocation).await;
-    }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
-    global.merge(global_cli);
-
-    match command {
-        Commands::Pr(pr_cli) => {
-            let args = config_loader::load_subcommand_args(&pr_cli, selected_config.as_deref())?;
-            run_pr(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Issue(issue_cli) => {
-            let args = config_loader::load_subcommand_args(&issue_cli, selected_config.as_deref())?;
-            run_issue(args, &global, cli_token.as_deref()).await
-        }
-        Commands::Resolve(resolve_cli) => {
-            let args =
-                config_loader::load_subcommand_args(&resolve_cli, selected_config.as_deref())?;
-            run_resolve(args, &global, cli_token.as_deref()).await
-        }
-        // Answered above, before the global settings are loaded.
-        Commands::Watch(_) | Commands::Reply(_) => Ok(()),
-        // Answered above, before any configuration is read.
-        Commands::Context(arguments) => write_context(&arguments, &mut std::io::stdout().lock()),
-    }
 }
 
 /// Watch a pull request on the process's own streams, exiting with the
@@ -361,7 +311,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
     }
     eprintln!("Error: {error}");
     let code = match error {
-        VkError::MissingAuth => 2,
+        VkError::MissingAuth | VkError::ReplyUnavailable | VkError::UnsupportedTimeout => 2,
         VkError::CommentNotFound { .. } => 3,
         _ => 1,
     };
