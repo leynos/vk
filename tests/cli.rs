@@ -20,8 +20,11 @@ use vk::test_utils::{
     assert_diff_lines_not_blank_separated, assert_no_triple_newlines, strip_ansi_codes,
 };
 
+#[path = "utils/command.rs"]
+mod command;
 mod utils;
-use utils::{ShutdownHandle as MitmShutdown, start_mitm, vk_cmd};
+use command::vk_cmd;
+use utils::{ShutdownHandle as MitmShutdown, start_mitm};
 
 type RequestHandler = Box<dyn FnMut(&Request<Incoming>) -> Response<Full<Bytes>> + Send>;
 

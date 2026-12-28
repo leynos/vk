@@ -13,9 +13,15 @@ use hyper::{
 use predicates::prelude::*;
 use std::sync::{Arc, Mutex};
 
+#[path = "utils/capture.rs"]
+mod capture;
+#[path = "utils/command.rs"]
+mod command;
 mod resolve_async_mitm;
 mod utils;
-use utils::{start_mitm, start_mitm_capture, vk_cmd};
+use capture::start_mitm_capture;
+use command::vk_cmd;
+use utils::start_mitm;
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
