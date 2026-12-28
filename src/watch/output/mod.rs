@@ -70,6 +70,9 @@ fn write_human_diagnostic(diagnostic: &Diagnostic, stderr: &mut dyn Write) -> io
         diagnostic.class.as_str(),
         diagnostic.code
     )?;
+    if let Some(when) = &diagnostic.retry_after {
+        writeln!(stderr, "Retry after {when}")?;
+    }
     if let Some(detail) = &diagnostic.human_detail {
         writeln!(stderr, "  {}", for_display(detail))?;
     }

@@ -7,6 +7,7 @@ use super::{GraphqlSnapshots, SnapshotSource};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::fake::{FakeProvider, credential};
 use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::{Deferral, DeferralReason};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -300,7 +301,7 @@ fn page_without_a_cursor() -> Value {
 }
 
 #[rstest]
-#[case::rate_limited(json!({ "errors": [{ "type": "RATE_LIMITED" }] }), FetchFailure::Transient)]
+#[case::rate_limited(json!({ "errors": [{ "type": "RATE_LIMITED" }] }), limited(60))]
 #[case::not_found(
     json!({ "data": { "repository": null }, "errors": [{ "type": "NOT_FOUND" }] }),
     FetchFailure::AccessDenied
@@ -344,12 +345,22 @@ const fn reply(status: u16, headers: Headers) -> (u16, Headers) {
 /// Response headers as name and value pairs.
 type Headers = &'static [(&'static str, &'static str)];
 
+/// The cooldown from a response received at the fake clock's epoch.
+fn limited(seconds: u64) -> FetchFailure {
+    FetchFailure::Deferred(Deferral {
+        reason: DeferralReason::Cooldown,
+        until: Some(
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
+        ),
+    })
+}
+
 #[rstest]
 #[case::bad_gateway(Ok(reply(502, &[])), FetchFailure::Transient)]
-#[case::secondary_limit(Ok(reply(403, &[("retry-after", "60")])), FetchFailure::Transient)]
-#[case::primary_limit(Ok(reply(403, &[("x-ratelimit-remaining", "0")])), FetchFailure::Transient)]
-#[case::too_many_requests(Ok(reply(429, &[("retry-after", "5")])), FetchFailure::Transient)]
-#[case::bare_too_many_requests(Ok(reply(429, &[])), FetchFailure::Transient)]
+#[case::secondary_limit(Ok(reply(403, &[("retry-after", "60")])), limited(60))]
+#[case::primary_limit(Ok(reply(403, &[("x-ratelimit-remaining", "0")])), limited(60))]
+#[case::too_many_requests(Ok(reply(429, &[("retry-after", "5")])), limited(5))]
+#[case::bare_too_many_requests(Ok(reply(429, &[])), limited(60))]
 #[case::unauthorized(Ok(reply(401, &[])), FetchFailure::AccessDenied)]
 #[case::forbidden(Ok(reply(403, &[])), FetchFailure::AccessDenied)]
 #[case::teapot(Ok(reply(418, &[])), FetchFailure::Protocol)]

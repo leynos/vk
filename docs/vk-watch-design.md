@@ -426,11 +426,42 @@ The ledger coordinates cooperating VK processes. Because agents share its
 operating-system user, it is not a security boundary against a process that
 ignores or edits it.
 
-Before each request, a process reserves the validated cost of that operation.
-After the response, it records request counts and the server's rate headers;
-GraphQL reconciles reserved cost against actual query cost. Bound concurrent
-short requests, initially to four per installation per host. An uncertain
-reservation after a crash remains charged until it can be safely retired.
+Each REST request reserves one unit. For the single watch rollup operation, the
+ledger reserves the latest reported point cost in that account's GraphQL
+bucket, initially one point. A successful stream opening contributes its
+response headers before the body is consumed. A known deferral deadline is
+reported as an absolute UTC timestamp in `retry_after` on timeout. After the
+response, it records request counts and the server's rate headers; GraphQL
+reconciles reserved cost against actual query cost. Bound concurrent short
+requests, initially to four per installation per host. An uncertain reservation
+after a crash remains charged until it can be safely retired.
+
+The latest GraphQL cost estimate survives quota-window resets and responses
+that omit a usable reset time. Keep up to 64 idle estimates in ledger key
+order, in addition to all active balances, leases and cooldowns. Reject a write
+that would exceed the reader's size limit before replacing the ledger. A probe
+that expires without a known balance pays its full reported cost when a balance
+becomes available before settlement. For a known balance, settlement charges
+only the difference above an estimate actually charged at expiry. A reset
+clears the old balance. Live leases still count towards concurrency and reserve
+limits until settlement or expiry. A lost response costs the reserved estimate.
+The ledger carries uncertain charges forward until the first balance arrives.
+It records up to 64 expiry charges per bucket by lease ID, evicting the
+lexicographically first ID when full. A very late response after eviction may
+be charged in full. Resetting the balance clears these records. A late response
+without a usable remaining header pays its full reported cost, or its admitted
+cost when the report omits cost, if the prior estimate was charged against an
+earlier balance or reset window. The sending process retains the admitted cost
+after a local ledger reset; the ledger format does not change. An estimate paid
+by the old window cannot offset a partial response that first names a newer
+reset; its cost stays pending until that window reports a balance. The
+`LeaseReceipt` is internal to budget settlement and is constructed from the
+sending process's reservation by the file adapter. Admission and ledger
+persistence continue to use `Lease`. A rate-limited read or installation token
+exchange carries its cooldown into timeout diagnostics, using a 60-second local
+pause when GitHub gives no usable delay. The checks-page specification and
+policy branch are local inputs to one operation each, not shared ports or
+persistence formats.
 
 Use conservative low-water observations within a reset window. Do not increase
 available capacity merely because a later response reports a larger remaining
@@ -732,6 +763,11 @@ HTTP fixtures and fake clocks should establish race, rate, and failure
 semantics deterministically. Measure before/after request counts by API family
 and time from GitHub completion to reported result; no performance result is
 claimed by this proposal.
+
+The watch HTTP fake owns separate queued answers for collected replies and
+opened streams. Its shared request helper records and consumes an answer when
+the future is polled. Only the fake's `send` and `open` adapters call this
+helper; production transport and quota policy remain in their own components.
 
 ## 12. Delivery sequence and relationship to #339
 
