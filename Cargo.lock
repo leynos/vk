@@ -5047,6 +5047,7 @@ dependencies = [
  "diffy",
  "fd-lock",
  "futures",
+ "graphql-parser",
  "graphql_client",
  "html5ever",
  "http 1.5.0",
