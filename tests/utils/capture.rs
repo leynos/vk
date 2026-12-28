@@ -2,15 +2,14 @@
 
 use super::utils::ShutdownHandle;
 use bytes::Bytes;
-use http_body_util::Full;
-use hyper::{Request, Response, body::Incoming, service::service_fn};
-use hyper_util::{rt::TokioExecutor, server::conn::auto};
-use std::io::ErrorKind;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{Request, Response, body::Incoming};
 use std::{
+    io,
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use tokio::{net::TcpListener, sync::oneshot};
+use vk::test_utils::scripted_http::serve_loopback;
 
 /// Shared handler type for capturing request bodies.
 pub type CaptureHandler =
@@ -22,63 +21,39 @@ pub type CaptureHandler =
 ///
 /// Returns an error if the server fails to bind to a local port.
 ///
-/// # Panics
-///
-/// Panics if the default response cannot be constructed.
-pub async fn start_mitm_capture()
--> Result<(SocketAddr, CaptureHandler, ShutdownHandle), std::io::Error> {
-    use http_body_util::BodyExt;
+/// Oversized bodies yield HTTP 413 and other read failures yield HTTP 400.
+/// Neither failure invokes the responder.
+pub fn start_mitm_capture()
+-> impl Future<Output = io::Result<(SocketAddr, CaptureHandler, ShutdownHandle)>> {
     let handler: CaptureHandler = Arc::new(Mutex::new(Box::new(|_req| {
-        Response::builder()
-            .status(404)
-            .body(Full::from(Bytes::from_static(b"No handler")))
-            .expect("failed to create default response")
+        let mut response = Response::new(Full::new(Bytes::from_static(b"No handler")));
+        *response.status_mut() = hyper::StatusCode::NOT_FOUND;
+        response
     })));
-    let handler_clone = handler.clone();
-
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let (tx, mut rx) = oneshot::channel();
-
-    let join = tokio::spawn(async move {
-        let builder = auto::Builder::new(TokioExecutor::new());
-        loop {
-            tokio::select! {
-                res = listener.accept() => match res {
-                    Ok((stream, _)) => {
-                        let io = hyper_util::rt::TokioIo::new(stream);
-                        let h = handler_clone.clone();
-                        let service = service_fn(move |req: Request<Incoming>| {
-                            let h = h.clone();
-                            async move {
-                                let (parts, body) = req.into_parts();
-                                let bytes = body.collect().await.unwrap_or_default().to_bytes();
-                                let req2 = Request::from_parts(parts, bytes);
-                                let f = h.lock().expect("lock handler in service");
-                                let resp = (f)(&req2);
-                                Ok::<_, std::convert::Infallible>(resp)
-                            }
-                        });
-                        let builder = builder.clone();
-                        tokio::spawn(async move {
-                            let _ = builder.serve_connection(io, service).await;
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("accept error: {e}");
-                        match e.kind() {
-                            ErrorKind::ConnectionAborted
-                                | ErrorKind::ConnectionReset
-                                | ErrorKind::Interrupted
-                                | ErrorKind::WouldBlock => {}
-                            _ => break,
-                        }
-                    }
-                },
-                _ = &mut rx => break,
-            }
+    let shared = Arc::clone(&handler);
+    let result = serve_loopback(move |request: Request<Incoming>| {
+        let shared = Arc::clone(&shared);
+        async move {
+            let (parts, body) = request.into_parts();
+            let bytes = match Limited::new(body, 1_048_576).collect().await {
+                Ok(body) => body.to_bytes(),
+                Err(error) => {
+                    let mut rejection = Response::new(Full::new(Bytes::new()));
+                    *rejection.status_mut() = if error.is::<http_body_util::LengthLimitError>() {
+                        hyper::StatusCode::PAYLOAD_TOO_LARGE
+                    } else {
+                        hyper::StatusCode::BAD_REQUEST
+                    };
+                    return rejection;
+                }
+            };
+            let request = Request::from_parts(parts, bytes);
+            let responder = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (responder)(&request)
         }
-    });
-
-    Ok((addr, handler, ShutdownHandle::new(join, tx)))
+    })
+    .map(|(address, join)| (address, handler, ShutdownHandle::new(join)));
+    std::future::ready(result)
 }

@@ -125,6 +125,18 @@ that exercises the behaviour:
   `tests/watch_bdd.rs` and `tests/watch_bdd/`. Add one when a change alters
   what a user of the binary observes, such as an exit code or a document.
 
+The general-purpose scripted HTTP server lives in
+[`tests/support/scripted_http.rs`](../tests/support/scripted_http.rs). Its
+listener, bounded request capture, and response script are shared by the binary
+unit tests through `vk::test_utils::scripted_http` and by integration tests.
+Use it for ordinary request/response scenarios. Keep a scenario's specialized
+socket or stream helper where a stalled connection, truncated body, or other
+protocol failure is the behaviour under test. The shared Git repository builder
+lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
+`src/test_utils/mod.rs` and `tests/e2e/common.rs` load that same source. These
+helpers own only fixture setup and observation. Domain assertions remain in the
+test that states the behaviour.
+
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in
@@ -441,11 +453,13 @@ global recorder itself.
 ### Integration test helpers
 
 Each integration binary includes only the helpers it calls. The shared
-`tests/utils/mod.rs` owns the loopback listener and shutdown handle. Include
-`capture.rs` beside it to inspect request bodies, `sequential.rs` to script
-plain responses, and `command.rs` to configure the executable. Request payload
-assertions specific to the end-to-end suite live in `tests/e2e/`. Each binary
-sets `cfg(test)`, so that flag cannot select individual consumers.
+`tests/support/scripted_http.rs` owns the loopback listener, scripted responses
+and shutdown. The wrappers in `tests/utils/mod.rs` adapt the listener for tests
+that install a responder after binding. Include `capture.rs` beside it to
+inspect request bodies, `sequential.rs` to script plain responses, and
+`command.rs` to configure the executable. Request payload assertions specific
+to the end-to-end suite live in `tests/e2e/`. Each binary sets `cfg(test)`, so
+that flag cannot select individual consumers.
 
 ### GraphQL transport
 

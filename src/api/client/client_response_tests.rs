@@ -4,9 +4,9 @@ use super::{
     VkError,
     tests::{TestClient, start_server_with_status},
 };
+use ::http::StatusCode;
 use rstest::rstest;
 use serde_json::Value;
-use third_wheel::hyper::StatusCode;
 
 #[derive(Debug)]
 struct TestCase {
@@ -72,7 +72,7 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
         operation,
         expected,
     } = case;
-    let TestClient { client, join } = start_server_with_status(responses, status);
+    let TestClient { client, join, .. } = start_server_with_status(responses, status);
     let operation_name = operation
         .split_whitespace()
         .nth(1)
@@ -110,6 +110,5 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
             other => panic!("unexpected error: {other:?}"),
         },
     }
-    join.abort();
-    let _ = join.await;
+    join.shutdown().await;
 }

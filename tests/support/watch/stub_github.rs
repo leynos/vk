@@ -7,11 +7,15 @@
 //! tests can assert which credentials were presented, and it refuses reads
 //! that do not carry the installation token it issued.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use http_body_util::{BodyExt, Full, Limited, combinators::UnsyncBoxBody};
+use hyper::{
+    Request, Response,
+    body::{Bytes, Incoming},
+};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::JoinHandle;
+use vk::test_utils::scripted_http::ProcessListener;
+/// Both ordinary replies and event streams use this response body.
+type Reply = Response<UnsyncBoxBody<Bytes, std::convert::Infallible>>;
 
 use serde_json::json;
 
@@ -25,8 +29,6 @@ mod events;
 mod policy;
 #[path = "stub_quota.rs"]
 mod quota;
-#[path = "stub_request.rs"]
-mod request;
 #[path = "stub_runs.rs"]
 mod runs;
 pub use checks::Check;
@@ -75,14 +77,10 @@ struct State {
 
 /// A running stub server; it stops when dropped.
 pub struct StubGitHub {
-    /// Address the stub listens on.
-    address: SocketAddr,
-    /// Shared script and record.
+    /// Stop all connections before dropping shared state.
+    listener: ProcessListener,
+    /// Mutable request history and script.
     state: Arc<Mutex<State>>,
-    /// Tells the accept loop to stop.
-    is_stopping: Arc<AtomicBool>,
-    /// Accept loop.
-    worker: Option<JoinHandle<()>>,
 }
 
 /// Lock the shared state, tolerating a panicked holder.
@@ -100,38 +98,17 @@ impl StubGitHub {
     /// Panics when the listener cannot be bound.
     #[must_use]
     pub fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind stub listener");
-        let address = listener.local_addr().expect("stub listener address");
         let state = Arc::new(Mutex::new(State::default()));
-        let is_stopping = Arc::new(AtomicBool::new(false));
-        let worker = {
-            let state = Arc::clone(&state);
-            let is_stopping = Arc::clone(&is_stopping);
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    if is_stopping.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    if let Ok(stream) = stream {
-                        // A malformed or abandoned connection only affects
-                        // the client that made it.
-                        let _ignored = serve(stream, &state, &is_stopping);
-                    }
-                }
-            })
-        };
-        Self {
-            address,
-            state,
-            is_stopping,
-            worker: Some(worker),
-        }
+        let shared = Arc::clone(&state);
+        let listener = ProcessListener::start(move |request| serve(request, Arc::clone(&shared)))
+            .expect("start watch stub");
+        Self { listener, state }
     }
 
     /// The origin to put in host configuration.
     #[must_use]
     pub fn origin(&self) -> String {
-        format!("http://{}", self.address)
+        format!("http://{}", self.listener.address)
     }
 
     /// Answer the installation lookup with `status` instead of success.
@@ -216,66 +193,49 @@ impl StubGitHub {
     }
 }
 
-impl Drop for StubGitHub {
-    fn drop(&mut self) {
-        self.is_stopping.store(true, Ordering::SeqCst);
-        // Wake the accept loop so that it notices the flag.
-        drop(TcpStream::connect(self.address));
-        // Taken before joining: a stream still running locks the state.
-        let streams = lock(&self.state).events.take_workers();
-        let held = lock(&self.state).quota.take_workers();
-        for worker in self.worker.take().into_iter().chain(streams).chain(held) {
-            drop(worker.join());
-        }
-    }
-}
-
-/// Read one request from `stream`, record it, and answer it.
-fn serve(
-    stream: TcpStream,
-    state: &Arc<Mutex<State>>,
-    is_stopping: &Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    let mut reader = BufReader::new(stream);
-    let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
-    let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
-        return Ok(());
-    };
-    let request::Headers {
-        authorization,
-        content_length,
-    } = request::Headers::read(&mut reader)?;
-    let mut body = vec![0_u8; content_length];
-    reader.read_exact(&mut body)?;
+/// Translate a bounded HTTP request into a GitHub model operation.
+async fn serve(request: Request<Incoming>, state: Arc<Mutex<State>>) -> Reply {
+    let (parts, body) = request.into_parts();
+    let bytes = Limited::new(body, 1_048_576)
+        .collect()
+        .await
+        .expect("bounded watch request")
+        .to_bytes();
     let recorded = Recorded {
-        method: method.to_owned(),
-        path: path.to_owned(),
-        authorization,
-        body: String::from_utf8_lossy(&body).into_owned(),
+        method: parts.method.to_string(),
+        path: parts.uri.to_string(),
+        authorization: parts
+            .headers
+            .get("authorization")
+            .map_or("", |value| value.to_str().expect("ASCII authorization"))
+            .to_owned(),
+        body: String::from_utf8_lossy(&bytes).into_owned(),
     };
-    let stream = reader.into_inner();
-    if events::opens_stream(&recorded, state) {
-        return events::serve_stream(stream, recorded, state, Arc::clone(is_stopping));
+    if events::opens_stream(&recorded, &state) {
+        return events::serve_stream(recorded, state);
     }
-    if quota::is_held(&recorded, state) {
-        quota::park(stream, recorded, state, is_stopping);
-        return Ok(());
+    if quota::is_held(&recorded, &state) {
+        lock(&state).quota.note_held();
+        return std::future::pending().await;
     }
-    reply(stream, &recorded, state)
+    reply(&recorded, &state)
 }
 
-/// Record `recorded`, and answer it on `stream`.
-fn reply(mut stream: TcpStream, recorded: &Recorded, state: &Mutex<State>) -> std::io::Result<()> {
+/// Keep metering headers paired with the scripted response.
+fn reply(recorded: &Recorded, state: &Mutex<State>) -> Reply {
     let (status, reply) = answer(recorded, state);
     let metering = lock(state).quota.take_headers();
-    write!(
-        stream,
-        "HTTP/1.1 {status} Stub\r\ncontent-type: application/json\r\n{metering}content-length: {}\r\nconnection: close\r\n\r\n{reply}",
-        reply.len()
-    )?;
-    stream.flush()
+    let mut builder = Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .header("connection", "close");
+    for line in metering.lines() {
+        let (key, value) = line.split_once(':').expect("scripted header");
+        builder = builder.header(key, value.trim());
+    }
+    builder
+        .body(Full::new(Bytes::from(reply)).boxed_unsync())
+        .expect("scripted reply")
 }
 
 /// Record `request` and choose its status and body.

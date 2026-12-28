@@ -1,94 +1,64 @@
-//! Loopback HTTP server and shutdown handle for integration tests.
+//! Loopback HTTP adapter for integration tests.
+//!
+//! The listener and connection lifetime live in the shared scripted server.
+//! This module keeps the mutable handler shape used by command tests.
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::{Request, Response, body::Incoming, service::service_fn};
-use hyper_util::{rt::TokioExecutor, server::conn::auto};
-use std::io::ErrorKind;
+use hyper::{Request, Response, body::Incoming};
 use std::{
+    io,
     net::SocketAddr,
     sync::{Arc, Mutex},
 };
-use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 
-/// Shared handler type invoked for each incoming request.
+use vk::test_utils::scripted_http::serve_loopback;
+
+/// Mutable handler invoked for each incoming request.
 pub type Handler = Arc<Mutex<Box<dyn FnMut(&Request<Incoming>) -> Response<Full<Bytes>> + Send>>>;
 
-/// Handle returned by [`start_mitm`] for shutting down the server.
+/// Handle for stopping a listener and all its connections.
 pub struct ShutdownHandle {
-    join: JoinHandle<()>,
-    stop: oneshot::Sender<()>,
+    join: vk::test_utils::scripted_http::Listener,
 }
 
 impl ShutdownHandle {
-    /// Create a shutdown handle for a running loopback server.
-    pub(super) fn new(join: JoinHandle<()>, stop: oneshot::Sender<()>) -> Self {
-        Self { join, stop }
+    /// Wrap the task returned by the shared loopback listener.
+    pub(super) fn new(join: vk::test_utils::scripted_http::Listener) -> Self {
+        Self { join }
     }
 
-    /// Signal the server to stop and await shutdown.
+    /// Stop accepting requests and close active connections.
+    /// For example, `shutdown().await` finishes before the test returns and
+    /// leaves no pooled request connection running.
     pub async fn shutdown(self) {
-        let _ = self.stop.send(());
-        let _ = self.join.await;
+        self.join.shutdown().await;
     }
 }
 
-/// Start an HTTP server forwarding requests to a shared handler.
+/// Start a loopback server forwarding requests to a shared handler.
 ///
 /// # Errors
 ///
-/// Returns an error if the server fails to bind to a local port.
-///
-/// # Panics
-///
-/// Panics if the default response cannot be constructed.
-pub async fn start_mitm() -> Result<(SocketAddr, Handler, ShutdownHandle), std::io::Error> {
+/// Returns a listener bind or address error.
+/// For example, a command test can set the returned handler to answer one
+/// GraphQL query and then point `GITHUB_GRAPHQL_URL` at the returned address.
+pub fn start_mitm() -> impl Future<Output = io::Result<(SocketAddr, Handler, ShutdownHandle)>> {
     let handler: Handler = Arc::new(Mutex::new(Box::new(|_req| {
-        Response::builder()
-            .status(404)
-            .body(Full::from("No handler"))
-            .expect("failed to create default response")
+        let mut response = Response::new(Full::new(Bytes::from_static(b"No handler")));
+        *response.status_mut() = hyper::StatusCode::NOT_FOUND;
+        response
     })));
-    let handler_clone = handler.clone();
-
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let addr = listener.local_addr()?;
-    let (tx, mut rx) = oneshot::channel();
-
-    let join = tokio::spawn(async move {
-        let builder = auto::Builder::new(TokioExecutor::new());
-        loop {
-            tokio::select! {
-                res = listener.accept() => match res {
-                    Ok((stream, _)) => {
-                        let io = hyper_util::rt::TokioIo::new(stream);
-                        let h = handler_clone.clone();
-                        let service = service_fn(move |req: Request<Incoming>| {
-                            let mut f = h.lock().expect("lock handler in service");
-                            let resp = (f)(&req);
-                            async move { Ok::<_, std::convert::Infallible>(resp) }
-                        });
-                        let builder = builder.clone();
-                        tokio::spawn(async move {
-                            let conn = builder.serve_connection(io, service);
-                            let _ = conn.await;
-                        });
-                    }
-                    Err(e) => {
-                        eprintln!("accept error: {e}");
-                        match e.kind() {
-                            ErrorKind::ConnectionAborted
-                            | ErrorKind::ConnectionReset
-                            | ErrorKind::Interrupted
-                            | ErrorKind::WouldBlock => {}
-                            _ => break,
-                        }
-                    }
-                },
-                _ = &mut rx => break,
-            }
+    let shared = Arc::clone(&handler);
+    let result = serve_loopback(move |request| {
+        let shared = Arc::clone(&shared);
+        async move {
+            let mut responder = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (responder)(&request)
         }
-    });
-
-    Ok((addr, handler, ShutdownHandle::new(join, tx)))
+    })
+    .map(|(address, join)| (address, handler, ShutdownHandle::new(join)));
+    std::future::ready(result)
 }

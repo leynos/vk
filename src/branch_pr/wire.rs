@@ -223,14 +223,15 @@ mod tests {
             .nodes
             .first()
             .expect("at least one node");
-        assert_eq!(pr.number, 42);
+        assert_eq!(pr.number, 42, "retain PR metadata");
         assert_eq!(
             pr.head_repository
                 .as_ref()
                 .expect("head repository")
                 .owner
                 .login,
-            "fork-owner"
+            "fork-owner",
+            "retain PR metadata"
         );
     }
 
@@ -245,7 +246,10 @@ mod tests {
             }
         });
         let data: PrForBranchData = serde_json::from_value(json).expect("deserialize");
-        assert!(data.repository.pull_requests.nodes.is_empty());
+        assert!(
+            data.repository.pull_requests.nodes.is_empty(),
+            "no branch matches"
+        );
     }
 
     #[test]
@@ -269,8 +273,8 @@ mod tests {
             .nodes
             .first()
             .expect("at least one node");
-        assert_eq!(pr.number, 99);
-        assert!(pr.head_repository.is_none());
+        assert_eq!(pr.number, 99, "retain PR without fork");
+        assert!(pr.head_repository.is_none(), "retain PR without fork");
     }
 
     #[test]
@@ -294,10 +298,15 @@ mod tests {
                     number: 9,
                     head_owner: None,
                 },
-            ]
+            ],
+            "preserve page metadata"
         );
-        assert!(page.page_info.has_next_page);
-        assert_eq!(page.page_info.end_cursor.as_deref(), Some("page-2"));
+        assert!(page.page_info.has_next_page, "preserve page metadata");
+        assert_eq!(
+            page.page_info.end_cursor.as_deref(),
+            Some("page-2"),
+            "preserve page metadata"
+        );
     }
 
     #[test]
@@ -307,14 +316,16 @@ mod tests {
             CandidatePr {
                 number: 11,
                 head_owner: Some("fork-owner".to_string()),
-            }
+            },
+            "into candidate drops the head repository envelope"
         );
         assert_eq!(
             node(12, None).into_candidate(),
             CandidatePr {
                 number: 12,
                 head_owner: None,
-            }
+            },
+            "into candidate drops the head repository envelope"
         );
     }
 
@@ -346,29 +357,36 @@ mod tests {
             .await
             .expect("fetch page");
 
-        assert_eq!(page.prs.len(), 1);
+        assert_eq!(page.prs.len(), 1, "check branch query");
         {
             let requests = requests.lock().expect("lock requests");
             let request = requests.first().expect("one request");
             assert_eq!(
                 request.get("operationName"),
-                Some(&json!("PrForBranchQuery"))
+                Some(&json!("PrForBranchQuery")),
+                "check branch query"
             );
-            assert_eq!(request.pointer("/variables/owner"), Some(&json!("owner")));
+            assert_eq!(
+                request.pointer("/variables/owner"),
+                Some(&json!("owner")),
+                "check branch query"
+            );
             assert_eq!(
                 request.pointer("/variables/name"),
-                Some(&json!("repository"))
+                Some(&json!("repository")),
+                "check branch query"
             );
             assert_eq!(
                 request.pointer("/variables/headRef"),
-                Some(&json!("feature"))
+                Some(&json!("feature")),
+                "check branch query"
             );
             assert_eq!(
                 request.pointer("/variables/after"),
-                Some(&serde_json::Value::Null)
+                Some(&serde_json::Value::Null),
+                "check branch query"
             );
         }
-        join.abort();
-        let _ = join.await;
+        join.shutdown().await;
     }
 }
