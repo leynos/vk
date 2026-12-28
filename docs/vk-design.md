@@ -192,6 +192,21 @@ response body. Unlike the previous client, this transport supports neither
 system proxies (`HTTP(S)_PROXY`) nor HTTP redirects, neither of which the
 GraphQL path uses. These transport choices are governed by ADR 001.
 
+`src/github_rate_limit.rs` owns GitHub's shared rate-limit interpretation for
+GraphQL, `vk watch`, and `vk reply`. It accepts a status, headers, bounded
+body, and observation time. It has no transport or credential dependency.
+Adapters may call it after a response arrives, then apply their own policy.
+GraphQL reports a retry delay, watch updates its allowance and stream pause,
+and reply stops after a refused write. A 403 without a rate-limit signal
+remains a permission refusal. `Retry-After` accepts seconds and HTTP dates,
+with the reset time as a fallback only for primary limits. A primary message
+also identifies the allowance when the remaining header is absent. Watch uses
+one deadline for the response head and bounded body. Its HTTP collector keeps
+definitive rate-limit headers when the body fails. Reply can refine a 429 with
+an otherwise ambiguous reset before the write deadline expires. ADR 0008
+records the shared interpretation and amends ADR 001's historical
+retry-preservation constraint for explicit rate limits.
+
 ## Utility
 
 Splitting the printing logic into reusable `write_*` functions enables testing
@@ -279,6 +294,12 @@ also carry a redacted snippet of the request payload, replacing sensitive
 fields such as `token` with `<redacted>`. Paginated operations discard partial
 results when a later request or mapping fails, preserving all-or-nothing
 semantics.
+
+A response that names a GitHub rate limit stops the GraphQL request and reports
+the allowance when known. Only a primary limit uses the reset timestamp. A
+failed body read preserves rate-limit evidence from the status and headers. The
+reader can retry after that delay. Other HTTP status failures follow the retry
+policy.
 
 The diagram below illustrates how deserialization errors surface the JSON path
 and a response snippet, helping developers quickly locate schema mismatches.

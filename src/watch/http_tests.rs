@@ -100,6 +100,49 @@ async fn send_reports_a_body_over_the_collection_bound() {
     );
 }
 
+#[rstest::rstest]
+#[case::read(false)]
+#[case::opening(true)]
+#[tokio::test]
+async fn oversized_limit_keeps_rate_headers(#[case] opening: bool) {
+    let address = serve(|| {
+        Response::builder()
+            .status(429)
+            .header("retry-after", "120")
+            .body(Full::new(Bytes::from(vec![
+                b'x';
+                MAX_RESPONSE_BODY_BYTES + 1
+            ])))
+            .expect("valid rate response")
+    })
+    .await;
+    let transport = HyperHttp::new();
+    let response = if opening {
+        let Opened::Refused(response) = transport
+            .open(get(address, "/events"))
+            .await
+            .expect("retain refusal")
+        else {
+            panic!("a rate limit cannot open a stream");
+        };
+        response
+    } else {
+        transport
+            .send(get(address, "/x"))
+            .await
+            .expect("retain refusal")
+    };
+    assert_eq!(response.status(), 429, "preserve the status");
+    assert_eq!(
+        response
+            .headers()
+            .get("retry-after")
+            .and_then(|h| h.to_str().ok()),
+        Some("120"),
+        "retain the requested pause"
+    );
+}
+
 /// A server that accepts but never answers makes the deadline expire.
 ///
 /// The runtime starts paused, so the 30-second `REQUEST_TIMEOUT` elapses in

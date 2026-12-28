@@ -21,6 +21,7 @@ enum Expected {
     EmptyResponse { fragments: [&'static str; 3] },
     ApiErrors { fragment: &'static str },
     RequestContext { fragments: [&'static str; 2] },
+    RateLimited { status: u16 },
 }
 
 #[rstest]
@@ -60,9 +61,23 @@ enum Expected {
     responses: vec![],
     status: StatusCode::TOO_MANY_REQUESTS,
     operation: "query RateLimited { }",
-    expected: Expected::RequestContext {
-        fragments: ["status 429", "body snippet: {}"],
-    },
+    expected: Expected::RateLimited { status: 429 },
+})]
+#[case(TestCase {
+    responses: vec![serde_json::json!({
+        "message": "You have exceeded a secondary rate limit"
+    }).to_string()],
+    status: StatusCode::FORBIDDEN,
+    operation: "query SecondaryLimit { }",
+    expected: Expected::RateLimited { status: 403 },
+})]
+#[case(TestCase {
+    responses: vec![serde_json::json!({
+        "errors": [{ "type": "RATE_LIMITED", "message": "Temporarily limited" }]
+    }).to_string()],
+    status: StatusCode::OK,
+    operation: "query GraphQlLimit { }",
+    expected: Expected::RateLimited { status: 200 },
 })]
 #[tokio::test]
 async fn run_payload_reports_details(#[case] case: TestCase) {
@@ -106,6 +121,18 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
                 for fragment in fragments {
                     assert!(diagnostic.contains(fragment), "{diagnostic}");
                 }
+            }
+            other => panic!("unexpected error: {other:?}"),
+        },
+        Expected::RateLimited { status } => match error {
+            VkError::RequestContext { source, .. } => {
+                let limit = source
+                    .downcast_ref::<crate::github_rate_limit::RateLimitError>()
+                    .expect("rate-limit source must be typed");
+                assert_eq!(
+                    limit.status, status,
+                    "rate-limit error must retain HTTP status"
+                );
             }
             other => panic!("unexpected error: {other:?}"),
         },

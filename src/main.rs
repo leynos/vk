@@ -17,6 +17,7 @@ mod branch_pr;
 mod config_loader;
 mod diff;
 mod fs_access;
+mod github_rate_limit;
 mod html;
 mod issues;
 #[cfg(test)]
@@ -47,8 +48,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use thiserror::Error;
 
 use agent_context::write_context;
