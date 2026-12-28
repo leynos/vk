@@ -31,9 +31,9 @@ fn rule<'a>(makefile: &'a str, target: &str) -> Result<Vec<&'a str>, String> {
 }
 
 #[test]
-fn lint_runs_both_the_clippy_and_the_whitaker_targets() -> Result<(), String> {
-    let makefile = read("Makefile")?;
-    let lint = rule(&makefile, "lint")?;
+fn lint_runs_both_the_clippy_and_the_whitaker_targets() {
+    let makefile = read("Makefile").expect("prepare the test fixture");
+    let lint = rule(&makefile, "lint").expect("prepare the test fixture");
     let header = lint.first().copied().unwrap_or_default();
 
     assert!(
@@ -44,15 +44,14 @@ fn lint_runs_both_the_clippy_and_the_whitaker_targets() -> Result<(), String> {
         header.contains("lint-whitaker"),
         "lint must run lint-whitaker: {header}"
     );
-    Ok(())
 }
 
 #[test]
-fn ci_installs_whitaker_before_the_main_lint_step() -> Result<(), String> {
-    let workflow = read(".github/workflows/coverage.yml")?;
+fn ci_installs_whitaker_before_the_main_lint_step() {
+    let workflow = read(".github/workflows/coverage.yml").expect("prepare the test fixture");
     let (before, after) = workflow
         .split_once("leynos/shared-actions/.github/actions/install-whitaker@")
-        .ok_or("CI does not install Whitaker")?;
+        .expect("CI does not install Whitaker");
     let pin: String = after.chars().take(40).collect();
     let next = after.chars().nth(40);
     assert!(
@@ -63,23 +62,22 @@ fn ci_installs_whitaker_before_the_main_lint_step() -> Result<(), String> {
     );
     let lint = workflow
         .find("run: make lint\n")
-        .ok_or("CI has no `make lint` step")?;
+        .expect("CI has no `make lint` step");
     assert!(
         before.len() < lint,
         "Whitaker must be installed before `make lint`"
     );
-    Ok(())
 }
 
 #[test]
-fn the_feature_job_lints_with_clippy_alone() -> Result<(), String> {
-    let workflow = read(".github/workflows/coverage.yml")?;
+fn the_feature_job_lints_with_clippy_alone() {
+    let workflow = read(".github/workflows/coverage.yml").expect("prepare the test fixture");
     let feature = workflow
         .lines()
         .find(|line| {
             line.contains("--features unstable-rest-resolve") && line.contains("make lint")
         })
-        .ok_or("no step lints the feature")?;
+        .expect("no step lints the feature");
 
     assert!(
         feature.contains("make lint-clippy"),
@@ -89,5 +87,4 @@ fn the_feature_job_lints_with_clippy_alone() -> Result<(), String> {
         !feature.contains("make lint CLIPPY_FLAGS"),
         "feature lint would repeat Whitaker: {feature}"
     );
-    Ok(())
 }

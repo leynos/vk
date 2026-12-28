@@ -19,11 +19,14 @@ use std::sync::{
 };
 use tokio::time::Duration;
 
-fn start_server(responses: Vec<String>) -> TestClient {
+fn start_server(responses: Vec<String>) -> Result<TestClient, Box<dyn std::error::Error>> {
     test_utils::start_server(responses)
 }
 
-pub(super) fn start_server_with_status(responses: Vec<String>, status: StatusCode) -> TestClient {
+pub(super) fn start_server_with_status(
+    responses: Vec<String>,
+    status: StatusCode,
+) -> Result<TestClient, Box<dyn std::error::Error>> {
     test_utils::test_http::start_scripted_with_fallback(
         responses
             .into_iter()
@@ -39,7 +42,7 @@ struct RespSpec {
     body: String,
 }
 
-fn start_server_sequence(specs: Vec<RespSpec>) -> TestClient {
+fn start_server_sequence(specs: Vec<RespSpec>) -> Result<TestClient, Box<dyn std::error::Error>> {
     test_utils::test_http::start_scripted(
         specs
             .into_iter()
@@ -63,11 +66,14 @@ struct ScriptedResp {
 
 fn start_server_scripted(
     script: Vec<ScriptedResp>,
-) -> (
-    GraphQLClient,
-    vk::test_utils::scripted_http::Listener,
-    Arc<AtomicUsize>,
-) {
+) -> Result<
+    (
+        GraphQLClient,
+        vk::test_utils::scripted_http::Listener,
+        Arc<AtomicUsize>,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let server = test_utils::test_http::start_scripted(
         script
             .into_iter()
@@ -77,19 +83,13 @@ fn start_server_scripted(
                 content_type: spec.content_type,
             })
             .collect(),
-    );
-    (server.client, server.join, server.hits)
+    )?;
+    Ok((server.client, server.join, server.hits))
 }
 
 /// Capture the body sent by a typed pagination operation.
-pub(super) fn mock_server_with_capture() -> (
-    GraphQLClient,
-    Arc<Mutex<Vec<Value>>>,
-    vk::test_utils::scripted_http::Listener,
-) {
-    let server =
-        test_utils::test_http::start_scripted(vec![ScriptedReply::json(200, "{\"data\":{}}")]);
-    (server.client, server.requests, server.join)
+pub(super) fn mock_server_with_capture() -> Result<TestClient, Box<dyn std::error::Error>> {
+    test_utils::test_http::start_scripted(vec![ScriptedReply::json(200, r#"{"data":{}}"#)])
 }
 /// Assert the captured request body carries `variables.cursor == expected`.
 pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<Vec<Value>>>, expected: &str) {
@@ -111,12 +111,16 @@ fn payload_for(op_name: &str) -> Value {
     })
 }
 #[tokio::test]
-async fn run_payload_retries_missing_data() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn run_payload_retries_missing_data() -> Result<(), Box<dyn std::error::Error>> {
     let responses = vec![
-        "{}".to_string(),
+        "{}".to_owned(),
         serde_json::json!({"data": {"x": 1}}).to_string(),
     ];
-    let TestClient { client, join, .. } = start_server(responses);
+    let TestClient { client, join, .. } = start_server(responses)?;
     let result: serde_json::Value = client
         .run_payload(&payload_for("RetryOp"), "RetryOp")
         .await
@@ -127,9 +131,15 @@ async fn run_payload_retries_missing_data() {
         "retry should return successful data"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 #[tokio::test]
-async fn run_payload_retries_on_5xx_then_succeeds() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn run_payload_retries_on_5xx_then_succeeds() -> Result<(), Box<dyn std::error::Error>> {
     let specs = vec![
         RespSpec {
             status: StatusCode::BAD_GATEWAY,
@@ -140,7 +150,7 @@ async fn run_payload_retries_on_5xx_then_succeeds() {
             body: serde_json::json!({"data": {"x": 1}}).to_string(),
         },
     ];
-    let TestClient { client, join, .. } = start_server_sequence(specs);
+    let TestClient { client, join, .. } = start_server_sequence(specs)?;
     let result: Value = client
         .run_payload(&payload_for("OkAfter"), "OkAfter")
         .await
@@ -151,9 +161,15 @@ async fn run_payload_retries_on_5xx_then_succeeds() {
         "retry should return successful data"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 #[tokio::test]
-async fn run_payload_retries_html_5xx_then_succeeds() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn run_payload_retries_html_5xx_then_succeeds() -> Result<(), Box<dyn std::error::Error>> {
     let script = vec![
         ScriptedResp {
             status: StatusCode::BAD_GATEWAY,
@@ -166,7 +182,7 @@ async fn run_payload_retries_html_5xx_then_succeeds() {
             content_type: "application/json; charset=utf-8",
         },
     ];
-    let (client, join, hits) = start_server_scripted(script);
+    let (client, join, hits) = start_server_scripted(script)?;
     let result: Value = client
         .run_payload(&payload_for("HtmlRetry"), "HtmlRetry")
         .await
@@ -178,6 +194,8 @@ async fn run_payload_retries_html_5xx_then_succeeds() {
     );
     assert!(hits.load(Ordering::SeqCst) >= 2, "expected at least 2 hits");
     join.shutdown().await;
+
+    Ok(())
 }
 // NOTE: the string-based `fetch_page` and its non-object-variables guard were
 // removed with the `run_query` surface; typed `Variables` structs are objects
@@ -192,9 +210,9 @@ async fn run_payload_retains_status_when_response_body_times_out() {
     let requests = Arc::new(AtomicUsize::new(0));
     let server_requests = Arc::clone(&requests);
     let (address, server_task) = serve_loopback(move |_request| {
-        let requests = Arc::clone(&server_requests);
+        let counter = Arc::clone(&server_requests);
         async move {
-            requests.fetch_add(1, Ordering::SeqCst);
+            counter.fetch_add(1, Ordering::SeqCst);
             let delayed = futures::stream::once(async {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 Ok::<_, Infallible>(Frame::data(Bytes::from_static(b"{}")))

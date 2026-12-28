@@ -31,7 +31,7 @@ fn graphql_key(harness: &Harness) -> String {
 
 /// Write a ledger that says `remaining` GraphQL points are left, before any
 /// watch starts.
-fn seed_ledger(harness: &Harness, remaining: u32) {
+fn seed_ledger(harness: &Harness, remaining: u32) -> std::io::Result<()> {
     let seeded = json!({
         "version": 1,
         "allowances": { graphql_key(harness): {
@@ -40,15 +40,12 @@ fn seed_ledger(harness: &Harness, remaining: u32) {
             "reset_at": "2099-01-01T00:00:00Z",
         } },
     });
-    let home = Dir::open_ambient_dir(harness.sandbox.home(), ambient_authority())
-        .expect("the sandbox has a home directory");
-    home.create_dir_all(STATE_DIRECTORY)
-        .expect("create the state directory");
+    let home = Dir::open_ambient_dir(harness.sandbox.home(), ambient_authority())?;
+    home.create_dir_all(STATE_DIRECTORY)?;
     home.write(
         format!("{STATE_DIRECTORY}/watch-ledger.json"),
         seeded.to_string(),
     )
-    .expect("seed the ledger");
 }
 
 /// Read the ledger the sandboxed processes share.
@@ -71,38 +68,41 @@ fn blocking(run: &WatchRun) -> Option<String> {
 }
 
 #[rstest]
-fn the_ledger_records_what_github_reported_and_no_secret(harness: Harness) {
+fn the_ledger_records_what_github_reported_and_no_secret(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
     harness.github.grant_graphql(4990);
 
-    let run = harness.watch(&["--json", "--timeout", "30s"]);
+    let run = harness.watch(&["--json", "--timeout", "30s"])?;
 
-    assert_eq!(run.code, 0, "an ample allowance does not hinder: {run:?}");
+    anyhow::ensure!(run.code == 0, "an ample allowance does not hinder: {run:?}");
     let text = ledger(&harness);
     let document: Value = serde_json::from_str(&text).expect("the ledger is JSON");
     let key = format!(
         "{}|6169914|{STUB_INSTALLATION_ID}|graphql",
         harness.github.origin().trim_start_matches("http://")
     );
-    assert_eq!(
-        document.pointer(&format!("/allowances/{key}/remaining")),
-        Some(&Value::from(4988)),
+    anyhow::ensure!(
+        document.pointer(&format!("/allowances/{key}/remaining")) == Some(&Value::from(4988)),
         "the read and its verification each spent a point: {text}"
     );
-    assert_eq!(
+    anyhow::ensure!(
         document
             .pointer(&format!("/allowances/{key}/leases"))
             .and_then(Value::as_array)
-            .map(Vec::len),
-        Some(0),
+            .map(Vec::len)
+            == Some(0),
         "a finished watch leaves nothing reserved: {text}"
     );
-    assert!(
+    anyhow::ensure!(
         !text.contains(STUB_TOKEN) && !text.contains("leynos") && !text.contains("example"),
         "the ledger names no credential and no repository: {text}"
     );
+    Ok(())
 }
 
 /// A watch that streams its records, running until it is stopped.
@@ -116,19 +116,18 @@ struct Streaming {
 impl Streaming {
     /// Start a watch of the pull request that reports as it goes. Its
     /// deadline is far away: the test stops it once it has seen enough.
-    fn start(harness: &Harness) -> Self {
+    fn start(harness: &Harness) -> std::io::Result<Self> {
         let mut child = harness
             .sandbox
             .command(&["watch", PR_URL, "--json", "--stream", "--timeout", "1m"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn()
-            .expect("start a watcher");
+            .spawn()?;
         let stdout = child.stdout.take().expect("the watcher's output is piped");
-        Self {
+        Ok(Self {
             child,
             records: BufReader::new(stdout).lines(),
-        }
+        })
     }
 
     /// Read records until the watch says the reserve refused it a read.
@@ -160,9 +159,12 @@ impl Drop for Streaming {
 }
 
 #[rstest]
-fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Harness) {
+fn concurrent_watches_together_spend_only_what_is_above_the_reserve(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
     /// Points above the default reserve of 1000.
     const SPENDABLE: usize = 5;
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -173,14 +175,16 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
     // needs a count, and a count comes only from a reply, so at least one
     // read was sent. The ledger may refuse a point early, because replies
     // settled out of order make it count low; it must never refuse late.
-    let mut watchers: Vec<Streaming> = (0..4).map(|_| Streaming::start(&harness)).collect();
+    let mut watchers: Vec<Streaming> = (0..4)
+        .map(|_| Streaming::start(&harness))
+        .collect::<std::io::Result<_>>()?;
     for watcher in &mut watchers {
         watcher.until_refused();
     }
     drop(watchers);
 
     let sent = harness.github.graphql_requests();
-    assert!(
+    anyhow::ensure!(
         (1..=SPENDABLE).contains(&sent),
         "together the processes spend only what is above the reserve: {sent} reads"
     );
@@ -192,44 +196,51 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
     let believed = document
         .pointer(&format!("/allowances/{}/remaining", graphql_key(&harness)))
         .and_then(Value::as_u64);
-    assert!(
-        believed.is_some_and(|believed| believed <= 1000),
+    anyhow::ensure!(
+        believed.is_some_and(|revision| revision <= 1000),
         "the ledger never offers more than the reserve that is left: {text}"
     );
+    Ok(())
 }
 
 /// The ledger is written before the watch starts, saying that only the
 /// reserve is left, so the first read the watch attempts is the one refused.
 #[rstest]
-fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
+fn a_watch_that_finds_only_the_reserve_left_sends_nothing(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
-    seed_ledger(&harness, 1000);
+    seed_ledger(&harness, 1000)?;
 
-    let mut watcher = Streaming::start(&harness);
+    let mut watcher = Streaming::start(&harness)?;
     watcher.until_refused();
     drop(watcher);
 
-    assert_eq!(
-        harness.github.graphql_requests(),
-        0,
+    anyhow::ensure!(
+        harness.github.graphql_requests() == 0,
         "a watch that finds only the reserve left sends no read"
     );
+    Ok(())
 }
 
 /// The interleaving is arranged, not hoped for: the stub leaves the first
 /// watch's read unanswered, so the one spendable point is promised to a read
 /// in flight for as long as the second watch needs to ask for it.
 #[rstest]
-fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
+fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
-    seed_ledger(&harness, 1001);
+    seed_ledger(&harness, 1001)?;
     harness.github.hold_graphql();
 
-    let first = Streaming::start(&harness);
+    let first = Streaming::start(&harness)?;
     // Wait on the stub, which says when the read has arrived; the bound
     // only ends a run in which the first watch never sends one.
     let is_out = (0..12_000).any(|_| {
@@ -239,16 +250,15 @@ fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
         }
         is_out
     });
-    assert!(is_out, "the first watch never sent its read");
-    let mut second = Streaming::start(&harness);
+    anyhow::ensure!(is_out, "the first watch never sent its read");
+    let mut second = Streaming::start(&harness)?;
     second.until_refused();
 
-    assert_eq!(
+    anyhow::ensure!(
         (
             harness.github.graphql_in_flight(),
             harness.github.graphql_requests()
-        ),
-        (1, 0),
+        ) == (1, 0),
         "the second process asks for nothing while the first one's read is out"
     );
     // The stub goes on holding a request whose client has given up, so the
@@ -260,41 +270,43 @@ fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
         .pointer(&format!("/allowances/{}/leases", graphql_key(&harness)))
         .and_then(Value::as_array)
         .map(Vec::len);
-    assert_eq!(
-        leases,
-        Some(1),
+    anyhow::ensure!(
+        leases == Some(1),
         "the point was refused because it is promised, not because it was spent: {text}"
     );
     drop((first, second));
+    Ok(())
 }
 
 #[rstest]
-fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: Harness) {
+fn a_pause_is_recorded_once_and_no_process_retries_into_it(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     harness.github.limit_next_graphql(60);
 
-    let first = harness.watch(&["--json", "--timeout", "3s"]);
-    let second = harness.watch(&["--json", "--timeout", "3s"]);
+    let first = harness.watch(&["--json", "--timeout", "3s"])?;
+    let second = harness.watch(&["--json", "--timeout", "3s"])?;
 
-    assert_eq!(
-        (first.code, second.code),
-        (8, 8),
+    anyhow::ensure!(
+        (first.code, second.code) == (8, 8),
         "neither watch can conclude: {first:?} {second:?}"
     );
-    assert_eq!(
-        (blocking(&first), blocking(&second)),
-        (
-            Some("rate_limit_cooldown".to_owned()),
-            Some("rate_limit_cooldown".to_owned())
-        ),
+    anyhow::ensure!(
+        (blocking(&first), blocking(&second))
+            == (
+                Some("rate_limit_cooldown".to_owned()),
+                Some("rate_limit_cooldown".to_owned())
+            ),
         "both watches name the pause"
     );
-    assert_eq!(
-        harness.github.graphql_requests(),
-        1,
+    anyhow::ensure!(
+        harness.github.graphql_requests() == 1,
         "the refused request is the only one sent in the pause: {:?}",
         harness.github.requests()
     );
+    Ok(())
 }

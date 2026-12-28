@@ -30,30 +30,27 @@ fn parse_diff_lines<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    let mut parsed = Vec::new();
-    for l in lines {
-        if l.starts_with('+') {
-            parsed.push((None, new_line, l.to_owned()));
-            if let Some(ref mut n) = new_line {
-                *n += 1;
+    // Both sides advance independently; a diff marker consumes no file line.
+    let advance = |position: &mut Option<i32>| {
+        let current = *position;
+        *position = current.and_then(|line| line.checked_add(1));
+        current
+    };
+    lines
+        .map(|line| match line.as_bytes().first() {
+            Some(b'\\') => (None, None, line.to_owned()),
+            Some(b'+') => (None, advance(&mut new_line), line.to_owned()),
+            Some(b'-') => (advance(&mut old_line), None, line.to_owned()),
+            _ => {
+                let text = line.strip_prefix(' ').unwrap_or(line);
+                (
+                    advance(&mut old_line),
+                    advance(&mut new_line),
+                    format!(" {text}"),
+                )
             }
-        } else if l.starts_with('-') {
-            parsed.push((old_line, None, l.to_owned()));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-        } else {
-            let text = l.strip_prefix(' ').unwrap_or(l);
-            parsed.push((old_line, new_line, format!(" {text}")));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-            if let Some(ref mut n) = new_line {
-                *n += 1;
-            }
-        }
-    }
-    parsed
+        })
+        .collect()
 }
 
 /// Format a line number for the fixed-width diff gutter.
@@ -161,6 +158,49 @@ mod tests {
     use std::fmt::Write;
 
     #[test]
+    fn missing_newline_marker_does_not_advance_file_coordinates() {
+        let lines = parse_diff_lines(
+            ["-old", r"\ No newline at end of file", " context"].into_iter(),
+            Some(7),
+            Some(9),
+        );
+        assert_eq!(
+            lines.len(),
+            3,
+            "the marker must remain a separate display row"
+        );
+        assert_eq!(
+            lines
+                .get(1)
+                .map(|(old, new, text)| (*old, *new, text.as_str())),
+            Some((None, None, r"\ No newline at end of file")),
+            "the marker must have no file coordinate"
+        );
+        assert_eq!(
+            lines
+                .get(2)
+                .map(|(old, new, text)| (*old, *new, text.as_str())),
+            Some((Some(8), Some(9), " context")),
+            "the context line must retain both coordinates after the marker"
+        );
+    }
+
+    #[test]
+    fn exhausted_diff_coordinates_do_not_wrap() {
+        let lines = parse_diff_lines(
+            [" context", " context"].into_iter(),
+            Some(i32::MAX),
+            Some(i32::MAX),
+        );
+        let coordinates: Vec<_> = lines.iter().map(|(old, new, _)| (*old, *new)).collect();
+        assert_eq!(
+            coordinates,
+            [(Some(i32::MAX), Some(i32::MAX)), (None, None)],
+            "advancing either exhausted coordinate must yield None"
+        );
+    }
+
+    #[test]
     fn format_comment_diff_sample() {
         let data = include_str!("../tests/fixtures/review_comment.json");
         let comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
@@ -178,7 +218,7 @@ mod tests {
     fn an_unavailable_hunk_pattern_leaves_the_gutter_blank() {
         let comment = ReviewComment {
             body: String::new(),
-            diff_hunk: "@@ -3,2 +5,2 @@\n-old\n+new".to_string(),
+            diff_hunk: "@@ -3,2 +5,2 @@\n-old\n+new".to_owned(),
             original_position: None,
             position: None,
             path: String::new(),
@@ -208,24 +248,30 @@ mod tests {
         assert_eq!(&caps["new"], "2");
         assert!(caps.name("new_count").is_none());
 
-        let caps = hunk_captures("@@ -3,4 +5 @@").expect("regex");
-        assert_eq!(&caps["old"], "3");
-        assert_eq!(caps.name("old_count").expect("old count").as_str(), "4");
-        assert_eq!(&caps["new"], "5");
-        assert!(caps.name("new_count").is_none());
+        let old_range = hunk_captures("@@ -3,4 +5 @@").expect("regex");
+        assert_eq!(&old_range["old"], "3");
+        assert_eq!(
+            old_range.name("old_count").expect("old count").as_str(),
+            "4"
+        );
+        assert_eq!(&old_range["new"], "5");
+        assert!(old_range.name("new_count").is_none());
 
-        let caps = hunk_captures("@@ -7 +8,2 @@").expect("regex");
-        assert_eq!(&caps["old"], "7");
-        assert!(caps.name("old_count").is_none());
-        assert_eq!(&caps["new"], "8");
-        assert_eq!(caps.name("new_count").expect("new count").as_str(), "2");
+        let new_range = hunk_captures("@@ -7 +8,2 @@").expect("regex");
+        assert_eq!(&new_range["old"], "7");
+        assert!(new_range.name("old_count").is_none());
+        assert_eq!(&new_range["new"], "8");
+        assert_eq!(
+            new_range.name("new_count").expect("new count").as_str(),
+            "2"
+        );
     }
 
     #[test]
     fn format_comment_diff_invalid_header() {
         let comment = ReviewComment {
             body: String::new(),
-            diff_hunk: "not a hunk\n-line1\n+line1".to_string(),
+            diff_hunk: "not a hunk\n-line1\n+line1".to_owned(),
             original_position: None,
             position: None,
             path: String::new(),

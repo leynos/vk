@@ -153,8 +153,8 @@ impl Recovery {
                 }
                 let pause = clock.jitter(self.backoff / 2, self.backoff);
                 self.backoff = (self.backoff * 2).min(MAX_BACKOFF);
-                let pause = pause.max(after.unwrap_or_default());
-                (StreamSignal::Detached(loss), Next::Pause(pause))
+                let retry_pause = pause.max(after.unwrap_or_default());
+                (StreamSignal::Detached(loss), Next::Pause(retry_pause))
             }
         }
     }

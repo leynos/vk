@@ -117,7 +117,7 @@ impl GraphQLAttemptOutcome {
 }
 
 /// Classify every possible status value into a fixed label set.
-pub(crate) fn status_class(status: u16) -> &'static str {
+pub(crate) const fn status_class(status: u16) -> &'static str {
     match status {
         100..=199 => "1xx",
         200..=299 => "2xx",
@@ -130,14 +130,14 @@ pub(crate) fn status_class(status: u16) -> &'static str {
 
 /// Record the current attempt with its duration and bounded labels.
 pub(super) fn record_transport_attempt(started_at: Instant, outcome: GraphQLAttemptOutcome) {
-    let (outcome, status_class, failure_category) = outcome.labels();
-    Span::current().record("outcome", outcome);
+    let (outcome_label, status_class, failure_category) = outcome.labels();
+    Span::current().record("outcome", outcome_label);
     Span::current().record("status_class", status_class);
     Span::current().record("failure_category", failure_category);
     counter!(
         description: "Count GraphQL HTTP transport attempts by bounded outcome.",
         REQUEST_COUNT,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -146,7 +146,7 @@ pub(super) fn record_transport_attempt(started_at: Instant, outcome: GraphQLAtte
         description: "Measure elapsed seconds for GraphQL HTTP transport attempts.",
         unit: Unit::Seconds,
         REQUEST_DURATION,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -217,8 +217,8 @@ mod tests {
                 GraphQLAttemptOutcome::BodyLimitFailure { status },
             ];
             for outcome in outcomes {
-                let (outcome, status_class, failure_category) = outcome.labels();
-                prop_assert!(matches!(outcome, "success" | "failure"));
+                let (outcome_label, status_class, failure_category) = outcome.labels();
+                prop_assert!(matches!(outcome_label, "success" | "failure"));
                 prop_assert!(matches!(status_class, "none" | "1xx" | "2xx" | "3xx" | "4xx" | "5xx" | "other"));
                 prop_assert!(matches!(failure_category, "none" | "http_status" | "timeout" | "transport" | "body_read" | "body_limit"));
             }

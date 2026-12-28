@@ -8,12 +8,8 @@ use serde_json::{Value, json};
 #[case("listing full", 20, 0)]
 #[case("listing overflow", 20, 5)]
 #[case("listing null body", 1, 5)]
-fn complete_listings_only(
-    #[case] case: &str,
-    #[case] pages: usize,
-    #[case] exit: i32,
-) -> std::io::Result<()> {
-    let result = sandbox::run(case, "issuecomment-4002", true)?;
+fn complete_listings_only(#[case] case: &str, #[case] pages: usize, #[case] exit: i32) {
+    let result = sandbox::run(case, "issuecomment-4002", true).expect("prepare the test fixture");
     assert_eq!(
         result.code, exit,
         "unexpected status for {case}: {}",
@@ -49,16 +45,16 @@ fn complete_listings_only(
             "an incomplete search must stop dispatch"
         );
     }
-    Ok(())
 }
 
 #[rstest]
 #[case("ACME/widgets/pull/123#issuecomment-6001", true)]
 #[case("acme/widgets/pull/124#issuecomment-6001", false)]
 #[case("acme/widgets/pull/123#issuecomment-6002", false)]
-fn recovery_link_matches_the_write(#[case] path: &str, #[case] valid: bool) -> std::io::Result<()> {
+fn recovery_link_matches_the_write(#[case] path: &str, #[case] valid: bool) {
     let url = format!("https://github.com/{path}");
-    let result = sandbox::run(&format!("recovery {url}"), "issuecomment-4002", false)?;
+    let result = sandbox::run(&format!("recovery {url}"), "issuecomment-4002", false)
+        .expect("prepare the test fixture");
     assert_eq!(result.code, 5, "a malformed 201 is unverified");
     assert_eq!(
         result.document.get("write_state"),
@@ -70,12 +66,12 @@ fn recovery_link_matches_the_write(#[case] path: &str, #[case] valid: bool) -> s
         valid.then_some(url.as_str()),
         "only show a link tied to this write"
     );
-    Ok(())
 }
 
 #[test]
-fn oversized_request_timeout_fails_before_network_access() -> std::io::Result<()> {
-    let result = sandbox::run("overflowing timeout", "issuecomment-4002", false)?;
+fn oversized_request_timeout_fails_before_network_access() {
+    let result = sandbox::run("overflowing timeout", "issuecomment-4002", false)
+        .expect("prepare the test fixture");
     assert_eq!(result.code, 2, "overflow is a usage failure");
     assert_eq!(
         result.document.get("code"),
@@ -86,5 +82,4 @@ fn oversized_request_timeout_fails_before_network_access() -> std::io::Result<()
         result.record.routes.is_empty(),
         "reject overflow before any request"
     );
-    Ok(())
 }

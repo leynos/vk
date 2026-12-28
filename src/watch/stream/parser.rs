@@ -107,17 +107,17 @@ impl Parser {
         if bytes.is_empty() {
             return self.dispatch();
         }
-        let line = String::from_utf8_lossy(bytes);
-        let (name, value) = line.split_once(':').unwrap_or((&line, ""));
-        let value = value.strip_prefix(' ').unwrap_or(value);
+        let decoded_line = String::from_utf8_lossy(bytes);
+        let (name, value) = decoded_line.split_once(':').unwrap_or((&decoded_line, ""));
+        let stripped_value = value.strip_prefix(' ').unwrap_or(value);
         match name {
             "" => return Some(Item::Comment),
-            "event" => value.clone_into(&mut self.event),
+            "event" => stripped_value.clone_into(&mut self.event),
             "data" => {
                 if self.has_data {
                     self.data.push('\n');
                 }
-                self.data.push_str(value);
+                self.data.push_str(stripped_value);
                 self.has_data = true;
             }
             // `id` and `retry` are not used: the stream has no replay, and

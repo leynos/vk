@@ -125,7 +125,12 @@ fn review_node(body: &str, state: &str, submitted_at: &str, login: &str) -> serd
 /// the `APPROVED` on page 2. This pins that `fetch_reviews` walks every page
 /// and that the collation sees the later page.
 #[tokio::test]
-async fn fetches_every_page_before_collating_latest_reviews() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn fetches_every_page_before_collating_latest_reviews()
+-> Result<(), Box<dyn std::error::Error>> {
     let first_page = page_body(
         &serde_json::json!([review_node(
             "Superseded",
@@ -152,7 +157,7 @@ async fn fetches_every_page_before_collating_latest_reviews() {
         join,
         requests,
         ..
-    } = start_server(vec![first_page, second_page]);
+    } = start_server(vec![first_page, second_page])?;
 
     let reviews = fetch_reviews(
         &client,
@@ -177,9 +182,9 @@ async fn fetches_every_page_before_collating_latest_reviews() {
     // cursor. The guard is scoped to this block so it is released before the
     // await below.
     let second_cursor = {
-        let requests = requests.lock().expect("lock requests");
-        assert_eq!(requests.len(), 2, "both pages must be requested");
-        requests
+        let captured_requests = requests.lock().expect("lock requests");
+        assert_eq!(captured_requests.len(), 2, "both pages must be requested");
+        captured_requests
             .get(1)
             .and_then(|request| request.pointer("/variables/cursor").cloned())
     };
@@ -190,6 +195,8 @@ async fn fetches_every_page_before_collating_latest_reviews() {
     );
 
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
@@ -210,7 +217,11 @@ async fn rejects_out_of_range_number() {
 }
 
 #[tokio::test]
-async fn accepts_max_i32_number() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn accepts_max_i32_number() -> Result<(), Box<dyn std::error::Error>> {
     // Minimal valid response with no reviews.
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviews": {
@@ -224,7 +235,7 @@ async fn accepts_max_i32_number() {
         join,
         requests,
         ..
-    } = start_server(vec![body]);
+    } = start_server(vec![body])?;
     let reviews = fetch_reviews(
         &client,
         &RepoInfo {
@@ -240,8 +251,8 @@ async fn accepts_max_i32_number() {
         "an empty reviews page must yield no reviews, got {reviews:?}"
     );
     {
-        let requests = requests.lock().expect("lock requests");
-        let request = requests.first().expect("one request");
+        let recorded_requests = requests.lock().expect("lock requests");
+        let request = recorded_requests.first().expect("one request");
         assert_eq!(
             request.get("operationName"),
             Some(&serde_json::json!("ReviewsQuery")),
@@ -269,12 +280,18 @@ async fn accepts_max_i32_number() {
         );
     }
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
-async fn deserializes_null_submitted_at() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn deserializes_null_submitted_at() -> Result<(), Box<dyn std::error::Error>> {
     let body = include_str!("../../tests/fixtures/reviews_null_date.json");
-    let TestClient { client, join, .. } = start_server(vec![body.to_string()]);
+    let TestClient { client, join, .. } = start_server(vec![body.to_owned()])?;
     let reviews = fetch_reviews(
         &client,
         &RepoInfo {
@@ -299,6 +316,8 @@ async fn deserializes_null_submitted_at() {
         "the submitted review's timestamp must deserialise, got {reviews:?}"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[test]
@@ -334,16 +353,16 @@ fn latest_reviews_prefers_timestamp_over_none() {
         "the timestamped review must win when it comes first, got {latest:?}"
     );
 
-    let latest = latest_reviews(vec![without_ts, with_ts]);
+    let selected_reviews = latest_reviews(vec![without_ts, with_ts]);
     assert_eq!(
-        latest.len(),
+        selected_reviews.len(),
         1,
-        "one review per author must survive, got {latest:?}"
+        "one review per author must survive, got {selected_reviews:?}"
     );
     assert_eq!(
-        latest.first().expect("one review").submitted_at,
+        selected_reviews.first().expect("one review").submitted_at,
         Some(ts),
-        "the timestamped review must win when it comes last, got {latest:?}"
+        "the timestamped review must win when it comes last, got {selected_reviews:?}"
     );
 }
 

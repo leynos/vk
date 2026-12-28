@@ -29,7 +29,7 @@ pub(super) fn snippet(text: &str, max: usize) -> String {
         return String::new();
     }
     if text.chars().count() <= max {
-        text.to_string()
+        text.to_owned()
     } else {
         let mut out = text.chars().take(max).collect::<String>();
         out.push_str("...");
@@ -132,7 +132,7 @@ pub(super) fn build_headers(token: &Token) -> Result<HeaderMap, VkError> {
             format!("Bearer {}", token.as_str())
                 .parse()
                 .map_err(|e| VkError::RequestContext {
-                    context: "parse Authorization header".to_string().boxed(),
+                    context: "parse Authorization header".to_owned().boxed(),
                     source: Box::new(e),
                 })?;
         headers.insert(AUTHORIZATION, value);
@@ -200,10 +200,10 @@ mod tests {
     fn handle_graphql_errors_joins_messages() {
         let err = handle_graphql_errors(vec![
             GraphQLError {
-                message: "one".to_string(),
+                message: "one".to_owned(),
             },
             GraphQLError {
-                message: "two".to_string(),
+                message: "two".to_owned(),
             },
         ]);
         assert_eq!(err.to_string(), "API errors: one, two");

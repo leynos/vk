@@ -15,7 +15,7 @@ pub(super) fn repo() -> RepoInfo {
 }
 
 #[fixture]
-async fn missing_nodes_client() -> TestClient {
+async fn missing_nodes_client() -> Result<TestClient, Box<dyn std::error::Error>> {
     let body = serde_json::json!({
         "data": {
             "repository": {
@@ -45,7 +45,7 @@ pub(super) fn comment(body: &str) -> serde_json::Value {
 }
 
 #[fixture]
-pub(super) async fn pagination_client() -> TestClient {
+pub(super) async fn pagination_client() -> Result<TestClient, Box<dyn std::error::Error>> {
     let first: Vec<_> = (0..100).map(|i| comment(&format!("c{i}"))).collect();
     let thread_body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
@@ -69,19 +69,10 @@ pub(super) async fn pagination_client() -> TestClient {
     start_server(vec![thread_body, comment_body])
 }
 
-#[expect(
-    clippy::unused_async,
-    reason = "fixture remains async for symmetry with other variants"
-)]
-#[allow(
-    unfulfilled_lint_expectations,
-    reason = "clippy::unused_async may not trigger in all toolchains"
-)]
 #[fixture]
-async fn path_variant_client(
+fn path_variant_client(
     #[default(serde_json::Value::Null)] path_value: serde_json::Value,
-) -> TestClient {
-    // Intentionally async: other variants await I/O.
+) -> Result<TestClient, Box<dyn std::error::Error>> {
     let body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {
             "nodes": [{
@@ -109,9 +100,9 @@ async fn path_variant_client(
 #[tokio::test]
 async fn missing_nodes_are_treated_as_empty(
     repo: RepoInfo,
-    #[future] missing_nodes_client: TestClient,
-) {
-    let TestClient { client, join, .. } = missing_nodes_client.await;
+    #[future] missing_nodes_client: Result<TestClient, Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let TestClient { client, join, .. } = missing_nodes_client.await?;
     let result =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await;
@@ -120,6 +111,8 @@ async fn missing_nodes_are_treated_as_empty(
         "missing nodes are treated as empty"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[rstest]
@@ -216,11 +209,12 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 async fn comment_path_validation_error(
     repo: RepoInfo,
     #[case] path_value: &str,
-    #[future]
-    #[with(serde_json::Value::String(path_value.to_string()))]
-    path_variant_client: TestClient,
-) {
-    let TestClient { client, join, .. } = path_variant_client.await;
+    #[with(serde_json::Value::String(path_value.to_owned()))] path_variant_client: Result<
+        TestClient,
+        Box<dyn std::error::Error>,
+    >,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let TestClient { client, join, .. } = path_variant_client?;
     let err =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -233,17 +227,20 @@ async fn comment_path_validation_error(
         other => panic!("unexpected error: {other}"),
     }
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
 async fn null_comment_path_is_error(
     repo: RepoInfo,
-    #[future]
-    #[with(serde_json::Value::Null)]
-    path_variant_client: TestClient,
-) {
-    let TestClient { client, join, .. } = path_variant_client.await;
+    #[with(serde_json::Value::Null)] path_variant_client: Result<
+        TestClient,
+        Box<dyn std::error::Error>,
+    >,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let TestClient { client, join, .. } = path_variant_client?;
     let err =
         fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
             .await
@@ -260,6 +257,8 @@ async fn null_comment_path_is_error(
     assert!(message.contains("comments.nodes[0].path"), "{message}");
     assert!(snippet.contains("reviewThreads"), "{snippet}");
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[test]
@@ -362,14 +361,12 @@ fn filter_functions_exclude_matching_threads<F, S, G>(
     S: Fn(&mut ReviewThread, bool),
     G: Fn(&ReviewThread) -> bool,
 {
-    let mut threads = vec![ReviewThread::default(), ReviewThread::default()];
-    let [first, second] = &mut threads[..] else {
-        unreachable!()
-    };
+    let mut threads = [ReviewThread::default(), ReviewThread::default()];
+    let [first, second] = &mut threads;
     set_field(first, true);
     set_field(second, false);
 
-    let filtered = filter_fn(threads);
+    let filtered = filter_fn(Vec::from(threads));
     assert_eq!(
         filtered.len(),
         1,

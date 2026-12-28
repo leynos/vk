@@ -162,20 +162,29 @@ async fn resolve_flows_reply(
     #[case] expected: &'static [&'static str],
 ) {
     let (calls, stdout, stderr, status) = run_reply_flow(rest_status, "").await;
-    let stdout = String::from_utf8_lossy(&stdout);
-    let stderr = String::from_utf8_lossy(&stderr);
+    let stdout_text = String::from_utf8_lossy(&stdout);
+    let stderr_text = String::from_utf8(stderr).expect("resolve stderr must be UTF-8");
     let code = rest_status.as_u16().to_string();
-    assert!(stdout.trim().is_empty(), "unexpected stdout: {stdout}");
+    assert!(
+        stdout_text.trim().is_empty(),
+        "unexpected stdout: {stdout_text}"
+    );
     if should_succeed {
-        assert!(status.success(), "status: {status:?}, stderr: {stderr}");
-        assert!(stderr.trim().is_empty(), "unexpected stderr: {stderr}");
+        assert!(
+            status.success(),
+            "status: {status:?}, stderr: {stderr_text}"
+        );
+        assert!(
+            stderr_text.trim().is_empty(),
+            "unexpected stderr: {stderr_text}"
+        );
     } else {
         assert!(!status.success(), "expected failure; got success");
         assert!(
             predicate::str::contains("replies")
                 .and(predicate::str::contains(code.as_str()))
-                .eval(&stderr),
-            "stderr: {stderr}"
+                .eval(&stderr_text),
+            "stderr: {stderr_text}"
         );
     }
     assert_eq!(calls.as_slice(), expected, "resolve flows reply");

@@ -139,11 +139,11 @@ pub(crate) fn fork_fallback_fault(job: &Job) -> Option<String> {
             job.coordinate()
         ));
     }
-    let arms: BTreeSet<&str> = arms.iter().map(String::as_str).collect();
+    let arm_names: BTreeSet<&str> = arms.iter().map(String::as_str).collect();
     let expected = BTreeSet::from(["ubuntu-latest", UBICLOUD_LABEL]);
-    (arms != expected).then(|| {
+    (arm_names != expected).then(|| {
         format!(
-            "{} evaluates to {arms:?} rather than {expected:?}",
+            "{} evaluates to {arm_names:?} rather than {expected:?}",
             job.coordinate()
         )
     })
@@ -217,6 +217,10 @@ pub(crate) fn trunk_faults(workflows: &[Workflow]) -> (usize, Vec<String>) {
     (trunk.len(), faults)
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn every_pull_request_lane_falls_back_for_a_fork(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -240,6 +244,10 @@ fn every_pull_request_lane_falls_back_for_a_fork(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn no_runner_selection_carries_an_embedded_line_break(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -259,6 +267,10 @@ fn no_runner_selection_carries_an_embedded_line_break(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn every_paid_lane_declares_a_bounded_ceiling(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -277,6 +289,10 @@ fn every_paid_lane_declares_a_bounded_ceiling(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn every_trunk_and_tag_lane_runs_on_the_paid_runner(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -299,6 +315,10 @@ fn every_trunk_and_tag_lane_runs_on_the_paid_runner(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn api_bound_lanes_stay_on_hosted_runners(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -318,6 +338,10 @@ fn api_bound_lanes_stay_on_hosted_runners(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn every_label_in_use_is_registered_and_every_registration_is_in_use(
     repository: Result<Vec<Workflow>, WorkflowError>,
@@ -341,6 +365,10 @@ fn every_label_in_use_is_registered_and_every_registration_is_in_use(
     Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 #[rstest]
 fn no_required_context_interpolates_its_runner(
     repository: Result<Vec<Workflow>, WorkflowError>,

@@ -42,43 +42,43 @@ fn a_followed_head_change_discards_the_candidate_and_starts_again() {
     );
 
     // The read that would have confirmed the old head finds a new one.
-    let effects = state.step(Input::Snapshot {
+    let result_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: passing(OTHER_HEAD),
     });
 
     assert!(
-        finished(&effects).is_none(),
-        "a pass on the old head must not be published for the new one: {effects:?}"
+        finished(&result_effects).is_none(),
+        "a pass on the old head must not be published for the new one: {result_effects:?}"
     );
     assert!(
-        effects.contains(&head_moved()),
-        "the move is reported: {effects:?}"
+        result_effects.contains(&head_moved()),
+        "the move is reported: {result_effects:?}"
     );
     assert!(
-        !effects
+        !result_effects
             .iter()
             .any(|effect| matches!(effect, Effect::Report(Progress::Pinned { .. }))),
-        "a move is not announced as a first pin: {effects:?}"
+        "a move is not announced as a first pin: {result_effects:?}"
     );
-    let (ticket, purpose) = fetched(&effects);
+    let (verify_ticket, verify_purpose) = fetched(&result_effects);
     assert_eq!(
-        purpose,
+        verify_purpose,
         Purpose::Verification,
         "the new head's own evidence proposes a candidate"
     );
 
-    let effects = state.step(Input::Snapshot {
-        ticket,
+    let verification_effects = state.step(Input::Snapshot {
+        ticket: verify_ticket,
         snapshot: passing(OTHER_HEAD),
     });
     assert!(
         matches!(
-            finished(&effects),
+            finished(&verification_effects),
             Some(Outcome::Completed { verdict: Verdict::Satisfied, snapshot })
                 if snapshot.head_sha == OTHER_HEAD
         ),
-        "the verdict is for the head now observed: {effects:?}"
+        "the verdict is for the head now observed: {verification_effects:?}"
     );
 }
 
@@ -87,19 +87,19 @@ fn a_followed_head_with_running_checks_keeps_waiting() {
     let (mut state, effects) = started_under(HeadPolicy::Follow, passing(HEAD));
     let (ticket, _) = fetched(&effects);
 
-    let effects = state.step(Input::Snapshot {
+    let read_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(OTHER_HEAD, &[CheckState::Pending]),
     });
 
     assert!(
-        effects.contains(&head_moved()),
-        "the move is reported: {effects:?}"
+        read_effects.contains(&head_moved()),
+        "the move is reported: {read_effects:?}"
     );
     assert_eq!(
-        effects.last(),
+        read_effects.last(),
         Some(&Effect::Wait(Cadence::Routine)),
-        "the new head's checks are awaited: {effects:?}"
+        "the new head's checks are awaited: {read_effects:?}"
     );
 }
 
@@ -109,16 +109,16 @@ fn a_followed_head_reports_its_counts_afresh() {
     let (ticket, _) = fetched(&effects);
 
     // Same tally as before, but for a different commit.
-    let effects = state.step(Input::Snapshot {
+    let next_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: passing(OTHER_HEAD),
     });
 
     assert!(
-        effects
+        next_effects
             .iter()
             .any(|effect| matches!(effect, Effect::Report(Progress::Checks { .. }))),
-        "a tally for a new head is news even when the numbers match: {effects:?}"
+        "a tally for a new head is news even when the numbers match: {next_effects:?}"
     );
 }
 
@@ -135,12 +135,12 @@ fn a_later_read_reports_which_checks_changed() {
     );
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
 
-    let effects = state.step(Input::Snapshot {
+    let result_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: snapshot(HEAD, &[CheckState::Pending, CheckState::Failure]),
     });
 
-    let changed: Vec<&str> = effects
+    let changed: Vec<&str> = result_effects
         .iter()
         .filter_map(|effect| match effect {
             Effect::Report(Progress::Checks { changes, .. }) => Some(changes),
@@ -205,34 +205,34 @@ fn a_change_of_subject_during_verification_is_not_published(#[case] changed: Sna
     let (mut state, effects) = started_under(HeadPolicy::Pin(None), first);
     let (ticket, _) = fetched(&effects);
 
-    let effects = state.step(Input::Snapshot {
+    let snapshot_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: changed.clone(),
     });
 
     assert!(
-        finished(&effects).is_none(),
-        "a verdict must not straddle a change of base or of evidence: {effects:?}"
+        finished(&snapshot_effects).is_none(),
+        "a verdict must not straddle a change of base or of evidence: {snapshot_effects:?}"
     );
-    let (ticket, purpose) = fetched(&effects);
+    let (next_ticket, purpose) = fetched(&snapshot_effects);
     assert_eq!(
         purpose,
         Purpose::Verification,
         "the new subject is confirmed by a read of its own"
     );
 
-    let effects = state.step(Input::Snapshot {
-        ticket,
+    let result_effects = state.step(Input::Snapshot {
+        ticket: next_ticket,
         snapshot: changed,
     });
     assert!(
         matches!(
-            finished(&effects),
+            finished(&result_effects),
             Some(Outcome::Completed {
                 verdict: Verdict::Satisfied,
                 ..
             })
         ),
-        "two agreeing reads of one subject publish: {effects:?}"
+        "two agreeing reads of one subject publish: {result_effects:?}"
     );
 }

@@ -65,14 +65,16 @@ enum Expected {
     },
 })]
 #[tokio::test]
-async fn run_payload_reports_details(#[case] case: TestCase) {
+async fn run_payload_reports_details(
+    #[case] case: TestCase,
+) -> Result<(), Box<dyn std::error::Error>> {
     let TestCase {
         responses,
         status,
         operation,
         expected,
     } = case;
-    let TestClient { client, join, .. } = start_server_with_status(responses, status);
+    let TestClient { client, join, .. } = start_server_with_status(responses, status)?;
     let operation_name = operation
         .split_whitespace()
         .nth(1)
@@ -111,4 +113,6 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
         },
     }
     join.shutdown().await;
+
+    Ok(())
 }

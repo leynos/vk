@@ -69,10 +69,10 @@ impl GraphQLClient {
         token: impl Into<Token>,
         transcript: Option<std::path::PathBuf>,
     ) -> Result<Self, VkError> {
-        let token = token.into();
+        let actual_token = token.into();
         let endpoint = environment::var("GITHUB_GRAPHQL_URL")
             .map_or_else(|_| Endpoint::default(), Endpoint::new);
-        Self::with_endpoint_retry(token, endpoint, transcript, RetryConfig::default())
+        Self::with_endpoint_retry(actual_token, endpoint, transcript, RetryConfig::default())
     }
 
     /// Create a client targeting a custom API endpoint.
@@ -104,21 +104,21 @@ impl GraphQLClient {
         transcript: Option<std::path::PathBuf>,
         retry: RetryConfig,
     ) -> Result<Self, VkError> {
-        let token = token.into();
-        let endpoint = endpoint.into();
-        let transcript = transcript
+        let typed_token = token.into();
+        let typed_endpoint = endpoint.into();
+        let transcript_writer = transcript
             .map(|p| {
                 crate::fs_access::create_file(&p)
                     .map(|file| Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(file))))
             })
             .transpose()
             .map_err(|e| VkError::Io(Box::new(e)))?;
-        let headers = build_headers(&token)?;
+        let headers = build_headers(&typed_token)?;
         Ok(Self {
             transport: Transport::new()?,
             headers,
-            endpoint,
-            transcript,
+            endpoint: typed_endpoint,
+            transcript: transcript_writer,
             retry,
         })
     }
@@ -179,22 +179,23 @@ impl GraphQLClient {
     {
         let body = &resp.body;
         let status = resp.status;
-        let resp: GraphQLResponse<serde_json::Value> = serde_json::from_str(body).map_err(|e| {
-            let snippet = snippet(body, BODY_SNIPPET_LEN);
-            VkError::BadResponseSerde {
-                status,
-                message: e.to_string().boxed(),
-                snippet: snippet.boxed(),
-            }
-        })?;
-        if let Some(errs) = resp.errors {
+        let decoded_response: GraphQLResponse<serde_json::Value> = serde_json::from_str(body)
+            .map_err(|e| {
+                let snippet = snippet(body, BODY_SNIPPET_LEN);
+                VkError::BadResponseSerde {
+                    status,
+                    message: e.to_string().boxed(),
+                    snippet: snippet.boxed(),
+                }
+            })?;
+        if let Some(errs) = decoded_response.errors {
             return Err(handle_graphql_errors(errs));
         }
-        let Some(value) = resp.data else {
+        let Some(value) = decoded_response.data else {
             let body_snippet = snippet(body, BODY_SNIPPET_LEN);
             return Err(VkError::EmptyResponse {
                 status,
-                operation: operation.to_string().boxed(),
+                operation: operation.to_owned().boxed(),
                 snippet: body_snippet.boxed(),
             });
         };
@@ -203,9 +204,9 @@ impl GraphQLClient {
             Err(e) => {
                 let snippet = match serde_json::to_string_pretty(&value) {
                     Ok(json) => snippet(&json, VALUE_SNIPPET_LEN),
-                    Err(e) => {
-                        warn!("Failed to serialize error snippet: {e}");
-                        "<failed to serialize error snippet>".to_string()
+                    Err(error) => {
+                        warn!("Failed to serialize error snippet: {error}");
+                        "<failed to serialize error snippet>".to_owned()
                     }
                 };
                 let path = e.path().to_string();
@@ -323,7 +324,7 @@ impl GraphQLClient {
         T: DeserializeOwned,
     {
         let body = Q::build_query(variables);
-        let operation = body.operation_name.to_string();
+        let operation = body.operation_name.to_owned();
         let payload = serde_json::to_value(&body).map_err(|e| {
             VkError::BadResponse(format!("serializing {operation} variables: {e}").boxed())
         })?;

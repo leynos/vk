@@ -184,7 +184,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
     ///
     /// Only a pull request has one. A run is always polled, and asking for
     /// a stream on one is refused before the session starts.
-    fn stream_policy(&self) -> StreamPolicy {
+    const fn stream_policy(&self) -> StreamPolicy {
         match (&self.plan.target, self.plan.transport) {
             (Target::Run(_), _) | (_, TransportPolicy::Poll) => StreamPolicy::Off,
             (Target::PullRequest(_), TransportPolicy::Auto) => StreamPolicy::Preferred,
@@ -275,11 +275,11 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
                     is_required: self.plan.is_required_selection,
                 };
                 let document = ResultDocument::new(verdict, snapshot, &provenance);
-                let document = match sequence {
-                    Some(sequence) => document.in_stream(sequence),
+                let framed_document = match sequence {
+                    Some(frame_number) => document.in_stream(frame_number),
                     None => document,
                 };
-                serde_json::to_writer(&mut *stdout, &document)?;
+                serde_json::to_writer(&mut *stdout, &framed_document)?;
                 stdout.write_all(b"\n")?;
                 stdout.flush()
             }
@@ -368,5 +368,5 @@ fn undelivered(error: &io::Error) -> Diagnostic {
 mod starting;
 
 #[cfg(test)]
-#[path = "session_tests.rs"]
+#[path = "../session_tests.rs"]
 mod tests;

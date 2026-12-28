@@ -41,7 +41,10 @@ fn without_timestamps(records: &[Value]) -> String {
 }
 
 #[rstest]
-fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
+fn a_stream_reports_progress_and_ends_with_the_result(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -49,11 +52,11 @@ fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
 
-    let run = harness.watch(&["--json", "--stream", "--timeout", "30s"]);
+    let run = harness.watch(&["--json", "--stream", "--timeout", "30s"])?;
 
-    assert_eq!(run.code, 0, "a satisfied verdict exits with 0: {run:?}");
-    assert_eq!(
-        run.stderr, "",
+    anyhow::ensure!(run.code == 0, "a satisfied verdict exits with 0: {run:?}");
+    anyhow::ensure!(
+        run.stderr.is_empty(),
         "a completed stream writes nothing to stderr"
     );
     let records = records(&run);
@@ -62,55 +65,65 @@ fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
         .map(|record| record.get("sequence").and_then(Value::as_u64))
         .collect();
     let expected: Vec<Option<u64>> = (0..).take(records.len()).map(Some).collect();
-    assert_eq!(sequences, expected, "sequence numbers are contiguous");
+    anyhow::ensure!(sequences == expected, "sequence numbers are contiguous");
     let (result, progress) = records.split_last().expect("the stream is not empty");
-    assert!(
+    anyhow::ensure!(
         is_result(result) && !progress.iter().any(is_result),
         "exactly one result, and it is last: {records:?}"
     );
-    assert_eq!(
-        field(result, "verdict"),
-        "satisfied",
+    anyhow::ensure!(
+        field(result, "verdict") == "satisfied",
         "the terminal record carries the verdict: {result}"
     );
     assert_snapshot!("watch_stream_progress", without_timestamps(progress));
+    Ok(())
 }
 
 #[rstest]
-fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness) {
+fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
 
-    let run = harness.watch(&["--json", "--stream", "--timeout", "3s"]);
+    let run = harness.watch(&["--json", "--stream", "--timeout", "3s"])?;
 
-    assert_eq!(run.code, 8, "the deadline expired: {run:?}");
+    anyhow::ensure!(run.code == 8, "the deadline expired: {run:?}");
     let records = records(&run);
-    assert!(
+    anyhow::ensure!(
         !records.is_empty() && !records.iter().any(is_result),
         "progress already written stays valid, and no record claims a verdict: {records:?}"
     );
     let document = run.stderr_document();
-    assert_eq!(
-        field(&document, "code"),
-        "timeout",
+    anyhow::ensure!(
+        field(&document, "code") == "timeout",
         "unexpected diagnostic: {document}"
     );
+    Ok(())
 }
 
 #[rstest]
-fn stream_requires_json(harness: Harness) {
-    let run = harness.watch(&["--stream"]);
+fn stream_requires_json(
+    #[from(harness)] harness_result: std::io::Result<Harness>,
+) -> anyhow::Result<()> {
+    let harness = harness_result?;
+    let run = harness.watch(&["--stream"])?;
 
-    assert_eq!(run.code, 2, "--stream alone is a usage error: {run:?}");
-    assert_eq!(run.stdout, "", "a usage error writes nothing to stdout");
-    assert!(
+    anyhow::ensure!(run.code == 2, "--stream alone is a usage error: {run:?}");
+    anyhow::ensure!(
+        run.stdout.is_empty(),
+        "a usage error writes nothing to stdout"
+    );
+    anyhow::ensure!(
         run.stderr.contains("--json"),
         "the message names the missing option: {}",
         run.stderr
     );
-    assert!(
+    anyhow::ensure!(
         harness.github.requests().is_empty(),
         "a usage error is reported before any request"
     );
+    Ok(())
 }

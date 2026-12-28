@@ -43,14 +43,14 @@ pub(crate) fn connection() -> (Signals, ListenerHints) {
 /// Both run in the caller's task. `side` is dropped, wherever it stands,
 /// when `main` finishes; if `side` finishes first, `main` simply carries on.
 pub(crate) async fn beside<T>(main: impl Future<Output = T>, side: impl Future<Output = ()>) -> T {
-    let mut main = pin!(main);
-    let mut side = pin!(side);
+    let mut main_future = pin!(main);
+    let mut side_future = pin!(side);
     let mut is_side_running = true;
     poll_fn(|context| {
-        if is_side_running && side.as_mut().poll(context).is_ready() {
+        if is_side_running && side_future.as_mut().poll(context).is_ready() {
             is_side_running = false;
         }
-        main.as_mut().poll(context)
+        main_future.as_mut().poll(context)
     })
     .await
 }

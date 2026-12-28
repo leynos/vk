@@ -38,8 +38,8 @@ pub(crate) fn resolve_github_token_in(
     config_token: Option<&str>,
     env: &dyn EnvSource,
 ) -> String {
-    let cli_token = cli_token.filter(|token| !token.is_empty());
-    cli_token
+    let explicit_token = cli_token.filter(|token| !token.is_empty());
+    explicit_token
         .map(str::to_owned)
         .or_else(|| non_empty_var(env, "VK_GITHUB_TOKEN"))
         .or_else(|| non_empty_var(env, "GITHUB_TOKEN"))
@@ -70,44 +70,41 @@ mod tests {
     fn token_env(vk: Option<&str>, github: Option<&str>) -> MapEnv {
         [("VK_GITHUB_TOKEN", vk), ("GITHUB_TOKEN", github)]
             .into_iter()
-            .filter_map(|(key, value)| value.map(|value| (key, value)))
+            .filter_map(|(key, value)| value.map(|present_value| (key, present_value)))
             .fold(MapEnv::new(), |env, (key, value)| env.with_var(key, value))
     }
 
     #[rstest]
     #[case(
         Some("cli-token"),
-        Some("vk-token"),
-        Some("github-token"),
+        (Some("vk-token"), Some("github-token")),
         Some("config-token"),
         "cli-token"
     )]
     #[case(
         None,
-        Some("vk-token"),
-        Some("github-token"),
+        (Some("vk-token"), Some("github-token")),
         Some("config-token"),
         "vk-token"
     )]
-    #[case(None, None, Some("github-token"), Some("config-token"), "github-token")]
-    #[case(None, None, None, Some("config-token"), "config-token")]
-    #[case(Some(""), Some(""), Some("github-token"), Some(""), "github-token")]
-    #[case::no_token_anywhere(None, None, None, None, "")]
-    #[case::empty_config_token_only(None, None, None, Some(""), "")]
+    #[case(None, (None, Some("github-token")), Some("config-token"), "github-token")]
+    #[case(None, (None, None), Some("config-token"), "config-token")]
+    #[case(Some(""), (Some(""), Some("github-token")), Some(""), "github-token")]
+    #[case::no_token_anywhere(None, (None, None), None, "")]
+    #[case::empty_config_token_only(None, (None, None), Some(""), "")]
     #[case::empty_vk_env_falls_through_to_github_env(
         None,
-        Some(""),
-        Some("github-token"),
+        (Some(""), Some("github-token")),
         None,
         "github-token"
     )]
     fn resolve_github_token_cases(
         #[case] cli_token: Option<&str>,
-        #[case] vk_env: Option<&'static str>,
-        #[case] github_env: Option<&'static str>,
+        #[case] environment_tokens: (Option<&'static str>, Option<&'static str>),
         #[case] config_token: Option<&str>,
         #[case] expected: &str,
     ) {
+        let (vk_env, github_env) = environment_tokens;
         let env = token_env(vk_env, github_env);
         assert_eq!(
             resolve_github_token_in(cli_token, config_token, &env),

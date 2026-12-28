@@ -19,9 +19,9 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
     let pending = tokio::spawn(async move {
         let cancel = crate::reply::runtime::cancellation(std::future::pending());
         load_preferences(cli, start, &cancel, move |args| {
-            let _ = entered.send(());
+            let _send_result = entered.send(());
             // Real time is only a safety backstop if scheduling regresses.
-            let _ = wait.recv_timeout(Duration::from_secs(5));
+            let _timeout_result = wait.recv_timeout(Duration::from_secs(5));
             Ok(args.clone())
         })
         .await

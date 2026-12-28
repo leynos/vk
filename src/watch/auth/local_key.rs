@@ -37,9 +37,9 @@ const JWT_LIFETIME_SECONDS: i64 = 9 * 60;
 pub(crate) fn load_signing_key(path: &Path) -> Result<EncodingKey, AuthError> {
     let shown = || path.display().to_string();
     let pem = read_private_file(path).map_err(|error| match error {
-        PrivateFileError::Io(error) => AuthError::KeyUnreadable {
+        PrivateFileError::Io(source) => AuthError::KeyUnreadable {
             path: shown(),
-            kind: error.kind(),
+            kind: source.kind(),
         },
         PrivateFileError::TooPermissive { mode } => AuthError::KeyTooPermissive {
             path: shown(),
@@ -137,12 +137,12 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
     async fn installation_id(&self, jwt: &Secret, scope: TokenScope<'_>) -> Result<u64, AuthError> {
         let path = format!("/repos/{}/{}/installation", scope.owner, scope.repo);
         let response = self.api.get(&path, jwt).await;
-        let response = classify(response, scope, || AuthError::NotInstalled {
+        let classified = classify(response, scope, || AuthError::NotInstalled {
             owner: scope.owner.to_owned(),
             repo: scope.repo.to_owned(),
         })?;
         let reply: InstallationReply =
-            serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
+            serde_json::from_slice(classified.body()).map_err(|_| AuthError::Protocol)?;
         Ok(reply.id)
     }
 }
@@ -155,17 +155,17 @@ fn classify(
     scope: TokenScope<'_>,
     not_found: impl FnOnce() -> AuthError,
 ) -> Result<Response<Bytes>, AuthError> {
-    let response = response.map_err(|error| match error {
+    let received = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
         ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
     })?;
-    if is_rate_limited(&response) {
+    if is_rate_limited(&received) {
         // A limited 403 says nothing about what the App is permitted.
         return Err(AuthError::Unavailable);
     }
-    match response.status() {
-        status if status.is_success() => Ok(response),
+    match received.status() {
+        status if status.is_success() => Ok(received),
         StatusCode::UNAUTHORIZED => Err(AuthError::AppRejected),
         StatusCode::NOT_FOUND => Err(not_found()),
         StatusCode::UNPROCESSABLE_ENTITY | StatusCode::FORBIDDEN => {
@@ -195,9 +195,9 @@ impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
         let body = json!({ "repositories": [scope.repo], "permissions": permissions });
         let path = format!("/app/installations/{installation_id}/access_tokens");
         let response = self.api.post(&path, &jwt, &body).await;
-        let response = classify(response, scope, || AuthError::AppRejected)?;
+        let classified = classify(response, scope, || AuthError::AppRejected)?;
         let reply: TokenReply =
-            serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
+            serde_json::from_slice(classified.body()).map_err(|_| AuthError::Protocol)?;
         Ok(InstallationCredential {
             token: Secret::installation_token(reply.token, installation_id),
             expires_at: reply.expires_at,

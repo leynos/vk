@@ -28,7 +28,7 @@ pub(crate) fn current_branch_impl(dir: Option<&Path>) -> Option<String> {
         return None;
     }
     let branch = String::from_utf8(output.stdout).ok()?;
-    Some(branch.trim().to_string())
+    Some(branch.trim().to_owned())
 }
 
 /// Extract repository information from `FETCH_HEAD`.

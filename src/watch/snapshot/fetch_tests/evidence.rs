@@ -135,7 +135,7 @@ fn page_with_suites(
     total: usize,
     next: Option<&str>,
 ) -> Value {
-    let suites: Vec<Value> = suites
+    let json_suites: Vec<Value> = suites
         .iter()
         .map(|(id, workflow, created_at)| {
             json!({
@@ -150,7 +150,7 @@ fn page_with_suites(
         .expect("fixture has a head commit")
         .insert(
             "checkSuites".to_owned(),
-            json!({ "totalCount": total, "nodes": suites }),
+            json!({ "totalCount": total, "nodes": json_suites }),
         );
     body
 }

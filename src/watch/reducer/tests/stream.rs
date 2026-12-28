@@ -111,11 +111,14 @@ fn the_first_read_waits_for_the_stream_to_attach(#[case] policy: StreamPolicy) {
         "an event before the first read invalidates nothing"
     );
 
-    let effects = signal(&mut state, StreamSignal::Attached);
+    let signal_effects = signal(&mut state, StreamSignal::Attached);
 
-    assert!(reads(&effects), "attachment is followed by the first read");
+    assert!(
+        reads(&signal_effects),
+        "attachment is followed by the first read"
+    );
     assert_eq!(
-        transports(&effects),
+        transports(&signal_effects),
         [],
         "the transport is not told until a read shows what the stream covers"
     );
@@ -167,9 +170,9 @@ fn coverage_is_rechecked_on_every_read() {
     let (mut state, _) = started(StreamPolicy::Preferred);
     let request = signal(&mut state, StreamSignal::Attached);
     answer(&mut state, &request, pending());
-    let request = state.step(Input::TickElapsed);
+    let tick_effects = state.step(Input::TickElapsed);
 
-    let effects = answer(&mut state, &request, pending_status());
+    let effects = answer(&mut state, &tick_effects, pending_status());
 
     assert_eq!(
         (transports(&effects), effects.last()),
@@ -196,9 +199,9 @@ fn a_preferred_stream_that_cannot_be_had_falls_back_to_polling() {
         "the reason for polling is told"
     );
     assert!(reads(&effects), "and the watch reads at once");
-    let effects = answer(&mut state, &effects, pending());
+    let answer_effects = answer(&mut state, &effects, pending());
     assert_eq!(
-        effects.last(),
+        answer_effects.last(),
         Some(&Effect::Wait(Cadence::Routine)),
         "without a stream the pause is the polling interval"
     );
@@ -307,16 +310,16 @@ fn a_verification_that_was_overtaken_publishes_nothing(#[case] overtaking: Strea
         Purpose::Verification,
         "an undisturbed read proposes the verdict afresh"
     );
-    let effects = answer(&mut state, &proposal, passing());
+    let proposed_effects = answer(&mut state, &proposal, passing());
     assert!(
         matches!(
-            finished(&effects),
+            finished(&proposed_effects),
             Some(Outcome::Completed {
                 verdict: Verdict::Satisfied,
                 ..
             })
         ),
-        "an undisturbed confirmation then publishes: {effects:?}"
+        "an undisturbed confirmation then publishes: {proposed_effects:?}"
     );
 }
 
@@ -335,9 +338,9 @@ fn an_overtaken_pending_read_is_repeated_without_a_pause() {
                 .any(|effect| matches!(effect, Effect::Wait(_))),
         "the event may describe something the read missed: {effects:?}"
     );
-    let effects = answer(&mut state, &effects, pending());
+    let final_effects = answer(&mut state, &effects, pending());
     assert_eq!(
-        effects.last(),
+        final_effects.last(),
         Some(&Effect::Wait(Cadence::Safety)),
         "one extra read, then the ordinary pause"
     );

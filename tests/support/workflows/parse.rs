@@ -151,15 +151,15 @@ fn steps_of(job: &Value) -> Vec<Step> {
 ///
 /// `None` for an entry whose key is not text, which GitHub would refuse.
 fn job_of(file: &str, (id, job): (&Value, &Value)) -> Option<Result<Job, WorkflowError>> {
-    let id = id.as_str()?;
+    let identifier = id.as_str()?;
     let Some(runs_on) = selection_of(job) else {
         return Some(Err(WorkflowError::RunsOn {
-            job: format!("{file}:{id}"),
+            job: format!("{file}:{identifier}"),
         }));
     };
     Some(Ok(Job {
         workflow: file.to_owned(),
-        id: id.to_owned(),
+        id: identifier.to_owned(),
         name: text_at(job.get("name")),
         runs_on,
         timeout_minutes: job.get("timeout-minutes").and_then(Value::as_u64),

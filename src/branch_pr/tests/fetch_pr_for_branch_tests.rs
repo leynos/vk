@@ -7,71 +7,19 @@
 //! by [`super::fetcher_tests`].
 
 use super::*;
-use crate::api::RetryConfig;
-use crate::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use crate::test_utils::start_server;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex};
-
-use tokio::time::Duration;
-
-/// RAII guard for mock server cleanup with request inspection.
-struct MockServer {
-    client: GraphQLClient,
-    _listener: vk::test_utils::scripted_http::Listener,
-    captured: Arc<Mutex<Vec<Value>>>,
-}
-
-impl MockServer {
-    fn client(&self) -> &GraphQLClient {
-        &self.client
-    }
-
-    /// Get every captured GraphQL request in arrival order.
-    fn requests(&self) -> Vec<Value> {
-        self.captured.lock().expect("lock").clone()
-    }
-}
-
-/// Start a mock HTTP server that returns the given JSON body and captures requests.
-fn start_mock_server(body: String) -> MockServer {
-    start_mock_server_pages(vec![body])
-}
-
-/// Start a mock HTTP server that returns scripted JSON responses and captures requests.
-fn start_mock_server_pages(bodies: Vec<String>) -> MockServer {
-    let server = ScriptedServer::start(
-        bodies
-            .into_iter()
-            .map(|body| ScriptedReply::json(200, body))
-            .collect(),
-    )
-    .expect("bind scripted GraphQL server");
-    let retry = RetryConfig {
-        base_delay: Duration::from_millis(1),
-        jitter: false,
-        ..RetryConfig::default()
-    };
-    let client = GraphQLClient::with_endpoint_retry("token", server.url(), None, retry)
-        .expect("build GraphQL client");
-    let captured = server.requests;
-    let join = server.join;
-    MockServer {
-        client,
-        _listener: join,
-        captured,
-    }
-}
 
 /// Assert that scripted pagination stops when a cursor repeats.
 async fn assert_repeated_cursor_rejected(
     basic_repo: &RepoInfo,
     pages: Vec<String>,
     expected_requests: usize,
-) {
-    let server = start_mock_server_pages(pages);
+) -> Result<(), Box<dyn std::error::Error>> {
+    let server = start_server(pages)?;
 
-    let result = fetch_pr_for_branch(server.client(), basic_repo, "feature", None).await;
+    let result = fetch_pr_for_branch(&server.client, basic_repo, "feature", None).await;
 
     assert!(
         matches!(
@@ -82,10 +30,17 @@ async fn assert_repeated_cursor_rejected(
         "repeated cursor should reject pagination"
     );
     assert_eq!(
-        server.requests().len(),
+        server
+            .requests
+            .lock()
+            .map_err(|_| "request log poisoned")?
+            .clone()
+            .len(),
         expected_requests,
         "pagination should stop at the repeated cursor"
     );
+
+    Ok(())
 }
 
 #[fixture]
@@ -135,7 +90,9 @@ fn build_pr_lookup_response(
 
 #[rstest]
 #[tokio::test]
-async fn returns_pr_number_on_success(basic_repo: RepoInfo) {
+async fn returns_pr_number_on_success(
+    basic_repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let body = json!({
         "data": {
             "repository": {
@@ -152,9 +109,9 @@ async fn returns_pr_number_on_success(basic_repo: RepoInfo) {
         }
     })
     .to_string();
-    let server = start_mock_server(body);
+    let server = start_server(vec![body])?;
 
-    let result = fetch_pr_for_branch(server.client(), &basic_repo, "feature", None).await;
+    let result = fetch_pr_for_branch(&server.client, &basic_repo, "feature", None).await;
 
     assert_eq!(
         result.expect("success"),
@@ -163,7 +120,11 @@ async fn returns_pr_number_on_success(basic_repo: RepoInfo) {
     );
 
     // Verify request variables
-    let requests = server.requests();
+    let requests = server
+        .requests
+        .lock()
+        .map_err(|_| "request log poisoned")?
+        .clone();
     let request = requests.first().expect("one request");
     assert_eq!(
         request.get("operationName"),
@@ -191,11 +152,15 @@ async fn returns_pr_number_on_success(basic_repo: RepoInfo) {
         Some(&Value::Null),
         "first request should omit a cursor"
     );
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn returns_no_pr_for_branch_when_empty(basic_repo: RepoInfo) {
+async fn returns_no_pr_for_branch_when_empty(
+    basic_repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let body = json!({
         "data": {
             "repository": {
@@ -207,9 +172,9 @@ async fn returns_no_pr_for_branch_when_empty(basic_repo: RepoInfo) {
         }
     })
     .to_string();
-    let server = start_mock_server(body);
+    let server = start_server(vec![body])?;
 
-    let result = fetch_pr_for_branch(server.client(), &basic_repo, "orphan", None).await;
+    let result = fetch_pr_for_branch(&server.client, &basic_repo, "orphan", None).await;
 
     match result {
         Err(VkError::NoPrForBranch { branch }) => {
@@ -221,6 +186,8 @@ async fn returns_no_pr_for_branch_when_empty(basic_repo: RepoInfo) {
         }
         other => panic!("expected NoPrForBranch, got {other:?}"),
     }
+
+    Ok(())
 }
 
 /// Test cases for PR filtering by head owner.
@@ -251,7 +218,7 @@ async fn head_owner_filtering(
     #[case] prs: &[(u64, Option<&'static str>)],
     #[case] head_owner: Option<&str>,
     #[case] expected: u64,
-) {
+) -> Result<(), Box<dyn std::error::Error>> {
     let nodes: Vec<_> = prs
         .iter()
         .map(|(number, owner)| TestPrNode {
@@ -260,20 +227,24 @@ async fn head_owner_filtering(
         })
         .collect();
     let body = build_pr_lookup_response(&nodes, false, None);
-    let server = start_mock_server(body);
+    let server = start_server(vec![body])?;
 
-    let result = fetch_pr_for_branch(server.client(), &upstream_repo, "feature", head_owner).await;
+    let result = fetch_pr_for_branch(&server.client, &upstream_repo, "feature", head_owner).await;
 
     assert_eq!(
         result.expect("success"),
         expected,
         "selected branch should resolve to the expected PR"
     );
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn returns_no_pr_when_head_owner_not_found(upstream_repo: RepoInfo) {
+async fn returns_no_pr_when_head_owner_not_found(
+    upstream_repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let body = json!({
         "data": {
             "repository": {
@@ -290,10 +261,10 @@ async fn returns_no_pr_when_head_owner_not_found(upstream_repo: RepoInfo) {
         }
     })
     .to_string();
-    let server = start_mock_server(body);
+    let server = start_server(vec![body])?;
 
     let result = fetch_pr_for_branch(
-        server.client(),
+        &server.client,
         &upstream_repo,
         "feature",
         Some("nonexistent-fork"),
@@ -310,11 +281,15 @@ async fn returns_no_pr_when_head_owner_not_found(upstream_repo: RepoInfo) {
         }
         other => panic!("expected NoPrForBranch, got {other:?}"),
     }
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn finds_a_matching_pr_on_a_later_page(basic_repo: RepoInfo) {
+async fn finds_a_matching_pr_on_a_later_page(
+    basic_repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let first_page = build_pr_lookup_response(
         &[TestPrNode {
             number: 1,
@@ -331,19 +306,18 @@ async fn finds_a_matching_pr_on_a_later_page(basic_repo: RepoInfo) {
         false,
         None,
     );
-    let server = start_mock_server_pages(vec![first_page, second_page]);
+    let server = start_server(vec![first_page, second_page])?;
 
-    let number = fetch_pr_for_branch(
-        server.client(),
-        &basic_repo,
-        "feature",
-        Some("target-owner"),
-    )
-    .await
-    .expect("find pull request on second page");
+    let number = fetch_pr_for_branch(&server.client, &basic_repo, "feature", Some("target-owner"))
+        .await
+        .expect("find pull request on second page");
 
     assert_eq!(number, 42, "second page should contain PR 42");
-    let requests = server.requests();
+    let requests = server
+        .requests
+        .lock()
+        .map_err(|_| "request log poisoned")?
+        .clone();
     assert_eq!(requests.len(), 2, "branch lookup should request both pages");
     let first_request = requests.first().expect("first request");
     let second_request = requests.get(1).expect("second request");
@@ -363,19 +337,27 @@ async fn finds_a_matching_pr_on_a_later_page(basic_repo: RepoInfo) {
             .all(|request| request.get("operationName") == Some(&json!("PrForBranchQuery"))),
         "every request should be a branch lookup"
     );
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn rejects_an_unchanged_end_cursor(basic_repo: RepoInfo) {
+async fn rejects_an_unchanged_end_cursor(
+    basic_repo: RepoInfo,
+) -> Result<(), Box<dyn std::error::Error>> {
     let page = build_pr_lookup_response(&[], true, Some("same"));
-    assert_repeated_cursor_rejected(&basic_repo, vec![page.clone(), page], 2).await;
+    assert_repeated_cursor_rejected(&basic_repo, vec![page.clone(), page], 2).await?;
+
+    Ok(())
 }
 
 #[rstest]
 #[tokio::test]
-async fn rejects_a_cursor_cycle(basic_repo: RepoInfo) {
+async fn rejects_a_cursor_cycle(basic_repo: RepoInfo) -> Result<(), Box<dyn std::error::Error>> {
     let page_a = build_pr_lookup_response(&[], true, Some("a"));
     let page_b = build_pr_lookup_response(&[], true, Some("b"));
-    assert_repeated_cursor_rejected(&basic_repo, vec![page_a.clone(), page_b, page_a], 3).await;
+    assert_repeated_cursor_rejected(&basic_repo, vec![page_a.clone(), page_b, page_a], 3).await?;
+
+    Ok(())
 }

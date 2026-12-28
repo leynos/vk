@@ -26,7 +26,7 @@ pub(crate) struct CheckChange {
 type Identity<'a> = (&'static str, &'a str, Option<u64>);
 
 /// The identity of `check`.
-fn identity(check: &CheckRecord) -> Identity<'_> {
+const fn identity(check: &CheckRecord) -> Identity<'_> {
     (check.kind.as_str(), check.name.as_str(), check.app_id)
 }
 
@@ -216,7 +216,9 @@ mod tests {
         let kind = prop_oneof![Just(CheckKind::CheckRun), Just(CheckKind::Status)];
         let name = prop_oneof![Just("a"), Just("b"), Just("c")];
         proptest::collection::vec(
-            (kind, name, state).prop_map(|(kind, name, state)| check(kind, name, state)),
+            (kind, name, state).prop_map(|(record_kind, record_name, record_state)| {
+                check(record_kind, record_name, record_state)
+            }),
             0..8,
         )
     }

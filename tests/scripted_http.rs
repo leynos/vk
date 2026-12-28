@@ -131,11 +131,12 @@ async fn capture_preserves_arrival_order() -> std::io::Result<()> {
         Ok::<_, std::io::Error>(())
     })
     .await??;
-    assert_eq!(
-        server.requests(),
-        [serde_json::json!(1), serde_json::json!(2)],
-        "capture order follows request headers"
-    );
+    let requests = server.requests();
     server.shutdown().await;
+    if requests != [serde_json::json!(1), serde_json::json!(2)] {
+        return Err(std::io::Error::other(format!(
+            "expected request order [1, 2], got {requests:?}"
+        )));
+    }
     Ok(())
 }

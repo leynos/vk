@@ -33,11 +33,11 @@ async fn fetch_head_precedes_origin(
     #[case] expected: &str,
 ) -> io::Result<()> {
     let fixture = GitRepoFixture::on_branch("main")?.with_origin("git@github.com:fork/repo.git")?;
-    let fixture = match fetched {
+    let configured_fixture = match fetched {
         Some(content) => fixture.with_fetch_head(content)?,
         None => fixture,
     };
-    let actual = repository_in(fixture.path()).await?;
+    let actual = repository_in(configured_fixture.path()).await?;
     assert_eq!(
         actual.as_deref(),
         Some(expected),
@@ -66,6 +66,10 @@ async fn origin_without_fetch_head(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Git fixture setup propagates I/O failures and assertions check discovery behaviour"
+)]
 async fn missing_repository_and_missing_origin_are_absences() -> io::Result<()> {
     let outside = tempfile::tempdir()?;
     let bare_origin = GitRepoFixture::on_branch("main")?;
@@ -80,6 +84,10 @@ async fn missing_repository_and_missing_origin_are_absences() -> io::Result<()> 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Git fixture setup propagates I/O failures and assertions check discovery behaviour"
+)]
 async fn oversized_fetch_head_cannot_redirect_a_reply_to_the_fork() -> io::Result<()> {
     let content = "x".repeat(MAX_FETCH_BYTES + 1);
     let fixture = GitRepoFixture::on_branch("main")?
@@ -97,6 +105,10 @@ async fn oversized_fetch_head_cannot_redirect_a_reply_to_the_fork() -> io::Resul
 }
 
 #[tokio::test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Git fixture setup propagates I/O failures and assertions check discovery behaviour"
+)]
 async fn broken_git_configuration_is_not_absence() -> io::Result<()> {
     let fixture = GitRepoFixture::on_branch("main")?;
     let mut config = fs_access::create_file(&fixture.path().join(".git/config"))?;
@@ -123,6 +135,10 @@ async fn git_output_cannot_be_silently_truncated() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Git fixture setup propagates I/O failures and assertions check discovery behaviour"
+)]
 async fn non_regular_fetch_head_prevents_origin_fallback() -> io::Result<()> {
     let fixture = GitRepoFixture::on_branch("main")?.with_origin("git@github.com:fork/repo.git")?;
     fs_access::open_owned_dir(&fixture.path().join(".git/FETCH_HEAD"))?;

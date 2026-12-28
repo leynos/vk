@@ -65,7 +65,7 @@ impl Intent<'_> {
         let failure = |code, cause: Option<&Failure>| {
             let mut error = Failure::unverified(code, "posted");
             error.set_reply_url(Some(posted.url.clone()));
-            error.set_retry_after(cause.and_then(|cause| cause.retry_after_seconds));
+            error.set_retry_after(cause.and_then(|source| source.retry_after_seconds));
             error
         };
         let stored = stages

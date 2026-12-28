@@ -140,10 +140,20 @@ trivially_copy_pass_by_ref = "warn"
 missing_docs_in_private_items = "deny"
 
 # 1. hygiene
-# Unfortunately, due to an 'unused-braces' false postive with
-# single line rstest fixtures, and the fact that fixtures do
-# not permit 'expect' attributes, we must disable this deny.
-# allow_attributes                    = "deny"
+allow_attributes = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+expect_used = "deny"
+panic_in_result_fn = "deny"
+unreachable = "deny"
+let_underscore_must_use = "deny"
+self_named_module_files = "deny"
+shadow_reuse = "deny"
+shadow_same = "deny"
+shadow_unrelated = "deny"
+str_to_string = "deny"
+unneeded_field_pattern = "deny"
+missing_const_for_fn = "deny"
 allow_attributes_without_reason     = "deny"
 blanket_clippy_restriction_lints    = "deny"
 disallowed_methods                  = "deny"
@@ -153,14 +163,9 @@ missing_assert_message              = "deny"
 
 # 2. debugging leftovers
 dbg_macro         = "deny"
-# Disabled pending further investigation into applicability.
-# print_stdout    = "deny"
-# print_stderr    = "deny"
 
 # 3. panic-prone operations
 unwrap_used                     = "deny"
-# Expect used in tests. Discoraged in implementation code.
-# expect_used                     = "deny"
 indexing_slicing                = "deny"
 string_slice                    = "deny"
 integer_division                = "deny"
@@ -198,7 +203,8 @@ result_large_err   = "deny"
 unknown_lints = "deny"
 renamed_and_removed_lints = "deny"
 unsafe_code = "forbid"
-unexpected_cfgs = "deny"
+# VK uses `kani` and Dylint tool cfgs, but not Netsuke's `netsuke_runtime` cfg.
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(kani)', 'cfg(dylint_lib, values(any()))'] }
 missing_docs = "deny"
 
 [lints.rustdoc]

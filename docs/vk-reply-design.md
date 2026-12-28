@@ -606,7 +606,7 @@ setting is `unknown_reply_credential` (both class 2). The selector is read from
 the original command-line arguments, never from merged preferences.
 
 The configuration file and each token file are opened through a `cap_std`
-directory capability on their parent, as `src/fs_access.rs` does for every
+directory capability on their parent, as `src/fs_access/mod.rs` does for every
 user-supplied path, and the checks are made on the open handle so that the file
 checked is the file read:
 

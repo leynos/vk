@@ -19,8 +19,8 @@ use crate::watch::diagnostic::DiagnosticClass;
 
 /// The context of the real command tree.
 #[fixture]
-fn context() -> AgentContext {
-    agent_context(Cli::command(), &declarations()).expect("the context is assembled")
+fn context_result() -> Result<AgentContext, ContextError> {
+    agent_context(Cli::command(), &declarations())
 }
 
 /// The command called `name`; `vk` is the root command.
@@ -53,8 +53,15 @@ fn parser_commands() -> Vec<String> {
         .collect()
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn every_command_is_declared(context: AgentContext) {
+fn every_command_is_declared(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let described: Vec<String> = context
         .commands
         .iter()
@@ -70,6 +77,8 @@ fn every_command_is_declared(context: AgentContext) {
         ("vk", "vk.agent_context"),
         "the document names its package"
     );
+
+    Ok(())
 }
 
 #[test]
@@ -100,8 +109,15 @@ fn a_declaration_for_a_command_that_does_not_exist_is_refused() {
     );
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn options_of_the_root_command_are_described_where_they_are_accepted(context: AgentContext) {
+fn options_of_the_root_command_are_described_where_they_are_accepted(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let has_token = |name: &str| {
         command(&context, name)
             .inputs
@@ -118,10 +134,19 @@ fn options_of_the_root_command_are_described_where_they_are_accepted(context: Ag
         .expect("the option is accepted before the subcommand");
     Cli::try_parse_from(["vk", "pr", "--github-token", "x", url])
         .expect_err("and refused after it");
+
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn hidden_and_built_in_arguments_are_not_inputs(context: AgentContext) {
+fn hidden_and_built_in_arguments_are_not_inputs(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     for described in &context.commands {
         let names: Vec<&str> = described
             .inputs
@@ -136,10 +161,19 @@ fn hidden_and_built_in_arguments_are_not_inputs(context: AgentContext) {
             described.path
         );
     }
+
+    Ok(())
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn watch_declares_how_it_behaves_and_what_it_writes(context: AgentContext) {
+fn watch_declares_how_it_behaves_and_what_it_writes(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let watch = command(&context, "watch");
     assert_eq!(
         (&watch.interaction_mode, &watch.mutation_effect),
@@ -166,6 +200,8 @@ fn watch_declares_how_it_behaves_and_what_it_writes(context: AgentContext) {
         (Some(true), Some(StdoutPurpose::Data), Some(true)),
         "the result goes to stdout and diagnostics to stderr"
     );
+
+    Ok(())
 }
 
 /// Every failure class the runtime reports.
@@ -198,8 +234,15 @@ fn every_diagnostic_class() -> Vec<DiagnosticClass> {
     all
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn the_exit_classes_of_watch_are_the_ones_it_exits_with(context: AgentContext) {
+fn the_exit_classes_of_watch_are_the_ones_it_exits_with(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let output = command(&context, "watch")
         .output
         .as_ref()
@@ -217,6 +260,8 @@ fn the_exit_classes_of_watch_are_the_ones_it_exits_with(context: AgentContext) {
     actual.extend(["satisfied", "checks_failed"]);
     actual.sort_unstable();
     assert_eq!(declared, actual, "the declared classes are the runtime's");
+
+    Ok(())
 }
 
 #[rstest]
@@ -225,10 +270,17 @@ fn the_exit_classes_of_watch_are_the_ones_it_exits_with(context: AgentContext) {
 #[case::issue("issue")]
 #[case::resolve("resolve")]
 fn a_command_that_promises_no_machine_output_is_given_none(
-    context: AgentContext,
+    context_result: Result<AgentContext, ContextError>,
     #[case] name: &str,
-) {
-    let described = command(&context, name);
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
+    assert_human_output(&context, name);
+    Ok(())
+}
+
+/// Check the decoded values independently of fixture setup.
+fn assert_human_output(context: &AgentContext, name: &str) {
+    let described = command(context, name);
     assert_eq!(described.output, None, "`{name}` makes no output claim");
     assert_eq!(
         described.output_modes,
@@ -245,8 +297,15 @@ fn a_command_that_promises_no_machine_output_is_given_none(
     );
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn every_example_is_an_invocation_the_parser_accepts(context: AgentContext) {
+fn every_example_is_an_invocation_the_parser_accepts(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let examples: Vec<&str> = context
         .commands
         .iter()
@@ -269,6 +328,8 @@ fn every_example_is_an_invocation_the_parser_accepts(context: AgentContext) {
             parsed.err()
         );
     }
+
+    Ok(())
 }
 
 #[rstest]
@@ -296,8 +357,15 @@ fn the_document_is_json_in_either_layout(#[case] json: bool, #[case] at_least_li
     assert!(text.ends_with('\n'), "the document ends with a newline");
 }
 
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
 #[rstest]
-fn reply_declares_its_remote_write(context: AgentContext) {
+fn reply_declares_its_remote_write(
+    context_result: Result<AgentContext, ContextError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context_result?;
     let reply = command(&context, "reply");
     assert_eq!(
         (&reply.interaction_mode, &reply.mutation_effect),
@@ -309,4 +377,6 @@ fn reply_declares_its_remote_write(context: AgentContext) {
         ["human", "json"],
         "reply has both framings"
     );
+
+    Ok(())
 }

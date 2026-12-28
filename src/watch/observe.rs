@@ -250,7 +250,7 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
     }
 
     /// When the driver must wake even if nothing else happens.
-    fn wait(&self) -> Wait<'a, C> {
+    const fn wait(&self) -> Wait<'a, C> {
         Wait {
             clock: self.clock,
             deadline: self.limits.deadline,
@@ -267,8 +267,8 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
             Input::Stream(signal) => Some(*signal),
             _ => None,
         };
-        if let Some(signal) = signal {
-            telemetry::record_stream_signal(signal);
+        if let Some(event) = signal {
+            telemetry::record_stream_signal(event);
         }
         self.attachments += u32::from(signal == Some(StreamSignal::Attached));
         let effects = self.state.step(input);

@@ -289,11 +289,11 @@ async fn a_moved_base_or_an_old_policy_is_read_again() {
     let aged = Setting::new();
     aged.require(&["build"]);
     aged.require(&["lint"]);
-    let results = aged
+    let aged_results = aged
         .fetch(2, |_| aged.clock.advance(Duration::from_secs(301)))
         .await;
     assert_eq!(
-        (aged.policy_requests(), summary(last(&results))),
+        (aged.policy_requests(), summary(last(&aged_results))),
         (4, vec![lint]),
         "a policy is not trusted for long, and the new one decides"
     );

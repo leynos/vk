@@ -48,23 +48,23 @@ pub(super) fn comment(id: u64, login: &str, root: Option<u64>, body: &str) -> Va
 /// Exercise status classification independently of GitHub error prose.
 pub(super) fn scripted_failure(script: &str) -> io::Result<Reply> {
     let (status, signal) = script.split_once(' ').unwrap_or((script, ""));
-    let status = status.parse::<u16>().map_err(io::Error::other)?;
+    let status_code = status.parse::<u16>().map_err(io::Error::other)?;
     if signal == "stalled limit" {
-        let mut reply = partial(status, false)?;
+        let mut reply = partial(status_code, false)?;
         reply
             .headers_mut()
             .insert("retry-after", http::HeaderValue::from_static("60"));
         return Ok(reply);
     }
     if matches!(signal, "truncated" | "stalled") {
-        return partial(status, signal == "truncated");
+        return partial(status_code, signal == "truncated");
     }
     let message = if signal == "message" {
         "secondary RATE LIMIT, fixture-detail"
     } else {
         "fixture-detail"
     };
-    let mut reply = response(status, &json!({"message": message}))?;
+    let mut reply = response(status_code, &json!({"message": message}))?;
     if signal == "remaining" {
         reply
             .headers_mut()

@@ -54,7 +54,7 @@ struct PrCase {
 
 /// Build an isolated `vk` command pointed at the MITM server.
 fn isolated_vk_cmd(addr: SocketAddr) -> Command {
-    let mut cmd = Command::cargo_bin("vk").expect("binary");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vk"));
     cmd.env_clear()
         .env("GITHUB_GRAPHQL_URL", format!("http://{addr}/graphql"))
         .env("GITHUB_API_URL", format!("http://{addr}"))
@@ -65,9 +65,14 @@ fn isolated_vk_cmd(addr: SocketAddr) -> Command {
 }
 
 /// Apply a selected configuration file to `cmd`.
-fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Selector) {
+fn apply_selected(
+    cmd: &mut Command,
+    dir: &Path,
+    content: &str,
+    selector: Selector,
+) -> std::io::Result<()> {
     let path = dir.join("selected.toml");
-    capfs::write_file(&path, content).expect("write selected config");
+    capfs::write_file(&path, content)?;
     match selector {
         Selector::Environment => {
             cmd.env("VK_CONFIG_PATH", &path);
@@ -81,24 +86,36 @@ fn apply_selected(cmd: &mut Command, dir: &Path, content: &str, selector: Select
             cmd.arg(argument);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn selected_config_write_failure_is_returned() {
+    let dir = tempfile::tempdir().expect("create config sandbox");
+    let missing_parent = dir.path().join("missing");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
+    assert!(
+        apply_selected(&mut command, &missing_parent, "", Selector::Cli).is_err(),
+        "a missing configuration directory must return a write error"
+    );
 }
 
 /// Run one case against a fresh server and configuration sandbox.
-async fn run_pr_case(case: PrCase) {
-    let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body = case.threads.to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
+async fn run_pr_case(case: PrCase) -> anyhow::Result<()> {
+    let (addr, handler, shutdown) = start_mitm().await?;
+    let threads_body = case.threads.to_owned();
+    let reviews_body = include_str!("fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![threads_body, reviews_body]);
 
-    task::spawn_blocking(move || {
-        let dir = tempfile::tempdir().expect("create config sandbox");
+    let task = task::spawn_blocking(move || -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
         let mut cmd = isolated_vk_cmd(addr);
         cmd.env("HOME", dir.path())
             .env("XDG_CONFIG_HOME", dir.path())
             .env("XDG_CONFIG_DIRS", dir.path())
             .current_dir(dir.path());
         if let Some((content, selector)) = case.config {
-            apply_selected(&mut cmd, dir.path(), content, selector);
+            apply_selected(&mut cmd, dir.path(), content, selector)?;
         }
         for (key, value) in case.env {
             cmd.env(key, value);
@@ -109,25 +126,26 @@ async fn run_pr_case(case: PrCase) {
             .assert()
             .success()
             .stdout(contains(case.expected_stdout));
-        let assert = match case.unexpected_stdout {
+        let checked = match case.unexpected_stdout {
             Some(text) => assert.stdout(contains(text).not()),
             None => assert,
         };
-        assert.stderr(predicates::str::is_empty());
+        checked.stderr(predicates::str::is_empty());
+        Ok(())
     })
-    .await
-    .expect("spawn blocking");
+    .await;
 
     shutdown.shutdown().await;
+    task??;
+    Ok(())
 }
 
 /// Run one case on a current-thread runtime.
-fn run_case(case: PrCase) {
+fn run_case(case: PrCase) -> anyhow::Result<()> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()
-        .expect("build test runtime")
-        .block_on(run_pr_case(case));
+        .build()?
+        .block_on(run_pr_case(case))
 }
 
 #[rstest]
@@ -155,8 +173,8 @@ fn run_case(case: PrCase) {
     expected_stdout: "obsolete",
     unexpected_stdout: Some("current"),
 })]
-fn pr_outdated_output_cases(#[case] case: PrCase) {
-    run_case(case);
+fn pr_outdated_output_cases(#[case] case: PrCase) -> anyhow::Result<()> {
+    run_case(case)
 }
 
 #[rstest]
@@ -208,6 +226,6 @@ fn pr_outdated_output_cases(#[case] case: PrCase) {
     expected_stdout: "No unresolved comments.",
     unexpected_stdout: Some("obsolete"),
 })]
-fn selected_file_output_cases(#[case] case: PrCase) {
-    run_case(case);
+fn selected_file_output_cases(#[case] case: PrCase) -> anyhow::Result<()> {
+    run_case(case)
 }

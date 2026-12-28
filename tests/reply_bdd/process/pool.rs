@@ -67,6 +67,10 @@ fn assert_redacted(captured: &Captured<'_>) {
 }
 
 /// Check and snapshot the human preview for one selected identity.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 fn assert_human_preview(
     selected: Preview,
     output: Output,
@@ -120,6 +124,10 @@ fn assert_human_preview(
 }
 
 /// Check and snapshot the JSON contract for one selected identity.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Result propagates fixture errors while assertions identify contract failures"
+)]
 fn assert_json_preview(
     selected: Preview,
     output: Output,
@@ -174,18 +182,19 @@ fn assert_json_preview(
 }
 
 #[tokio::test]
-async fn human_preview_snapshots_both_pool_identities() -> Result<(), Box<dyn std::error::Error>> {
+async fn human_preview_snapshots_both_pool_identities() {
     for selected in PREVIEWS {
         let run = Run::with_layout(
             "human preview",
             &["--dry-run", "--posting-credential", selected.selector],
             Streams::piped(Stdio::piped()),
             true,
-        )?;
+        )
+        .expect("prepare the test fixture");
         #[cfg(unix)]
         let record = std::sync::Arc::clone(&run.record);
-        let output = run.finish().await?;
-        assert_human_preview(selected, output)?;
+        let output = run.finish().await.expect("prepare the test fixture");
+        assert_human_preview(selected, output).expect("prepare the test fixture");
         #[cfg(unix)]
         {
             let log = record
@@ -203,11 +212,10 @@ async fn human_preview_snapshots_both_pool_identities() -> Result<(), Box<dyn st
             );
         }
     }
-    Ok(())
 }
 
 #[tokio::test]
-async fn json_preview_snapshots_both_pool_identities() -> Result<(), Box<dyn std::error::Error>> {
+async fn json_preview_snapshots_both_pool_identities() {
     for selected in PREVIEWS {
         let run = Run::with_layout(
             "json preview",
@@ -219,11 +227,12 @@ async fn json_preview_snapshots_both_pool_identities() -> Result<(), Box<dyn std
             ],
             Streams::piped(Stdio::piped()),
             true,
-        )?;
+        )
+        .expect("prepare the test fixture");
         #[cfg(unix)]
         let record = std::sync::Arc::clone(&run.record);
-        let output = run.finish().await?;
-        assert_json_preview(selected, output)?;
+        let output = run.finish().await.expect("prepare the test fixture");
+        assert_json_preview(selected, output).expect("prepare the test fixture");
         #[cfg(unix)]
         {
             let log = record
@@ -241,5 +250,4 @@ async fn json_preview_snapshots_both_pool_identities() -> Result<(), Box<dyn std
             );
         }
     }
-    Ok(())
 }

@@ -27,7 +27,7 @@ impl CursorHistory {
 
     /// Record a returned cursor, rejecting a cursor that would form a cycle.
     pub(crate) fn record_next(&mut self, cursor: &str) -> Result<(), VkError> {
-        if self.seen.insert(cursor.to_string()) {
+        if self.seen.insert(cursor.to_owned()) {
             Ok(())
         } else {
             Err(VkError::BadResponse(

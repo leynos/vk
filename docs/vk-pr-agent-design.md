@@ -8,7 +8,7 @@ behaviour. The [user's guide](users-guide.md) describes the shipped command.
 
 A reviewer submits two findings, a bot posts a build report, then the same
 reviewer approves without an inline comment. A reader needs all three events.
-The existing `run_pr` in `src/commands.rs` returns early on an empty thread
+The existing `run_pr` in `src/commands/mod.rs` returns early on an empty thread
 selection and the summary keeps the latest review per author. Replace that path
 with one ordered timeline shared by all renderers.
 

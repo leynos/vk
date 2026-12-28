@@ -17,7 +17,11 @@ fn repo() -> RepoInfo {
 }
 
 #[tokio::test]
-async fn issue_query_sends_its_operation_and_variables() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn issue_query_sends_its_operation_and_variables() -> Result<(), Box<dyn std::error::Error>> {
     let body = json!({"data": {"repository": {"issue": {
         "title": "Issue title", "body": "Issue body"
     }}}})
@@ -27,7 +31,7 @@ async fn issue_query_sends_its_operation_and_variables() {
         join,
         requests,
         ..
-    } = start_server(vec![body]);
+    } = start_server(vec![body])?;
 
     let issue = fetch_issue(&client, &repo(), 42)
         .await
@@ -42,8 +46,8 @@ async fn issue_query_sends_its_operation_and_variables() {
         "issue query sends its operation and variables"
     );
     {
-        let requests = requests.lock().expect("lock requests");
-        let request = requests.first().expect("one request");
+        let captured_requests = requests.lock().expect("lock requests");
+        let request = captured_requests.first().expect("one request");
         assert_eq!(
             request.get("operationName"),
             Some(&json!("IssueQuery")),
@@ -66,12 +70,18 @@ async fn issue_query_sends_its_operation_and_variables() {
         );
     }
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
-async fn missing_issue_returns_a_semantic_error() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn missing_issue_returns_a_semantic_error() -> Result<(), Box<dyn std::error::Error>> {
     let TestClient { client, join, .. } =
-        start_server(vec![json!({"data": {"repository": null}}).to_string()]);
+        start_server(vec![json!({"data": {"repository": null}}).to_string()])?;
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
@@ -80,16 +90,22 @@ async fn missing_issue_returns_a_semantic_error() {
         "missing issue returns a semantic error"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
-async fn missing_issue_node_returns_a_semantic_error() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn missing_issue_node_returns_a_semantic_error() -> Result<(), Box<dyn std::error::Error>> {
     let TestClient { client, join, .. } = start_server(vec![
         json!({
             "data": {"repository": {"issue": null}}
         })
         .to_string(),
-    ]);
+    ])?;
 
     let result = fetch_issue(&client, &repo(), 42).await;
 
@@ -98,13 +114,20 @@ async fn missing_issue_node_returns_a_semantic_error() {
         "missing issue node returns a semantic error"
     );
     join.shutdown().await;
+
+    Ok(())
 }
 
 #[tokio::test]
-async fn out_of_range_issue_number_does_not_send_a_request() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+async fn out_of_range_issue_number_does_not_send_a_request()
+-> Result<(), Box<dyn std::error::Error>> {
     let TestClient {
         client, join, hits, ..
-    } = start_server(Vec::new());
+    } = start_server(Vec::new())?;
 
     let result = fetch_issue(&client, &repo(), i32::MAX as u64 + 1).await;
 
@@ -118,4 +141,6 @@ async fn out_of_range_issue_number_does_not_send_a_request() {
         "out of range issue number does not send a request"
     );
     join.shutdown().await;
+
+    Ok(())
 }

@@ -120,7 +120,7 @@ where
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
     let captured = Arc::new(Mutex::new(None));
     let captured_clone = captured.clone();
-    let args = args.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let cli_arguments = args.iter().map(ToString::to_string).collect::<Vec<_>>();
     *handler.lock().expect("lock handler") = Box::new(move |req: &Request<Incoming>| {
         let auth = req
             .headers()
@@ -148,7 +148,7 @@ where
             .env("CLICOLOR_FORCE", "0")
             .env("RUST_LOG", "warn");
         configure_cmd(&mut cmd, &config_path);
-        cmd.args(args);
+        cmd.args(cli_arguments);
         cmd.output().expect("run vk")
     });
     let output = timeout(Duration::from_secs(20), task)

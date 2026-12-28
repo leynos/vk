@@ -57,9 +57,9 @@ struct FilterCase {
     cli_files: &["from-cli.txt"],
     expected: &["from-cli.txt"],
 })]
-fn file_filter_precedence(#[case] case: FilterCase) {
-    let (_dir, env, path) = sandbox_with(&TestFile::new("selected.toml", case.content));
-    let env = match case.env {
+fn file_filter_precedence(#[case] case: FilterCase) -> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, env, path) = sandbox_with(&TestFile::new("selected.toml", case.content))?;
+    let case_env = match case.env {
         Some((key, value)) => Arc::new((*env).clone().with_var(key, value)),
         None => env,
     };
@@ -72,16 +72,22 @@ fn file_filter_precedence(#[case] case: FilterCase) {
         ..PrArgs::default()
     };
 
-    let merged =
-        load_subcommand_args_with_env(&cli, Some(&path), env).expect("load the file-filter case");
+    let merged = load_subcommand_args_with_env(&cli, Some(&path), case_env)
+        .expect("load the file-filter case");
     let expected: Vec<String> = case
         .expected
         .iter()
         .map(|file| (*file).to_owned())
         .collect();
 
+    assert_filters(&merged.files, &expected);
+    Ok(())
+}
+
+/// Check the decoded values independently of fixture setup.
+fn assert_filters(actual: &[String], expected: &[String]) {
     assert_eq!(
-        merged.files, expected,
+        actual, expected,
         "the effective filters must match the highest layer",
     );
 }

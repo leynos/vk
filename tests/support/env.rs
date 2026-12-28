@@ -13,11 +13,11 @@ use tempfile::TempDir;
 mod capfs;
 
 /// Write `content` to a temporary `.vk.toml` and return its directory and path.
-pub fn write_config(content: &str) -> (TempDir, PathBuf) {
-    let dir = TempDir::new().expect("create config dir");
+pub fn write_config(content: &str) -> std::io::Result<(TempDir, PathBuf)> {
+    let dir = TempDir::new()?;
     let path = dir.path().join(".vk.toml");
-    capfs::write_file(&path, content).expect("write config");
-    (dir, path)
+    capfs::write_file(&path, content)?;
+    Ok((dir, path))
 }
 
 /// Injected environment for one configuration-merge case.
@@ -41,22 +41,22 @@ impl MergeEnv {
     /// ```rust,ignore
     /// use crate::env_support::MergeEnv;
     ///
-    /// let merge_env = MergeEnv::new("[cmds.pr]\nreference = \"ref\"", &[("VK_REPO", None)]);
+    /// let merge_env = MergeEnv::new("[cmds.pr]\nreference = \"ref\"", &[("VK_REPO", None)])?;
     /// let merged = cli.load_and_merge_with_env(merge_env.env()).expect("merge");
     /// ```
-    pub fn new(config: &str, env: &[(&str, Option<&str>)]) -> Self {
-        let (dir, config_path) = write_config(config);
+    pub fn new(config: &str, env: &[(&str, Option<&str>)]) -> std::io::Result<Self> {
+        let (dir, config_path) = write_config(config)?;
         let base = MapEnv::new()
             .with_current_dir(dir.path())
             .with_var("VK_CONFIG_PATH", config_path.as_os_str());
         let map = env
             .iter()
-            .filter_map(|(key, value)| value.map(|value| (*key, value)))
+            .filter_map(|(key, value)| value.map(|present_value| (*key, present_value)))
             .fold(base, |map, (key, value)| map.with_var(key, value));
-        Self {
+        Ok(Self {
             _dir: dir,
             env: Arc::new(map),
-        }
+        })
     }
 
     /// Return a shared handle to the injected environment.

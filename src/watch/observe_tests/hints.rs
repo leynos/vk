@@ -352,12 +352,12 @@ async fn only_a_change_to_polling_counts_a_fallback(
     })
     .await;
 
-    let expected: Vec<_> = expected
+    let expected_events: Vec<_> = expected
         .iter()
         .map(|label| (vec![(*label).to_owned()], 1))
         .collect();
     assert_eq!(
-        counted, expected,
+        counted, expected_events,
         "a fallback is counted once, when polling begins after a loss"
     );
 }

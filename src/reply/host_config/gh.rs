@@ -95,8 +95,8 @@ async fn run(
         .unwrap_or(Err("timeout"));
     if result.is_err() {
         // Start termination even if no time remains to reap the child.
-        let _ = child.start_kill();
-        let _ = timeout_at(deadline, child.wait()).await;
+        let _completion = child.start_kill();
+        let _timeout_result = timeout_at(deadline, child.wait()).await;
     }
     result
 }

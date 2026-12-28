@@ -114,6 +114,11 @@ dismissed, so the newest review can be `COMMENTED` while the decision is still
 the per-author states together rather than treating the summary as a merge
 recommendation.
 
+If writing the file summary fails for a reason other than a closed output pipe,
+`vk pr` reports an `ERROR` diagnostic with the write failure on stderr by
+default. An explicit `RUST_LOG` filter can suppress that diagnostic. A closed
+pipe ends output quietly.
+
 ## Inspect an issue
 
 Show an issue from the configured repository by number:

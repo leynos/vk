@@ -196,8 +196,8 @@ fn validate_banner_ordering(output: &str) {
 #[tokio::test]
 async fn pr_summarises_multiple_files() {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let threads_body = include_str!("fixtures/review_threads_multiple_files.json").to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
+    let threads_body = include_str!("fixtures/review_threads_multiple_files.json").to_owned();
+    let reviews_body = include_str!("fixtures/reviews_empty.json").to_owned();
     let last = reviews_body.clone();
     let mut responses = vec![threads_body.clone(), reviews_body].into_iter();
     *handler.lock().expect("lock handler") = Box::new(move |_req| {
@@ -224,10 +224,10 @@ async fn pr_summarises_multiple_files() {
     .await
     .expect("spawn blocking");
 
-    let stdout = stdout.replace("\r\n", "\n");
-    let body = stdout
+    let normalized_stdout = stdout.replace("\r\n", "\n");
+    let body = normalized_stdout
         .split_once("Summary:\n")
-        .map_or(stdout.as_str(), |(_, rest)| {
+        .map_or(normalized_stdout.as_str(), |(_, rest)| {
             rest.split("\n\n").next().unwrap_or(rest)
         });
     let summary = format!("Summary:\n{body}");
@@ -253,12 +253,12 @@ async fn pr_renders_coderabbit_comment_without_extra_spacing() {
 async fn setup_mock_server_for_coderabbit_test()
 -> (SocketAddr, Arc<Mutex<RequestHandler>>, MitmShutdown) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
-    let handler: Arc<Mutex<RequestHandler>> = handler;
-    let threads_body = include_str!("fixtures/review_threads_coderabbit.json").to_string();
-    let reviews_body = include_str!("fixtures/reviews_empty.json").to_string();
+    let shared_handler: Arc<Mutex<RequestHandler>> = handler;
+    let threads_body = include_str!("fixtures/review_threads_coderabbit.json").to_owned();
+    let reviews_body = include_str!("fixtures/reviews_empty.json").to_owned();
     let last = reviews_body.clone();
     let mut responses = vec![threads_body, reviews_body].into_iter();
-    *handler.lock().expect("lock handler") = Box::new(move |_req| {
+    *shared_handler.lock().expect("lock handler") = Box::new(move |_req| {
         let body = responses.next().unwrap_or_else(|| last.clone());
         Response::builder()
             .status(StatusCode::OK)
@@ -266,7 +266,7 @@ async fn setup_mock_server_for_coderabbit_test()
             .body(Full::from(body))
             .expect("build response")
     });
-    (addr, handler, shutdown)
+    (addr, shared_handler, shutdown)
 }
 
 async fn run_cli_and_capture_output(addr: SocketAddr) -> String {
@@ -339,9 +339,9 @@ fn extract_coderabbit_comment_section_skips_non_coderabbit_threads() {
 }
 
 fn extract_coderabbit_comment_section(stdout: &str) -> String {
-    let stdout = stdout.replace("\r\n", "\n");
-    let stdout = strip_ansi_codes(&stdout);
-    let lines: Vec<_> = stdout.lines().collect();
+    let normalized_stdout = stdout.replace("\r\n", "\n");
+    let plain_stdout = strip_ansi_codes(&normalized_stdout);
+    let lines: Vec<_> = plain_stdout.lines().collect();
     let url_prefix = format!("{ICON_PERMALINK} ");
     let coderabbit_marker = "coderabbitai wrote:";
     // Locate the coderabbit author banner first, then walk backwards to the

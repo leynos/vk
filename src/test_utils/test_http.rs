@@ -20,15 +20,15 @@ pub struct TestClient {
 
 /// Start a GraphQL server returning each body in order.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when the loopback listener cannot bind or the client endpoint is invalid.
+/// Propagates listener binding and client construction failures.
 ///
 /// # Examples
 ///
 /// In a Tokio test, `start_server(vec![r#"{"data":{}}"#.to_owned()])`
 /// returns a client and a server task that the caller can abort.
-pub fn start_server(responses: Vec<String>) -> TestClient {
+pub fn start_server(responses: Vec<String>) -> Result<TestClient, Box<dyn std::error::Error>> {
     start_scripted(
         responses
             .into_iter()
@@ -40,7 +40,9 @@ pub fn start_server(responses: Vec<String>) -> TestClient {
 /// Start a GraphQL client against an exact response script.
 /// For example, a 503 response followed by a 200 response exercises the
 /// client's retry path while `hits` records both attempts.
-pub(crate) fn start_scripted(responses: Vec<ScriptedReply>) -> TestClient {
+pub(crate) fn start_scripted(
+    responses: Vec<ScriptedReply>,
+) -> Result<TestClient, Box<dyn std::error::Error>> {
     start_scripted_with_fallback(responses, ScriptedReply::json(200, "{}"))
 }
 
@@ -49,20 +51,18 @@ pub(crate) fn start_scripted(responses: Vec<ScriptedReply>) -> TestClient {
 pub(crate) fn start_scripted_with_fallback(
     responses: Vec<ScriptedReply>,
     fallback: ScriptedReply,
-) -> TestClient {
-    let server =
-        ScriptedServer::start_with_fallback(responses, fallback).expect("bind GraphQL stub");
+) -> Result<TestClient, Box<dyn std::error::Error>> {
+    let server = ScriptedServer::start_with_fallback(responses, fallback)?;
     let retry = RetryConfig {
         base_delay: Duration::from_millis(1),
         jitter: false,
         ..RetryConfig::default()
     };
-    let client = GraphQLClient::with_endpoint_retry("token", server.url(), None, retry)
-        .expect("create client");
-    TestClient {
+    let client = GraphQLClient::with_endpoint_retry("token", server.url(), None, retry)?;
+    Ok(TestClient {
         client,
         join: server.join,
         hits: server.hits,
         requests: server.requests,
-    }
+    })
 }

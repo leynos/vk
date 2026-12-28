@@ -79,10 +79,10 @@ fn deadline() -> Instant {
 #[rstest]
 #[tokio::test]
 async fn override_uses_only_default_host_file(host: std::io::Result<Host>) -> std::io::Result<()> {
-    let host = host?;
-    host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
+    let fixture = host?;
+    fixture.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
     let credentials = load(
-        &host.env,
+        &fixture.env,
         deadline(),
         None,
         crate::fs_access::read_private_file,
@@ -144,11 +144,11 @@ async fn rejects_untrusted_settings(
     #[case] settings: &str,
     #[case] expected: HostError,
 ) -> std::io::Result<()> {
-    let host = host?;
-    host.configure(settings)?;
+    let fixture = host?;
+    fixture.configure(settings)?;
     let result = async {
         let pending = load(
-            &host.env,
+            &fixture.env,
             deadline(),
             None,
             crate::fs_access::read_private_file,
@@ -177,11 +177,11 @@ async fn rejects_group_read(
     #[case] file: &std::path::Path,
     #[case] expected: &str,
 ) -> std::io::Result<()> {
-    let host = host?;
-    host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
-    crate::fs_access::set_mode(&host.directory.path().join(file), 0o640)?;
+    let fixture = host?;
+    fixture.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
+    crate::fs_access::set_mode(&fixture.directory.path().join(file), 0o640)?;
     let code = load(
-        &host.env,
+        &fixture.env,
         deadline(),
         None,
         crate::fs_access::read_private_file,
@@ -202,11 +202,11 @@ async fn accepts_read_only_private_files(
     host: std::io::Result<Host>,
     #[case] file: &std::path::Path,
 ) -> std::io::Result<()> {
-    let host = host?;
-    host.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
-    crate::fs_access::set_mode(&host.directory.path().join(file), 0o400)?;
+    let fixture = host?;
+    fixture.configure("github_token_file = '~/credential'\nlifecycle_login = 'owner'")?;
+    crate::fs_access::set_mode(&fixture.directory.path().join(file), 0o400)?;
     let credentials = load(
-        &host.env,
+        &fixture.env,
         deadline(),
         None,
         crate::fs_access::read_private_file,
@@ -334,7 +334,7 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
     let env = MapEnv::new().with_var("HOME", home.path());
     let (sender, paths) = std::sync::mpsc::channel();
     let error = load(&env, deadline(), None, move |path| {
-        let _ = sender.send(path.to_path_buf());
+        let _send_result = sender.send(path.to_path_buf());
         Ok(zeroize::Zeroizing::new(
             "[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into(),
         ))

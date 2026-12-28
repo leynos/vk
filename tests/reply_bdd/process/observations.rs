@@ -40,20 +40,22 @@ async fn same_author_without_tracing(#[case] json: bool) -> Result<(), Box<dyn s
 }
 
 #[tokio::test]
-async fn uncertain_write_has_correlated_stages() -> Result<(), Box<dyn std::error::Error>> {
-    let output = Run::with_stdout("a disconnect without storage", &[], Stdio::piped())?
+async fn uncertain_write_has_correlated_stages() {
+    let output = Run::with_stdout("a disconnect without storage", &[], Stdio::piped())
+        .expect("prepare the test fixture")
         .finish()
-        .await?;
+        .await
+        .expect("prepare the test fixture");
     assert_eq!(
         output.status.code(),
         Some(5),
         "the write remains unverified"
     );
-    let stderr = String::from_utf8(output.stderr)?;
+    let stderr = String::from_utf8(output.stderr).expect("reply diagnostic stderr is UTF-8");
     let id = stderr
         .lines()
         .find_map(|line| line.strip_prefix("Run-ID: "))
-        .ok_or("missing trace handle")?;
+        .expect("missing trace handle");
     assert_eq!(id.len(), 16, "trace handles have fixed length");
     let trace = stderr
         .lines()
@@ -73,5 +75,4 @@ async fn uncertain_write_has_correlated_stages() -> Result<(), Box<dyn std::erro
     for private in [github::CREDENTIAL, github::PREVIOUS, "Private body."] {
         assert!(!trace.contains(private), "trace leaked sensitive text");
     }
-    Ok(())
 }

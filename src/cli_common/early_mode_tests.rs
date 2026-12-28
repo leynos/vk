@@ -150,11 +150,11 @@ proptest! {
 #[case::other_command(&["pr"])]
 #[case::reply(&["reply", "1#issuecomment-42", "--message", "body", "--json"])]
 fn clap_accepts_a_witness_of_each_class(#[case] arguments: &[&str]) {
-    let arguments = argv(arguments);
-    let expected = clap_mode(&arguments).expect("witness must be accepted by clap");
+    let parsed_arguments = argv(arguments);
+    let expected = clap_mode(&parsed_arguments).expect("witness must be accepted by clap");
     assert_eq!(
-        detect(&Cli::command(), &arguments),
+        detect(&Cli::command(), &parsed_arguments),
         expected,
-        "detector must agree with clap on the witness {arguments:?}"
+        "detector must agree with clap on the witness {parsed_arguments:?}"
     );
 }

@@ -44,12 +44,12 @@ pub async fn fetch_reviews(
 ) -> Result<Vec<PullRequestReview>, VkError> {
     // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
     // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let graphql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
 
     let variables = reviews_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number,
+        number: graphql_number,
         cursor: None,
     };
     client

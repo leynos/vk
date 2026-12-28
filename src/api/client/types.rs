@@ -20,14 +20,14 @@ impl Token {
 
     /// Return whether the token contains no characters.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
 
 impl From<&str> for Token {
     fn from(s: &str) -> Self {
-        Self(s.to_string())
+        Self(s.to_owned())
     }
 }
 
@@ -56,7 +56,7 @@ impl Endpoint {
 
 impl From<&str> for Endpoint {
     fn from(s: &str) -> Self {
-        Self(s.to_string())
+        Self(s.to_owned())
     }
 }
 
@@ -68,7 +68,7 @@ impl From<String> for Endpoint {
 
 impl Default for Endpoint {
     fn default() -> Self {
-        Self(GITHUB_GRAPHQL_URL.to_string())
+        Self(GITHUB_GRAPHQL_URL.to_owned())
     }
 }
 

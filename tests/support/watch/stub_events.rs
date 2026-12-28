@@ -66,6 +66,9 @@ impl EventScript {
 
     /// Answer a subscription request that is not a stream being opened.
     pub fn answer(&self, request: &Recorded) -> (u16, String) {
+        if !presents_installation_token(request) {
+            return super::unauthorized();
+        }
         if !self.is_enabled {
             let body = json!({
                 "message": "Event subscriptions are not enabled for this account.",
@@ -95,16 +98,16 @@ pub fn opens_stream(request: &Recorded, state: &Mutex<State>) -> bool {
 
 /// Feed the connection until the script closes it or the reader leaves.
 pub fn serve_stream(request: Recorded, state: Arc<Mutex<State>>) -> super::Reply {
-    let steps = {
+    let script = {
         let mut locked = lock(&state);
         locked.requests.push(request);
         std::mem::take(&mut locked.events.steps)
     };
     let frames = futures::stream::unfold(
-        (steps, state, None),
-        |(mut steps, state, mut last)| async move {
+        (script, state, None),
+        |(mut steps, shared, mut last)| async move {
             loop {
-                let data = match take_due(&mut steps, checks_reads(&state)) {
+                let data = match take_due(&mut steps, checks_reads(&shared)) {
                     Some(StreamStep::CloseAfterReads(_)) => return None,
                     Some(StreamStep::EventAfterReads(_)) => EVENT,
                     None if last.is_none_or(|sent: Instant| sent.elapsed() >= HEARTBEAT_EVERY) => {
@@ -118,7 +121,7 @@ pub fn serve_stream(request: Recorded, state: Arc<Mutex<State>>) -> super::Reply
                 };
                 return Some((
                     Ok(Frame::data(Bytes::from_static(data))),
-                    (steps, state, last),
+                    (steps, shared, last),
                 ));
             }
         },

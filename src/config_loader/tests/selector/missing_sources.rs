@@ -28,8 +28,8 @@ const RESOLVE_REFERENCE: &str = "https://github.com/owner/repo/pull/42#discussio
 ///
 /// `sandbox_env` starts from an empty [`ortho_config::MapEnv`] and adds only
 /// discovery roots, so every `VK_CMDS_*` variable is absent by construction.
-fn sandbox_without_subcommand_settings() -> (tempfile::TempDir, Arc<ortho_config::MapEnv>, PathBuf)
-{
+fn sandbox_without_subcommand_settings()
+-> Result<(tempfile::TempDir, Arc<ortho_config::MapEnv>, PathBuf), Box<dyn std::error::Error>> {
     sandbox_with(&TestFile::new(
         "selected.toml",
         CONFIG_WITHOUT_SUBCOMMAND_SETTINGS,
@@ -37,8 +37,13 @@ fn sandbox_without_subcommand_settings() -> (tempfile::TempDir, Arc<ortho_config
 }
 
 #[test]
-fn selected_file_without_subcommand_settings_keeps_pr_cli_values() {
-    let (_dir, env, path) = sandbox_without_subcommand_settings();
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn selected_file_without_subcommand_settings_keeps_pr_cli_values()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, env, path) = sandbox_without_subcommand_settings()?;
     let cli = PrArgs {
         reference: Some(PR_REFERENCE.to_owned()),
         files: vec!["cli.txt".to_owned()],
@@ -62,11 +67,17 @@ fn selected_file_without_subcommand_settings_keeps_pr_cli_values() {
         merged.show_outdated,
         "the CLI show_outdated flag must survive absent env and file settings",
     );
+    Ok(())
 }
 
 #[test]
-fn selected_file_without_subcommand_settings_uses_pr_cli_defaults() {
-    let (_dir, env, path) = sandbox_without_subcommand_settings();
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn selected_file_without_subcommand_settings_uses_pr_cli_defaults()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, env, path) = sandbox_without_subcommand_settings()?;
     let cli = PrArgs::default();
 
     let merged = load_subcommand_args_with_env(&cli, Some(&path), env)
@@ -85,11 +96,17 @@ fn selected_file_without_subcommand_settings_uses_pr_cli_defaults() {
         !merged.show_outdated,
         "absent env and file settings must leave show_outdated disabled",
     );
+    Ok(())
 }
 
 #[test]
-fn selected_file_without_subcommand_settings_keeps_issue_cli_reference() {
-    let (_dir, env, path) = sandbox_without_subcommand_settings();
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "Propagate setup errors and assert results"
+)]
+fn selected_file_without_subcommand_settings_keeps_issue_cli_reference()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, env, path) = sandbox_without_subcommand_settings()?;
     let cli = IssueArgs {
         reference: Some(ISSUE_REFERENCE.to_owned()),
     };
@@ -102,6 +119,7 @@ fn selected_file_without_subcommand_settings_keeps_issue_cli_reference() {
         Some(ISSUE_REFERENCE),
         "the CLI reference must survive absent env and file settings",
     );
+    Ok(())
 }
 
 #[rstest]
@@ -110,8 +128,8 @@ fn selected_file_without_subcommand_settings_keeps_issue_cli_reference() {
 fn selected_file_without_subcommand_settings_preserves_resolve_message(
     #[case] cli_message: Option<&str>,
     #[case] expected_message: Option<&str>,
-) {
-    let (_dir, env, path) = sandbox_without_subcommand_settings();
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (_dir, env, path) = sandbox_without_subcommand_settings()?;
     let cli = ResolveArgs {
         reference: RESOLVE_REFERENCE.to_owned(),
         message: cli_message.map(str::to_owned),
@@ -120,6 +138,12 @@ fn selected_file_without_subcommand_settings_preserves_resolve_message(
     let merged = load_subcommand_args_with_env(&cli, Some(&path), env)
         .expect("load selected resolve configuration without env or file settings");
 
+    assert_resolve_selection(&merged, expected_message);
+    Ok(())
+}
+
+/// Check the decoded values independently of fixture setup.
+fn assert_resolve_selection(merged: &ResolveArgs, expected_message: Option<&str>) {
     assert_eq!(
         merged.reference, RESOLVE_REFERENCE,
         "the CLI reference must survive absent env and file settings",
@@ -149,7 +173,7 @@ proptest! {
         }),
         resolve_message in prop::option::of("[ -~]{0,24}"),
     ) {
-        let (_dir, env, path) = sandbox_without_subcommand_settings();
+        let (_dir, env, path) = sandbox_without_subcommand_settings().map_err(|error| TestCaseError::fail(error.to_string()))?;
         let pr = PrArgs {
             reference: pr_reference.clone(),
             files: pr_files.clone(),

@@ -175,12 +175,12 @@ fn a_passing_refusal_is_retried(
     #[case] after: Option<u64>,
 ) {
     let body = json!({ "message": "Event subscriptions are not enabled for this account." });
-    let after = after.map(Duration::from_secs);
+    let delay = after.map(Duration::from_secs);
     assert_eq!(
         refusal(&reply(status, headers, &body)),
         Refusal::Retry {
             loss: StreamLoss::Disconnected,
-            after
+            after: delay
         },
         "a rate limit or server fault is never mistaken for a missing preview"
     );

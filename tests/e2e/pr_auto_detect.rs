@@ -8,7 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
-async fn pr_auto_detects_from_branch() {
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "assertions verify the captured request"
+)]
+async fn pr_auto_detects_from_branch() -> std::io::Result<()> {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
 
     // PR lookup now includes headRepository for fork disambiguation
@@ -31,7 +35,7 @@ async fn pr_auto_detects_from_branch() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
 
     // Track which request we're on to only assert on the first (PR lookup) request
     let request_count = Arc::new(AtomicUsize::new(0));
@@ -64,7 +68,7 @@ async fn pr_auto_detects_from_branch() {
     let repo = GitRepoWithFetchHead::new(
         "ref: refs/heads/my-feature-branch\n",
         "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/owner/repo.git",
-    );
+    )?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -81,10 +85,11 @@ async fn pr_auto_detects_from_branch() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn pr_fragment_only_auto_detects_pr() {
+async fn pr_fragment_only_auto_detects_pr() -> std::io::Result<()> {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
 
     let pr_lookup_body = serde_json::json!({
@@ -122,13 +127,13 @@ async fn pr_fragment_only_auto_detects_pr() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
 
     let repo = GitRepoWithFetchHead::new(
         "ref: refs/heads/feature\n",
         "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/o/r.git",
-    );
+    )?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -145,14 +150,15 @@ async fn pr_fragment_only_auto_detects_pr() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn pr_no_reference_fails_on_detached_head() {
+async fn pr_no_reference_fails_on_detached_head() -> std::io::Result<()> {
     let (addr, _handler, shutdown) = start_mitm().await.expect("start server");
 
     // Initialize git but set HEAD to a detached state (commit SHA)
-    let repo = GitRepoWithFetchHead::with_head("abc123def456\n");
+    let repo = GitRepoWithFetchHead::with_head("abc123def456\n")?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -169,10 +175,11 @@ async fn pr_no_reference_fails_on_detached_head() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn pr_no_reference_fails_when_no_pr_for_branch() {
+async fn pr_no_reference_fails_when_no_pr_for_branch() -> std::io::Result<()> {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
 
     let pr_lookup_body = serde_json::json!({
@@ -184,7 +191,7 @@ async fn pr_no_reference_fails_when_no_pr_for_branch() {
     .to_string();
     set_sequential_responder(&handler, vec![pr_lookup_body]);
 
-    let repo = GitRepoWithFetchHead::with_head("ref: refs/heads/orphan-branch\n");
+    let repo = GitRepoWithFetchHead::with_head("ref: refs/heads/orphan-branch\n")?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -201,10 +208,11 @@ async fn pr_no_reference_fails_when_no_pr_for_branch() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn pr_fork_disambiguation_selects_correct_pr() {
+async fn pr_fork_disambiguation_selects_correct_pr() -> std::io::Result<()> {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
 
     // Multiple PRs with the same branch name from different forks.
@@ -226,8 +234,8 @@ async fn pr_fork_disambiguation_selects_correct_pr() {
     let repo = GitRepoWithFetchHead::new(
         "ref: refs/heads/feature-branch\n",
         "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/upstream/repo.git",
-    );
-    add_origin_remote(repo.path(), "https://github.com/my-fork/repo.git");
+    )?;
+    add_origin_remote(repo.path(), "https://github.com/my-fork/repo.git")?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -244,10 +252,11 @@ async fn pr_fork_disambiguation_selects_correct_pr() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
+async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() -> std::io::Result<()> {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
 
     // Multiple PRs with the same branch name - without origin remote configured,
@@ -279,14 +288,14 @@ async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
         }}}}
     })
     .to_string();
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
     set_sequential_responder(&handler, vec![pr_lookup_body, threads_body, reviews_body]);
 
     // Create a repo WITHOUT origin remote - only FETCH_HEAD
     let repo = GitRepoWithFetchHead::new(
         "ref: refs/heads/feature-branch\n",
         "deadbeef\tnot-for-merge\tbranch 'main' of https://github.com/upstream/repo.git",
-    );
+    )?;
 
     tokio::time::timeout(
         Duration::from_secs(10),
@@ -304,4 +313,5 @@ async fn pr_fork_disambiguation_falls_back_to_first_when_no_origin() {
     .expect("command timed out")
     .expect("spawn blocking");
     shutdown.shutdown().await;
+    Ok(())
 }

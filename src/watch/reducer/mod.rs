@@ -138,8 +138,8 @@ impl WatchState {
                     snapshot,
                 },
             ) if *ticket == answered => {
-                let candidate = candidate.clone();
-                self.accept(snapshot, candidate)
+                let saved_candidate = candidate.clone();
+                self.accept(snapshot, saved_candidate)
             }
             (
                 Phase::Fetching { ticket, .. },
@@ -166,7 +166,7 @@ impl WatchState {
         if let Some(stop) = self.bind_attempt(snapshot.attempt) {
             return self.finish(Outcome::Stopped(stop));
         }
-        let candidate = match self.bind(&snapshot.head_sha) {
+        let bound_candidate = match self.bind(&snapshot.head_sha) {
             Binding::Superseded(stop) => return self.finish(Outcome::Stopped(stop)),
             Binding::Moved(progress) => {
                 effects.push(Effect::Report(progress));
@@ -178,15 +178,15 @@ impl WatchState {
             }
             Binding::Unchanged => candidate,
         };
-        let snapshot = Box::new(snapshot);
-        if snapshot.completeness == Completeness::Complete {
-            effects.extend(self.report_checks(&snapshot));
-            self.last_complete = Some(snapshot.clone());
+        let boxed_snapshot = Box::new(snapshot);
+        if boxed_snapshot.completeness == Completeness::Complete {
+            effects.extend(self.report_checks(&boxed_snapshot));
+            self.last_complete = Some(boxed_snapshot.clone());
         }
-        self.last = Some(snapshot.clone());
+        self.last = Some(boxed_snapshot.clone());
         // The transport is told first, so that it is known when the head is.
         effects.splice(0..0, self.report_transport());
-        effects.extend(self.decide(snapshot, candidate.as_ref()));
+        effects.extend(self.decide(boxed_snapshot, bound_candidate.as_ref()));
         effects
     }
 
@@ -201,7 +201,7 @@ impl WatchState {
             .map(|last| check_changes(last.reported(), snapshot.reported()));
         changes
             .as_ref()
-            .is_none_or(|changes| !changes.is_empty())
+            .is_none_or(|delta| !delta.is_empty())
             .then(|| {
                 Effect::Report(Progress::Checks {
                     counts: Counts::of(snapshot.reported()),
@@ -215,9 +215,12 @@ impl WatchState {
     /// A run that has been re-run is a different execution of the same
     /// commit; it is never followed silently.
     fn bind_attempt(&mut self, found: Option<u64>) -> Option<Stop> {
-        let found = found?;
-        let pinned = *self.pinned_attempt.get_or_insert(found);
-        (pinned != found).then_some(Stop::AttemptSuperseded { pinned, found })
+        let match_id = found?;
+        let pinned = *self.pinned_attempt.get_or_insert(match_id);
+        (pinned != match_id).then_some(Stop::AttemptSuperseded {
+            pinned,
+            found: match_id,
+        })
     }
 
     /// Bind the observation to the head a snapshot reports.

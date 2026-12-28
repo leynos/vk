@@ -59,17 +59,17 @@ impl GraphQLClient {
             record_transcript_failure(TranscriptFailure::Serialization);
             warn!(%operation, stage = "serialization", %error, "failed to record GraphQL transcript");
         });
-        let Ok(entry) = entry else {
+        let Ok(encoded_entry) = entry else {
             return;
         };
-        let transcript = std::sync::Arc::clone(transcript);
+        let transcript_writer = std::sync::Arc::clone(transcript);
         let result = tokio::task::spawn_blocking(move || {
             use std::io::Write as _;
 
-            let mut writer = transcript
+            let mut writer = transcript_writer
                 .lock()
                 .map_err(|error| TranscriptWriteError::Lock(error.to_string()))?;
-            writeln!(writer, "{entry}").map_err(TranscriptWriteError::Write)?;
+            writeln!(writer, "{encoded_entry}").map_err(TranscriptWriteError::Write)?;
             writer.flush().map_err(TranscriptWriteError::Flush)
         })
         .await;

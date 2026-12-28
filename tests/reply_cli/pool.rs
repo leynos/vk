@@ -32,12 +32,17 @@ fn home(
     config: &str,
     files: &[(&str, &str)],
 ) -> Result<(TempDir, StubServer), Box<dyn std::error::Error>> {
-    let stub = StubServer::start();
-    let config = config.replace("http://127.0.0.1:9", stub.url());
+    let stub = StubServer::start()?;
+    let rewritten_config = config.replace("http://127.0.0.1:9", stub.url());
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
     dir.create_dir("vk")?;
-    write_file(&dir, Path::new("vk/config.toml"), config.as_bytes(), 0o600)?;
+    write_file(
+        &dir,
+        Path::new("vk/config.toml"),
+        rewritten_config.as_bytes(),
+        0o600,
+    )?;
     for (name, contents) in files {
         write_file(&dir, Path::new(name), contents.as_bytes(), 0o600)?;
     }
@@ -170,8 +175,8 @@ fn rejects_invalid_host_pool_configuration(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (home, stub) = home(config, &SECRETS)?;
     let mut command = command(&home);
-    if let Some(selector) = selector {
-        command.args(["--posting-credential", selector]);
+    if let Some(selected_path) = selector {
+        command.args(["--posting-credential", selected_path]);
     }
     let output = command.args(["-m", "hello"]).output()?;
     let error = diagnostic(&output, exit)?;
@@ -247,11 +252,10 @@ fn rejects_permissive_unselected_pool_member() -> Result<(), Box<dyn std::error:
     let message = error
         .get("message")
         .and_then(Value::as_str)
-        .ok_or("missing message")?;
-    assert!(
-        message.contains("640") && message.contains("chmod 600"),
-        "missing safe permissions remedy: {message}"
-    );
+        .expect("missing message");
+    if !message.contains("640") || !message.contains("chmod 600") {
+        return Err(format!("missing safe permissions remedy: {message}").into());
+    }
     assert_no_requests(&stub);
     Ok(())
 }

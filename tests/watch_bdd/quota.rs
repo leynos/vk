@@ -18,38 +18,40 @@ use super::watch_support::{WatchRun, field};
 use super::{PR_URL, world};
 
 #[given("GitHub has {points:u32} points of its GraphQL allowance left")]
-fn github_has_points_left(world: &RefCell<World>, points: u32) {
+fn github_has_points_left(world: &RefCell<World>, points: u32) -> std::io::Result<()> {
     // The default reserve is 1000 points, so 1001 pays for one read.
-    world.borrow_mut().github().grant_graphql(points);
+    world.borrow_mut().github()?.grant_graphql(points);
+    Ok(())
 }
 
 #[given("GitHub refuses the next checks read for {seconds:u32} seconds")]
-fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) {
-    world.borrow_mut().github().limit_next_graphql(seconds);
+fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) -> std::io::Result<()> {
+    world.borrow_mut().github()?.limit_next_graphql(seconds);
+    Ok(())
 }
 
 #[given("GitHub leaves every checks read unanswered")]
-fn github_leaves_reads_unanswered(world: &RefCell<World>) {
-    world.borrow_mut().github().hold_graphql();
+fn github_leaves_reads_unanswered(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.hold_graphql();
+    Ok(())
 }
 
 /// Start a watch with a distant deadline, wait until the stub says its read
 /// has arrived, and interrupt it. Nothing here waits on a deadline: the
 /// bound only ends a run in which the read is never sent.
 #[when("I interrupt vk watch once GitHub is holding its read")]
-fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
-    let mut world = world.borrow_mut();
+fn interrupt_watch_once_read_is_held(world: &RefCell<World>) -> std::io::Result<()> {
+    let mut scenario = world.borrow_mut();
     let mut watch = Reaped(Some(
-        world
+        scenario
             .sandbox
             .command(&["watch", PR_URL, "--json", "--timeout", "10m"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
-            .expect("start vk"),
+            .spawn()?,
     ));
     let is_held = (0..12_000).any(|_| {
-        let is_held = world.started_github().graphql_in_flight() > 0;
+        let is_held = scenario.started_github().graphql_in_flight() > 0;
         if !is_held {
             thread::sleep(Duration::from_millis(5));
         }
@@ -59,16 +61,15 @@ fn interrupt_watch_once_read_is_held(world: &RefCell<World>) {
     let pid = watch.0.as_ref().map(Child::id).expect("the watch is held");
     let interrupted = Command::new("kill")
         .args(["-INT", &pid.to_string()])
-        .status()
-        .expect("run kill");
+        .status()?;
     assert!(interrupted.success(), "the interrupt is delivered");
     let output = watch
         .0
         .take()
         .expect("the watch is still held")
-        .wait_with_output()
-        .expect("collect vk output");
-    world.run = Some(WatchRun::from_output(output));
+        .wait_with_output()?;
+    scenario.run = Some(WatchRun::from_output(output));
+    Ok(())
 }
 
 /// Kills and reaps a watch that a failed step leaves running, which dropping
@@ -86,20 +87,18 @@ impl Drop for Reaped {
 }
 
 #[given("the quota ledger is damaged")]
-fn quota_ledger_is_damaged(world: &RefCell<World>) {
-    let world = world.borrow();
-    let directory = world.sandbox.home().join(".local/state/vk");
-    Dir::create_ambient_dir_all(&directory, ambient_authority()).expect("create state directory");
-    Dir::open_ambient_dir(&directory, ambient_authority())
-        .expect("open state directory")
+fn quota_ledger_is_damaged(world: &RefCell<World>) -> std::io::Result<()> {
+    let scenario = world.borrow();
+    let directory = scenario.sandbox.home().join(".local/state/vk");
+    Dir::create_ambient_dir_all(&directory, ambient_authority())?;
+    Dir::open_ambient_dir(&directory, ambient_authority())?
         .write("watch-ledger.json", "not a ledger")
-        .expect("write a damaged ledger");
 }
 
 #[then("the watch timed out blocked on {reason:string}")]
 fn timed_out_blocked_on(world: &RefCell<World>, reason: &str) {
-    let world = world.borrow();
-    let run = world.last_run();
+    let scenario = world.borrow();
+    let run = scenario.last_run();
     assert_eq!(run.stdout, "", "a timeout is not a result: {run:?}");
     let document = run.stderr_document();
     assert_eq!(
@@ -116,8 +115,8 @@ fn timed_out_blocked_on(world: &RefCell<World>, reason: &str) {
 
 #[then("GitHub received {count:usize} checks read")]
 fn github_received_checks_reads(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
-    let github = world.started_github();
+    let scenario = world.borrow();
+    let github = scenario.started_github();
     assert_eq!(
         github.graphql_requests(),
         count,
@@ -128,9 +127,9 @@ fn github_received_checks_reads(world: &RefCell<World>, count: usize) {
 
 #[then("GitHub is left holding {count:usize} checks read")]
 fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
-    let world = world.borrow();
+    let scenario = world.borrow();
     assert_eq!(
-        world.started_github().graphql_in_flight(),
+        scenario.started_github().graphql_in_flight(),
         count,
         "the read the watch abandoned was its only one"
     );
@@ -138,8 +137,8 @@ fn github_is_left_holding_reads(world: &RefCell<World>, count: usize) {
 
 #[then("GitHub received no requests")]
 fn github_received_nothing(world: &RefCell<World>) {
-    let world = world.borrow();
-    let requests = world.started_github().requests();
+    let scenario = world.borrow();
+    let requests = scenario.started_github().requests();
     assert!(
         requests.is_empty(),
         "nothing may be sent without a ledger: {requests:?}"
@@ -150,32 +149,40 @@ fn github_received_nothing(world: &RefCell<World>) {
     path = "tests/features/watch_quota.feature",
     name = "Reads stop when the allowance is down to its reserve"
 )]
-fn reads_stop_at_the_reserve(world: RefCell<World>) {
-    drop(world);
+fn reads_stop_at_the_reserve(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_quota.feature",
     name = "A second watch does not spend what the first found exhausted"
 )]
-fn a_second_watch_shares_the_reserve(world: RefCell<World>) {
-    drop(world);
+fn a_second_watch_shares_the_reserve(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_quota.feature",
     name = "A second watch honours a pause the first was told about"
 )]
-fn a_second_watch_honours_a_pause(world: RefCell<World>) {
-    drop(world);
+fn a_second_watch_honours_a_pause(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 #[scenario(
     path = "tests/features/watch_quota.feature",
     name = "A damaged ledger stops every request"
 )]
-fn a_damaged_ledger_stops_every_request(world: RefCell<World>) {
-    drop(world);
+fn a_damaged_ledger_stops_every_request(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }
 
 // The interrupt is a signal, which only a Unix host can send.
@@ -184,6 +191,8 @@ fn a_damaged_ledger_stops_every_request(world: RefCell<World>) {
     path = "tests/features/watch_quota.feature",
     name = "An interrupt ends a watch whose read GitHub never answers"
 )]
-fn an_interrupt_ends_a_watch_with_an_unanswered_read(world: RefCell<World>) {
-    drop(world);
+fn an_interrupt_ends_a_watch_with_an_unanswered_read(
+    world: Result<RefCell<World>, std::io::Error>,
+) -> Result<(), std::io::Error> {
+    Ok(())
 }

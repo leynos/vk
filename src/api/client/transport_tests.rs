@@ -188,12 +188,12 @@ async fn transport_times_out_before_receiving_response_headers() {
 async fn transport_rejects_response_bodies_over_the_limit() {
     let oversized_body = vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1];
     let (address, server_task) = start_loopback_server(move |_request| {
-        let oversized_body = oversized_body.clone();
+        let payload = oversized_body.clone();
         async move {
             Ok::<_, Infallible>(
                 Response::builder()
                     .status(StatusCode::SERVICE_UNAVAILABLE)
-                    .body(body(oversized_body))
+                    .body(body(payload))
                     .expect("build oversized response"),
             )
         }
@@ -225,9 +225,9 @@ async fn transport_reports_non_timeout_response_body_read_failures() {
         sleep(Duration::from_millis(30)).await;
         Err::<Frame<Bytes>, _>(std::io::Error::other("deliberately broken response body"))
     });
-    let body = Arc::new(Mutex::new(Some(StreamBody::new(first.chain(broken)))));
+    let pending = Arc::new(Mutex::new(Some(StreamBody::new(first.chain(broken)))));
     let (address, server_task) = start_loopback_server(move |_request| {
-        let body = Arc::clone(&body);
+        let body = Arc::clone(&pending);
         async move {
             Ok::<_, Infallible>(
                 Response::builder()
@@ -279,7 +279,7 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
             .get("operationName")
             .and_then(Value::as_str)
             .expect("request operation name")
-            .to_string();
+            .to_owned();
         Ok::<_, Infallible>(Response::new(body(
             json!({"data": {"operation": operation}}).to_string(),
         )))

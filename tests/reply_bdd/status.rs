@@ -62,10 +62,10 @@ fn status_depends_on_dispatch(
     #[case] phase: Phase,
     #[case] response: &str,
     #[case] expected: (i32, &str),
-) -> std::io::Result<()> {
+) {
     let (exit, code) = expected;
     let case = format!("{} status {response}", phase.prefix());
-    let result = sandbox::run(&case, "issuecomment-4002", false)?;
+    let result = sandbox::run(&case, "issuecomment-4002", false).expect("prepare the test fixture");
     let ambiguous = exit == 5;
     let state = if ambiguous { "unknown" } else { "not_posted" };
     assert_eq!(
@@ -103,12 +103,12 @@ fn status_depends_on_dispatch(
         !document.to_string().contains("fixture-detail"),
         "upstream prose must stay private for {case}"
     );
-    Ok(())
 }
 
 #[test]
-fn stalled_created_body_keeps_posted_state() -> std::io::Result<()> {
-    let result = sandbox::run("post status 201 stalled", "issuecomment-4002", false)?;
+fn stalled_created_body_keeps_posted_state() {
+    let result = sandbox::run("post status 201 stalled", "issuecomment-4002", false)
+        .expect("prepare the test fixture");
     assert_eq!(
         result.record.routes,
         Phase::Post.routes(false),
@@ -120,14 +120,13 @@ fn stalled_created_body_keeps_posted_state() -> std::io::Result<()> {
         Some(&json!("posted")),
         "201 proves the write landed"
     );
-    Ok(())
 }
 
 #[rstest]
 #[case("preflight status 403 stalled limit")]
 #[case("preflight status 429 stalled limit")]
-fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Result<()> {
-    let result = sandbox::run(case, "issuecomment-4002", false)?;
+fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) {
+    let result = sandbox::run(case, "issuecomment-4002", false).expect("prepare the test fixture");
     assert_eq!(
         result.record.routes,
         ["GET /user"],
@@ -139,5 +138,4 @@ fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Res
         Some(&json!(60)),
         "keep the server's retry delay"
     );
-    Ok(())
 }

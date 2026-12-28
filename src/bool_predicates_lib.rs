@@ -17,6 +17,6 @@
     reason = "matches other module variant and keeps lint output clean"
 )]
 #[must_use]
-pub(crate) fn not(value: &bool) -> bool {
+pub(crate) const fn not(value: &bool) -> bool {
     !*value
 }

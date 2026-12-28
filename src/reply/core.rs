@@ -44,7 +44,7 @@ impl Comment {
         self.root_id.unwrap_or(self.id)
     }
     /// Include unmentionable bots in the preview classification.
-    pub(crate) fn is_bot(&self) -> bool {
+    pub(crate) const fn is_bot(&self) -> bool {
         matches!(
             self.author_type,
             AuthorKind::Bot | AuthorKind::UnmentionableBot

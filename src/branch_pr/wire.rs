@@ -133,7 +133,6 @@ use mockall::automock;
 
 /// Fetches one page of branch pull-request candidates.
 #[cfg_attr(test, automock)]
-#[allow(clippy::ref_option, reason = "automock generates &Option")]
 #[expect(
     clippy::elidable_lifetime_names,
     reason = "automock requires explicit lifetime for request struct"
@@ -150,9 +149,9 @@ impl PrForBranchFetcher for GraphQLClient {
     )]
     async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError> {
         let variables = pr_for_branch_query::Variables {
-            owner: request.owner.to_string(),
-            name: request.name.to_string(),
-            head_ref: request.branch.to_string(),
+            owner: request.owner.to_owned(),
+            name: request.name.to_owned(),
+            head_ref: request.branch.to_owned(),
             after: request.after,
         };
         let data: PrForBranchData = self
@@ -176,7 +175,7 @@ mod tests {
             number,
             head_repository: head_owner.map(|login| HeadRepository {
                 owner: Owner {
-                    login: login.to_string(),
+                    login: login.to_owned(),
                 },
             }),
         }
@@ -292,7 +291,7 @@ mod tests {
             vec![
                 CandidatePr {
                     number: 7,
-                    head_owner: Some("fork-owner".to_string()),
+                    head_owner: Some("fork-owner".to_owned()),
                 },
                 CandidatePr {
                     number: 9,
@@ -315,7 +314,7 @@ mod tests {
             node(11, Some("fork-owner")).into_candidate(),
             CandidatePr {
                 number: 11,
-                head_owner: Some("fork-owner".to_string()),
+                head_owner: Some("fork-owner".to_owned()),
             },
             "into candidate drops the head repository envelope"
         );
@@ -330,7 +329,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_pr_page_sends_the_request_variables() {
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "Propagate setup errors and assert results"
+    )]
+    async fn fetch_pr_page_sends_the_request_variables() -> Result<(), Box<dyn std::error::Error>> {
         let body = json!({"data": {"repository": {"pullRequests": {
             "nodes": [{"number": 42, "headRepository": {"owner": {"login": "fork-owner"}}}],
             "pageInfo": {"hasNextPage": false, "endCursor": null}
@@ -341,7 +344,7 @@ mod tests {
             join,
             requests,
             ..
-        } = crate::test_utils::start_server(vec![body]);
+        } = crate::test_utils::start_server(vec![body])?;
         let repo = RepoInfo {
             owner: "owner".into(),
             name: "repository".into(),
@@ -359,8 +362,8 @@ mod tests {
 
         assert_eq!(page.prs.len(), 1, "check branch query");
         {
-            let requests = requests.lock().expect("lock requests");
-            let request = requests.first().expect("one request");
+            let captured_requests = requests.lock().expect("lock requests");
+            let request = captured_requests.first().expect("one request");
             assert_eq!(
                 request.get("operationName"),
                 Some(&json!("PrForBranchQuery")),
@@ -388,5 +391,7 @@ mod tests {
             );
         }
         join.shutdown().await;
+
+        Ok(())
     }
 }

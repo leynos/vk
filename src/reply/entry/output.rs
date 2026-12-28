@@ -105,7 +105,7 @@ impl ReplyResult {
             deduplicated,
             preview,
             posting_login,
-            reconciliation: _,
+            ..
         } = completion;
         let is_inline = target.kind == CommentKind::Inline;
         let is_preview = preview.is_some();

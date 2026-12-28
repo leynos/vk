@@ -33,7 +33,7 @@ pub(super) enum ReplyAttemptOutcome {
 
 impl ReplyAttemptOutcome {
     /// Return the bounded metric labels for this outcome.
-    fn labels(self) -> (&'static str, &'static str, &'static str) {
+    const fn labels(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Response {
                 status,
@@ -55,11 +55,11 @@ impl ReplyAttemptOutcome {
 
 /// Records one REST reply attempt and its elapsed duration.
 pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOutcome) {
-    let (outcome, status_class, failure_category) = outcome.labels();
+    let (outcome_label, status_class, failure_category) = outcome.labels();
     counter!(
         description: "Count REST review-comment reply attempts by bounded outcome.",
         REQUEST_COUNT,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -68,7 +68,7 @@ pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOut
         description: "Measure elapsed seconds for REST review-comment reply attempts.",
         unit: Unit::Seconds,
         REQUEST_DURATION,
-        "outcome" => outcome,
+        "outcome" => outcome_label,
         "status_class" => status_class,
         "failure_category" => failure_category,
     )
@@ -113,6 +113,9 @@ mod tests {
         TransportFailure,
     }
 
+    /// Setup failures must never satisfy an expected REST failure.
+    type AttemptResult = Result<Result<(), crate::VkError>, Box<dyn std::error::Error>>;
+
     impl ReplyAttempt {
         fn expected_labels(self) -> (&'static str, &'static str, &'static str) {
             match self {
@@ -132,15 +135,14 @@ mod tests {
             matches!(self, Self::Timeout)
         }
 
-        async fn exercise(self) -> Result<(), crate::VkError> {
+        async fn exercise(self) -> AttemptResult {
             let status = match self {
                 Self::Success => 200,
                 Self::NotFound => 404,
                 Self::Failure => 500,
                 Self::Timeout | Self::TransportFailure => return self.socket_failure().await,
             };
-            let server = ScriptedServer::start(vec![ScriptedReply::json(status, "{}")])
-                .expect("bind REST metrics listener");
+            let server = ScriptedServer::start(vec![ScriptedReply::json(status, "{}")])?;
             let result = send_reply(&server.url()).await;
             let hits = server.hits();
             server.shutdown().await;
@@ -149,35 +151,32 @@ mod tests {
         }
 
         /// Only a raw socket can model a peer that never sends a response head.
-        async fn socket_failure(self) -> Result<(), crate::VkError> {
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .expect("bind raw REST stub");
-            let address = listener.local_addr().expect("read raw REST address");
+        async fn socket_failure(self) -> AttemptResult {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let address = listener.local_addr()?;
             let url = format!("http://{address}");
             let peer = async {
-                let (stream, _) = listener.accept().await.expect("accept REST request");
+                let (stream, _) = listener.accept().await?;
                 if self.is_timeout() {
                     std::future::pending::<()>().await;
                 }
                 drop(stream);
-                std::future::pending::<()>().await;
+                std::future::pending::<AttemptResult>().await
             };
             tokio::select! {
                 result = send_reply(&url) => result,
-                () = peer => unreachable!("peer is held until the request completes"),
+                failure = peer => failure,
             }
         }
     }
 
-    async fn send_reply(url: &str) -> Result<(), crate::VkError> {
+    async fn send_reply(url: &str) -> AttemptResult {
         let rest = RestClient::new(
             "token",
             Some(url),
             Duration::from_millis(100),
             Duration::from_secs(1),
-        )
-        .expect("build REST client");
+        )?;
         let repo = RepoInfo {
             owner: "octocat".into(),
             name: "hello-world".into(),
@@ -187,7 +186,7 @@ mod tests {
             pull_number: 1,
             comment_id: 42,
         };
-        post_reply(&rest, reference, "reply").await
+        Ok(post_reply(&rest, reference, "reply").await)
     }
 
     #[rstest]
@@ -204,7 +203,9 @@ mod tests {
                 .enable_all()
                 .build()
                 .expect("build test runtime");
-            let result = runtime.block_on(attempt.exercise());
+            let result = runtime
+                .block_on(attempt.exercise())
+                .expect("REST fixture setup must succeed");
             assert_eq!(
                 result.is_ok(),
                 attempt.should_succeed(),

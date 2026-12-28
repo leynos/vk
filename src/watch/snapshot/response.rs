@@ -22,17 +22,17 @@ use crate::watch::reducer::FetchFailure;
 pub(crate) fn answered(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<Response<Bytes>, FetchFailure> {
-    let response = response.map_err(|error| match error {
+    let received = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
             FetchFailure::Protocol
         }
         ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
     })?;
-    if is_rate_limited(&response) || response.status().is_server_error() {
+    if is_rate_limited(&received) || received.status().is_server_error() {
         return Err(FetchFailure::Transient);
     }
-    Ok(response)
+    Ok(received)
 }
 
 /// Return the response when GitHub answered successfully.
@@ -45,9 +45,9 @@ pub(crate) fn answered(
 pub(super) fn usable(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<Response<Bytes>, FetchFailure> {
-    let response = answered(response)?;
-    match response.status() {
-        StatusCode::OK => Ok(response),
+    let decoded = answered(response)?;
+    match decoded.status() {
+        StatusCode::OK => Ok(decoded),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
             Err(FetchFailure::AccessDenied)
         }

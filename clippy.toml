@@ -14,3 +14,7 @@ disallowed-methods = [
   { path = "std::env::remove_var", reason = "use an injected environment in tests" },
   { path = "std::env::set_current_dir", reason = "process-wide working directory; pass the directory in or use Command::current_dir" },
 ]
+# Match Netsuke and AGENTS.md for diagnostic assertions in test bodies.
+# Shared fixtures still propagate setup errors. See the developers' guide
+# for the lint reproducer and the limits of Clippy's test classification.
+allow-expect-in-tests = true

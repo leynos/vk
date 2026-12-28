@@ -1,4 +1,7 @@
 //! Script successive JSON responses for tests using the plain handler.
+//!
+//! Replaces the sibling utility's shared handler with a queue of response
+//! bodies, so each loopback request consumes one scripted JSON response.
 
 use super::utils::Handler;
 use http_body_util::Full;

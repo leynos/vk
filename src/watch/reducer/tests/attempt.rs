@@ -78,18 +78,18 @@ fn a_rerun_supersedes_the_pinned_attempt() {
     let (ticket, _) = fetched(&state.step(Input::TickElapsed));
 
     // The re-run passes, but it is not the execution that was being watched.
-    let effects = state.step(Input::Snapshot {
+    let snapshot_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: run_on(2, CheckState::Success, Vec::new()),
     });
 
     assert_eq!(
-        stopped(&effects),
+        stopped(&snapshot_effects),
         Some(&Stop::AttemptSuperseded {
             pinned: 1,
             found: 2
         }),
-        "a newer attempt is never followed silently: {effects:?}"
+        "a newer attempt is never followed silently: {snapshot_effects:?}"
     );
 }
 
@@ -103,18 +103,18 @@ fn a_rerun_between_candidate_and_verification_publishes_nothing() {
         "a pass proposes a candidate"
     );
 
-    let effects = state.step(Input::Snapshot {
+    let verification_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: run_on(2, CheckState::Success, Vec::new()),
     });
 
     assert_eq!(
-        stopped(&effects),
+        stopped(&verification_effects),
         Some(&Stop::AttemptSuperseded {
             pinned: 1,
             found: 2
         }),
-        "the pass belonged to an attempt that is no longer current: {effects:?}"
+        "the pass belonged to an attempt that is no longer current: {verification_effects:?}"
     );
 }
 
@@ -160,17 +160,17 @@ fn the_verdict_follows_the_run_not_its_jobs(
     let (mut state, effects) = started(None, read());
     let (ticket, _) = fetched(&effects);
 
-    let effects = state.step(Input::Snapshot {
+    let snapshot_effects = state.step(Input::Snapshot {
         ticket,
         snapshot: read(),
     });
 
     assert!(
         matches!(
-            finished(&effects),
+            finished(&snapshot_effects),
             Some(Outcome::Completed { verdict, .. }) if *verdict == expected
         ),
-        "GitHub decides whether a run passed: {effects:?}"
+        "GitHub decides whether a run passed: {snapshot_effects:?}"
     );
 }
 

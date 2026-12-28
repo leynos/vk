@@ -89,12 +89,12 @@ pub(super) async fn serve(
         destination,
         record,
     };
-    let listener = tokio::net::TcpListener::from_std(listener)?;
+    let async_listener = tokio::net::TcpListener::from_std(listener)?;
     loop {
-        let (stream, _) = listener.accept().await?;
+        let (stream, _) = async_listener.accept().await?;
         let handler = service_fn(|request| github.respond(request));
         // A deliberate disconnect is local to this request.
-        let _ = hyper::server::conn::http1::Builder::new()
+        let _completion = hyper::server::conn::http1::Builder::new()
             .keep_alive(false)
             .serve_connection(TokioIo::new(stream), handler)
             .await;

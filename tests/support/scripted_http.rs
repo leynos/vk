@@ -74,7 +74,7 @@ impl Listener {
     ///
     /// Resumes a failed responder assertion in the calling test.
     pub async fn shutdown(self) {
-        let _ = self.stop.send(());
+        let _stop_result = self.stop.send(());
         propagate(self.task.await);
     }
 }
@@ -102,11 +102,11 @@ where
     B: hyper::body::Body<Data = Bytes> + Send + 'static,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
-    let address = listener.local_addr()?;
-    let listener = TcpListener::from_std(listener)?;
-    let handler = Arc::new(handler);
+    let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
+    socket.set_nonblocking(true)?;
+    let address = socket.local_addr()?;
+    let listener = TcpListener::from_std(socket)?;
+    let shared = Arc::new(handler);
     let (stop, mut stopped) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(async move {
         let mut connections = tokio::task::JoinSet::new();
@@ -115,14 +115,14 @@ where
                 _ = &mut stopped => break,
                 accepted = listener.accept() => {
                     let Ok((stream, _)) = accepted else { break };
-                    let handler = Arc::clone(&handler);
+                    let connection = Arc::clone(&shared);
                     connections.spawn(async move {
                         let service = service_fn(move |request| {
-                            let handler = Arc::clone(&handler);
-                            async move { Ok::<_, Infallible>(handler(request).await) }
+                            let respond = Arc::clone(&connection);
+                            async move { Ok::<_, Infallible>(respond(request).await) }
                         });
-                        let _ = auto::Builder::new(TokioExecutor::new())
-                            .serve_connection(TokioIo::new(stream), service).await;
+                        drop(auto::Builder::new(TokioExecutor::new())
+                            .serve_connection(TokioIo::new(stream), service).await);
                     });
                 }
                 Some(result) = connections.join_next(), if !connections.is_empty() => propagate(result),
@@ -189,26 +189,26 @@ impl ScriptedServer {
         script: Vec<ScriptedReply>,
         fallback: ScriptedReply,
     ) -> io::Result<Self> {
-        let script = Arc::new(script);
+        let replies = Arc::new(script);
         let hits = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let count = Arc::clone(&hits);
         let received = Arc::clone(&requests);
         let (address, join) = serve_loopback(move |request| {
-            let script = Arc::clone(&script);
-            let count = Arc::clone(&count);
-            let received = Arc::clone(&received);
-            let fallback = fallback.clone();
+            let steps = Arc::clone(&replies);
+            let counter = Arc::clone(&count);
+            let history = Arc::clone(&received);
+            let exhausted = fallback.clone();
             async move {
                 // Reserve a slot before reading so a slower first body cannot
                 // move behind a later request in the capture log.
                 let ordinal = {
-                    let mut log = received
+                    let mut log = history
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let index = log.len();
                     log.push(Value::Null);
-                    count.fetch_add(1, Ordering::SeqCst);
+                    counter.fetch_add(1, Ordering::SeqCst);
                     index
                 };
                 let value = match capture(request).await {
@@ -219,14 +219,14 @@ impl ScriptedServer {
                         return response;
                     }
                 };
-                if let Some(slot) = received
+                if let Some(slot) = history
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get_mut(ordinal)
                 {
                     *slot = value;
                 }
-                let reply = script.get(ordinal).cloned().unwrap_or(fallback);
+                let reply = steps.get(ordinal).cloned().unwrap_or(exhausted);
                 Response::builder()
                     .status(reply.status)
                     .header("Content-Type", reply.content_type)
@@ -308,7 +308,7 @@ impl ProcessListener {
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let worker = std::thread::Builder::new().spawn(move || {
             runtime.block_on(async {
-                let _ = stopped.await;
+                let _stop_result = stopped.await;
                 listener.shutdown().await;
             });
         })?;

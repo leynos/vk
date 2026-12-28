@@ -1,8 +1,10 @@
 //! Shared Git fixtures and loopback HTTP support for end-to-end tests.
 
+use anyhow::Context as _;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use serde_json::Value;
+use std::io;
 use std::path::Path;
 
 #[path = "../utils/mod.rs"]
@@ -35,15 +37,22 @@ pub const DEFAULT_FETCH_HEAD: &str =
 
 impl GitRepoWithFetchHead {
     /// Create a repository with the requested `HEAD` and `FETCH_HEAD` contents.
-    pub fn new(head_content: &str, fetch_head_content: &str) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns Git initialization or fixture write errors.
+    pub fn new(head_content: &str, fetch_head_content: &str) -> io::Result<Self> {
         let repo = git_fixture::GitRepoFixture::from_head_text(head_content)
-            .and_then(|repo| repo.with_fetch_head(fetch_head_content))
-            .expect("initialize Git repository fixture");
-        Self { repo }
+            .and_then(|repo| repo.with_fetch_head(fetch_head_content))?;
+        Ok(Self { repo })
     }
 
     /// Create a repository with the default `FETCH_HEAD` contents.
-    pub fn with_head(head_content: &str) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns Git initialization or fixture write errors.
+    pub fn with_head(head_content: &str) -> io::Result<Self> {
         Self::new(head_content, DEFAULT_FETCH_HEAD)
     }
 
@@ -53,25 +62,65 @@ impl GitRepoWithFetchHead {
     }
 }
 
-pub fn load_transcript(path: &str) -> Vec<String> {
+/// Load response bodies from a JSON lines transcript.
+///
+/// # Errors
+///
+/// Returns directory, read, or JSON decoding errors.
+pub fn load_transcript(path: &str) -> anyhow::Result<Vec<String>> {
     let transcript = Path::new(path);
     let parent = transcript
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
+    let name = transcript
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("transcript path has no file name: {path}"))?;
     let data = Dir::open_ambient_dir(parent, ambient_authority())
-        .expect("open transcript directory")
-        .read_to_string(transcript.file_name().expect("transcript file name"))
-        .expect("read transcript");
+        .with_context(|| format!("open transcript directory {parent:?}"))?
+        .read_to_string(name)
+        .with_context(|| format!("read transcript {path}"))?;
     data.lines()
         .map(|line| {
-            let v: Value = serde_json::from_str(line).expect("valid json line");
-            v.get("response")
+            let v: Value = serde_json::from_str(line).context("decode transcript JSON line")?;
+            Ok(v.get("response")
                 .and_then(|r| r.as_str())
                 .unwrap_or("{}")
-                .to_owned()
+                .to_owned())
         })
         .collect()
+}
+
+#[test]
+fn malformed_transcript_reports_decode_error() {
+    let dir = tempfile::tempdir().expect("create transcript directory");
+    let transcript = dir.path().join("responses.jsonl");
+    Dir::open_ambient_dir(dir.path(), ambient_authority())
+        .expect("open transcript directory")
+        .write("responses.jsonl", "not JSON\n")
+        .expect("write malformed transcript");
+    let error = load_transcript(transcript.to_str().expect("UTF-8 transcript path"))
+        .expect_err("malformed JSON must be reported");
+    assert!(
+        error.to_string().contains("decode transcript JSON line"),
+        "transcript decoding context must reach the caller: {error}"
+    );
+}
+
+#[test]
+fn invalid_head_and_duplicate_origin_report_git_errors() {
+    assert!(
+        GitRepoWithFetchHead::with_head("ref: refs/heads/invalid name\n").is_err(),
+        "invalid Git ref must fail fixture creation"
+    );
+    let repo = GitRepoWithFetchHead::with_head("ref: refs/heads/main\n")
+        .expect("create valid Git fixture");
+    add_origin_remote(repo.path(), "https://github.com/owner/repo.git")
+        .expect("create initial origin");
+    assert!(
+        add_origin_remote(repo.path(), "https://github.com/owner/repo.git").is_err(),
+        "duplicate origin must return the Git failure"
+    );
 }
 
 /// Build a default empty `comments` payload.
@@ -120,21 +169,31 @@ pub fn fork_disambiguation_responses(fork_prs: &[(u64, &str)]) -> (String, Strin
     })
     .to_string();
 
-    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_string();
+    let reviews_body = include_str!("../fixtures/reviews_empty.json").to_owned();
 
     (pr_lookup_body, threads_body, reviews_body)
 }
 
 /// Add an origin remote to a git repository.
-pub fn add_origin_remote(repo_path: &Path, origin_url: &str) {
+///
+/// # Errors
+///
+/// Returns process launch or Git errors.
+pub fn add_origin_remote(repo_path: &Path, origin_url: &str) -> io::Result<()> {
     use std::process::Command as StdCommand;
 
     let status = StdCommand::new("git")
         .args(["remote", "add", "origin", origin_url])
         .current_dir(repo_path)
-        .output()
-        .expect("git remote add");
-    assert!(status.status.success(), "git remote add failed");
+        .output()?;
+    if !status.status.success() {
+        return Err(io::Error::other(format!(
+            "git remote add failed with status {}: {}",
+            status.status,
+            String::from_utf8_lossy(&status.stderr).trim()
+        )));
+    }
+    Ok(())
 }
 
 /// Create a request asserter that verifies a specific PR number is selected.
