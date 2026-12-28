@@ -38,12 +38,9 @@ impl MergeEnv {
     /// working directory.
     ///
     /// # Examples
-    /// ```rust,ignore
-    /// use crate::env_support::MergeEnv;
-    ///
-    /// let merge_env = MergeEnv::new("[cmds.pr]\nreference = \"ref\"", &[("VK_REPO", None)]);
-    /// let merged = cli.load_and_merge_with_env(merge_env.env()).expect("merge");
-    /// ```
+    /// `pr_merge_without_env_or_file_settings_keeps_cli_values` in
+    /// `tests/cli_args_merge.rs` uses this helper with absent environment
+    /// values and checks that the CLI reference survives the merge.
     pub fn new(config: &str, env: &[(&str, Option<&str>)]) -> Self {
         let (dir, config_path) = write_config(config);
         let base = MapEnv::new()

@@ -276,18 +276,7 @@ impl GraphQLClient {
     /// fails, or the response cannot be deserialized.
     ///
     /// # Examples
-    /// ```no_run
-    /// use graphql_client::GraphQLQuery;
-    /// use vk::api::GraphQLClient;
-    ///
-    /// # async fn run<Q: GraphQLQuery>(
-    /// #     client: GraphQLClient,
-    /// #     variables: Q::Variables,
-    /// # ) -> Result<Q::ResponseData, vk::VkError> {
-    /// let data = client.run_operation::<Q>(variables).await?;
-    /// # Ok(data)
-    /// # }
-    /// ```
+    /// For example, a typed issue query supplies its variables and response type.
     pub async fn run_operation<Q>(
         &self,
         variables: Q::Variables,

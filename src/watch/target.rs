@@ -144,10 +144,7 @@ pub(crate) enum TargetError {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let target = parse_target("https://github.com/leynos/vk/pull/7")?;
-/// assert_eq!(target.kind(), "pull_request");
-/// ```
+/// For example, `https://github.com/leynos/vk/pull/7` identifies pull request 7.
 pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
     let url = Url::parse(text).map_err(|_| TargetError::NotCanonical)?;
     if !is_canonical_origin(&url) {

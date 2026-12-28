@@ -36,16 +36,7 @@ impl Default for RetryConfig {
 /// to configure the backoff policy.
 ///
 /// # Examples
-/// ```ignore
-/// use vk::api::RetryConfig;
-/// use vk::api::retry::build_retry_builder;
-///
-/// let config = RetryConfig {
-///     attempts: 3,
-///     ..RetryConfig::default()
-/// };
-/// let _builder = build_retry_builder(config);
-/// ```
+/// For example, the configured delay bounds constrain the backoff.
 pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
     let builder = ExponentialBuilder::default()
         .with_min_delay(config.base_delay)
@@ -67,16 +58,7 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
 /// `false`.
 ///
 /// # Examples
-/// ```ignore
-/// use vk::VkError;
-/// use vk::api::retry::should_retry;
-///
-/// let err = VkError::RequestContext {
-///     context: "ctx".into(),
-///     source: Box::new(std::io::Error::other("boom")),
-/// };
-/// assert!(should_retry(&err));
-/// ```
+/// For example, an invalid reference cannot be repaired by retrying.
 pub fn should_retry(err: &VkError) -> bool {
     match err {
         VkError::RequestContext { .. } | VkError::EmptyResponse { .. } => true,

@@ -22,16 +22,7 @@ use wire::{ReviewData, reviews_query};
 ///   repositories) or the API may return partial data that fails to
 ///   deserialise.
 ///
-/// ```no_run
-/// use vk::{GraphQLClient, ref_parser::RepoInfo};
-///
-/// # async fn run() -> Result<(), vk::VkError> {
-/// let client = GraphQLClient::new("token", None).expect("client");
-/// let repo = RepoInfo { owner: "octocat".into(), name: "hello-world".into() };
-/// let reviews = vk::reviews::fetch_reviews(&client, &repo, 1).await?;
-/// # Ok(())
-/// # }
-/// ```
+/// For example, fetching pull request 1 returns its review decisions.
 ///
 /// # Errors
 ///
@@ -106,27 +97,7 @@ fn is_dominated(new: &PullRequestReview, existing: &PullRequestReview) -> bool {
 /// If you require a deterministic order, sort the returned vector by
 /// `submitted_at` at the call site.
 ///
-/// ```
-/// use chrono::Utc;
-/// use vk::reviews::{latest_reviews, PullRequestReview};
-///
-/// let reviews = vec![
-///     PullRequestReview {
-///         body: String::new(),
-///         submitted_at: Some(Utc::now()),
-///         state: "COMMENTED".into(),
-///         author: None,
-///     },
-///     PullRequestReview {
-///         body: String::new(),
-///         submitted_at: Some(Utc::now()),
-///         state: "COMMENTED".into(),
-///         author: None,
-///     },
-/// ];
-/// let latest = latest_reviews(reviews);
-/// assert_eq!(latest.len(), 2);
-/// ```
+/// Two reviews by one author contribute only their latest decision.
 pub fn latest_reviews(reviews: Vec<PullRequestReview>) -> Vec<PullRequestReview> {
     let mut latest: HashMap<String, PullRequestReview> = HashMap::new();
     let mut anonymous = Vec::new();

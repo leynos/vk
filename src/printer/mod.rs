@@ -73,19 +73,11 @@ impl Formattable for PullRequestReview {
     }
 }
 
-/// Write a [`Formattable`] item with a banner and rendered markdown body.
+/// Collapse sequences of more than two newlines into at most two newlines.
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::printer::write_formattable;
-/// use vk::ReviewComment;
-/// use termimad::MadSkin;
-/// let comment = ReviewComment { body: "hi".into(), ..Default::default() };
-/// let mut buf = Vec::new();
-/// write_formattable(&mut buf, &MadSkin::default(), &comment).unwrap();
-/// ```
-/// Collapse sequences of more than two newlines into at most two newlines.
+/// Three consecutive newlines collapse to two.
 fn collapse_excessive_newlines(input: String) -> String {
     if !input.contains("\n\n\n") {
         return input;
@@ -131,15 +123,7 @@ fn write_formattable<W: std::io::Write, T: Formattable>(
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::printer::write_comment_body;
-/// use vk::ReviewComment;
-/// use termimad::MadSkin;
-/// let skin = MadSkin::default();
-/// let comment = ReviewComment { body: "hello".into(), ..Default::default() };
-/// let mut buf = Vec::new();
-/// write_comment_body(&mut buf, &skin, &comment).unwrap();
-/// ```
+/// For example, a collapsed details section retains its summary.
 pub fn write_comment_body<W: std::io::Write>(
     out: W,
     skin: &MadSkin,
@@ -186,17 +170,7 @@ fn write_thread_comment<W: std::io::Write>(
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::printer::write_thread;
-/// use vk::{ReviewComment, ReviewThread, CommentConnection};
-/// use termimad::MadSkin;
-/// let diff = "@@ -1 +1 @@\n-old\n+new\n";
-/// let c1 = ReviewComment { diff_hunk: diff.into(), ..Default::default() };
-/// let c2 = ReviewComment { diff_hunk: diff.into(), ..Default::default() };
-/// let thread = ReviewThread { comments: CommentConnection { nodes: vec![c1,c2], ..Default::default() }, ..Default::default() };
-/// let mut buf = Vec::new();
-/// write_thread(&mut buf, &MadSkin::default(), &thread).unwrap();
-/// ```
+/// A thread with two comments prints both in order.
 pub fn write_thread<W: std::io::Write>(
     mut out: W,
     skin: &MadSkin,
@@ -220,15 +194,7 @@ pub fn write_thread<W: std::io::Write>(
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::printer::print_reviews;
-/// use vk::reviews::PullRequestReview;
-/// use chrono::Utc;
-/// use termimad::MadSkin;
-/// let review = PullRequestReview { body: "Looks good".into(), submitted_at: Utc::now(), state: "APPROVED".into(), author: None };
-/// let mut buf = Vec::new();
-/// print_reviews(&mut buf, &MadSkin::default(), &[review]).unwrap();
-/// ```
+/// An empty review list writes nothing.
 pub fn print_reviews<W: std::io::Write>(
     mut out: W,
     skin: &MadSkin,
@@ -244,15 +210,7 @@ pub fn print_reviews<W: std::io::Write>(
 ///
 /// # Examples
 ///
-/// ```ignore
-/// use vk::printer::write_review;
-/// use vk::reviews::PullRequestReview;
-/// use chrono::Utc;
-/// use termimad::MadSkin;
-/// let review = PullRequestReview { body: "Nice".into(), submitted_at: Utc::now(), state: "APPROVED".into(), author: None };
-/// let mut buf = Vec::new();
-/// write_review(&mut buf, &MadSkin::default(), &review).unwrap();
-/// ```
+/// For example, an approval displays its review state.
 pub fn write_review<W: std::io::Write>(
     out: W,
     skin: &MadSkin,

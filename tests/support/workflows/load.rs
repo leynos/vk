@@ -106,10 +106,10 @@ fn workflow_at(directory: &Dir, file: &str) -> Result<Workflow, WorkflowError> {
 
 /// Return every workflow in `directory`, parsed.
 ///
-/// ```ignore
-/// let directory = Dir::open_ambient_dir(".github/workflows", ambient_authority())?;
-/// let workflows = load(&directory)?;
-/// ```
+/// `the_loader_reads_every_extension_in_any_case` in
+/// `tests/workflow_contracts/reader_tests.rs` loads a temporary directory
+/// containing workflow files, while `the_loader_refuses_an_empty_directory`
+/// checks the missing-workflow error.
 ///
 /// # Errors
 ///

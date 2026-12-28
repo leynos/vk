@@ -17,18 +17,9 @@ use ortho_config::SubcmdConfigMerge;
 /// generated `.vk.toml` and never the process's working directory.
 ///
 /// # Examples
-/// ```rust,ignore
-/// use vk::cli_args::PrArgs;
-/// use crate::sub_support::merge_with_sources;
-///
-/// let cli = PrArgs::default();
-/// let merged = merge_with_sources(
-///     "[cmds.pr]\nreference = \"ref\"",
-///     &[("VK_CMDS_PR_REFERENCE", Some("env_ref"))],
-///     &cli,
-/// );
-/// assert_eq!(merged.reference.as_deref(), Some("env_ref"));
-/// ```
+/// `test_pr_load_and_merge_precedence` in `tests/subcommand_merge.rs`
+/// exercises this helper with CLI, environment and file values and verifies
+/// which `pr` reference wins in each case.
 pub fn merge_with_sources<T>(config: &str, env: &[(&str, Option<&str>)], cli: &T) -> T
 where
     T: SubcmdConfigMerge

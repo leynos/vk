@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-unstable-rest-resolve typecheck build release lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie test-workflow-contracts
+.PHONY: help all clean test test-doc test-unstable-rest-resolve typecheck build release lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie test-workflow-contracts
 
 APP ?= vk
 CARGO ?= cargo
@@ -71,6 +71,10 @@ test: ## Run tests with warnings treated as errors
 	$(GATE_RUSTFLAGS) $(CARGO) test --no-run --all-targets --all-features $(BUILD_JOBS)
 	$(GATE_RUSTFLAGS) $(CARGO) test --test graphql_codegen_ui --all-features $(BUILD_JOBS)
 	$(GATE_RUSTFLAGS) $(CARGO) test --all-targets --all-features $(BUILD_JOBS)
+	$(MAKE) test-doc
+
+test-doc: ## Compile and run library examples with the normal test flags
+	$(GATE_RUSTFLAGS) $(CARGO) test --doc --all-features $(BUILD_JOBS) -- --include-ignored
 
 # The tests that exist only with `unstable-rest-resolve`: the `resolve`
 # integration test, which is compiled out without the feature, and the unit

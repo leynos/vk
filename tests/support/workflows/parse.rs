@@ -19,10 +19,10 @@ use super::runner::selection_of;
 /// `runs-on` twice would otherwise be read with one of its values discarded
 /// in silence.
 ///
-/// ```ignore
-/// let workflow = parse_workflow("ci.yml", "on: [push]\njobs: {}\n")?;
-/// assert!(workflow.serves_pushes());
-/// ```
+/// `triggers_are_read_in_every_shape` in
+/// `tests/workflow_contracts/reader_tests.rs` checks that a sequence containing
+/// `push` and `pull_request` produces both events. The same suite rejects
+/// duplicate YAML keys in `unparseable_text_is_refused`.
 ///
 /// # Errors
 ///

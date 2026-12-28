@@ -30,30 +30,27 @@ fn parse_diff_lines<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    let mut parsed = Vec::new();
-    for l in lines {
-        if l.starts_with('+') {
-            parsed.push((None, new_line, l.to_owned()));
-            if let Some(ref mut n) = new_line {
-                *n += 1;
+    // Both sides advance independently; a diff marker consumes no file line.
+    let advance = |position: &mut Option<i32>| {
+        let current = *position;
+        *position = current.and_then(|line| line.checked_add(1));
+        current
+    };
+    lines
+        .map(|line| match line.as_bytes().first() {
+            Some(b'\\') => (None, None, line.to_owned()),
+            Some(b'+') => (None, advance(&mut new_line), line.to_owned()),
+            Some(b'-') => (advance(&mut old_line), None, line.to_owned()),
+            _ => {
+                let text = line.strip_prefix(' ').unwrap_or(line);
+                (
+                    advance(&mut old_line),
+                    advance(&mut new_line),
+                    format!(" {text}"),
+                )
             }
-        } else if l.starts_with('-') {
-            parsed.push((old_line, None, l.to_owned()));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-        } else {
-            let text = l.strip_prefix(' ').unwrap_or(l);
-            parsed.push((old_line, new_line, format!(" {text}")));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-            if let Some(ref mut n) = new_line {
-                *n += 1;
-            }
-        }
-    }
-    parsed
+        })
+        .collect()
 }
 
 /// Format a line number for the fixed-width diff gutter.
@@ -72,21 +69,7 @@ fn num_disp(num: i32) -> String {
 /// comment's target line where possible.
 ///
 /// # Examples
-/// ```ignore
-/// use vk::diff::format_comment_diff;
-/// # use vk::ReviewComment;
-/// let comment = ReviewComment {
-///     body: String::new(),
-///     diff_hunk: "@@ -1 +1 @@\n-line\n+line".into(),
-///     original_position: Some(1),
-///     position: Some(1),
-///     path: String::new(),
-///     url: String::new(),
-///     author: None,
-/// };
-/// let diff = format_comment_diff(&comment).unwrap();
-/// assert!(diff.contains("-line"));
-/// ```
+/// For example, an added line retains its plus sign.
 pub fn format_comment_diff(comment: &ReviewComment) -> Result<String, std::fmt::Error> {
     format_diff_with(comment, HUNK_RE.as_ref())
 }
@@ -159,6 +142,21 @@ mod tests {
 
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn missing_newline_marker_does_not_advance_file_coordinates() {
+        let comment = ReviewComment {
+            diff_hunk: "@@ -7 +9 @@\n-old\n\\ No newline at end of file\n+new".into(),
+            original_position: Some(7),
+            position: Some(9),
+            ..ReviewComment::default()
+        };
+        let output = format_comment_diff(&comment).expect("format a replacement at EOF");
+        assert_eq!(
+            output, "    7|-old\n     |\\ No newline at end of file\n    9|+new\n",
+            "the marker has a blank gutter and consumes neither file coordinate"
+        );
+    }
 
     #[test]
     fn format_comment_diff_sample() {

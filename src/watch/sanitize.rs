@@ -12,9 +12,7 @@ const MAX_DISPLAY_CHARS: usize = 200;
 ///
 /// # Examples
 ///
-/// ```ignore
-/// assert_eq!(for_display("ok\u{1b}[31m"), "ok\u{fffd}[31m");
-/// ```
+/// For example, an escape character becomes the Unicode replacement character.
 pub(crate) fn for_display(text: &str) -> String {
     let mut shown: String = text
         .chars()

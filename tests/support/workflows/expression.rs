@@ -57,11 +57,9 @@ impl Secret {
     /// reading it. A match must end at a name boundary, or
     /// `secrets.cs_access_token_old` would read as the token.
     ///
-    /// ```ignore
-    /// let token = Secret("CS_ACCESS_TOKEN");
-    /// assert!(token.is_read_by("${{ secrets.cs_access_token }}"));
-    /// assert!(!token.is_read_by("${{ secrets.CS_ACCESS_TOKEN_OLD }}"));
-    /// ```
+    /// `secret_references_are_read_in_every_spelling` in
+    /// `tests/workflow_contracts/reader_tests.rs` accepts the lower-case
+    /// spelling of `CS_ACCESS_TOKEN` and rejects the longer `_OLD` name.
     pub(crate) fn is_read_by(self, text: &str) -> bool {
         let compact: String = text
             .chars()
@@ -92,10 +90,9 @@ impl Secret {
     /// Return the key path of every text value in `node` that reads this
     /// secret, within `scope`.
     ///
-    /// ```ignore
-    /// let step: Value = serde_norway::from_str("env: {A: '${{ secrets.T }}'}")?;
-    /// assert_eq!(Secret("T").sites_in(&step, Scope::Whole), vec!["env.A"]);
-    /// ```
+    /// `secret_sites_are_reported_against_the_narrowest_scope` in
+    /// `tests/workflow_contracts/reader_tests.rs` finds `env.A` at workflow
+    /// scope and the nested `env.B` and `env.C` at their own scopes.
     pub(crate) fn sites_in(self, node: &Value, scope: Scope) -> Vec<String> {
         match (node, scope) {
             (Value::Mapping(map), Scope::Without(skipped)) => map
@@ -142,11 +139,9 @@ impl<'a> Condition<'a> {
     /// `guard && ref == main || event == dispatch` contains the main-branch
     /// guard and enforces nothing.
     ///
-    /// ```ignore
-    /// let parts = Condition("${{ a && b == 'x || y' }}").conjuncts();
-    /// assert_eq!(parts, Ok(vec!["a".into(), "b == 'x || y'".into()]));
-    /// assert!(Condition("a || b").conjuncts().is_err());
-    /// ```
+    /// `conditions_split_on_conjunction_and_refuse_disjunction` in
+    /// `tests/workflow_contracts/reader_tests.rs` keeps a quoted `||` inside
+    /// one conjunct and rejects an unquoted disjunction.
     ///
     /// # Errors
     ///

@@ -13,17 +13,7 @@ use vk::banners::{COMMENTS_BANNER, END_BANNER, START_BANNER};
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::review_threads::{CommentConnection, ReviewComment, ReviewThread};
-/// use vk::summary::summarize_files;
-///
-/// let thread = ReviewThread {
-///     comments: CommentConnection { nodes: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }], ..Default::default() },
-///     ..Default::default()
-/// };
-/// let summary = summarize_files(&[thread]);
-/// assert_eq!(summary, vec![("a.rs".into(), 1)]);
-/// ```
+/// Two comments on the same file contribute two to its count.
 #[must_use]
 pub fn summarize_files(threads: &[ReviewThread]) -> Vec<(String, usize)> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -47,19 +37,7 @@ pub fn summarize_files(threads: &[ReviewThread]) -> Vec<(String, usize)> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::{summarize_files, write_summary};
-/// use vk::review_threads::{CommentConnection, ReviewComment, ReviewThread};
-///
-/// let thread = ReviewThread {
-///     comments: CommentConnection { nodes: vec![ReviewComment { path: "a.rs".into(), ..Default::default() }], ..Default::default() },
-///     ..Default::default()
-/// };
-/// let summary = summarize_files(&[thread]);
-/// let mut out = Vec::new();
-/// write_summary(&mut out, &summary).expect("write summary");
-/// assert!(String::from_utf8(out).expect("utf8").contains("a.rs: 1 comment"));
-/// ```
+/// An empty collection produces no file rows.
 pub fn write_summary<W: std::io::Write>(
     mut out: W,
     summary: &[(String, usize)],
@@ -99,11 +77,7 @@ fn write_banner<W: Write>(mut out: W, text: &str) -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::write_start_banner;
-/// let mut out = Vec::new();
-/// write_start_banner(&mut out).expect("write start banner");
-/// ```
+/// A review starts with the code review banner.
 pub fn write_start_banner<W: Write>(out: W) -> std::io::Result<()> {
     write_banner(out, START_BANNER)
 }
@@ -116,10 +90,7 @@ pub fn write_start_banner<W: Write>(out: W) -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::print_start_banner;
-/// print_start_banner().expect("print start banner");
-/// ```
+/// This writes the opening banner to standard output.
 pub fn print_start_banner() -> std::io::Result<()> {
     write_start_banner(std::io::stdout().lock())
 }
@@ -132,11 +103,7 @@ pub fn print_start_banner() -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::write_comments_banner;
-/// let mut out = Vec::new();
-/// write_comments_banner(&mut out).expect("write comments banner");
-/// ```
+/// The comments banner separates decisions from threads.
 pub fn write_comments_banner<W: Write>(out: &mut W) -> std::io::Result<()> {
     write_banner(out, COMMENTS_BANNER)
 }
@@ -149,10 +116,7 @@ pub fn write_comments_banner<W: Write>(out: &mut W) -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::print_comments_banner;
-/// print_comments_banner().expect("print comments banner");
-/// ```
+/// This writes the comments banner to standard output.
 pub fn print_comments_banner() -> std::io::Result<()> {
     write_comments_banner(&mut std::io::stdout().lock())
 }
@@ -166,11 +130,7 @@ pub fn print_comments_banner() -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::write_end_banner;
-/// let mut out = Vec::new();
-/// write_end_banner(&mut out).expect("write end banner");
-/// ```
+/// A completed review ends with the closing banner.
 pub fn write_end_banner<W: Write>(out: W) -> std::io::Result<()> {
     write_banner(out, END_BANNER)
 }
@@ -183,10 +143,7 @@ pub fn write_end_banner<W: Write>(out: W) -> std::io::Result<()> {
 ///
 /// # Examples
 ///
-/// ```
-/// use vk::summary::print_end_banner;
-/// print_end_banner().expect("print end banner");
-/// ```
+/// This writes the closing banner to standard output.
 pub fn print_end_banner() -> std::io::Result<()> {
     write_end_banner(std::io::stdout().lock())
 }

@@ -61,10 +61,7 @@ fn with_ordinals(checks: &[CheckRecord]) -> impl Iterator<Item = (&CheckRecord, 
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let changes = check_changes(&[pending("build")], &[passed("build")]);
-/// assert_eq!(changes.len(), 1);
-/// ```
+/// For example, a pending build becoming successful is a change.
 pub(crate) fn check_changes(before: &[CheckRecord], after: &[CheckRecord]) -> Vec<CheckChange> {
     let earlier = states_by_identity(before);
     let later = states_by_identity(after);

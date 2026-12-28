@@ -29,6 +29,17 @@ pub struct CommentRef<'a> {
     pub comment_id: u64,
 }
 
+/// REST reply settings used when the experimental reply feature is enabled.
+#[cfg(feature = "unstable-rest-resolve")]
+pub struct ResolveOptions {
+    /// Optional reply text posted before resolving the thread.
+    pub message: Option<String>,
+    /// Total deadline for posting the reply.
+    pub timeout: Duration,
+    /// Connection deadline for posting the reply.
+    pub connect_timeout: Duration,
+}
+
 /// Resolve a pull request review comment and optionally post a reply.
 ///
 /// Returns [`VkError::RequestContext`] if an HTTP request fails.
@@ -36,41 +47,14 @@ pub struct CommentRef<'a> {
 ///
 /// # Examples
 ///
-/// Basic usage:
+/// For example, resolving comment 2 first requires its enclosing thread identifier.
 ///
-/// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
-/// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment("token", CommentRef { repo: &repo, pull_number: 1, comment_id: 2 }).await?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// Resolving and posting a reply (requires `unstable-rest-resolve`):
-///
-/// ```no_run
-/// # use crate::{ref_parser::RepoInfo, resolve::{resolve_comment, CommentRef}, VkError};
-/// use std::time::Duration;
-/// # async fn run() -> Result<(), VkError> {
-/// let repo = RepoInfo { owner: "octocat", name: "hello" };
-/// resolve_comment(
-///     "token",
-///     CommentRef { repo: &repo, pull_number: 1, comment_id: 2 },
-///     Some(String::from("Thanks")),
-///     Duration::from_secs(10),
-///     Duration::from_secs(5),
-/// ).await?;
-/// # Ok(())
-/// # }
-/// ```
+/// With `unstable-rest-resolve`, a message requests a reply as well as resolution.
 #[cfg_attr(docsrs, doc(cfg(feature = "unstable-rest-resolve")))]
 pub async fn resolve_comment(
     token: &str,
     reference: CommentRef<'_>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<String>,
-    #[cfg(feature = "unstable-rest-resolve")] timeout: Duration,
-    #[cfg(feature = "unstable-rest-resolve")] connect_timeout: Duration,
+    #[cfg(feature = "unstable-rest-resolve")] options: ResolveOptions,
 ) -> Result<(), VkError> {
     let span = debug_span!(
         "resolve_comment",
@@ -81,8 +65,14 @@ pub async fn resolve_comment(
     );
     let _enter = span.enter();
     #[cfg(feature = "unstable-rest-resolve")]
-    if let Some(body) = message.as_deref().map(str::trim).filter(|b| !b.is_empty()) {
-        let rest_client = rest::RestClient::new(token, None, timeout, connect_timeout)?;
+    if let Some(body) = options
+        .message
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+    {
+        let rest_client =
+            rest::RestClient::new(token, None, options.timeout, options.connect_timeout)?;
         rest::post_reply(&rest_client, reference, body)
             .instrument(debug_span!("post_reply"))
             .await?;

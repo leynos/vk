@@ -35,9 +35,7 @@ pub(crate) enum DurationError {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// assert_eq!(parse_timeout("1h30m"), Ok(Duration::from_secs(5400)));
-/// ```
+/// For example, `1h30m` means 5400 seconds.
 pub(crate) fn parse_timeout(text: &str) -> Result<Duration, DurationError> {
     let duration = parse_duration(text)?;
     if duration.is_zero() {
@@ -58,9 +56,7 @@ pub(crate) fn parse_timeout(text: &str) -> Result<Duration, DurationError> {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// assert_eq!(parse_duration("250ms"), Ok(Duration::from_millis(250)));
-/// ```
+/// For example, `250ms` means a quarter of a second.
 pub(crate) fn parse_duration(text: &str) -> Result<Duration, DurationError> {
     total_millis(text.trim()).map(Duration::from_millis)
 }

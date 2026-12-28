@@ -253,14 +253,15 @@ project:
     cargo test --no-run --all-targets --all-features
     cargo test --test graphql_codegen_ui --all-features
     cargo test --all-targets --all-features
+    cargo test --doc --all-features -- --include-ignored
     ```
 
-    The two middle commands pay for the nested `trybuild` build before the
-    timed run, because `--no-run` leaves `trybuild`'s own tree empty. The last
+    The second and third commands pay for the nested `trybuild` build before the
+    timed run, because `--no-run` leaves `trybuild`'s own tree empty. The fourth
     runs the tests of every target (`--all-targets`) with `-D warnings` and
-    the build-standard flags appended to any inherited `RUSTFLAGS`. Doctests are
-    not included: `--all-targets` excludes them, and the Makefile has no
-    doctest stage. It runs `cargo test` only, not `cargo-nextest`.
+    the build-standard flags appended to any inherited `RUSTFLAGS`.
+    The final command runs library doctests through `make test-doc`. The suite
+    uses `cargo test` throughout.
   - `make fmt` applies the fixes that the formatter checks report. It runs
     `cargo fmt --all`, `mdtablefix --in-place` with the same rules as
     `make check-fmt`, and `markdownlint-cli2 --fix` over the Markdown files.

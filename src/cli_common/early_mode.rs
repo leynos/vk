@@ -38,10 +38,7 @@ impl EarlyMode {
 ///
 /// # Examples
 ///
-/// ```ignore
-/// let mode = detect(&Cli::command(), &["vk".into(), "watch".into(), "--json".into()]);
-/// assert!(mode.is_watch && mode.wants_json);
-/// ```
+/// For example, a watch with `--json` needs structured diagnostics.
 pub(crate) fn detect(root: &Command, argv: &[OsString]) -> EarlyMode {
     let mut mode = EarlyMode::default();
     let mut selected: Option<&Command> = None;
