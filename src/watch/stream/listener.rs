@@ -225,8 +225,12 @@ where
     /// Whether the account is known to lack the preview. A ledger that cannot
     /// be read knows nothing: the watch asks GitHub, through the same ledger
     /// that defers every other request.
-    fn is_known_disabled(&self) -> bool {
-        match self.capability.is_known_disabled(self.installation_id) {
+    async fn is_known_disabled(&self) -> bool {
+        match self
+            .capability
+            .is_known_disabled(self.installation_id)
+            .await
+        {
             Ok(is_disabled) => is_disabled,
             Err(error) => {
                 tracing::warn!(%error, "event stream enrolment unknown; asking GitHub");
@@ -237,8 +241,8 @@ where
 
     /// Remember that the account lacks the preview. Forgetting costs one
     /// request next time, nothing more.
-    fn note_disabled(&self) {
-        if let Err(error) = self.capability.note_disabled(self.installation_id) {
+    async fn note_disabled(&self) {
+        if let Err(error) = self.capability.note_disabled(self.installation_id).await {
             tracing::warn!(%error, "could not record that event streams are not enabled");
         }
     }
@@ -250,7 +254,7 @@ where
     /// is shared by every watch of the same pull request and expires by
     /// itself.
     pub(crate) async fn run(&self, signals: Signals) {
-        if self.is_known_disabled() {
+        if self.is_known_disabled().await {
             // If the observation has already ended, nobody needs to know.
             signals
                 .send(StreamSignal::Unavailable(StreamLoss::NotEnabled))
@@ -262,17 +266,27 @@ where
         let mut recovery = Recovery::default();
         loop {
             let ended = self.listen_once(&mut subscription, &signals).await;
-            let (signal, next) = recovery.after(ended, self.clock);
-            if signal == StreamSignal::Unavailable(StreamLoss::NotEnabled) {
-                self.note_disabled();
-            }
-            let is_heard = signals.send(signal).await.is_ok();
+            let (next, is_heard) = self.report_end(ended, &mut recovery, &signals).await;
             match next {
                 Next::Resubscribe if is_heard => subscription = None,
                 Next::Pause(pause) if is_heard => self.clock.sleep(pause).await,
                 _ => return,
             }
         }
+    }
+
+    /// Record a preview refusal before reporting the stream's outcome.
+    async fn report_end(
+        &self,
+        ended: Ended,
+        recovery: &mut Recovery,
+        signals: &Signals,
+    ) -> (Next, bool) {
+        let (signal, next) = recovery.after(ended, self.clock);
+        if signal == StreamSignal::Unavailable(StreamLoss::NotEnabled) {
+            self.note_disabled().await;
+        }
+        (next, signals.send(signal).await.is_ok())
     }
 
     /// Subscribe if need be, attach, and read until the stream ends.

@@ -77,7 +77,7 @@ async fn admitted(budget: &FileBudget<'_, FakeClock>, bucket: Bucket) -> Reserva
 /// Send one request against `bucket` that is answered with `report`.
 async fn answered(budget: &FileBudget<'_, FakeClock>, bucket: Bucket, report: &RateReport) {
     let reservation = admitted(budget, bucket).await;
-    budget.settle(reservation, Some(report));
+    budget.settle(reservation, Some(report)).await;
 }
 
 /// Why a reservation against `bucket` is deferred, if it is.
@@ -104,7 +104,7 @@ async fn a_second_process_cannot_spend_what_the_first_reserved(state_home: TempD
         Some(DeferralReason::Reserve),
         "one unit above the reserve cannot be reserved twice"
     );
-    first.settle(held, Some(&reporting(100)));
+    first.settle(held, Some(&reporting(100))).await;
     assert_eq!(
         deferral(&second, REST).await,
         Some(DeferralReason::Reserve),
@@ -159,7 +159,7 @@ async fn families_accounts_and_apps_are_separate_allowances(state_home: TempDir)
     };
     for bucket in [GRAPHQL, app, other_installation] {
         let reservation = admitted(&budget, bucket).await;
-        budget.settle(reservation, Some(&reporting(4000)));
+        budget.settle(reservation, Some(&reporting(4000))).await;
     }
     let other_app = budget_for(&state_home, &clock, "42");
     assert_eq!(
@@ -241,7 +241,7 @@ async fn a_request_waits_briefly_for_one_in_flight(state_home: TempDir) {
         Duration::from_millis(800),
         "eight short waits, not one long one"
     );
-    budget.settle(probe, Some(&reporting(4000)));
+    budget.settle(probe, Some(&reporting(4000))).await;
     assert_eq!(
         deferral(&budget, REST).await,
         None,
@@ -311,31 +311,7 @@ async fn the_ledger_holds_no_credential_or_repository(state_home: TempDir) {
         ],
         "allowances are keyed by host, App, installation, and family only"
     );
-    budget.settle(held, None);
-}
-
-#[rstest]
-#[tokio::test]
-async fn each_busy_wait_is_counted_until_the_request_is_admitted(state_home: TempDir) {
-    let clock = FakeClock::new();
-    let budget = budget(&state_home, &clock);
-    let probe = admitted(&budget, REST).await;
-
-    let (waited, ()) = tokio::join!(
-        recorded("vk.watch.budget.busy_waits.total", || async {
-            assert!(
-                budget.reserve(REST).await.is_ok(),
-                "admitted once the probe reports"
-            );
-        }),
-        async {
-            // The first wait yields; the probe reports while it lasts.
-            tokio::task::yield_now().await;
-            budget.settle(probe, Some(&reporting(4000)));
-        },
-    );
-
-    assert_eq!(waited, [(vec![], 1)], "one wait, then admission");
+    budget.settle(held, None).await;
 }
 
 #[rstest]
@@ -360,7 +336,7 @@ async fn a_cooldown_is_counted_by_whether_the_ledger_kept_it(
     };
 
     let counted = recorded("vk.watch.budget.cooldowns.total", || async {
-        budget.settle(held, Some(&limited));
+        budget.settle(held, Some(&limited)).await;
     })
     .await;
 

@@ -1,14 +1,15 @@
 //! The production budget: admission against the shared ledger file.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use uuid::Uuid;
 
 use super::model::{Allowance, Lease, LeaseReceipt, Observed, Policy};
-use super::store::LedgerStore;
+use super::store::{LedgerStore, run_blocking};
 use super::{
     Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, RateReport, Reservation,
+    Settlement,
 };
 use crate::watch::clock::Clock;
 use crate::watch::http::REQUEST_TIMEOUT;
@@ -104,33 +105,42 @@ impl<'a, C: Clock> FileBudget<'a, C> {
 
     /// Start with one unit until the ledger supplies an operation estimate.
     fn lease(now: DateTime<Utc>) -> Lease {
-        // Different budget instances can share one ledger in this process.
-        static NEXT_LEASE: AtomicU64 = AtomicU64::new(0);
-        let sequence = NEXT_LEASE.fetch_add(1, Ordering::Relaxed);
         Lease {
-            id: format!("{}-{sequence}", std::process::id()),
+            id: Uuid::new_v4().to_string(),
             cost: 1,
             expires_at: now + REQUEST_TIMEOUT + LEASE_MARGIN,
         }
     }
 
     /// Ask the ledger once.
-    fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
+    async fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let now = self.clock.now();
         let key = self.key(bucket);
         let mut lease = Self::lease(now);
         let lease_id = lease.id.clone();
+        let expires_at = lease.expires_at;
         let policy = self.policy(bucket.family);
-        let admitted = self.store.update(|ledger| {
-            ledger.prune(now);
-            let allowance = ledger.allowances.entry(key.clone()).or_default();
-            if bucket.family == Family::Graphql {
-                lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
-            }
-            let cost = lease.cost;
-            (allowance.admit(lease, now, policy), cost)
-        });
+        let store = self.store.clone();
+        let ledger_key = key.clone();
+        let admitted = run_blocking(move || {
+            store.update(|ledger| {
+                ledger.prune(now);
+                let allowance = ledger.allowances.entry(ledger_key).or_default();
+                if bucket.family == Family::Graphql {
+                    lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
+                }
+                let cost = lease.cost;
+                (allowance.admit(lease, now, policy), cost)
+            })
+        })
+        .await;
         match admitted {
+            // Queueing and lock contention can consume the margin. Leave the
+            // stale lease charged and use the existing bounded busy retry.
+            Ok((Ok(()), _)) if self.clock.now() + REQUEST_TIMEOUT >= expires_at => Err(Deferral {
+                reason: DeferralReason::Busy,
+                until: Some(expires_at),
+            }),
             Ok((Ok(()), cost)) => Ok(Reservation {
                 key,
                 lease_id,
@@ -153,7 +163,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
     async fn reserve_when_free(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let mut attempts = 0;
         loop {
-            match self.try_reserve(bucket) {
+            match self.try_reserve(bucket).await {
                 Err(deferral)
                     if deferral.reason == DeferralReason::Busy && attempts < BUSY_ATTEMPTS =>
                 {
@@ -187,37 +197,46 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
     /// When the ledger cannot be updated, the failure is logged at `warn`
     /// and the reservation stays in the ledger, to be charged as spent when
     /// its lease expires: the safe reading of an unknown outcome.
-    fn settle(&self, reservation: Reservation, report: Option<&RateReport>) {
+    fn settle(&self, reservation: Reservation, report: Option<&RateReport>) -> Settlement<'_> {
         let now = self.clock.now();
         let observed = report.map(|report| observed(report, now));
-        let settled = self.store.update(|ledger| {
-            ledger
-                .allowances
-                .entry(reservation.key.clone())
-                .or_insert_with(Allowance::default)
-                .settle(
-                    LeaseReceipt {
-                        id: &reservation.lease_id,
-                        admitted_cost: reservation.cost,
-                    },
-                    observed.as_ref(),
-                    now,
-                );
-        });
-        if observed
+        let has_cooldown = observed
             .as_ref()
-            .is_some_and(|seen| seen.cooldown_until.is_some())
-        {
-            telemetry::record_cooldown(settled.is_ok());
-        }
-        if let Err(error) = settled {
-            // The reservation stays in the ledger and is charged when it
-            // expires, which is the safe reading of an unknown outcome.
-            tracing::warn!(%error, "quota ledger unavailable; reservation left to expire");
-        }
+            .is_some_and(|seen| seen.cooldown_until.is_some());
+        let store = self.store.clone();
+        Box::pin(async move {
+            let settled = run_blocking(move || {
+                store.update(|ledger| {
+                    ledger
+                        .allowances
+                        .entry(reservation.key)
+                        .or_insert_with(Allowance::default)
+                        .settle(
+                            LeaseReceipt {
+                                id: &reservation.lease_id,
+                                admitted_cost: reservation.cost,
+                            },
+                            observed.as_ref(),
+                            now,
+                        );
+                })
+            })
+            .await;
+            if has_cooldown {
+                telemetry::record_cooldown(settled.is_ok());
+            }
+            if let Err(error) = settled {
+                // The reservation remains charged until its lease expires.
+                tracing::warn!(%error, "quota ledger unavailable; reservation left to expire");
+            }
+        })
     }
 }
 
 #[cfg(test)]
 #[path = "file_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "file_async_tests.rs"]
+mod async_tests;

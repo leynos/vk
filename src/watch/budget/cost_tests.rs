@@ -72,7 +72,7 @@ async fn the_last_graphql_cost_survives_pruning(state_home: TempDir, #[case] aft
         Some(6),
         "a new probe must retain the last reported cost"
     );
-    second.settle(reservation, None);
+    second.settle(reservation, None).await;
 }
 
 #[rstest]
@@ -109,14 +109,16 @@ async fn a_late_graphql_report_charges_only_the_unreserved_difference(
         })
         .expect("retire the expired lease");
     assert_eq!(balance, Some(54), "expiry charges the six-point estimate");
-    first.settle(
-        reservation,
-        Some(&RateReport {
-            points: Some(10),
-            remaining,
-            ..reporting(60)
-        }),
-    );
+    first
+        .settle(
+            reservation,
+            Some(&RateReport {
+                points: Some(10),
+                remaining,
+                ..reporting(60)
+            }),
+        )
+        .await;
     let balance = second
         .store()
         .update(|ledger| {
@@ -142,13 +144,15 @@ async fn expired_probe_debits_the_first_balance_before_late_settlement(state_hom
     clock.advance(Duration::from_secs(46));
     let second = budget(&state_home, &clock);
     answered(&second, GRAPHQL, &reporting(56)).await;
-    first.settle(
-        probe,
-        Some(&RateReport {
-            points: Some(6),
-            ..RateReport::default()
-        }),
-    );
+    first
+        .settle(
+            probe,
+            Some(&RateReport {
+                points: Some(6),
+                ..RateReport::default()
+            }),
+        )
+        .await;
     let balance = second
         .store()
         .update(|ledger| {
@@ -184,13 +188,15 @@ async fn an_expired_lease_crossing_reset_pays_its_full_reported_cost(state_home:
         },
     )
     .await;
-    first.settle(
-        old_window,
-        Some(&RateReport {
-            points: Some(6),
-            ..RateReport::default()
-        }),
-    );
+    first
+        .settle(
+            old_window,
+            Some(&RateReport {
+                points: Some(6),
+                ..RateReport::default()
+            }),
+        )
+        .await;
     let balance = second
         .store()
         .update(|ledger| {
@@ -235,19 +241,21 @@ async fn live_reservations_survive_a_reset(
     clock.advance(Duration::from_secs(elapsed));
 
     // A second request already in flight is first to report the new window.
-    second.settle(
-        observer,
-        Some(&RateReport {
-            reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
-            ..reporting(56)
-        }),
-    );
+    second
+        .settle(
+            observer,
+            Some(&RateReport {
+                reset_at: DateTime::<Utc>::from_timestamp(7200, 0),
+                ..reporting(56)
+            }),
+        )
+        .await;
     let refused = deferral(&second, GRAPHQL).await;
     let response = RateReport {
         points: Some(6),
         ..RateReport::default()
     };
-    first.settle(pending, reported.then_some(&response));
+    first.settle(pending, reported.then_some(&response)).await;
     let balance = second
         .store()
         .update(|ledger| {
@@ -301,18 +309,20 @@ async fn crossing_reset_charges_once(
         ..reporting(56)
     };
     if late {
-        second.settle(observer, Some(&report));
+        second.settle(observer, Some(&report)).await;
         clock.advance(Duration::from_secs(20));
-        first.settle(
-            pending,
-            Some(&RateReport {
-                points: Some(6),
-                ..RateReport::default()
-            }),
-        );
+        first
+            .settle(
+                pending,
+                Some(&RateReport {
+                    points: Some(6),
+                    ..RateReport::default()
+                }),
+            )
+            .await;
     } else {
-        first.settle(pending, None);
-        second.settle(observer, Some(&report));
+        first.settle(pending, None).await;
+        second.settle(observer, Some(&report)).await;
     }
     let remaining = second
         .store()
@@ -330,26 +340,5 @@ async fn crossing_reset_charges_once(
     );
 }
 
-#[rstest]
-#[case::without_reset(false)]
-#[case::without_remaining(true)]
-#[tokio::test]
-async fn a_partial_report_retains_its_cost(state_home: TempDir, #[case] has_reset: bool) {
-    let clock = FakeClock::new();
-    let first = budget(&state_home, &clock);
-    let partial = RateReport {
-        points: Some(6),
-        reset_at: has_reset.then_some(DateTime::<Utc>::UNIX_EPOCH + chrono::Duration::hours(1)),
-        remaining: (!has_reset).then_some(80),
-        ..RateReport::default()
-    };
-    answered(&first, GRAPHQL, &partial).await;
-    let second = budget(&state_home, &clock);
-    answered(&second, GRAPHQL, &reporting(56)).await;
-    let refused = deferral(&second, GRAPHQL).await;
-    assert_eq!(
-        refused,
-        Some(DeferralReason::Reserve),
-        "a stale balance must cover the earlier six-point cost"
-    );
-}
+#[path = "cost_tests/partial.rs"]
+mod partial;
