@@ -20,10 +20,8 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
 
-use super::{
-    Chunks, HttpError, HttpPort, HyperHttp, MAX_RESPONSE_BODY_BYTES, Opened, REQUEST_TIMEOUT,
-    StreamPort,
-};
+use super::{Chunks, HttpError, HttpPort, HyperHttp, Opened, REQUEST_TIMEOUT, StreamPort};
+use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 
 /// A GET request for `path` on the loopback server at `address`.
 fn get(address: SocketAddr, path: &str) -> Request<Bytes> {
