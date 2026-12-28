@@ -4,7 +4,7 @@
 //! where it can still occur: between the parser and the declarations, and
 //! between the declarations and what the commands do.
 
-use clap::{CommandFactory, Parser};
+use clap::{CommandFactory, Parser, ValueEnum};
 use ortho_config::agent_context::StdoutPurpose;
 use ortho_config::{AgentCommand, AgentContext, AgentInput, InteractionMode, MutationEffect};
 use rstest::{fixture, rstest};
@@ -15,6 +15,7 @@ use super::{ContextError, Declaration, agent_context, declarations};
 mod inputs;
 use crate::Cli;
 use crate::cli_args::ContextArgs;
+use crate::watch::Verdict;
 use crate::watch::diagnostic::DiagnosticClass;
 
 /// The context of the real command tree.
@@ -168,54 +169,31 @@ fn watch_declares_how_it_behaves_and_what_it_writes(context: AgentContext) {
     );
 }
 
-/// Every failure class the runtime reports.
-///
-/// The match has no wildcard, so a class added to the runtime does not
-/// compile here until it is listed, and the comparison below then demands
-/// its declaration.
-fn every_diagnostic_class() -> Vec<DiagnosticClass> {
-    use DiagnosticClass::{
-        Authentication, Interrupted, ObservationUnavailable, Superseded, Timeout, Usage,
-    };
-    let all = vec![
-        Usage,
-        Authentication,
-        Superseded,
-        ObservationUnavailable,
-        Timeout,
-        Interrupted,
-    ];
-    for class in &all {
-        match class {
-            Usage
-            | Authentication
-            | Superseded
-            | ObservationUnavailable
-            | Timeout
-            | Interrupted => {}
-        }
-    }
-    all
-}
-
 #[rstest]
 fn the_exit_classes_of_watch_are_the_ones_it_exits_with(context: AgentContext) {
     let output = command(&context, "watch")
         .output
         .as_ref()
         .expect("declared output");
-    let mut declared: Vec<&str> = output
+    let declared: Vec<_> = output
         .exit_classes
         .iter()
         .map(|class| class.name.as_str())
         .collect();
-    declared.sort_unstable();
-    let mut actual: Vec<&str> = every_diagnostic_class()
+    // Derive the list from the enum so an unpublished variant cannot be omitted.
+    let mut actual: Vec<_> = Verdict::value_variants()
         .iter()
-        .map(|class| class.as_str())
+        .map(|verdict| match verdict {
+            Verdict::Satisfied => verdict.as_str(),
+            // Context distinguishes failed checks from operational errors.
+            Verdict::Failed => "checks_failed",
+        })
         .collect();
-    actual.extend(["satisfied", "checks_failed"]);
-    actual.sort_unstable();
+    actual.extend(
+        DiagnosticClass::value_variants()
+            .iter()
+            .map(|class| class.as_str()),
+    );
     assert_eq!(declared, actual, "the declared classes are the runtime's");
 }
 

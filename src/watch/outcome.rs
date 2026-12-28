@@ -46,6 +46,9 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
         ),
         Stop::AccessDenied => access_denied(),
         Stop::Signing => signing_failed(),
+        Stop::InvalidRequest => {
+            unavailable("unexpected_response", "vk could not build the request")
+        }
         Stop::Protocol => unavailable(
             "unexpected_response",
             "GitHub returned a response vk could not interpret",

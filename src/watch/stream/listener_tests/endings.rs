@@ -231,6 +231,30 @@ async fn a_token_that_cannot_be_renewed_decides_the_outcome(
 }
 
 #[tokio::test]
+async fn invalid_renewal_preserves_the_machine_reason() {
+    let http = FakeHttp::default();
+    let setting = Setting {
+        provider: FakeProvider::failing(AuthError::InvalidRequest),
+        token_seconds: 60,
+        ..Setting::default()
+    };
+    let result = listen(&http, setting, 1).await;
+    let [StreamSignal::Unavailable(loss)] = result.signals.as_slice() else {
+        panic!("invalid renewal must stop the stream");
+    };
+    assert_eq!(
+        loss.as_str(),
+        "event_stream_forbidden",
+        "keep the renewal reason stable"
+    );
+    assert!(
+        loss.describe().contains("could not build"),
+        "explain the local failure"
+    );
+    assert_eq!(http.sent(), [], "no request without a token");
+}
+
+#[tokio::test]
 async fn a_stream_is_reopened_with_the_renewed_token_when_renewal_falls_due() {
     let http = FakeHttp::default();
     subscribe_ok(&http);

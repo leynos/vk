@@ -24,19 +24,29 @@ const RENEWAL_JITTER: Duration = Duration::from_mins(1);
 /// both read with the same token; nothing is cached beyond the invocation.
 pub(crate) struct Tokens<'a, C, P> {
     /// Time source.
-    pub(crate) clock: &'a C,
+    clock: &'a C,
     /// Mints a replacement before the token expires.
-    pub(crate) provider: &'a P,
+    provider: &'a P,
     /// What a replacement must be able to read.
-    pub(crate) scope: TokenScope<'a>,
+    scope: TokenScope<'a>,
     /// Current token.
-    pub(crate) credential: RefCell<InstallationCredential>,
+    credential: RefCell<InstallationCredential>,
     /// How long before expiry this invocation renews: the margin plus the
     /// jitter drawn when the watch began.
     margin: Duration,
 }
 
 impl<'a, C: Clock, P> Tokens<'a, C, P> {
+    /// Clock shared with the required-check cache.
+    pub(crate) const fn clock(&self) -> &'a C {
+        self.clock
+    }
+
+    /// Current installation for result provenance, including after renewal.
+    pub(crate) fn installation_id(&self) -> u64 {
+        self.credential.borrow().installation_id
+    }
+
     /// Hold `credential`, renewing it through `provider` with `scope`.
     pub(crate) fn new(
         clock: &'a C,
@@ -124,6 +134,7 @@ fn fetch_failure(error: &AuthError) -> FetchFailure {
         | AuthError::KeyTooPermissive { .. }
         | AuthError::KeyInvalid { .. }
         | AuthError::Signing => FetchFailure::Signing,
+        AuthError::InvalidRequest => FetchFailure::InvalidRequest,
         AuthError::Protocol => FetchFailure::Protocol,
         AuthError::AppRejected
         | AuthError::NotInstalled { .. }
@@ -143,6 +154,7 @@ const fn renewal_outcome(error: Option<&AuthError>) -> &'static str {
             | AuthError::KeyInvalid { .. }
             | AuthError::Signing,
         ) => "signing",
+        Some(AuthError::InvalidRequest) => "invalid_request",
         Some(AuthError::Protocol) => "protocol",
         Some(
             AuthError::AppRejected
@@ -251,6 +263,7 @@ mod tests {
         AuthError::KeyInvalid { path: "app.pem".to_owned() },
         FetchFailure::Signing
     )]
+    #[case::local(AuthError::InvalidRequest, FetchFailure::InvalidRequest)]
     #[case::protocol(AuthError::Protocol, FetchFailure::Protocol)]
     #[case::deferred(
         AuthError::Deferred(DeferralReason::Reserve),

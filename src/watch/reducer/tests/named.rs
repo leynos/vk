@@ -158,6 +158,7 @@ fn an_unclassifiable_conclusion_stops() {
 #[case::transient(FetchFailure::Transient, None)]
 #[case::denied(FetchFailure::AccessDenied, Some(Stop::AccessDenied))]
 #[case::signing(FetchFailure::Signing, Some(Stop::Signing))]
+#[case::local(FetchFailure::InvalidRequest, Some(Stop::InvalidRequest))]
 #[case::protocol(FetchFailure::Protocol, Some(Stop::Protocol))]
 #[case::policy(
     FetchFailure::Requirements(PolicyLoss::ProtectionInaccessible),

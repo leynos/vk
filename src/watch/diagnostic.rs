@@ -15,6 +15,7 @@ pub(crate) const SCHEMA_VERSION: &str = "1";
 
 /// Exit class of an operational failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(clap::ValueEnum))]
 pub(crate) enum DiagnosticClass {
     /// Invalid target, options, or configuration.
     Usage,

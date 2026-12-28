@@ -196,8 +196,8 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
 
     /// Write the changes of one read, bounded, then its tally.
     fn write_checks(&mut self, counts: Counts, changes: &[CheckChange]) -> io::Result<()> {
-        let returned = changes.len().min(self.context.limit);
-        for change in changes.iter().take(returned) {
+        let window = super::Window::new(changes.len(), self.context.limit);
+        for change in window.visible(changes.iter()) {
             self.write(Event::CheckChanged {
                 check: Check {
                     name: &change.name,
@@ -212,9 +212,9 @@ impl<'a, N: Fn() -> DateTime<Utc>> StreamProgress<'a, N> {
             head_sha: &head_sha,
             counts,
             check_changes: Changes {
-                total: changes.len(),
-                returned,
-                truncated: returned < changes.len(),
+                total: window.total,
+                returned: window.returned,
+                truncated: window.hidden() > 0,
             },
         })
     }

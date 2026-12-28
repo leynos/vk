@@ -320,7 +320,8 @@ fn write_failures(
 ) -> io::Result<()> {
     let failures = || display_order(checks).take_while(|check| check.state == CheckState::Failure);
     let mark = summary.style.mark("✖ ");
-    for check in failures().take(summary.limit) {
+    let window = super::Window::new(failures().count(), summary.limit);
+    for check in window.visible(failures()) {
         let marking = if check.is_required == Some(true) {
             " (required)"
         } else {
@@ -332,7 +333,7 @@ fn write_failures(
             .map_or_else(String::new, |url| format!("  {}", for_display(url)));
         writeln!(out, "  {mark}{}{marking}{link}", for_display(&check.name))?;
     }
-    let hidden = failures().count().saturating_sub(summary.limit);
+    let hidden = window.hidden();
     if hidden > 0 {
         let more = summary.style.mark("… ");
         writeln!(out, "  {more}and {hidden} more failed checks")?;

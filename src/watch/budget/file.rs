@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use super::model::{Allowance, Lease, Observed, Policy, Refusal};
+use super::model::{Allowance, Lease, Observed, Policy};
 use super::store::LedgerStore;
 use super::{
     Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, Pause, RateReport,
@@ -138,14 +138,7 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         });
         match admitted {
             Ok(Ok(())) => Ok(Reservation { key, lease_id }),
-            Ok(Err(refused)) => Err(Deferral {
-                reason: match refused.reason {
-                    Refusal::Reserve => DeferralReason::Reserve,
-                    Refusal::Cooldown => DeferralReason::Cooldown,
-                    Refusal::Busy => DeferralReason::Busy,
-                },
-                until: refused.until,
-            }),
+            Ok(Err(refused)) => Err(refused),
             Err(error) => {
                 // Without the ledger this process cannot know what others
                 // have spent, so it sends nothing.

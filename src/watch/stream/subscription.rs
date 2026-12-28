@@ -74,9 +74,8 @@ impl From<ApiError> for Refusal {
             ApiError::Http(HttpError::Timeout | HttpError::Transport) => {
                 Self::retry(StreamLoss::Disconnected)
             }
-            ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
-                Self::Final(StreamLoss::Protocol)
-            }
+            ApiError::InvalidRequest => Self::Final(StreamLoss::InvalidRequest),
+            ApiError::Http(HttpError::BodyTooLarge) => Self::Final(StreamLoss::Protocol),
             ApiError::Deferred(_) => Self::retry(StreamLoss::Deferred),
         }
     }
