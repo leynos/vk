@@ -15,16 +15,18 @@ use std::sync::{Arc, Mutex};
 
 #[path = "utils/capture.rs"]
 mod capture;
-#[path = "utils/command.rs"]
-mod command;
 mod resolve_async_mitm;
+#[path = "support/transcript.rs"]
+mod transcript_support;
 mod utils;
 use capture::start_mitm_capture;
-use command::vk_cmd;
+use transcript_support::isolated_vk_command;
 use utils::start_mitm;
 
 #[path = "resolve/pagination.rs"]
 mod pagination;
+#[path = "resolve/transcript.rs"]
+mod transcript;
 
 fn assert_reply_request(req: &Request<Bytes>) {
     assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
@@ -51,6 +53,15 @@ fn assert_reply_request(req: &Request<Bytes>) {
 async fn run_reply_flow(
     rest_status: StatusCode,
     api_uri_suffix: &str,
+) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
+    run_reply_flow_with_args(rest_status, api_uri_suffix, Vec::new(), None).await
+}
+
+async fn run_reply_flow_with_args(
+    rest_status: StatusCode,
+    api_uri_suffix: &str,
+    global_args: Vec<String>,
+    rust_log: Option<&'static str>,
 ) -> (Vec<String>, Vec<u8>, Vec<u8>, std::process::ExitStatus) {
     let (addr, handler, shutdown) = start_mitm_capture().await.expect("start server");
     let calls = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -83,9 +94,15 @@ async fn run_reply_flow(
             .expect("response")
     });
     let api_uri = format!("http://{addr}{api_uri_suffix}");
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let (stdout, stderr, status) = tokio::task::spawn_blocking(move || {
-        let output = vk_cmd(addr)
-            .env("GITHUB_API_URL", api_uri)
+        let mut cmd = isolated_vk_command(addr, sandbox.path());
+        cmd.env("GITHUB_API_URL", api_uri);
+        if let Some(filter) = rust_log {
+            cmd.env("RUST_LOG", filter);
+        }
+        let output = cmd
+            .args(global_args)
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -200,8 +217,9 @@ async fn resolve_reply_not_found_exits_with_code_3() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
@@ -280,8 +298,9 @@ async fn resolve_reply_honours_total_http_timeout() {
         }
         .boxed()
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     let output = tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "--http-timeout",
                 "1",
@@ -334,8 +353,9 @@ async fn resolve_skips_empty_reply() {
             .body(Full::from(body))
             .expect("response")
     });
+    let sandbox = tempfile::tempdir().expect("create config sandbox");
     tokio::task::spawn_blocking(move || {
-        vk_cmd(addr)
+        isolated_vk_command(addr, sandbox.path())
             .args([
                 "resolve",
                 "https://github.com/o/r/pull/83#discussion_r1",
