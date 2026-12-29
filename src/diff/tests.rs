@@ -66,25 +66,29 @@ fn hunk_re_compiles() {
     assert!(HUNK_RE.is_some(), "the hunk header pattern must compile");
 }
 
-#[test]
-fn hunk_re_variants() {
-    let caps = hunk_captures("@@ -1 +2 @@").expect("regex");
-    assert_eq!(&caps["old"], "1");
-    assert!(caps.name("old_count").is_none());
-    assert_eq!(&caps["new"], "2");
-    assert!(caps.name("new_count").is_none());
-
-    let caps = hunk_captures("@@ -3,4 +5 @@").expect("regex");
-    assert_eq!(&caps["old"], "3");
-    assert_eq!(caps.name("old_count").expect("old count").as_str(), "4");
-    assert_eq!(&caps["new"], "5");
-    assert!(caps.name("new_count").is_none());
-
-    let caps = hunk_captures("@@ -7 +8,2 @@").expect("regex");
-    assert_eq!(&caps["old"], "7");
-    assert!(caps.name("old_count").is_none());
-    assert_eq!(&caps["new"], "8");
-    assert_eq!(caps.name("new_count").expect("new count").as_str(), "2");
+#[rstest::rstest]
+#[case::single("@@ -1 +2 @@", (1, None, 2, None))]
+#[case::old_range("@@ -3,4 +5 @@", (3, Some(4), 5, None))]
+#[case::new_range("@@ -7 +8,2 @@", (7, None, 8, Some(2)))]
+fn hunk_re_variants(#[case] header: &str, #[case] expected: (u32, Option<u32>, u32, Option<u32>)) {
+    let caps = hunk_captures(header).expect("valid hunk header");
+    let actual = (
+        caps.name("old")
+            .expect("old start")
+            .as_str()
+            .parse::<u32>()
+            .expect("numeric old start"),
+        caps.name("old_count")
+            .map(|count| count.as_str().parse::<u32>().expect("numeric old count")),
+        caps.name("new")
+            .expect("new start")
+            .as_str()
+            .parse::<u32>()
+            .expect("numeric new start"),
+        caps.name("new_count")
+            .map(|count| count.as_str().parse::<u32>().expect("numeric new count")),
+    );
+    assert_eq!(actual, expected, "unexpected captures for {header}");
 }
 
 #[test]
@@ -137,8 +141,19 @@ fn excerpt_uses_file_coordinates(
     );
 }
 
-#[test]
-fn side_and_revision_select_distinct_rows_deep_in_the_original_hunk() {
+/// Expected visible landmarks for the selected diff window in this regression.
+struct ExpectedWindow {
+    target: &'static str,
+    first_row: &'static str,
+}
+
+#[rstest::rstest]
+#[case::left(DiffSide::Left, ExpectedWindow { target: "110|-removed-110", first_row: "   75| context-5" })]
+#[case::right(DiffSide::Right, ExpectedWindow { target: "110|+added-30", first_row: "  105|+added-25" })]
+fn side_and_revision_select_distinct_rows_deep_in_the_original_hunk(
+    #[case] side: DiffSide,
+    #[case] expected: ExpectedWindow,
+) {
     let mut diff_hunk = String::from("@@ -100,36 +70,66 @@\n");
     for index in 0..10 {
         writeln!(&mut diff_hunk, " context-{index}").expect("write context");
@@ -156,36 +171,15 @@ fn side_and_revision_select_distinct_rows_deep_in_the_original_hunk() {
         ..ReviewComment::default()
     };
 
-    let left = format_comment_diff(&comment, DiffSide::Left).expect("render left side");
-    let right = format_comment_diff(&comment, DiffSide::Right).expect("render right side");
-
-    assert!(
-        left.contains("110|-removed-110"),
-        "left thread must centre on its deleted line: {left}"
-    );
-    assert!(
-        right.contains("110|+added-30"),
-        "right thread must centre on the later added line with the same coordinate: {right}"
-    );
+    let rendered = format_comment_diff(&comment, side).expect("render selected side");
     assert_eq!(
-        left.lines().count(),
-        11,
-        "the deep left target receives five neighbouring rows on each side"
-    );
-    assert_eq!(
-        right.lines().count(),
-        11,
-        "the deep right target receives five neighbouring rows on each side"
-    );
-    assert_eq!(
-        left.lines().next(),
-        Some("   75| context-5"),
-        "the left target's centered window starts five rows before deletion"
-    );
-    assert_eq!(
-        right.lines().next(),
-        Some("  105|+added-25"),
-        "the right target's centered window starts five rows before addition"
+        (
+            rendered.contains(expected.target),
+            rendered.lines().count(),
+            rendered.lines().next()
+        ),
+        (true, 11, Some(expected.first_row)),
+        "the selected side must include its target in the centered window: {rendered}"
     );
 }
 
