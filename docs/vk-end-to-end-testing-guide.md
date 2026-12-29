@@ -637,11 +637,12 @@ that control colours, bolding, table layouts, and more.[^2]
 Attempting to validate this styled output with a traditional assertion like
 `assert_eq!` would be a maintenance nightmare. A developer would have to
 manually construct and hardcode strings containing cryptic escape sequences,
-like `\u{1b}[1m` for bold text. A snapshot testing library like `insta` works by
-capturing the *entire raw output* of a command on its first run and saving it to
-a dedicated file (a "snapshot"). On subsequent runs, the new output is compared
-to this saved snapshot. If there is a difference, the test fails and the library
-presents a diff showing the changes.[^13] This allows the developer to:
+like `\u{1b}[1m` for bold text. A snapshot testing library like `insta` works
+by capturing the *entire raw output* of a command on its first run and saving
+it to a dedicated file (a "snapshot"). On subsequent runs, the new output is
+compared to this saved snapshot. If there is a difference, the test fails and
+the library presents a diff showing the changes.[^13] This allows the developer
+to:
 
 <!-- mdformat off -->
 
@@ -830,8 +831,12 @@ async fn test_configuration_is_read_from_temp_file() {
        .args(&["pr", "1"]);     // Use a PR number, relying on the repo from the file.
 
     // ASSERT
-    let output = cmd.output().unwrap();
-    assert!(output.status.success());
+    // Keep the runtime free to serve the child process's HTTP request.
+    let output = tokio::task::spawn_blocking(move || cmd.output())
+        .await
+        .expect("join configuration command")
+        .expect("run configuration command");
+    assert!(output.status.success(), "configuration command failed: {output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     insta::assert_snapshot!(stdout);
 
