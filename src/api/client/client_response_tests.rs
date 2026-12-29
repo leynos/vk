@@ -20,7 +20,7 @@ struct TestCase {
 enum Expected {
     EmptyResponse { fragments: [&'static str; 3] },
     ApiErrors { fragment: &'static str },
-    RequestContext { fragments: [&'static str; 2] },
+    HttpStatus { fragments: [&'static str; 2] },
     RateLimited { status: u16 },
 }
 
@@ -37,7 +37,7 @@ enum Expected {
     responses: vec![],
     status: StatusCode::INTERNAL_SERVER_ERROR,
     operation: "query FailOp { }",
-    expected: Expected::RequestContext {
+    expected: Expected::HttpStatus {
         fragments: ["status 500", "body snippet: {}"],
     },
 })]
@@ -115,8 +115,8 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
             VkError::ApiErrors(message) => assert!(message.contains(fragment), "{message}"),
             other => panic!("unexpected error: {other:?}"),
         },
-        Expected::RequestContext { fragments } => match &error {
-            VkError::RequestContext { .. } => {
+        Expected::HttpStatus { fragments } => match &error {
+            VkError::HttpStatus(..) => {
                 let diagnostic = error.to_string();
                 for fragment in fragments {
                     assert!(diagnostic.contains(fragment), "{diagnostic}");

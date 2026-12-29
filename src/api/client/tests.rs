@@ -23,7 +23,7 @@ pub(super) struct TestClient {
     pub(super) client: GraphQLClient,
     pub(super) join: JoinHandle<()>,
 }
-fn create_test_server<F, Fut>(
+pub(super) fn create_test_server<F, Fut>(
     response_handler: F,
 ) -> (GraphQLClient, JoinHandle<()>, Arc<AtomicUsize>)
 where
@@ -191,7 +191,7 @@ pub(super) fn assert_cursor_in_request(captured: &Arc<Mutex<String>>, expected: 
 /// Build the `{"query", "variables", "operationName"}` envelope the retired
 /// string-based `run_query` produced, for driving [`GraphQLClient::run_payload`]
 /// directly in the characterization tests below.
-fn payload_for(op_name: &str) -> Value {
+pub(super) fn payload_for(op_name: &str) -> Value {
     serde_json::json!({
         "query": format!("query {op_name} {{ __typename }}"),
         "variables": {},
@@ -206,8 +206,6 @@ fn payload_for(op_name: &str) -> Value {
     r#"{"message":"You have exceeded a secondary rate limit"}"#,
     None
 )]
-#[case::oversized_429(StatusCode::TOO_MANY_REQUESTS, None, "oversized", None)]
-#[case::oversized_403(StatusCode::FORBIDDEN, Some("60"), "oversized", Some(60))]
 #[case::retry_hint(StatusCode::TOO_MANY_REQUESTS, Some("60"), "{}", Some(60))]
 #[tokio::test]
 async fn rate_limit_response_stops_after_one_attempt(
@@ -217,11 +215,6 @@ async fn rate_limit_response_stops_after_one_attempt(
     #[case] expected_delay: Option<u64>,
 ) {
     let (client, join, requests) = create_test_server(move |_| async move {
-        let body = if body == "oversized" {
-            "x".repeat(crate::bounded_http::MAX_RESPONSE_BODY_BYTES + 1)
-        } else {
-            body.to_owned()
-        };
         let mut response = Response::builder().status(status);
         if let Some(hint) = hint {
             response = response.header("retry-after", hint);
@@ -242,6 +235,11 @@ async fn rate_limit_response_stops_after_one_attempt(
     let limit = source
         .downcast_ref::<crate::github_rate_limit::RateLimitError>()
         .expect("rate-limit source must be typed");
+    assert_eq!(
+        limit.status,
+        status.as_u16(),
+        "the typed source must retain the HTTP status"
+    );
     assert_eq!(
         limit.retry_after_seconds, expected_delay,
         "rate-limit diagnostic must retain the server delay"

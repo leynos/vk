@@ -33,11 +33,17 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
-When GitHub refuses a GraphQL read for a rate limit, `vk` reports whether the
-limit is primary, secondary or unspecified. It reports a valid `Retry-After`
-delay for any limit and uses the reset time only for a primary limit. Wait for
-that delay before repeating the command. `vk reply` stops after a rate-limited
-write and also reports its retry delay.
+When GitHub limits a GraphQL read, `vk` retries only if the server supplies a
+usable delay within its retry budget. Otherwise it reports whether the limit is
+primary, secondary or unspecified and includes a known delay. `Retry-After`
+applies to any limit; only a primary limit uses the reset timestamp. Wait for
+that delay before repeating the command. A bad token produces an immediate
+authentication error; a missing GraphQL resource reports HTTP 404 promptly. An
+HTTP 403 waits at most 250 ms for a body-only rate-limit signal. If the body
+stalls, the error reports incomplete classification and does not guess a retry.
+`vk reply` stops after a rate-limited write and reports its retry delay. For a
+GraphQL read, HTTP 5xx with `Retry-After` observes the same wait budget; an
+excessive wait is shown in the error instead of triggering an early retry.
 
 ## Configure default values
 
@@ -199,9 +205,10 @@ more specific filter) to see the warning.
 
 The GraphQL client sends requests directly through Hyper and rustls. It does
 not honour the `HTTP_PROXY` or `HTTPS_PROXY` environment variables, and it does
-not follow redirects. Use a directly reachable GraphQL endpoint; this
-deliberate transport boundary is recorded in
-[ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and explained in the
+not follow redirects. Use an absolute, directly reachable GraphQL endpoint;
+relative paths are rejected before sending. This deliberate transport boundary
+is recorded in [ADR 001](adrs/adr-0001-github-api-client-modernisation.md) and
+explained in the
 [GraphQL transport migration guide](graphql-transport-migration-guide.md).
 
 ## Reply to a comment (experimental)

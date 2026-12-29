@@ -469,8 +469,18 @@ sets `cfg(test)`, so that flag cannot select individual consumers.
 `src/api/client/transport.rs` owns the pooled Hyper/rustls client used by the
 bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
-transcripts, non-2xx classification, and the `backon` retry loop; the transport
-only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+transcripts, non-2xx classification, and the retry loop using `backon` delays;
+the transport only executes one HTTP attempt and maps typed transport failures
+into `VkError::RequestContext`. The parser in
+`src/api/client/operation_kind.rs` permits retries only for a matched named
+query; unknown operations use a single attempt. Ordinary completed HTTP status
+failures use numeric `VkError::HttpStatus`. A rate limit or HTTP 5xx with a
+server-directed wait retains the numeric status in a typed source under
+`VkError::RequestContext`; the latter is a server refusal, not a rate limit.
+
+The GraphQL pool disables Hyper's implicit cancelled-request replay. The
+client's operation-aware loop is the only owner of GraphQL retries, so a
+mutation cannot be resent below its single-attempt policy.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read
@@ -480,7 +490,18 @@ unbounded body.
 
 The transport's private context and collection helpers are only composed by one
 transport attempt. Do not call them from `GraphQLClient`: it retains ownership
-of retry, transcript, and HTTP-status policy.
+of retry, transcript, and HTTP-status policy. `ResponseFailure` captures status
+and headers before body collection consumes the response; it is used only to
+classify that attempt's incomplete body. `ServerRetryAfter` carries a 5xx
+status and wait from the response boundary to the GraphQL retry loop. Other
+adapters retain their own wait policy.
+
+The transport rejects non-HTTP schemes before connecting. It reports HTTP 4xx
+failures from headers except for 403 and 429, where rate-limit classification
+may need the body. For a 401 response, if its `Content-Length` already exceeds
+the collection cap, the diagnostic names both authentication and the advertised
+size limit. An unknown chunked body size cannot be established without delaying
+that permanent status.
 
 The private GraphQL metrics module records one counter and duration histogram
 per attempt. Its fixed labels are `outcome` (`success` or `failure`),
