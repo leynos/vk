@@ -20,25 +20,7 @@ pub use resolve::run_resolve;
 use ortho_config::EnvSource;
 use tracing::warn;
 
-use crate::{GraphQLClient, VkError};
-
-/// Create a [`GraphQLClient`], falling back to no transcript on failure.
-///
-/// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it logs a warning and retries
-/// without one.
-pub(super) fn build_graphql_client(
-    token: &str,
-    transcript: Option<&std::path::PathBuf>,
-) -> Result<GraphQLClient, VkError> {
-    match GraphQLClient::new(token, transcript.cloned()) {
-        Ok(client) => Ok(client),
-        Err(error) => {
-            warn!("failed to create transcript: {error}");
-            GraphQLClient::new(token, None)
-        }
-    }
-}
+pub(super) use crate::api::build_graphql_client;
 
 /// Warn when authentication is unavailable for the personal path.
 pub(super) fn warn_on_missing_token(token: &str) {

@@ -40,7 +40,7 @@ pub async fn run_issue(
         CommandIdentity::Personal(token) => {
             warn_on_missing_token(&token);
             warn_on_locale(env);
-            let client = build_graphql_client(&token, global.transcript.as_ref())?;
+            let client = build_graphql_client(&token, global.transcript.as_deref())?;
             fetch_issue_with(&client, &repo, number).await?
         }
         CommandIdentity::App(host) => {

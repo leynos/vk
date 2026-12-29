@@ -235,7 +235,7 @@ pub async fn run_pr(
             if handle_banner(print_start_banner, "start") {
                 return Ok(());
             }
-            let client = build_graphql_client(&token, global.transcript.as_ref())?;
+            let client = build_graphql_client(&token, global.transcript.as_deref())?;
             let prepared = prepare_reference(args.reference.as_deref(), global.repo.as_deref())?;
             let resolved = resolve_reference(prepared, &client).await?;
             finish_pr(&args, &resolved, &client).await

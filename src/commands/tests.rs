@@ -219,7 +219,7 @@ fn a_compiled_locale_pattern_recognises_utf8() {
 mod resolve_options_tests {
     //! Tests for mapping resolve command arguments into resolve options.
 
-    use super::super::resolve_options;
+    use super::super::resolve::resolve_options;
     use crate::cli_args::GlobalArgs;
     use std::path::{Path, PathBuf};
 

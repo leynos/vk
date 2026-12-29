@@ -12,11 +12,11 @@ mod retry;
 pub(crate) mod scalars;
 
 pub(crate) use client::record_page_limit;
-pub(crate) use client::status_class;
 pub use client::{Endpoint, GraphQLClient, Token};
 pub(crate) use client::{
     Transcript, TranscriptMetadata, open_transcript, write_metadata_transcript,
 };
+pub(crate) use client::{build_graphql_client, status_class};
 pub(crate) use executor::{
     GraphqlExecutor, paginate_operation_as, run_operation, run_operation_as,
 };

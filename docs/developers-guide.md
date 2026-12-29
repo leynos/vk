@@ -188,10 +188,10 @@ default, no-default, and individual format feature builds keep compiling.
 GitHub API behaviour belongs under [src/api/](../src/api/). Command
 orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
-`commands.rs` owns the subcommand flow, `commands/branch.rs` owns branch and
-repository auto-detection for `vk pr`, and `commands/output.rs` owns printing
-review threads, reviews and banners and detecting a closed output pipe. The
-`diff`, `main` and `commands` modules hold their literal patterns as
+`commands.rs` exposes the subcommand entry points, `commands/branch.rs` owns
+branch and repository auto-detection for `vk pr`, and `commands/output.rs` owns
+printing review threads, reviews and banners and detecting a closed output
+pipe. The `diff`, `main` and `commands` modules hold their literal patterns as
 `Option<Regex>`, with a test that each compiles, and take the pattern as a
 parameter where a test must exercise the unavailable case. Keep changes within
 the module that owns the behaviour unless a shared abstraction has a clear
@@ -229,8 +229,9 @@ transcript and fallback behaviour cannot drift.
 The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
 `src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
 `connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
-`run_resolve` in `src/commands.rs` builds the value through `resolve_options`
-and passes it to `GitHubResolution::connect`. The transcript test helpers in
+`run_resolve` in `src/commands/resolve.rs` builds the value for the personal
+path and passes it to `GitHubResolution::connect`; `resolve_comment` takes it
+as its third argument. The transcript test helpers in
 `tests/support/transcript.rs` provide `isolated_vk_command`, which clears the
 child environment and confines configuration discovery to a sandbox, plus
 transcript readers and operation assertions. `tests/resolve_transcript.rs` and
