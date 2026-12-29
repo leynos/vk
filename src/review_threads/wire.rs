@@ -229,3 +229,33 @@ pub struct User {
     /// GitHub login for the user.
     pub login: String,
 }
+
+#[cfg(test)]
+mod side_tests {
+    //! Check transcript side spellings and backwards-compatible defaults.
+
+    #[rstest::rstest]
+    #[case::left(Some("LEFT"), "left")]
+    #[case::right(Some("RIGHT"), "right")]
+    #[case::future(Some("FUTURE"), "unknown")]
+    #[case::missing(None, "unknown")]
+    fn deserializes_thread_side(#[case] side: Option<&str>, #[case] expected: &str) {
+        let mut value = serde_json::json!({"id":"t", "isResolved":false, "comments":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}});
+        if let Some(side) = side {
+            value
+                .as_object_mut()
+                .expect("thread fixture is an object")
+                .insert("diffSide".into(), side.into());
+        }
+        let thread: super::ReviewThread = serde_json::from_value(value).expect("decode thread");
+        let actual = match thread.diff_side {
+            super::DiffSide::Left => "left",
+            super::DiffSide::Right => "right",
+            super::DiffSide::Unknown => "unknown",
+        };
+        assert_eq!(
+            actual, expected,
+            "unexpected decoded thread side for {side:?}"
+        );
+    }
+}

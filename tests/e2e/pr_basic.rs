@@ -95,8 +95,9 @@ async fn pr_discussion_reference_fetches_resolved_thread() {
     // The comment moved from 539 to 512. The
     // returned hunk still ends at the original revision's coordinate.
     let hunk = format!(
-        "@@ -500,40 +500,40 @@\n{} target-end\n",
-        " context\n".repeat(39)
+        "@@ -500,70 +500,70 @@\n{} target-end\n{}",
+        " context\n".repeat(39),
+        " after\n".repeat(30)
     );
     let threads_body = serde_json::json!({
         "data": {"repository": {"pullRequest": {"reviewThreads": {

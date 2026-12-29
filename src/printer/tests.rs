@@ -272,3 +272,40 @@ impl std::io::Write for FailWriter {
         Ok(())
     }
 }
+
+#[rstest]
+#[case::left(crate::review_threads::DiffSide::Left, "old-target", "new-target")]
+#[case::right(crate::review_threads::DiffSide::Right, "new-target", "old-target")]
+fn write_thread_uses_the_thread_side(
+    #[case] side: crate::review_threads::DiffSide,
+    #[case] expected: &str,
+    #[case] absent: &str,
+) {
+    let comment = ReviewComment {
+        diff_hunk: format!(
+            "@@ -100,81 +70,81 @@\n{}-old-target\n{}+new-target\n{}",
+            " context\n".repeat(10),
+            " context\n".repeat(30),
+            " after\n".repeat(40)
+        ),
+        line: Some(110),
+        original_line: None,
+        ..diff_comment(
+            "Side-sensitive comment",
+            "https://example.com#discussion_r1",
+        )
+    };
+    let mut thread = thread_with(vec![comment]);
+    thread.diff_side = side;
+    let mut buffer = Vec::new();
+    write_thread(&mut buffer, &MadSkin::default(), &thread).expect("render thread side");
+    let rendered = strip_ansi_codes(&String::from_utf8(buffer).expect("UTF-8 output"));
+    assert!(
+        rendered.contains(expected),
+        "missing selected side {expected}: {rendered}"
+    );
+    assert!(
+        !rendered.contains(absent),
+        "unexpected opposite side {absent}: {rendered}"
+    );
+}
