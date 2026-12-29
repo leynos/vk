@@ -37,14 +37,19 @@ pub async fn fetch_issue(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Issue, VkError> {
-    fetch_issue_with(client, repo, number).await
+    fetch_issue_with(
+        client,
+        repo,
+        crate::identifiers::ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?,
+    )
+    .await
 }
 
 /// Fetch a single issue through any GraphQL executor.
 pub(crate) async fn fetch_issue_with<E: GraphqlExecutor + ?Sized>(
     client: &E,
     repo: &RepoInfo,
-    number: u64,
+    number: crate::identifiers::ResourceNumber,
 ) -> Result<Issue, VkError> {
     wire::fetch_issue(client, repo, number).await
 }

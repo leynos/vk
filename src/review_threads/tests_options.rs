@@ -259,3 +259,34 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
     join.abort();
     let _ = join.await;
 }
+
+#[rstest]
+#[case::empty("")]
+#[case::blank("  ")]
+#[tokio::test]
+async fn malformed_thread_id_rejects_a_paginated_response(repo: RepoInfo, #[case] id: &str) {
+    let response = serde_json::json!({
+        "data": {"repository": {"pullRequest": {"reviewThreads": {
+            "nodes": [{
+                "id": id, "isResolved": false,
+                "comments": {"nodes": [], "pageInfo": {"hasNextPage": true, "endCursor": "next"}}
+            }],
+            "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }}}}
+    });
+    let server = start_server(vec![response.to_string()]);
+    let result =
+        fetch_review_threads_with_options(&server.client, &repo, 1, FetchOptions::default()).await;
+    server.join.abort();
+    let requests = server.requests.lock().expect("captured requests lock");
+    assert!(
+        requests
+            .iter()
+            .all(|request| request["operationName"] == "ThreadsQuery"),
+        "malformed thread IDs must never open comment pagination: {requests:?}"
+    );
+    assert!(
+        matches!(result, Err(VkError::BadResponseSerde { .. })),
+        "a malformed thread ID must reject response decoding before comment pagination"
+    );
+}

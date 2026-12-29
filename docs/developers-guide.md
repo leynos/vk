@@ -992,3 +992,13 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+## Validated identifiers in internal fetchers
+
+Commands pass validated resource numbers through internal issue, review and
+thread fetchers. Public primitive-number entry points validate once before
+calling those fetchers. Generated GraphQL variables own the final conversion.
+Review-thread decoding rejects empty IDs while retaining the public string
+field for compatibility. Comment pagination accepts a validated thread ID.
+Watch snapshots retain an optional validated base SHA. Pull-request snapshots
+carry the SHA, while workflow-run snapshots have no pull-request base.

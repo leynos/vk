@@ -4,7 +4,6 @@
 //! can fetch pull-request reviews and collate the latest review from each author.
 
 use crate::api::GraphqlExecutor;
-use crate::identifiers::ResourceNumber;
 use crate::{GraphQLClient, VkError, ref_parser::RepoInfo};
 use std::collections::{HashMap, hash_map::Entry};
 
@@ -44,16 +43,20 @@ pub async fn fetch_reviews(
     repo: &RepoInfo,
     number: u64,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    fetch_reviews_with(client, repo, number).await
+    fetch_reviews_with(
+        client,
+        repo,
+        crate::identifiers::ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?,
+    )
+    .await
 }
 
 /// Retrieve all reviews through any GraphQL executor.
 pub(crate) async fn fetch_reviews_with<E: GraphqlExecutor + ?Sized>(
     client: &E,
     repo: &RepoInfo,
-    number: u64,
+    number: crate::identifiers::ResourceNumber,
 ) -> Result<Vec<PullRequestReview>, VkError> {
-    let number = ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?;
     let variables = reviews_variables(repo, number.graphql());
     crate::api::paginate_operation_as::<E, ReviewsQuery, ReviewData, PullRequestReview, _>(
         client,

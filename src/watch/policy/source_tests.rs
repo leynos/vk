@@ -13,6 +13,7 @@ use crate::github_app::auth::fake::{FakeProvider, credential};
 use crate::github_app::budget::fake::OpenBudget;
 use crate::github_app::clock::fake::FakeClock;
 use crate::github_app::http::fake::FakeHttp;
+use crate::watch::plan::CommitSha;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
 use crate::watch::snapshot::{
     Base, CheckKind, CheckRecord, CheckState, Completeness, IncompleteReason, PrState, Snapshot,
@@ -56,12 +57,11 @@ impl SnapshotSource for &Observed {
         };
         ready(Ok(Snapshot {
             requirements: None,
-            head_sha: crate::watch::plan::CommitSha::parse(&"a".repeat(40))
-                .expect("valid test SHA"),
+            head_sha: CommitSha::parse(&"a".repeat(40)).expect("valid test SHA"),
             attempt: None,
             base: Base {
                 ref_name: "main".to_owned(),
-                sha: self.base_sha.borrow().clone(),
+                sha: Some(CommitSha::parse(&self.base_sha.borrow()).expect("valid base SHA")),
             },
             pr_state: self.pr_state.get(),
             checks: vec![

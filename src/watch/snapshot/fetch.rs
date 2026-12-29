@@ -328,7 +328,7 @@ impl Subject<'_> {
     fn describes(self, page: &PullRequest) -> bool {
         &page.head_ref_oid == self.head_sha
             && page.base_ref_name == self.base.ref_name
-            && page.base_ref_oid.as_str() == self.base.sha
+            && self.base.sha.as_ref() == Some(&page.base_ref_oid)
     }
 }
 
@@ -352,7 +352,7 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for GraphqlSnapshot
         let head_sha = first.head_ref_oid.clone();
         let base = Base {
             ref_name: first.base_ref_name.clone(),
-            sha: first.base_ref_oid.to_string(),
+            sha: Some(first.base_ref_oid.clone()),
         };
         let pr_state = pr_state(&first.state).ok_or(FetchFailure::Protocol)?;
         let mut superseded = Some(HashSet::new());

@@ -860,3 +860,6 @@ export LANG=C.UTF-8
 - [Ortho Config users' guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md):
   configuration discovery, merge precedence, and file formats.
 - [VK design](vk-design.md): behaviour rationale and architecture.
+
+Review-thread reads reject empty provider thread identifiers before requesting
+further comment pages. Such malformed responses are reported as read errors.

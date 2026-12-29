@@ -14,13 +14,7 @@ fn passing(head: &str) -> Snapshot {
 
 /// A passing snapshot of `HEAD` whose base branch points at `base_sha`.
 fn passing_on_base(ref_name: &str, base_sha: &str) -> Snapshot {
-    Snapshot {
-        base: Base {
-            ref_name: ref_name.to_owned(),
-            sha: base_sha.to_owned(),
-        },
-        ..passing(HEAD)
-    }
+    on_base(passing(HEAD), ref_name, base_sha)
 }
 
 /// The report that the head moved from `HEAD` to `OTHER_HEAD`.
@@ -173,7 +167,7 @@ fn a_read_that_finds_nothing_new_reports_no_tally() {
 /// A passing snapshot of `HEAD` on `main` whose only evidence is the check
 /// `name`, selected by a requirement for it that is bound to `app_id`.
 fn passing_required(name: &str, app_id: Option<u64>) -> Snapshot {
-    let mut snapshot = passing_on_base("main", "b1");
+    let mut snapshot = passing_on_base("main", "b1".repeat(20).as_str());
     for check in &mut snapshot.checks {
         name.clone_into(&mut check.name);
     }
@@ -189,15 +183,15 @@ fn on_base(snapshot: Snapshot, ref_name: &str, sha: &str) -> Snapshot {
     Snapshot {
         base: Base {
             ref_name: ref_name.to_owned(),
-            sha: sha.to_owned(),
+            sha: Some(crate::watch::plan::CommitSha::parse(sha).expect("valid base SHA fixture")),
         },
         ..snapshot
     }
 }
 
 #[rstest::rstest]
-#[case::retargeted(on_base(passing_required("build", None), "release", "b1"))]
-#[case::base_moved(on_base(passing_required("build", None), "main", "b2"))]
+#[case::retargeted(on_base(passing_required("build", None), "release", "b1".repeat(20).as_str()))]
+#[case::base_moved(on_base(passing_required("build", None), "main", "b2".repeat(20).as_str()))]
 #[case::requirement_replaced(passing_required("deploy", None))]
 #[case::requirement_rebound(passing_required("build", Some(15_368)))]
 fn a_change_of_subject_during_verification_is_not_published(#[case] changed: Snapshot) {

@@ -74,7 +74,7 @@ fn any_snapshot() -> impl Strategy<Value = Snapshot> {
     (
         (
             prop_oneof![4 => Just(HEAD), 1 => Just(OTHER_HEAD)],
-            prop_oneof![12 => Just("b1"), 1 => Just("b2")],
+            prop_oneof![12 => Just("b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"), 1 => Just("b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")],
         ),
         check_states(),
         prop_oneof![
@@ -90,7 +90,10 @@ fn any_snapshot() -> impl Strategy<Value = Snapshot> {
                 completeness,
                 base: Base {
                     ref_name: "main".to_owned(),
-                    sha: base_sha.to_owned(),
+                    sha: Some(
+                        crate::watch::plan::CommitSha::parse(base_sha)
+                            .expect("valid base SHA fixture"),
+                    ),
                 },
                 ..snapshot(head, &states)
             },

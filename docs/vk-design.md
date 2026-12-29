@@ -526,3 +526,11 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### Identifier propagation
+
+Internal fetchers carry `ResourceNumber` to variable construction. The public
+primitive wrappers retain their validation contract. Review-thread wire IDs are
+validated before entering the public compatibility representation, then carried
+as `ThreadId` into comment pagination. Watch base identities use
+`Option<CommitSha>` so workflow-run absence is explicit until output rendering.

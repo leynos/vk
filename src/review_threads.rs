@@ -98,19 +98,23 @@ pub async fn fetch_review_threads_with_options(
     number: u64,
     options: FetchOptions,
 ) -> Result<Vec<ReviewThread>, VkError> {
-    fetch_review_threads_with_executor(client, repo, number, options).await
+    fetch_review_threads_with_executor(
+        client,
+        repo,
+        crate::identifiers::ResourceNumber::parse(number).ok_or(VkError::InvalidNumber)?,
+        options,
+    )
+    .await
 }
 
 /// Fetch review threads through any GraphQL executor.
 pub(crate) async fn fetch_review_threads_with_executor<E: GraphqlExecutor + ?Sized>(
     client: &E,
     repo: &RepoInfo,
-    number: u64,
+    number: crate::identifiers::ResourceNumber,
     options: FetchOptions,
 ) -> Result<Vec<ReviewThread>, VkError> {
-    let number = crate::identifiers::ResourceNumber::parse(number)
-        .ok_or(VkError::InvalidNumber)?
-        .graphql();
+    let number = number.graphql();
 
     let variables = threads_query::Variables {
         owner: repo.owner.clone(),
@@ -143,7 +147,9 @@ pub(crate) async fn fetch_review_threads_with_executor<E: GraphqlExecutor + ?Siz
 
     for thread in &mut threads {
         let initial = std::mem::take(&mut thread.comments);
-        thread.comments = fetch_all_comments(client, &thread.id, initial).await?;
+        let thread_id = crate::identifiers::ThreadId::parse(&thread.id)
+            .ok_or_else(|| VkError::BadResponse("empty review thread ID".into()))?;
+        thread.comments = fetch_all_comments(client, &thread_id, initial).await?;
         for (idx, comment) in thread.comments.nodes.iter().enumerate() {
             if comment.path.trim().is_empty() {
                 return Err(VkError::EmptyCommentPath {
@@ -163,7 +169,7 @@ pub(crate) async fn fetch_review_threads_with_executor<E: GraphqlExecutor + ?Siz
 /// Propagates any API or pagination errors from the underlying client.
 async fn fetch_all_comments<E: GraphqlExecutor + ?Sized>(
     client: &E,
-    thread_id: &str,
+    thread_id: &crate::identifiers::ThreadId,
     initial: CommentConnection,
 ) -> Result<CommentConnection, VkError> {
     let CommentConnection {
@@ -172,7 +178,7 @@ async fn fetch_all_comments<E: GraphqlExecutor + ?Sized>(
     } = initial;
     if let Some(cursor) = page_info.next_cursor()? {
         let variables = comment_query::Variables {
-            id: thread_id.to_string(),
+            id: thread_id.as_str().to_owned(),
             cursor: None,
         };
         let more = crate::api::paginate_operation_as::<

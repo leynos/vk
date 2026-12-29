@@ -117,10 +117,21 @@ pub(super) type ReviewThreadConnection = Connection<ReviewThread>;
 /// The paginated review-comment connection returned by GitHub.
 pub type CommentConnection = Connection<ReviewComment>;
 
+/// Validate the public string representation at the response boundary.
+fn deserialize_thread_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    crate::identifiers::ThreadId::parse(&value)
+        .map(|id| id.to_string())
+        .ok_or_else(|| serde::de::Error::custom("empty review thread ID"))
+}
+
 /// Details of a single review thread.
 #[derive(Debug, Deserialize, Default)]
 pub struct ReviewThread {
     /// Global identifier of the review thread.
+    #[serde(deserialize_with = "deserialize_thread_id")]
     pub id: String,
     #[serde(rename = "isResolved")]
     /// Whether the thread has been resolved.

@@ -84,7 +84,7 @@ async fn reads_checks_and_statuses_from_one_page() {
         snapshot.base,
         Base {
             ref_name: "main".to_owned(),
-            sha: BASE.to_owned(),
+            sha: Some(crate::watch::plan::CommitSha::parse(BASE).expect("valid base SHA fixture")),
         },
         "the snapshot records what the head would merge into"
     );

@@ -40,7 +40,7 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
             warn_on_missing_token(&token);
             warn_on_locale(env);
             let client = build_graphql_client(&token, global.transcript.as_ref())?;
-            fetch_issue_with(&client, &repo, number.get()).await?
+            fetch_issue_with(&client, &repo, number).await?
         }
         CommandIdentity::App(host) => {
             warn_on_locale(env);
@@ -48,7 +48,7 @@ pub async fn run_issue(args: IssueArgs, inputs: RepositoryCommand<'_>) -> Result
             let client = app
                 .graphql(token_scope(&repo, ISSUE_COMMAND_PERMISSIONS))
                 .await?;
-            fetch_issue_with(&client, &repo, number.get()).await?
+            fetch_issue_with(&client, &repo, number).await?
         }
     };
 

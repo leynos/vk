@@ -169,7 +169,7 @@ pub(crate) struct Base {
     /// Name of the base branch.
     pub(crate) ref_name: String,
     /// Full SHA the base branch pointed at.
-    pub(crate) sha: String,
+    pub(crate) sha: Option<crate::watch::plan::CommitSha>,
 }
 
 /// One check a branch requires.

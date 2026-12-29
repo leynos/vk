@@ -143,7 +143,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
     let threads = fetch_review_threads_with_executor(
         client,
         &resolved.repo,
-        resolved.number.get(),
+        resolved.number,
         FetchOptions {
             include_resolved,
             include_outdated: args.show_outdated,
@@ -165,7 +165,7 @@ async fn finish_pr<E: GraphqlExecutor + ?Sized>(
         return Ok(());
     }
 
-    let reviews = fetch_reviews_with(client, &resolved.repo, resolved.number.get()).await?;
+    let reviews = fetch_reviews_with(client, &resolved.repo, resolved.number).await?;
     generate_pr_output(threads, reviews);
     Ok(())
 }

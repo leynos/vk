@@ -68,6 +68,14 @@ async fn compares_normalized_page_identities() {
         "case must not interrupt traversal"
     );
     assert_eq!(fetched.graphql_requests, 2, "read both pages");
-    assert_eq!(snapshot.base.sha, BASE, "normalize the base");
+    assert_eq!(
+        snapshot
+            .base
+            .sha
+            .as_ref()
+            .map(crate::watch::plan::CommitSha::as_str),
+        Some(BASE),
+        "normalize the base"
+    );
     assert_eq!(snapshot.head_sha.as_str(), head, "normalize the head");
 }

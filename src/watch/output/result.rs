@@ -143,7 +143,11 @@ impl TargetSection {
                 evaluated_sha: head_sha.clone(),
                 head_sha,
                 base_ref: snapshot.base.ref_name.clone(),
-                base_sha: snapshot.base.sha.clone(),
+                base_sha: snapshot
+                    .base
+                    .sha
+                    .as_ref()
+                    .map_or_else(String::new, ToString::to_string),
                 state: snapshot.pr_state.as_str(),
             },
             Target::Run(run) => Self::WorkflowRun {
