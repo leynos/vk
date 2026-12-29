@@ -1,0 +1,71 @@
+error[E0277]: the trait bound `Endpoint: From<&str>` is not satisfied
+ --> tests/ui/endpoint_infallible.rs:8:61
+  |
+8 |     let _: client::Endpoint = "https://example.org/graphql".into();
+  |                                                             ^^^^ unsatisfied trait bound
+  |
+help: the trait `From<&str>` is not implemented for `Endpoint`
+ --> tests/ui/endpoint_support/../../../src/api/client/types.rs
+  |
+  | pub struct Endpoint(String);
+  | ^^^^^^^^^^^^^^^^^^^
+  = note: required for `&str` to implement `Into<Endpoint>`
+
+error[E0277]: the trait bound `Endpoint: From<String>` is not satisfied
+ --> tests/ui/endpoint_infallible.rs:9:75
+  |
+9 |     let _: client::Endpoint = String::from("https://example.org/graphql").into();
+  |                                                                           ^^^^ unsatisfied trait bound
+  |
+help: the trait `From<String>` is not implemented for `Endpoint`
+ --> tests/ui/endpoint_support/../../../src/api/client/types.rs
+  |
+  | pub struct Endpoint(String);
+  | ^^^^^^^^^^^^^^^^^^^
+  = note: required for `String` to implement `Into<Endpoint>`
+
+error[E0308]: mismatched types
+  --> tests/ui/endpoint_infallible.rs:10:36
+   |
+10 |     let _ = client::Endpoint::from("https://example.org/graphql");
+   |             ---------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Endpoint`, found `&str`
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | pub const trait From<T>: Sized {
+...
+   |     fn from(value: T) -> Self;
+   |        ^^^^
+note: associated function provided through this blanket `impl`
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | const impl<T> From<T> for T {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/endpoint_infallible.rs:11:36
+   |
+11 |     let _ = client::Endpoint::from(String::from("https://example.org/graphql"));
+   |             ---------------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Endpoint`, found `String`
+   |             |
+   |             arguments to this function are incorrect
+   |
+note: associated function defined here
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | pub const trait From<T>: Sized {
+...
+   |     fn from(value: T) -> Self;
+   |        ^^^^
+note: associated function provided through this blanket `impl`
+  --> $RUST/core/src/convert/mod.rs
+   |
+   | const impl<T> From<T> for T {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: try wrapping the expression in `client::types::Endpoint` (its field is private, but it's local to this crate and its privacy can be changed)
+   |
+11 |     let _ = client::Endpoint::from(client::types::Endpoint(String::from("https://example.org/graphql")));
+   |                                    ++++++++++++++++++++++++                                           +

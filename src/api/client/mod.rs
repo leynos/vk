@@ -1,5 +1,7 @@
 //! GraphQL client implementation and request orchestration.
 
+mod builder;
+pub(crate) use builder::build_graphql_client;
 mod helpers;
 mod http;
 mod metrics;
@@ -14,7 +16,6 @@ use backon::Retryable;
 // submodule, which would otherwise shadow it.
 use ::http::header::HeaderMap;
 use serde::de::DeserializeOwned;
-use std::path::Path;
 use std::sync::Arc;
 use tokio::time::sleep;
 use tracing::warn;
@@ -39,37 +40,6 @@ mod builder_tests;
 mod client_response_tests;
 #[cfg(test)]
 mod tests;
-
-/// Create a [`GraphQLClient`], falling back to no transcript on failure.
-///
-/// This attempts to initialize the client with the provided `transcript`.
-/// If the transcript cannot be created, it emits a `WARN` event (visible when
-/// `RUST_LOG` enables warnings) and retries without one.
-///
-/// # Examples
-///
-/// ```no_run
-/// # use crate::api::build_graphql_client;
-/// # fn demo(token: &str, transcript: Option<&std::path::Path>) -> Result<(), crate::VkError> {
-/// let client = build_graphql_client(token, transcript, &crate::api::Endpoint::default())?;
-/// # let _ = client;
-/// # Ok(())
-/// # }
-/// ```
-pub(crate) fn build_graphql_client(
-    token: &str,
-    transcript: Option<&Path>,
-    endpoint: &Endpoint,
-) -> Result<GraphQLClient, VkError> {
-    match GraphQLClient::with_endpoint(token, endpoint, transcript.map(Path::to_path_buf)) {
-        Ok(client) => Ok(client),
-        Err(error @ VkError::Io(_)) => {
-            warn!("failed to create transcript: {error}");
-            GraphQLClient::with_endpoint(token, endpoint, None)
-        }
-        Err(error) => Err(error),
-    }
-}
 
 /// Client for communicating with the GitHub GraphQL API.
 ///

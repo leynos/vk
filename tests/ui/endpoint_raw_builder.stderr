@@ -1,0 +1,18 @@
+error[E0308]: mismatched types
+ --> tests/ui/endpoint_raw_builder.rs:8:61
+  |
+8 |     let _ = client::builder::build_graphql_client("", None, "https://example.org/graphql");
+  |             -------------------------------------           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&Endpoint`, found `&str`
+  |             |
+  |             arguments to this function are incorrect
+  |
+  = note: expected reference `&Endpoint`
+             found reference `&'static str`
+note: function defined here
+ --> tests/ui/endpoint_support/../../../src/api/client/builder.rs
+  |
+  | pub(crate) fn build_graphql_client(
+  |               ^^^^^^^^^^^^^^^^^^^^
+...
+  |     endpoint: &Endpoint,
+  |     -------------------

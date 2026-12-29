@@ -938,3 +938,14 @@ validated `api::Endpoint` into GraphQL and optional resolve REST construction.
 The default client has no environment lookup. Keep installation credentials and
 reply account secrets in their existing adapters because those credentials have
 narrower origin and account constraints than personal tokens.
+
+### Validated endpoint compile-time fixtures
+
+The endpoint cases in `tests/graphql_codegen_ui.rs` include the production
+`api/client/types.rs` and `api/client/builder.rs` sources. Their private
+fixture support supplies an inert transport constructor and the two error
+variants used by those sources. The passing case proves validated endpoints
+reach the real builder. The failing cases pin rejected infallible conversions
+and raw string arguments. Keep this support confined to these fixtures and
+preserve production visibility. The existing `graphql_codegen_ui` warm-up in
+`make test` covers every case before the final test run.

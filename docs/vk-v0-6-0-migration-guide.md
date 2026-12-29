@@ -92,3 +92,15 @@ make check-fmt
 make lint
 make test
 ```
+
+## API destination overrides require trusted URLs
+
+`GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` now refuse remote `http://` values.
+Use HTTPS, or HTTP to a numeric loopback address for local simulations. URLs
+with credentials, a query or a fragment are also refused. An invalid API
+endpoint error stops the run before the transcript file is created.
+
+`GITHUB_API_URL` is read only for a non-empty `resolve --message` reply.
+Replace remote HTTP overrides with HTTPS and remove embedded credentials,
+queries and fragments before upgrading. See
+[Choose a trusted API destination](users-guide.md#choose-a-trusted-api-destination).
