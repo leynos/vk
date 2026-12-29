@@ -499,6 +499,13 @@ A typed `RateLimitError` in that context is excluded from automatic retries by
 The watch-owned `src/watch/http/collection.rs` preserves refusal facts when a
 bounded body read fails.
 
+The private `HttpResponse` has one producer: the transport converts Hyper's
+validated `http::StatusCode` with `as_u16()`. Consequently the client's
+`BadResponse("invalid HTTP status")` defensive conversion guard is unreachable
+with this transport. Invalid wire status lines fail Hyper's response parsing
+and become `RequestContext` transport errors before an `HttpResponse` exists.
+Any future response producer must preserve this typed-status invariant.
+
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read
 future. Response collection is capped at one MiB before bytes are accumulated,

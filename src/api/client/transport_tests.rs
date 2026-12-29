@@ -372,3 +372,6 @@ async fn oversized_rate_limit_preserves_the_collection_error_source() {
         "typed refusal must preserve its original collection failure"
     );
 }
+
+#[path = "transport_refusal_tests.rs"]
+mod refusal_tests;

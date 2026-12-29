@@ -161,14 +161,37 @@ proptest::proptest! {
     }
 
     #[test]
-    fn non_primary_limits_ignore_primary_reset(reset in proptest::prelude::any::<u32>(), secondary in proptest::prelude::any::<bool>()) {
+    fn non_primary_limits_ignore_primary_reset(
+        reset in proptest::prelude::any::<u32>(),
+        status in proptest::sample::select(vec![200u16, 403, 429]),
+        secondary in proptest::prelude::any::<bool>(),
+        retry in proptest::sample::select(vec![None, Some("later"), Some("37")]),
+        remaining in proptest::sample::select(vec![None, Some("1"), Some("invalid")]),
+        body_variant in proptest::prelude::any::<bool>(),
+    ) {
         let mut map = HeaderMap::new();
         map.insert("x-ratelimit-reset", HeaderValue::from_str(&reset.to_string()).expect("valid reset"));
-        let body = if secondary { br#"{"message":"secondary rate limit"}"#.as_slice() } else { b"".as_slice() };
-        let limit = classify(StatusCode::TOO_MANY_REQUESTS, &map, body, UNIX_EPOCH).expect("429 is limited");
-        proptest::prop_assert_ne!(limit.kind, LimitKind::Primary);
-        proptest::prop_assert!(!matches!(limit.wait, Some(Wait::Until(_))));
+        for (name, value) in [("retry-after", retry), ("x-ratelimit-remaining", remaining)] {
+            if let Some(value) = value {
+                map.insert(HeaderName::from_static(name), HeaderValue::from_static(value));
+            }
+        }
+        let body = match (status, secondary, body_variant) {
+            (200, true, _) => br#"{"errors":[{"message":"secondary rate limit"}]}"#.as_slice(),
+            (200, false, true) => br#"{"errors":[{"type":"RATE_LIMITED"}]}"#.as_slice(),
+            (200, false, false) => br#"{"errors":[{"message":"rate limit"}]}"#.as_slice(),
+            (_, true, _) => br#"{"message":"secondary rate limit"}"#.as_slice(),
+            (429, false, true) => b"".as_slice(),
+            (_, false, _) => br#"{"message":"rate limit"}"#.as_slice(),
+        };
+        let status = StatusCode::from_u16(status).expect("valid generated status");
+        let limit = classify(status, &map, body, UNIX_EPOCH).expect("constructed non-primary refusal");
+        let expected_kind = if secondary { LimitKind::Secondary } else { LimitKind::Unknown };
+        proptest::prop_assert_eq!(limit.kind, expected_kind);
+        let expected_wait = (retry == Some("37")).then_some(Wait::For(Duration::from_secs(37)));
+        proptest::prop_assert_eq!(limit.wait, expected_wait);
     }
+
 }
 
 proptest::proptest! {
