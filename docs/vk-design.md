@@ -368,13 +368,16 @@ sequenceDiagram
     participant Client as GraphQLClient
     participant Server as GraphQL API
     participant Serde as serde_path_to_error
+    participant Adapter as Command error adapter
+    participant Caller as Command
     Client->>Server: Send GraphQL query
     Server-->>Client: Return JSON response
     Client->>Serde: Attempt to deserialize response
     alt Deserialization fails
         Serde-->>Client: Return error with path
         Client-->>Client: Format error with path and snippet
-        Client-->>Caller: Return VkError::BadResponseSerde
+        Client-->>Adapter: Return GraphQlError::UndecodableData
+        Adapter-->>Caller: Return VkError::BadResponseSerde
     else Deserialization succeeds
         Serde-->>Client: Return deserialized object
         Client-->>Caller: Return object
