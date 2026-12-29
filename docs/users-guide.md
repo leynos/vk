@@ -227,6 +227,12 @@ deliberate transport boundary is recorded in
 
 ## Reply to a comment (experimental)
 
+`--http-timeout SECS` bounds each REST reply operation, with a default of 10
+seconds. `--connect-timeout SECS` bounds connection establishment, with a
+default of 5 seconds. Command-line values override `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT`, which override the top-level `http_timeout` and
+`connect_timeout` configuration keys.
+
 `vk reply` posts one public, notifying reply from a dedicated account and
 checks the stored comment. It leaves the thread open. Support for deleted users
 and mannequins still awaits live verification. An unusable author cannot be

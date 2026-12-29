@@ -1,4 +1,6 @@
-//! Bounded status labels shared by HTTP adapters.
+//! Classify HTTP responses through `status_class` into `1xx` through `5xx`
+//! and `other`. Keep metric cardinality fixed for API client metrics, resolve
+//! REST metrics and the watch adapter.
 
 /// Classify every possible status value into a fixed label set.
 pub(crate) fn status_class(status: u16) -> &'static str {

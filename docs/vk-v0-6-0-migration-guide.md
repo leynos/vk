@@ -92,3 +92,16 @@ make check-fmt
 make lint
 make test
 ```
+
+## REST timeout options have command-specific scope
+
+`--http-timeout` and `--connect-timeout` now fail with exit code 2 and an
+`argument_conflict` usage error on `context`, `watch`, `pr`, `issue`, and
+`resolve` without `unstable-rest-resolve`. These options no longer apply
+silently. Remove them from aliases for these commands and from global
+configuration loaded by `pr`, `issue`, or feature-disabled `resolve`.
+
+`vk reply` honours `VK_HTTP_TIMEOUT`, `VK_CONNECT_TIMEOUT` and the top-level
+`http_timeout` and `connect_timeout` configuration keys. Command-line values
+override environment values, which override file values. See the
+[reply guide](users-guide.md#reply-to-a-comment-experimental).

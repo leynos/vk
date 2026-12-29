@@ -1,4 +1,6 @@
-//! Commands without a REST write must reject CLI timeout options before I/O.
+//! Check rejection of `--http-timeout` and `--connect-timeout` on context,
+//! watch, PR, issue and resolve without a REST message before I/O. Exercise the policy owned by
+//! `src/dispatch.rs` through the executable.
 
 use assert_cmd::prelude::*;
 use predicates::prelude::*;

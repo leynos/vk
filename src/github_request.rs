@@ -1,4 +1,8 @@
-//! Shared GitHub request conventions. Adapters own origin and credential policy.
+//! Share user-agent and API-version constants, REST timeout defaults, and
+//! `bearer` and `write_pool` helpers across GitHub adapters.
+//! Serve the reply transport, optional resolve REST client and watch API.
+//! Let adapters select their origins and TLS connectors, and keep each pool
+//! independent so connections never cross adapter boundaries.
 
 use http::{HeaderValue, header::InvalidHeaderValue};
 
