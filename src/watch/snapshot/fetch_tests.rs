@@ -7,6 +7,7 @@ use super::{GraphqlSnapshots, SnapshotSource};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
 use crate::watch::auth::fake::{FakeProvider, credential};
 use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::{Deferral, DeferralReason};
 use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
@@ -20,6 +21,8 @@ use crate::watch::target::PullRequestTarget;
 
 #[path = "fetch_tests/evidence.rs"]
 mod evidence;
+#[path = "fetch_tests/number.rs"]
+mod number;
 
 /// What one fetch produced, with what it cost.
 struct Fetched {
@@ -34,18 +37,6 @@ struct Fetched {
 /// Fetch one snapshot against `http` with a long-lived token.
 async fn fetch(http: &FakeHttp) -> Fetched {
     fetch_number(http, 7).await
-}
-
-#[tokio::test]
-async fn oversized_number_is_a_local_request_error() {
-    let http = FakeHttp::default();
-    let fetched = fetch_number(&http, u64::MAX).await;
-    assert_eq!(
-        fetched.result.expect_err("number exceeds the wire type"),
-        FetchFailure::InvalidRequest,
-        "local conversion failed"
-    );
-    assert_eq!(http.sent(), [], "no request should reach GitHub");
 }
 
 async fn fetch_number(http: &FakeHttp, number: u64) -> Fetched {
@@ -300,7 +291,7 @@ fn page_without_a_cursor() -> Value {
 }
 
 #[rstest]
-#[case::rate_limited(json!({ "errors": [{ "type": "RATE_LIMITED" }] }), FetchFailure::Transient)]
+#[case::rate_limited(json!({ "errors": [{ "type": "RATE_LIMITED" }] }), limited(60))]
 #[case::not_found(
     json!({ "data": { "repository": null }, "errors": [{ "type": "NOT_FOUND" }] }),
     FetchFailure::AccessDenied
@@ -344,12 +335,22 @@ const fn reply(status: u16, headers: Headers) -> (u16, Headers) {
 /// Response headers as name and value pairs.
 type Headers = &'static [(&'static str, &'static str)];
 
+/// The cooldown from a response received at the fake clock's epoch.
+fn limited(seconds: u64) -> FetchFailure {
+    FetchFailure::Deferred(Deferral {
+        reason: DeferralReason::Cooldown,
+        until: Some(
+            chrono::DateTime::<chrono::Utc>::UNIX_EPOCH + std::time::Duration::from_secs(seconds),
+        ),
+    })
+}
+
 #[rstest]
 #[case::bad_gateway(Ok(reply(502, &[])), FetchFailure::Transient)]
-#[case::secondary_limit(Ok(reply(403, &[("retry-after", "60")])), FetchFailure::Transient)]
-#[case::primary_limit(Ok(reply(403, &[("x-ratelimit-remaining", "0")])), FetchFailure::Transient)]
-#[case::too_many_requests(Ok(reply(429, &[("retry-after", "5")])), FetchFailure::Transient)]
-#[case::bare_too_many_requests(Ok(reply(429, &[])), FetchFailure::Transient)]
+#[case::secondary_limit(Ok(reply(403, &[("retry-after", "60")])), limited(60))]
+#[case::primary_limit(Ok(reply(403, &[("x-ratelimit-remaining", "0")])), limited(60))]
+#[case::too_many_requests(Ok(reply(429, &[("retry-after", "5")])), limited(5))]
+#[case::bare_too_many_requests(Ok(reply(429, &[])), limited(60))]
 #[case::unauthorized(Ok(reply(401, &[])), FetchFailure::AccessDenied)]
 #[case::forbidden(Ok(reply(403, &[])), FetchFailure::AccessDenied)]
 #[case::teapot(Ok(reply(418, &[])), FetchFailure::Protocol)]
@@ -371,21 +372,4 @@ async fn classifies_http_and_transport_failures(
         Err(expected),
         "unexpected classification of {answer:?}"
     );
-}
-
-proptest::proptest! {
-    #[test]
-    fn numeric_conversion_respects_the_wire_range(number in proptest::prelude::any::<u64>()) {
-        let http = FakeHttp::default();
-        http.reply(200, &page(HEAD, HEAD, &json!([check_run("build", "COMPLETED", Some("SUCCESS"))]), None));
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
-        let fetched = runtime.block_on(fetch_number(&http, number));
-        if number > i64::MAX as u64 {
-            proptest::prop_assert!(matches!(fetched.result, Err(FetchFailure::InvalidRequest)));
-            proptest::prop_assert!(http.sent().is_empty());
-        } else {
-            proptest::prop_assert!(fetched.result.is_ok());
-            proptest::prop_assert_eq!(http.sent().len(), 1);
-        }
-    }
 }

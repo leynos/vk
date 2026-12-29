@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use super::Requirement;
 use crate::watch::api::{ApiClient, Secret};
+use crate::watch::clock::Clock;
 use crate::watch::http::HttpPort;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
 use crate::watch::snapshot::answered;
@@ -183,18 +184,28 @@ fn says_nothing_is_required(response: &Response<Bytes>) -> bool {
 }
 
 /// Reads the policy of one branch.
-struct Reader<'a, H> {
+struct Reader<'a, H, C> {
     /// Authenticated request builder.
     api: &'a ApiClient<'a, H>,
     /// Installation token.
     token: &'a Secret,
+    /// Clock shared with budget settlement of these responses.
+    clock: &'a C,
     /// `/repos/{owner}/{repo}`.
     repository: String,
     /// The branch, as path segments.
     branch: String,
 }
 
-impl<H: HttpPort> Reader<'_, H> {
+/// The branch whose required checks are being read.
+pub(crate) struct Branch<'a> {
+    /// Pull request identifying the repository.
+    pub(crate) target: &'a PullRequestTarget,
+    /// Name of the base branch within that repository.
+    pub(crate) name: &'a str,
+}
+
+impl<H: HttpPort, C: Clock> Reader<'_, H, C> {
     /// Read one page of the rules that apply to the branch.
     async fn rules_page(&self, page: usize) -> Result<Vec<Rule>, FetchFailure> {
         let path = format!(
@@ -202,7 +213,7 @@ impl<H: HttpPort> Reader<'_, H> {
             self.repository, self.branch
         );
         let reply = self.api.get(&path, self.token).await;
-        let response = answered(reply)?;
+        let response = answered(reply, self.clock.now())?;
         match response.status() {
             StatusCode::OK => decode(&response),
             status => Err(refused(status, PolicyLoss::RulesInaccessible)),
@@ -232,7 +243,7 @@ impl<H: HttpPort> Reader<'_, H> {
             self.repository, self.branch
         );
         let reply = self.api.get(&path, self.token).await;
-        let response = answered(reply)?;
+        let response = answered(reply, self.clock.now())?;
         if says_nothing_is_required(&response) {
             return Ok(Vec::new());
         }
@@ -257,19 +268,20 @@ impl<H: HttpPort> Reader<'_, H> {
 /// # Examples
 ///
 /// ```ignore
-/// let requirements = read(&api, &token, &target, "main").await?;
+/// let requirements = read(&api, &token, Branch { target: &target, name: "main" }, &clock).await?;
 /// ```
-pub(crate) async fn read<H: HttpPort>(
+pub(crate) async fn read<H: HttpPort, C: Clock>(
     api: &ApiClient<'_, H>,
     token: &Secret,
-    target: &PullRequestTarget,
-    branch: &str,
+    branch: Branch<'_>,
+    clock: &C,
 ) -> Result<Vec<Requirement>, FetchFailure> {
     let reader = Reader {
         api,
         token,
-        repository: format!("/repos/{}/{}", target.owner, target.repo),
-        branch: branch_path(branch).ok_or(FetchFailure::Protocol)?,
+        clock,
+        repository: format!("/repos/{}/{}", branch.target.owner, branch.target.repo),
+        branch: branch_path(branch.name).ok_or(FetchFailure::Protocol)?,
     };
     let mut requirements = reader.rules().await?;
     requirements.extend(reader.protection().await?);

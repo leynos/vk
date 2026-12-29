@@ -226,3 +226,18 @@ fn concurrent_updates_are_not_lost(state_home: TempDir) {
         "every read-modify-write saw the one before it"
     );
 }
+
+#[rstest]
+fn oversized_update_preserves_the_previous_balance(state_home: TempDir) {
+    let store = store_in(state_home.path());
+    record(&store, "active", 54).expect("seed a readable balance");
+    let result = record(&store, &"k".repeat(256 * 1024), 1);
+    assert!(
+        matches!(result, Err(StoreError::Unreadable)),
+        "oversized write must fail"
+    );
+    let balance = store
+        .update(|ledger| ledger.allowances.get("active").and_then(|a| a.remaining))
+        .expect("read the original ledger");
+    assert_eq!(balance, Some(54), "failed write must preserve the balance");
+}

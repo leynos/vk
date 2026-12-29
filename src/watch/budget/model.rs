@@ -34,11 +34,25 @@ pub(crate) struct Lease {
     pub(crate) expires_at: DateTime<Utc>,
 }
 
+/// A completed lease and its original admitted cost, retained by its sender.
+///
+/// Only settlement uses this in-memory receipt; the ledger still persists
+/// [`Lease`] values while they are active.
+#[derive(Clone, Copy)]
+pub(crate) struct LeaseReceipt<'a> {
+    /// Identifies the lease to settle.
+    pub(crate) id: &'a str,
+    /// Cost admitted before any local reset removed the lease.
+    pub(crate) admitted_cost: u32,
+}
+
 use super::{Deferral, DeferralReason};
 
 /// What a response said about the allowance it was charged to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Observed {
+    /// Reported point cost when this is a GraphQL operation.
+    pub(crate) points: Option<u32>,
     /// Size of the allowance.
     pub(crate) limit: Option<u32>,
     /// Units GitHub says remain.
@@ -52,6 +66,9 @@ pub(crate) struct Observed {
 /// What this host believes about one rate-limit bucket.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct Allowance {
+    /// Most recent cost of the sole watch rollup operation in this bucket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) estimated_points: Option<u32>,
     /// Size of the allowance, once observed.
     #[serde(default)]
     pub(crate) limit: Option<u32>,
@@ -65,6 +82,12 @@ pub(crate) struct Allowance {
     /// Time before which GitHub asked not to be called.
     #[serde(default)]
     pub(crate) cooldown_until: Option<DateTime<Utc>>,
+    /// Uncertain costs awaiting the first balance in this window.
+    #[serde(default)]
+    pub(super) pending_cost: u32,
+    /// Recent estimates already debited at expiry, for late reports.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) expired: BTreeMap<String, u32>,
     /// Requests in flight.
     #[serde(default)]
     pub(crate) leases: Vec<Lease>,
@@ -97,18 +120,29 @@ impl Default for Ledger {
 impl Ledger {
     /// Drop allowances that hold no information about the present.
     pub(crate) fn prune(&mut self, now: DateTime<Utc>) {
+        // Keep a bounded cache of hints in stable key order. Active leases,
+        // balances and cooldowns never compete with hints for these slots.
+        let mut idle_slots = 64_usize;
         self.allowances.retain(|_, allowance| {
             allowance.refresh(now);
-            !allowance.is_blank()
+            if allowance.has_active_state() {
+                return true;
+            }
+            let keep = allowance.estimated_points.is_some() && idle_slots > 0;
+            idle_slots -= usize::from(keep);
+            keep
         });
         self.streams_disabled_until.retain(|_, until| *until > now);
     }
 }
 
 impl Allowance {
-    /// Whether nothing is known and nothing is in flight.
-    fn is_blank(&self) -> bool {
-        self.remaining.is_none() && self.cooldown_until.is_none() && self.leases.is_empty()
+    /// Whether eviction would lose quota information needed for admission.
+    fn has_active_state(&self) -> bool {
+        self.pending_cost != 0
+            || self.remaining.is_some()
+            || self.cooldown_until.is_some()
+            || !self.leases.is_empty()
     }
 
     /// Units reserved by requests in flight.
@@ -120,7 +154,11 @@ impl Allowance {
 
     /// Charge `cost` to the window, when its size is known.
     fn charge(&mut self, cost: u32) {
-        self.remaining = self.remaining.map(|left| left.saturating_sub(cost));
+        if let Some(left) = self.remaining.as_mut() {
+            *left = left.saturating_sub(cost);
+        } else {
+            self.pending_cost = self.pending_cost.saturating_add(cost);
+        }
     }
 
     /// Bring the allowance up to `now`: end a window that has reset, lift an
@@ -131,6 +169,12 @@ impl Allowance {
     /// the rest of the window.
     fn refresh(&mut self, now: DateTime<Utc>) {
         if self.reset_at.is_some_and(|reset_at| reset_at <= now) {
+            // A reset replaces the balance, but requests may still be in
+            // flight. Keep them against the concurrency and reserve limits.
+            self.leases
+                .retain(|lease| Some(lease.expires_at) > self.reset_at);
+            self.expired.clear();
+            self.pending_cost = 0;
             self.reset_at = None;
             self.remaining = None;
         }
@@ -143,6 +187,11 @@ impl Allowance {
         self.leases = live;
         for lease in abandoned {
             self.charge(lease.cost);
+            // Eviction can only overcharge a very late report, never refund it.
+            if self.expired.len() >= 64 {
+                self.expired.pop_first();
+            }
+            self.expired.insert(lease.id, lease.cost);
         }
     }
 
@@ -195,28 +244,43 @@ impl Allowance {
         if let Some(refused) = self.refusal(lease.cost, policy) {
             return Err(refused);
         }
+        self.expired.remove(&lease.id);
         self.leases.push(lease);
         Ok(())
     }
 
-    /// Record how the request reserved as `lease_id` ended.
+    /// Record how the request named by `receipt` ended.
     ///
     /// `observed` is `None` when no response arrived; the request may still
     /// have been counted by GitHub, so its cost stays charged.
     pub(crate) fn settle(
         &mut self,
-        lease_id: &str,
+        receipt: LeaseReceipt<'_>,
         observed: Option<&Observed>,
         now: DateTime<Utc>,
     ) {
         self.refresh(now);
-        // A reservation that already expired was charged when it expired.
-        let position = self.leases.iter().position(|lease| lease.id == lease_id);
-        let cost = position.map_or(0, |index| self.leases.remove(index).cost);
+        let points = observed.and_then(|seen| seen.points);
+        // An estimate paid by the old window cannot offset a response whose
+        // newer window has not yet reported a balance.
+        let paid_in_old_window = matches!(
+            (self.reset_at, observed.and_then(|seen| seen.reset_at)),
+            (Some(known), Some(reported)) if reported > known
+        );
+        let cost = if let Some(index) = self.leases.iter().position(|lease| lease.id == receipt.id)
+        {
+            let reserved = self.leases.remove(index).cost;
+            points.unwrap_or(reserved)
+        } else {
+            let paid = self.expired.remove(receipt.id).unwrap_or_default();
+            let paid = if paid_in_old_window { 0 } else { paid };
+            points.unwrap_or(receipt.admitted_cost).saturating_sub(paid)
+        };
         let Some(observed) = observed else {
             self.charge(cost);
             return;
         };
+        self.estimated_points = observed.points.or(self.estimated_points);
         self.record(cost, observed);
     }
 
@@ -228,19 +292,27 @@ impl Allowance {
             (_, None) => false,
         };
         if is_new_window {
+            // A server-reported reset can precede our local clock. Other
+            // live requests still reserve capacity until they settle.
+            if self.reset_at.is_some() {
+                self.expired.clear();
+                self.pending_cost = 0;
+            }
             self.reset_at = observed.reset_at;
-            self.remaining = observed.remaining;
-        } else {
+            self.remaining = None;
+        }
+        // An unplaced count cannot cover this request. Keep its cost pending
+        // until a usable balance arrives, even if just one header was absent.
+        let reported = self.reset_at.and(observed.remaining);
+        if self.remaining.is_some() || reported.is_none() {
             self.charge(cost);
-            // Responses can report a larger count than an earlier one, for
-            // instance from another region; only a lower count is believed.
-            // A count without a window to place it in would never expire,
-            // so it is not kept.
-            let reported = self.reset_at.and(observed.remaining);
-            self.remaining = match (self.remaining, reported) {
-                (Some(known), Some(reported)) => Some(known.min(reported)),
-                (known, reported) => known.or(reported),
-            };
+        }
+        self.remaining = match (self.remaining, reported) {
+            (Some(known), Some(reported)) => Some(known.min(reported)),
+            (known, reported) => known.or(reported),
+        };
+        if let Some(left) = self.remaining.as_mut() {
+            *left = left.saturating_sub(std::mem::take(&mut self.pending_cost));
         }
         self.limit = observed.limit.or(self.limit);
         self.cooldown_until = self.cooldown_until.max(observed.cooldown_until);
@@ -250,3 +322,7 @@ impl Allowance {
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reconciliation_properties.rs"]
+mod reconciliation_properties;

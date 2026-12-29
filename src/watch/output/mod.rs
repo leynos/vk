@@ -70,6 +70,9 @@ fn write_human_diagnostic(diagnostic: &Diagnostic, stderr: &mut dyn Write) -> io
         diagnostic.class.as_str(),
         diagnostic.code
     )?;
+    if let Some(when) = &diagnostic.retry_after {
+        writeln!(stderr, "Retry after {when}")?;
+    }
     if let Some(detail) = &diagnostic.human_detail {
         writeln!(stderr, "  {}", for_display(detail))?;
     }
@@ -165,6 +168,32 @@ mod tests {
         let mut buffer = Vec::new();
         write_diagnostic(mode, diagnostic, &mut buffer).expect("writing to memory succeeds");
         String::from_utf8(buffer).expect("output is UTF-8")
+    }
+
+    #[rstest::rstest]
+    #[case(None)]
+    #[case(Some("1970-01-01T00:01:00Z"))]
+    fn retry_deadline_is_rendered_only_when_known(#[case] when: Option<&str>) {
+        let mut diagnostic = Diagnostic::usage("cooldown", "wait");
+        diagnostic.retry_after = when.map(Box::<str>::from);
+        let human = render(OutputMode::Human, &diagnostic);
+        assert_eq!(
+            human.contains("Retry after 1970-01-01T00:01:00Z"),
+            when.is_some(),
+            "human output must preserve the known deadline: {human}"
+        );
+        assert_eq!(
+            human.contains("Retry after"),
+            when.is_some(),
+            "unknown deadlines omit the human line: {human}"
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&render(OutputMode::Json, &diagnostic)).expect("diagnostic JSON");
+        assert_eq!(
+            json.get("retry_after").and_then(serde_json::Value::as_str),
+            when,
+            "JSON must omit unknown deadlines and preserve known deadlines"
+        );
     }
 
     #[test]

@@ -174,6 +174,7 @@ async fn the_budget_hears_what_each_response_reported() {
         settled.as_slice(),
         [
             Some(RateReport {
+                points: None,
                 limit: Some(5000),
                 remaining: Some(4990),
                 reset_at: chrono::DateTime::from_timestamp(3600, 0),
@@ -335,7 +336,7 @@ async fn every_stream_opening_is_counted_like_a_request(
         counted,
         [
             (labels("response", "4xx"), 1),
-            (labels("stream", "none"), 1),
+            (labels("stream", "2xx"), 1),
             (labels("transport", "none"), 1),
         ],
         "an opened stream, a refusal, and a failure are each counted once"
@@ -394,3 +395,6 @@ async fn a_rate_limited_response_is_counted() {
         "a response that asks the watch to stay away is counted"
     );
 }
+
+#[path = "accounting_tests.rs"]
+mod accounting;

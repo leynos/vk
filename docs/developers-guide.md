@@ -251,21 +251,21 @@ owns its own HTTP port, and never reads a personal token. Its design is
 
 Table: Ownership within `src/watch/`.
 
-| Module                        | Owns                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------ |
-| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
-| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
-| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
-| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
-| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
-| `budget`                      | The `Budget` port, shared `Deferral` and `DeferralReason`, pure model, and ledger file.    |
-| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
-| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
-| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
-| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
-| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
-| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
-| `output`                      | Result documents, diagnostics, human transcript, and presentation-only `Window`.           |
+| Module                        | Owns                                                                                                          |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.                     |
+| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                                           |
+| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.                     |
+| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                                      |
+| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting through `request_counts`. |
+| `budget`                      | The `Budget` port, shared `Deferral` and `DeferralReason`, pure model, and ledger file.                       |
+| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.                            |
+| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.                     |
+| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.                         |
+| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.                      |
+| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports.                    |
+| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                                       |
+| `output`                      | Result documents, diagnostics, human transcript, and presentation-only `Window`.                              |
 
 Rules that hold across these modules:
 
@@ -318,7 +318,28 @@ Rules that hold across these modules:
   is pure and owns the rules (`INV-budget`); `budget::store` owns the lock and
   the file; `FileBudget` only joins them. A request that is not admitted
   surfaces as `ApiError::Deferred`, and the reducer waits it out as
-  `Blocking::Deferred`. Tests use `budget::fake`.
+  `Blocking::Deferred`. Tests use `budget::fake` and the scripted
+  `http_fake.rs` transport.
+
+  The stream port returns `Opened::Stream(response_head, body)` so accounting
+  can settle quota from the opening headers. `Opened::Collected` carries every
+  non-stream reply. Keep per-invocation counters in `api`'s `request_counts`
+  separate from the shared ledger. `RateReport::for_request` reads positive
+  GraphQL `rateLimit.cost` even from partial data. `cooldown_until` supplies
+  the 60-second fallback when GitHub gives no usable deadline.
+
+  `budget::lease_ids::LeaseIds` supplies the sequence used by the file adapter.
+  Production budgets clone one process-wide source. Tests inject a fresh source
+  and share cloned handles among budgets using the same ledger. Independent
+  counters starting at zero in the same process namespace can reuse
+  identifiers, so they must never serve the same ledger concurrently.
+
+  The file adapter constructs `LeaseReceipt` from the sender's reservation and
+  passes it to `Allowance::settle` with the observation and current time.
+  Preserve that admitted cost across expiry and reset windows. Policy reads
+  take a `Branch`, containing the target and base-branch name, and an injected
+  `Clock`.
+
 - `watch::telemetry` owns every watch metric, listed in the table below. Labels
   are fixed classes, never paths, tokens, or raw errors. A `RequestRecord`
   records each request or stream opening once, as `cancelled` if it is dropped.

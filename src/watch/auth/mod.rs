@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use super::api::Secret;
-use super::budget::DeferralReason;
+use super::budget::Deferral;
 use super::diagnostic::{Diagnostic, DiagnosticClass};
 
 pub(crate) use local_key::{LocalKeyProvider, load_signing_key};
@@ -83,8 +83,8 @@ pub(crate) enum AuthError {
     #[error("GitHub could not be reached while obtaining an installation token")]
     Unavailable,
     /// The shared request budget did not admit a request; nothing was sent.
-    #[error("a request to GitHub was deferred by the shared request budget ({})", .0.as_str())]
-    Deferred(DeferralReason),
+    #[error("a request to GitHub was deferred by the shared request budget ({})", .0.reason.as_str())]
+    Deferred(Deferral),
     /// GitHub answered in an unexpected shape.
     #[error("GitHub returned an unexpected response while obtaining an installation token")]
     Protocol,
@@ -145,7 +145,7 @@ impl AuthError {
             Self::NotInstalled { .. } => "app_not_installed",
             Self::PermissionsUnavailable { .. } => "permissions_unavailable",
             Self::Unavailable => "github_unavailable",
-            Self::Deferred(reason) => reason.as_str(),
+            Self::Deferred(deferral) => deferral.reason.as_str(),
             Self::InvalidRequest | Self::Protocol => "unexpected_response",
         }
     }
