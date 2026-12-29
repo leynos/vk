@@ -939,3 +939,18 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+## Bounded HTTP responses
+
+The GraphQL, watch and reply adapters use `src/bounded_http.rs` to build
+separate Hyper pools. Each adapter owns its credentials, request deadlines and
+error mapping. Reply sets a connection timeout and disables automatic replay of
+cancelled requests, preserving ADR 005. Watch and GraphQL keep their overall
+deadlines and Hyper's default cancellation policy. The global connection
+timeout remains a REST option. GraphQL callers need a single operation budget
+across attempts before accepting a separate connection limit.
+
+The shared collector checks the advertised length before reading and bounds the
+received bytes to one MiB even without a length. Adapters must keep body read
+errors distinct from size violations. A watch event stream remains an
+incremental reader with its own frame limits.

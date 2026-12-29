@@ -19,17 +19,14 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use crate::bounded_http::{self, Pool, RetryCancelled};
+use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Method, Request, Uri};
-use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
+use http_body_util::Full;
 use hyper::{
     Response,
     body::{Bytes, Incoming},
 };
-use hyper_rustls::HttpsConnector;
-use hyper_util::client::legacy::Client;
-use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
 use serde_json::Value;
 use tracing::instrument;
 
@@ -40,13 +37,10 @@ use super::types::Endpoint;
 use crate::VkError;
 use crate::boxed::BoxedStr;
 
-/// Maximum response-body size collected for one GraphQL response (one MiB).
-pub(super) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
-
 /// Owns the pooled hyper client used for GraphQL requests.
 pub(super) struct Transport {
     /// Pooled client shared by every GraphQL request.
-    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    client: Pool,
 }
 
 /// Inputs for one JSON POST through the GraphQL transport.
@@ -89,7 +83,6 @@ impl RequestErrorContext {
 
     /// Add a known HTTP status to the stable error context.
     fn with_status(&self, status: Option<u16>) -> Box<str> {
-        // Disambiguate from `BodyExt::boxed`, which is also in scope.
         BoxedStr::boxed(status.map_or_else(
             || self.base.clone(),
             |status| format!("{}; status {status}", self.base),
@@ -116,12 +109,7 @@ impl Transport {
                   webpki-roots setup happens to be infallible today"
     )]
     pub(super) fn new() -> Result<Self, VkError> {
-        let connector = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let client = Client::builder(TokioExecutor::new()).build(connector);
+        let client = bounded_http::client(None, RetryCancelled::Enabled);
         Ok(Self { client })
     }
 
@@ -215,12 +203,8 @@ async fn collect_response_body(
 ) -> Result<HttpResponse, VkError> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    if let Some(error) = advertised_body_limit_error(&response, context, started_at) {
-        return Err(error);
-    }
     let remaining = timeout.saturating_sub(started_at.elapsed());
-    let body = Limited::new(response.into_body(), MAX_RESPONSE_BODY_BYTES);
-    let collected = tokio::time::timeout(remaining, body.collect())
+    let collected = tokio::time::timeout(remaining, bounded_http::collect_bounded(response))
         .await
         .map_err(|_| {
             record_transport_attempt(
@@ -232,7 +216,7 @@ async fn collect_response_body(
             request_timeout_error(context.with_status(Some(status)), timeout)
         })?
         .map_err(|source| {
-            let outcome = if source.is::<LengthLimitError>() {
+            let outcome = if matches!(source, bounded_http::BodyError::TooLarge) {
                 GraphQLAttemptOutcome::BodyLimitFailure { status }
             } else {
                 GraphQLAttemptOutcome::BodyReadFailure { status }
@@ -240,45 +224,18 @@ async fn collect_response_body(
             record_transport_attempt(started_at, outcome);
             VkError::RequestContext {
                 context: context.with_status(Some(status)),
-                source,
+                source: Box::new(source),
             }
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
     // fails, so only a collection error can surface above.
-    let body = String::from_utf8_lossy(&collected.to_bytes()).into_owned();
+    let body = String::from_utf8_lossy(collected.body()).into_owned();
     record_transport_attempt(started_at, GraphQLAttemptOutcome::Response { status });
     Ok(HttpResponse {
         status,
         headers,
         body,
     })
-}
-
-/// Reject an oversized advertised body before requesting its stream chunks.
-fn advertised_body_limit_error(
-    response: &Response<Incoming>,
-    context: &RequestErrorContext,
-    started_at: Instant,
-) -> Option<VkError> {
-    let status = response.status().as_u16();
-    response
-        .headers()
-        .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|size| response_body_exceeds_limit(*size))
-        .map(|_| {
-            record_transport_attempt(
-                started_at,
-                GraphQLAttemptOutcome::BodyLimitFailure { status },
-            );
-            VkError::RequestContext {
-                context: context.with_status(Some(status)),
-                source: Box::new(std::io::Error::other(format!(
-                    "response body exceeds {MAX_RESPONSE_BODY_BYTES} bytes"
-                ))),
-            }
-        })
 }
 
 /// Convert an elapsed request deadline into the established error shape.
@@ -290,11 +247,6 @@ fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
             format!("request timed out after {timeout:?}"),
         )),
     }
-}
-
-/// Returns whether an advertised or observed response size exceeds the limit.
-fn response_body_exceeds_limit(body_size: usize) -> bool {
-    body_size > MAX_RESPONSE_BODY_BYTES
 }
 
 /// Boxed error alias for the low-level request-construction failures.
@@ -319,24 +271,6 @@ fn build_request(
     *map = headers.clone();
     map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok(request)
-}
-
-#[cfg(test)]
-mod property_tests {
-    //! Property tests for deterministic transport boundary helpers.
-
-    use super::{MAX_RESPONSE_BODY_BYTES, response_body_exceeds_limit};
-    use proptest::prelude::*;
-
-    proptest! {
-        #[test]
-        fn response_size_boundary_matches_the_configured_limit(size in any::<usize>()) {
-            prop_assert_eq!(
-                response_body_exceeds_limit(size),
-                size > MAX_RESPONSE_BODY_BYTES,
-            );
-        }
-    }
 }
 
 #[cfg(test)]

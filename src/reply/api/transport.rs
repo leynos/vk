@@ -1,13 +1,10 @@
 //! Pin the posting origin and trust roots independently of the resolve client.
 
 use super::super::Failure;
+use crate::bounded_http::{self, Pool, RetryCancelled};
 use http::{HeaderValue, Method, Request, header};
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
-use hyper_rustls::HttpsConnector;
-use hyper_timeout::TimeoutConnector;
-use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
 use std::time::Duration;
 
 /// A dedicated connection pool. Hyper never follows redirects and this
@@ -18,7 +15,7 @@ pub(super) struct Transport {
     /// Redacted even in a formatted request.
     authorization: HeaderValue,
     /// The same stack as watch, with a separate connection deadline.
-    client: Client<TimeoutConnector<HttpsConnector<HttpConnector>>, Full<Bytes>>,
+    client: Pool,
 }
 
 impl Transport {
@@ -31,16 +28,7 @@ impl Transport {
         let mut authorization = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|_| Failure::authentication("token_file_invalid"))?;
         authorization.set_sensitive(true);
-        let https = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let mut connector = TimeoutConnector::new(https);
-        connector.set_connect_timeout(Some(connect_timeout));
-        let client = Client::builder(TokioExecutor::new())
-            .retry_canceled_requests(false)
-            .build(connector);
+        let client = bounded_http::client(Some(connect_timeout), RetryCancelled::Disabled);
         Ok(Self {
             origin: origin.to_owned(),
             authorization,
