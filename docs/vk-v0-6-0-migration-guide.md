@@ -101,10 +101,11 @@ optional. See
 
 `vk resolve` now records each completed GraphQL exchange when the global
 `--transcript PATH` option or `VK_TRANSCRIPT` is set. Previously the option and
-environment variable had no effect on `vk resolve`. Each entry contains the
-request payload and up to 500 characters of the response body, with a trailing
-`...` appended when truncated; see
-[Resolve a review thread](users-guide.md#resolve-a-review-thread).
+environment variable had no effect on `vk resolve`. With personal
+authentication, each entry contains the request payload and up to 500
+characters of the response body, with a trailing `...` appended when truncated.
+App-authenticated entries contain only the GraphQL operation and HTTP status.
+See [Resolve a review thread](users-guide.md#resolve-a-review-thread).
 
 If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set

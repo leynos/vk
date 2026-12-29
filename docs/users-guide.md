@@ -214,16 +214,18 @@ check the thread and retry resolution without `--message` to avoid a duplicate.
 
 The global `--transcript PATH` option, also configurable through
 `VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
-as JSON Lines. Each entry contains the request payload and up to 500 characters
-of the response body, with a trailing `...` appended when truncated; a
-transport failure, including a response-body read failure after headers arrive,
-produces no entry for that attempt. REST reply traffic is not included. The
-transcript file is created or truncated before the GraphQL lookup starts, and
-its entries contain request and response data that may include sensitive
-repository content; protect the file accordingly. If the transcript cannot be
-opened, `vk` emits a `WARN` event and continues without recording, matching the
-other GraphQL commands. The default log filter shows errors only; set
-`RUST_LOG=warn` (or a more specific filter) to see the warning.
+as JSON Lines, after any reply that is posted. With personal authentication,
+each entry contains the request payload and up to 500 characters of the
+response body, with a trailing `...` appended when truncated; a transport
+failure, including a response-body read failure after headers arrive, produces
+no entry for that attempt. App-authenticated entries contain only the GraphQL
+operation and HTTP status. REST reply traffic is not included. The transcript
+file is created or truncated after any reply that is posted, before the GraphQL
+lookup starts. Personal transcript entries may contain sensitive repository
+content; protect the file accordingly. If the transcript cannot be opened, `vk`
+emits a `WARN` event and continues without recording, matching the other
+GraphQL commands. The default log filter shows errors only; set `RUST_LOG=warn`
+(or a more specific filter) to see the warning.
 
 ### GraphQL networking limitations
 
