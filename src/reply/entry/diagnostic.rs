@@ -1,7 +1,7 @@
 //! Map reply failures to stable CLI status codes and redacted diagnostics.
 
 use super::Failure;
-use crate::reply::outcome::FailureClass;
+use super::exit_code::exit_code;
 use serde::Serialize;
 
 /// Serializable machine diagnostic fields.
@@ -53,21 +53,6 @@ impl<'a> From<&'a Failure> for Diagnostic<'a> {
             run_id: None,
             retry_after_seconds: error.retry_after_seconds,
         }
-    }
-}
-
-/// Only this adapter assigns process status values to domain categories.
-fn exit_code(class: FailureClass) -> u8 {
-    match class {
-        FailureClass::Usage => 2,
-        FailureClass::Authentication => 3,
-        FailureClass::TargetUnavailable => 4,
-        FailureClass::OutcomeUnverified => 5,
-        FailureClass::RateLimited => 6,
-        FailureClass::UpstreamUnavailable => 7,
-        FailureClass::Timeout => 8,
-        FailureClass::Interrupted => 130,
-        FailureClass::Failed => 1,
     }
 }
 

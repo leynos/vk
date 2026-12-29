@@ -1,0 +1,20 @@
+error[E0004]: non-exhaustive patterns: `FailureClass::FutureCategory` not covered
+  --> tests/ui/../../src/reply/entry/exit_code.rs
+   |
+   |     match class {
+   |           ^^^^^ pattern `FailureClass::FutureCategory` not covered
+   |
+note: `FailureClass` defined here
+  --> tests/ui/unmapped_reply_failure.rs:8:25
+   |
+ 8 |         pub(crate) enum FailureClass {
+   |                         ^^^^^^^^^^^^
+...
+18 |             FutureCategory,
+   |             -------------- not covered
+   = note: the matched value is of type `FailureClass`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+   |
+16 ~         FailureClass::Failed => 1,
+17 ~         FailureClass::FutureCategory => todo!(),
+   |

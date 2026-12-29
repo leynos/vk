@@ -961,3 +961,8 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+The reply process status policy lives in `src/reply/entry/exit_code.rs`. The UI
+suite includes this production match with an additional failure category, so
+introducing a wildcard would invalidate its compile-fail contract. Keep this
+adapter limited to translating domain categories to exit codes.

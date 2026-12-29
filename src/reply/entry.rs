@@ -2,6 +2,7 @@
 
 pub(crate) mod diagnostic;
 mod discovery;
+mod exit_code;
 pub(crate) mod output;
 mod preferences;
 mod presentation;
