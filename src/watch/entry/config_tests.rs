@@ -1,6 +1,6 @@
 //! Tests for watch configuration provenance across loader sources.
 
-use std::path::Path;
+use camino::Utf8Path;
 use std::sync::Arc;
 
 use ortho_config::MapEnv;
@@ -10,7 +10,7 @@ use super::{WatchArgs, with_command_line_only_fields};
 use crate::config_loader::load_subcommand_args_with_env;
 
 /// Keep discovery inside the sandbox, including platform-specific roots.
-fn sandbox_env(dir: &Path) -> MapEnv {
+fn sandbox_env(dir: &Utf8Path) -> MapEnv {
     [
         "APPDATA",
         "LOCALAPPDATA",
@@ -42,7 +42,7 @@ fn cli_arguments(enabled: bool) -> WatchArgs {
 fn load_setting(
     source: &str,
     field: &str,
-    dir: &Path,
+    dir: &Utf8Path,
     cli: &WatchArgs,
 ) -> ortho_config::OrthoResult<WatchArgs> {
     let selected = dir.join("selected.toml");
@@ -63,11 +63,11 @@ fn load_setting(
                 selected.clone()
             };
             crate::fs_access::write_string(
-                &path,
+                path.as_std_path(),
                 &format!("[cmds.watch]\n{field} = [true]\ntimeout = '2m'\n"),
             )
             .expect("write malformed watch setting");
-            (source == "selected").then_some(selected.as_path())
+            (source == "selected").then_some(selected.as_std_path())
         }
         _ => panic!("unknown test source: {source}"),
     };
@@ -140,6 +140,7 @@ fn malformed_invocation_settings_do_not_enter_the_typed_merge(
     #[case] enabled: bool,
 ) {
     let sandbox = tempfile::tempdir().expect("create configuration sandbox");
+    let sandbox_path = Utf8Path::from_path(sandbox.path()).expect("sandbox path is UTF-8");
     let cli = cli_arguments(enabled);
     for field in [
         "target",
@@ -150,7 +151,7 @@ fn malformed_invocation_settings_do_not_enter_the_typed_merge(
         "stream",
         "no_input",
     ] {
-        let merged = load_setting(source, field, sandbox.path(), &cli)
+        let merged = load_setting(source, field, sandbox_path, &cli)
             .unwrap_or_else(|error| panic!("{source} {field} must load: {error}"));
         assert_excluded(&merged, source, field);
         let actual = with_command_line_only_fields(merged, &cli);
