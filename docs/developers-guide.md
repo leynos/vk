@@ -203,6 +203,14 @@ developer document.
 
 ### Filesystem access
 
+`fs_access::host_config_dir(env)` selects the `vk` directory using an injected
+`EnvSource`. It accepts an absolute `XDG_CONFIG_HOME`, otherwise an absolute
+`HOME` with `.config` appended. Relative roots are ignored. Watch and reply
+share this selection so project directories cannot supply host credentials.
+Watch loads self-contained TOML after checking the opened regular file,
+refusing Unix group/other write bits, and bounding UTF-8 input to 64 KiB. Reply
+retains its stricter private-file permission checks.
+
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
 reaches files through `src/fs_access.rs` (`create_file`, `read_to_string`,
 `open_file`, `read_private_file`, and `open_owned_dir`). The `open_file` helper

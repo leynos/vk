@@ -17,6 +17,8 @@ fn host_file(contents: &str) -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().expect("create temporary directory");
     let path = directory.path().join("watch-host.toml");
     write_string(&path, contents).expect("write host configuration");
+    #[cfg(unix)]
+    crate::fs_access::set_mode(&path, 0o600).expect("secure host fixture");
     (directory, path)
 }
 
@@ -172,4 +174,31 @@ fn extends_is_refused() {
         matches!(error, HostConfigError::Invalid { reason, .. } if reason.contains("extends")),
         "a trusted file must be self-contained: {error:?}"
     );
+}
+
+#[rstest]
+#[case::at_limit(64 * 1024, true)]
+#[case::over_limit(64 * 1024 + 1, false)]
+fn bounds_host_file_bytes(#[case] bytes: usize, #[case] accepted: bool) {
+    let mut contents = String::from("app_id = 1\n#");
+    contents.extend(std::iter::repeat_n('x', bytes - contents.len()));
+    let (_directory, path) = host_file(&contents);
+    let result = load(&path);
+    if accepted {
+        assert!(
+            result.is_ok(),
+            "valid TOML at the limit must load: {result:?}"
+        );
+    } else {
+        assert!(
+            matches!(
+                result,
+                Err(HostConfigError::Invalid {
+                    reason: "cannot read host file",
+                    ..
+                })
+            ),
+            "oversized valid TOML must fail the bounded read: {result:?}"
+        );
+    }
 }
