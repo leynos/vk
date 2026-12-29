@@ -14,7 +14,7 @@
     )
 )]
 
-use crate::{GraphQLClient, PageInfo, VkError};
+use crate::{GraphQLClient, MissingResource, PageInfo, VkError};
 use graphql_client::GraphQLQuery;
 use serde::Deserialize;
 
@@ -41,7 +41,8 @@ pub(super) struct PrForBranchQuery;
 #[derive(Debug, Deserialize)]
 struct PrForBranchData {
     /// Repository containing the matching pull requests.
-    repository: PrForBranchRepository,
+    #[serde(deserialize_with = "crate::api::deserialize::present_or_null")]
+    repository: Option<PrForBranchRepository>,
 }
 
 /// Repository portion of a branch pull-request lookup response.
@@ -88,16 +89,19 @@ struct Owner {
 
 impl PrForBranchData {
     /// Flatten the response envelope into the domain page shape.
-    fn into_page(self) -> PrPage {
-        let connection = self.repository.pull_requests;
-        PrPage {
+    fn into_page(self) -> Result<PrPage, MissingResource> {
+        let connection = self
+            .repository
+            .ok_or(MissingResource::Repository)?
+            .pull_requests;
+        Ok(PrPage {
             prs: connection
                 .nodes
                 .into_iter()
                 .map(PrNode::into_candidate)
                 .collect(),
             page_info: connection.page_info,
-        }
+        })
     }
 }
 
@@ -157,8 +161,9 @@ impl PrForBranchFetcher for GraphQLClient {
         };
         let data: PrForBranchData = self
             .run_operation_as::<PrForBranchQuery, PrForBranchData>(variables)
-            .await?;
-        Ok(data.into_page())
+            .await
+            .map_err(|error| MissingResource::Repository.classify(error))?;
+        Ok(data.into_page()?)
     }
 }
 
@@ -189,7 +194,7 @@ mod tests {
         end_cursor: Option<&str>,
     ) -> PrForBranchData {
         PrForBranchData {
-            repository: PrForBranchRepository {
+            repository: Some(PrForBranchRepository {
                 pull_requests: PrConnection {
                     nodes,
                     page_info: PageInfo {
@@ -197,7 +202,7 @@ mod tests {
                         end_cursor: end_cursor.map(ToOwned::to_owned),
                     },
                 },
-            },
+            }),
         }
     }
 
@@ -217,8 +222,8 @@ mod tests {
             }
         });
         let data: PrForBranchData = serde_json::from_value(json).expect("deserialize");
-        let pr = data
-            .repository
+        let repository = data.repository.expect("repository");
+        let pr = repository
             .pull_requests
             .nodes
             .first()
@@ -245,7 +250,14 @@ mod tests {
             }
         });
         let data: PrForBranchData = serde_json::from_value(json).expect("deserialize");
-        assert!(data.repository.pull_requests.nodes.is_empty());
+        assert!(
+            data.repository
+                .expect("repository")
+                .pull_requests
+                .nodes
+                .is_empty(),
+            "an empty pull-request connection must contain no nodes"
+        );
     }
 
     #[test]
@@ -263,8 +275,8 @@ mod tests {
             }
         });
         let data: PrForBranchData = serde_json::from_value(json).expect("deserialize");
-        let pr = data
-            .repository
+        let repository = data.repository.expect("repository");
+        let pr = repository
             .pull_requests
             .nodes
             .first()
@@ -281,7 +293,7 @@ mod tests {
             Some("page-2"),
         );
 
-        let page = data.into_page();
+        let page = data.into_page().expect("repository maps to a page");
 
         assert_eq!(
             page.prs,
@@ -298,6 +310,18 @@ mod tests {
         );
         assert!(page.page_info.has_next_page);
         assert_eq!(page.page_info.end_cursor.as_deref(), Some("page-2"));
+    }
+
+    #[test]
+    fn null_repository_is_a_typed_missing_resource() {
+        let data: PrForBranchData = serde_json::from_value(json!({ "repository": null }))
+            .expect("nullable repository must deserialize");
+        let error = data.into_page().expect_err("missing repository must fail");
+        assert_eq!(
+            error,
+            MissingResource::Repository,
+            "branch lookup must report a semantic absence"
+        );
     }
 
     #[test]

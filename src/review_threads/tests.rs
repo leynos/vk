@@ -1,7 +1,29 @@
 //! Tests for review thread fetching helpers.
 
 use super::*;
-use crate::VkError;
+use crate::{MissingResource, VkError};
+
+#[rstest]
+#[case(serde_json::json!({"repository": null}), MissingResource::Repository)]
+#[case(serde_json::json!({"repository": {"pullRequest": null}}), MissingResource::PullRequest(42))]
+#[tokio::test]
+async fn missing_repository_or_pull_request_is_typed(
+    #[case] data: serde_json::Value,
+    #[case] expected: MissingResource,
+) {
+    let TestClient { client, join, .. } =
+        start_server(vec![serde_json::json!({"data": data}).to_string()]);
+    let error =
+        fetch_review_threads_with_options(&client, &repo(), 42, FetchOptions::unresolved_current())
+            .await
+            .expect_err("missing resource must fail");
+    assert!(
+        matches!(error, VkError::ResourceNotFound(resource) if resource == expected),
+        "nullable resources must have a semantic error"
+    );
+    join.abort();
+    let _ = join.await;
+}
 use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
 use rstest::{fixture, rstest};
@@ -121,31 +143,6 @@ async fn missing_nodes_are_treated_as_empty(
 }
 
 #[test]
-fn thread_for_comment_returns_slice_starting_at_id() {
-    let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    body: "second".into(),
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    }];
-    let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
-    let body = thread.comments.nodes.first().map(|c| c.body.as_str());
-    assert_eq!(body, Some("second"));
-}
-
-#[test]
 fn thread_for_comment_returns_none_for_missing_id() {
     let threads = vec![ReviewThread {
         comments: CommentConnection {
@@ -191,9 +188,13 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 }
 
 #[rstest]
-#[case(1, 2)]
-#[case(2, 1)]
-fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
+#[case::first(1, 2, "")]
+#[case::second(2, 1, "second")]
+fn thread_for_comment_handles_position(
+    #[case] id: u64,
+    #[case] expected: usize,
+    #[case] expected_body: &str,
+) {
     let threads = vec![ReviewThread {
         comments: CommentConnection {
             nodes: vec![
@@ -202,6 +203,7 @@ fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize)
                     ..Default::default()
                 },
                 ReviewComment {
+                    body: "second".into(),
                     url: "https://example.com#discussion_r2".into(),
                     ..Default::default()
                 },
@@ -211,7 +213,21 @@ fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize)
         ..Default::default()
     }];
     let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        expected,
+        "the slice must start at comment {id}"
+    );
+    let body = thread
+        .comments
+        .nodes
+        .first()
+        .map(|comment| comment.body.as_str());
+    assert_eq!(
+        body,
+        Some(expected_body),
+        "the selected comment must be first"
+    );
 }
 
 #[rstest]

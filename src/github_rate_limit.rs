@@ -67,19 +67,6 @@ pub(crate) struct RateLimitError {
     pub(crate) retry_after_seconds: Option<u64>,
 }
 
-impl RateLimitError {
-    /// Bind a classified rate limit to its HTTP status and observation time.
-    ///
-    /// For example, a primary 403 with a 60-second wait reports `Some(60)`.
-    pub(crate) fn new(status: u16, limit: RateLimit, observed: SystemTime) -> Self {
-        Self {
-            status,
-            kind: limit.kind.as_str(),
-            retry_after_seconds: limit.retry_after_seconds(observed),
-        }
-    }
-}
-
 impl RateLimit {
     /// Return the remaining delay in whole seconds for a response observed at `now`.
     ///

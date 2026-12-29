@@ -1,7 +1,7 @@
 //! Response-classification tests for the GraphQL client.
 
 use super::{
-    VkError,
+    GraphQlError,
     tests::{TestClient, start_server_with_status},
 };
 use rstest::rstest;
@@ -73,7 +73,9 @@ enum Expected {
 })]
 #[case(TestCase {
     responses: vec![serde_json::json!({
-        "errors": [{ "type": "RATE_LIMITED", "message": "Temporarily limited" }]
+        "data": {"viewer": null},
+        "errors": [{ "type": "RATE_LIMITED", "message": "Temporarily limited" },
+                   {"type": "FORBIDDEN", "message": "Hidden", "path": ["viewer"]}]
     }).to_string()],
     status: StatusCode::OK,
     operation: "query GraphQlLimit { }",
@@ -103,7 +105,7 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
         .expect_err("response should fail");
     match expected {
         Expected::EmptyResponse { fragments } => match &error {
-            VkError::EmptyResponse { .. } => {
+            GraphQlError::MissingData { .. } => {
                 let diagnostic = error.to_string();
                 for fragment in fragments {
                     assert!(diagnostic.contains(fragment), "{diagnostic}");
@@ -112,11 +114,14 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
             other => panic!("unexpected error: {other:?}"),
         },
         Expected::ApiErrors { fragment } => match error {
-            VkError::ApiErrors(message) => assert!(message.contains(fragment), "{message}"),
+            GraphQlError::ApiErrors { errors, .. } => assert!(
+                errors.iter().any(|e| e.message.contains(fragment)),
+                "{errors:?}"
+            ),
             other => panic!("unexpected error: {other:?}"),
         },
         Expected::HttpStatus { fragments } => match &error {
-            VkError::HttpStatus(..) => {
+            GraphQlError::HttpStatus { .. } => {
                 let diagnostic = error.to_string();
                 for fragment in fragments {
                     assert!(diagnostic.contains(fragment), "{diagnostic}");
@@ -124,19 +129,89 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
             }
             other => panic!("unexpected error: {other:?}"),
         },
-        Expected::RateLimited { status } => match error {
-            VkError::RequestContext { source, .. } => {
-                let limit = source
-                    .downcast_ref::<crate::github_rate_limit::RateLimitError>()
-                    .expect("rate-limit source must be typed");
-                assert_eq!(
-                    limit.status, status,
-                    "rate-limit error must retain HTTP status"
-                );
-            }
-            other => panic!("unexpected error: {other:?}"),
-        },
+        Expected::RateLimited { status } => check_limit(error, status),
     }
     join.abort();
     let _ = join.await;
+}
+
+#[tokio::test]
+async fn partial_data_is_discarded_with_structured_error_details() {
+    let body = serde_json::json!({
+        "data": { "viewer": { "login": "visible" } },
+        "errors": [{
+            "type": "FORBIDDEN",
+            "message": "field hidden",
+            "path": ["viewer", "email"],
+            "extensions": { "code": "FORBIDDEN" }
+        }]
+    })
+    .to_string();
+    let TestClient { client, join } = start_server_with_status(vec![body], StatusCode::OK);
+    let payload = serde_json::json!({
+        "query": "query PartialData { viewer { login email } }",
+        "variables": {},
+        "operationName": "PartialData"
+    });
+    let error = client
+        .run_payload::<Value>(&payload, "PartialData")
+        .await
+        .expect_err("partial data with GraphQL errors must not be treated as success");
+    let GraphQlError::ApiErrors { errors, has_data } = error else {
+        panic!("expected structured GraphQL errors");
+    };
+    assert!(has_data, "partial data presence must be retained");
+    assert_eq!(errors.len(), 1, "one error must be retained");
+    let problem = errors.first().expect("one GraphQL problem");
+    assert_eq!(
+        problem.kind.as_deref(),
+        Some("FORBIDDEN"),
+        "error kind must survive decoding"
+    );
+    assert_eq!(
+        problem.message, "field hidden",
+        "error message must survive decoding"
+    );
+    assert_eq!(
+        problem.path.as_ref().and_then(|path| path.get(1)),
+        Some(&Value::String("email".into())),
+        "error path must survive decoding"
+    );
+    assert_eq!(
+        problem
+            .extensions
+            .as_ref()
+            .and_then(|fields| fields.get("code")),
+        Some(&Value::String("FORBIDDEN".into())),
+        "error extensions must survive decoding"
+    );
+    join.abort();
+    let _ = join.await;
+}
+
+/// Check both retry status and the mixed GraphQL response.
+fn check_limit(error: GraphQlError, status: u16) {
+    match error {
+        GraphQlError::RateLimit {
+            status: limit_status,
+            errors,
+            has_data,
+            ..
+        } => {
+            if status == 200 {
+                assert!(has_data, "mixed error response must report partial data");
+                assert_eq!(errors.len(), 2, "both GraphQL problems must survive");
+                assert_eq!(
+                    errors.last().and_then(|e| e.kind.as_deref()),
+                    Some("FORBIDDEN"),
+                    "retain the second problem"
+                );
+            }
+            assert_eq!(
+                limit_status, status,
+                "rate-limit error must retain HTTP status"
+            );
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }

@@ -1,34 +1,33 @@
 //! Direct hyper transport for GraphQL requests.
 //!
-//! The pooled client owns TLS, deadlines and bounded bodies. The GraphQL client
-//! owns retries and transcripts. Unlike the former reqwest transport, this
-//! client neither uses system proxies nor follows redirects.
+//! The pooled hyper client owns TLS, request deadlines and bounded body
+//! collection. [`super::GraphQLClient`] owns retries and transcripts.
+//! The following behaviours differ from the former reqwest transport.
+//!
+//! - System proxies are not honoured. The former reqwest transport used
+//!   `HTTP(S)_PROXY`; this is an accepted, untested deployment blind spot.
+//! - Redirects are not followed; a GraphQL POST receiving 3xx surfaces as an unexpected status.
 
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::bounded_http::{self, Pool, RetryCancelled};
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
-use http::{HeaderMap, HeaderValue, Method, Request, Uri};
-use http_body_util::Full;
-use hyper::{
-    Response,
-    body::{Bytes, Incoming},
-};
+use http::HeaderMap;
+use http::header::CONTENT_LENGTH;
+use hyper::{Response, body::Incoming};
 use serde_json::Value;
 use thiserror::Error;
 use tracing::instrument;
 
-use super::ServerRetryAfter;
 use super::helpers::{operation_name, payload_snippet, snippet};
 use super::http::HttpResponse;
+use super::http::build_request;
 use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
-use crate::VkError;
+use crate::api::GraphQlError;
 use crate::boxed::BoxedStr;
 
-/// Allow a 403 body to identify a body-only limit without delaying an ordinary
-/// permission failure for the full request deadline.
-const FORBIDDEN_CLASSIFICATION_TIMEOUT: Duration = Duration::from_millis(250);
+/// Bound error-body detail collection without delaying permanent 4xx failures.
+const CLIENT_ERROR_BODY_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Failure category retained behind the command's request context.
 #[derive(Debug, Error)]
@@ -134,31 +133,26 @@ impl<'a> ResponseFailure<'a> {
     }
 
     /// Keep permanent status, size-limit, and server wait evidence on body failure.
-    fn classify(self, error: VkError) -> VkError {
-        if matches!(
-            &error,
-            VkError::RequestContext { source, .. }
-                if matches!(source.downcast_ref::<TransportFailure>(), Some(TransportFailure::Body(bounded_http::BodyError::TooLarge)))
-        ) {
+    fn classify(self, error: GraphQlError) -> GraphQlError {
+        if matches!(error, GraphQlError::BodyLimit { .. }) {
             return error;
         }
         if let Some(limit) = self.limit {
-            return VkError::RequestContext {
+            return GraphQlError::RateLimit {
+                errors: Vec::new(),
+                has_data: false,
                 context: self.context.with_status(Some(self.status.as_u16())),
-                source: Box::new(crate::github_rate_limit::RateLimitError::new(
-                    self.status.as_u16(),
-                    limit,
-                    self.observed,
-                )),
+                status: self.status.as_u16(),
+                kind: limit.kind.as_str(),
+                retry_after_seconds: limit.retry_after_seconds(self.observed),
             };
         }
         if let Some(retry_after) = self.server_retry_after {
-            return VkError::RequestContext {
+            return GraphQlError::ServerRetryAfter {
                 context: self.context.with_status(Some(self.status.as_u16())),
-                source: Box::new(ServerRetryAfter {
-                    status: self.status.as_u16(),
-                    retry_after,
-                }),
+                status: self.status.as_u16(),
+                retry_after,
+                details: None,
             };
         }
         if self.status.is_client_error() {
@@ -167,10 +161,11 @@ impl<'a> ResponseFailure<'a> {
                 403 => "rate-limit classification incomplete",
                 _ => "GitHub rejected the request",
             };
-            return VkError::HttpStatus(
-                self.status.as_u16(),
-                format!("{cause} | response body unavailable: {error}").into(),
-            );
+            return GraphQlError::HttpStatus {
+                status: self.status.as_u16(),
+                message: format!("{cause} | response body unavailable: {error}").into(),
+                details: None,
+            };
         }
         error
     }
@@ -178,27 +173,31 @@ impl<'a> ResponseFailure<'a> {
 
 /// Reject permanent statuses from headers without waiting for a stalled body.
 /// Preserve an advertised size violation; a chunked body's size is unknown.
-fn immediate_status_failure(response: &Response<Incoming>) -> Option<(VkError, bool)> {
+fn immediate_status_failure(response: &Response<Incoming>) -> Option<(GraphQlError, bool)> {
     let status = response.status();
-    let diagnostic = match status {
-        http::StatusCode::UNAUTHORIZED => "authentication failed; check the GitHub token",
-        http::StatusCode::FORBIDDEN | http::StatusCode::TOO_MANY_REQUESTS => return None,
-        code if code.is_client_error() => "GitHub rejected the request",
-        _ => return None,
-    };
     let is_advertised_oversized = response
         .headers()
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|size| size > bounded_http::MAX_RESPONSE_BODY_BYTES as u64);
+    let diagnostic = match status {
+        http::StatusCode::UNAUTHORIZED => "authentication failed; check the GitHub token",
+        http::StatusCode::FORBIDDEN | http::StatusCode::TOO_MANY_REQUESTS => return None,
+        code if code.is_client_error() && is_advertised_oversized => "GitHub rejected the request",
+        _ => return None,
+    };
     let mut message = diagnostic.to_owned();
     if is_advertised_oversized {
         message.push_str(" | ");
         message.push_str(&bounded_http::BodyError::TooLarge.to_string());
     }
     Some((
-        VkError::HttpStatus(status.as_u16(), message.into()),
+        GraphQlError::HttpStatus {
+            status: status.as_u16(),
+            message: message.into(),
+            details: None,
+        },
         is_advertised_oversized,
     ))
 }
@@ -213,7 +212,7 @@ impl Transport {
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError`] to preserve a fallible construction contract for a
+    /// Returns a [`GraphQlError`] to preserve a fallible construction contract for a
     /// future extraction into a shared crate, where TLS provider selection may
     /// become fallible; the current webpki/ring setup cannot fail.
     #[expect(
@@ -221,7 +220,7 @@ impl Transport {
         reason = "fallible signature is part of the documented transport contract; \
                   webpki-roots setup happens to be infallible today"
     )]
-    pub(super) fn new() -> Result<Self, VkError> {
+    pub(super) fn new() -> Result<Self, GraphQlError> {
         let client = bounded_http::client(None, RetryCancelled::Disabled);
         Ok(Self { client })
     }
@@ -229,11 +228,11 @@ impl Transport {
     /// Send the supplied `request` as a JSON POST and return its status and body.
     ///
     /// The timeout covers connection, send, and bounded body collection.
-    /// Failures retain request context for the retry classifier.
+    /// A timeout becomes [`GraphQlError::Timeout`] for retry classification.
     ///
     /// # Errors
     ///
-    /// Returns a [`VkError::RequestContext`] if the endpoint URL is invalid, the
+    /// Returns a [`GraphQlError`] if the endpoint URL is invalid, the
     /// request cannot be built or sent, the request times out, or the response
     /// body cannot be collected within its size limit.
     #[instrument(
@@ -249,7 +248,7 @@ impl Transport {
     pub(super) async fn post_json(
         &self,
         request: PostJsonRequest<'_>,
-    ) -> Result<HttpResponse, VkError> {
+    ) -> Result<HttpResponse, GraphQlError> {
         let PostJsonRequest {
             endpoint,
             headers,
@@ -261,9 +260,9 @@ impl Transport {
         let started_at = Instant::now();
         let request = build_request(endpoint, headers, payload).map_err(|source| {
             record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-            VkError::RequestContext {
+            GraphQlError::RequestBuild {
                 context: context.with_status(None),
-                source: Box::new(TransportFailure::Build(source)),
+                source,
             }
         })?;
 
@@ -278,9 +277,9 @@ impl Transport {
             })?
             .map_err(|source| {
                 record_transport_attempt(started_at, GraphQLAttemptOutcome::TransportFailure);
-                VkError::RequestContext {
+                GraphQlError::Transport {
                     context: context.with_status(None),
-                    source: Box::new(TransportFailure::Send(Box::new(source))),
+                    source: Box::new(source),
                 }
             })?;
         if let Some((error, is_oversized)) = immediate_status_failure(&response) {
@@ -306,18 +305,19 @@ async fn collect_response_body(
     context: &RequestErrorContext,
     timeout: Duration,
     started_at: Instant,
-) -> Result<HttpResponse, VkError> {
+) -> Result<HttpResponse, GraphQlError> {
     let status = response.status().as_u16();
     let headers = response.headers().clone();
     let remaining = timeout.saturating_sub(started_at.elapsed());
-    // A body-only 403 limit needs a short classification window. Header hints
-    // survive expiry, while an ordinary denial returns before the full budget.
-    let remaining = if status == http::StatusCode::FORBIDDEN.as_u16() {
-        remaining.min(FORBIDDEN_CLASSIFICATION_TIMEOUT)
+    // A bounded window retains completed 4xx details. The 403 window may also
+    // reveal a body-only limit; header hints survive an incomplete body.
+    let is_bounded_client_error = (400..500).contains(&status) && status != 429;
+    let remaining = if is_bounded_client_error {
+        remaining.min(CLIENT_ERROR_BODY_TIMEOUT)
     } else {
         remaining
     };
-    let reported_timeout = if status == http::StatusCode::FORBIDDEN.as_u16() {
+    let reported_timeout = if is_bounded_client_error {
         remaining
     } else {
         timeout
@@ -340,9 +340,14 @@ async fn collect_response_body(
                 GraphQLAttemptOutcome::BodyReadFailure { status }
             };
             record_transport_attempt(started_at, outcome);
-            VkError::RequestContext {
-                context: context.with_status(Some(status)),
-                source: Box::new(TransportFailure::Body(source)),
+            match source {
+                bounded_http::BodyError::TooLarge => GraphQlError::BodyLimit {
+                    context: context.with_status(Some(status)),
+                },
+                bounded_http::BodyError::Read(source) => GraphQlError::BodyRead {
+                    context: context.with_status(Some(status)),
+                    source,
+                },
             }
         })?;
     // Lossily decode, matching reqwest's UTF-8 text handling; decoding never
@@ -357,38 +362,11 @@ async fn collect_response_body(
 }
 
 /// Convert an elapsed request deadline into the established error shape.
-fn request_timeout_error(context: Box<str>, timeout: Duration) -> VkError {
-    VkError::RequestContext {
+fn request_timeout_error(context: Box<str>, timeout: Duration) -> GraphQlError {
+    GraphQlError::Timeout {
         context,
-        source: Box::new(TransportFailure::Timeout(timeout)),
+        duration: timeout,
     }
-}
-
-/// Boxed error alias for the low-level request-construction failures.
-type BoxError = Box<dyn std::error::Error + Send + Sync>;
-
-/// Build the POST request, serialising `payload` as a JSON body and applying
-/// `headers` plus a `Content-Type: application/json` header.
-///
-/// Failures (an unparsable endpoint URL or payload serialisation) are returned
-/// as boxed errors for the caller to wrap with the appropriate context.
-fn build_request(
-    endpoint: &Endpoint,
-    headers: &HeaderMap,
-    payload: &Value,
-) -> Result<Request<Full<Bytes>>, BoxError> {
-    let uri: Uri = endpoint.as_str().parse()?;
-    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
-        return Err("GraphQL endpoint requires an absolute HTTP or HTTPS URI".into());
-    }
-    let body = Bytes::from(serde_json::to_vec(payload)?);
-    let mut request = Request::new(Full::new(body));
-    *request.method_mut() = Method::POST;
-    *request.uri_mut() = uri;
-    let map = request.headers_mut();
-    *map = headers.clone();
-    map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    Ok(request)
 }
 
 #[cfg(test)]

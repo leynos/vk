@@ -6,7 +6,7 @@
 //! cursor invariants those traversals rely on.
 
 use super::CursorHistory;
-use crate::{PageInfo, VkError};
+use crate::api::{GraphQlError, PageInfo, PaginationError};
 use proptest::prelude::*;
 use rstest::rstest;
 use std::collections::HashSet;
@@ -35,7 +35,10 @@ fn next_cursor_errors_without_cursor() {
         end_cursor: None,
     };
     let err = info.next_cursor().expect_err("missing cursor");
-    assert!(matches!(err, VkError::BadResponse(_)));
+    assert!(matches!(
+        err,
+        GraphQlError::Pagination(PaginationError::MissingCursor { .. })
+    ));
 }
 
 proptest! {
@@ -54,7 +57,7 @@ proptest! {
             if let Some(expected) = end_cursor {
                 prop_assert_eq!(cursor.expect("cursor"), Some(expected.as_str()));
             } else {
-                prop_assert!(matches!(cursor, Err(VkError::BadResponse(_))));
+                prop_assert!(matches!(cursor, Err(GraphQlError::Pagination(PaginationError::MissingCursor { .. }))), "missing cursor must fail");
             }
         } else {
             prop_assert_eq!(cursor.expect("terminal page"), None);
@@ -80,7 +83,7 @@ proptest! {
             match page.next_cursor() {
                 Ok(None) => break,
                 Err(error) => {
-                    prop_assert!(matches!(error, VkError::BadResponse(_)));
+                    prop_assert!(matches!(error, GraphQlError::Pagination(PaginationError::MissingCursor { .. })), "missing cursor must fail");
                     break;
                 }
                 Ok(Some(cursor)) => {
@@ -88,7 +91,7 @@ proptest! {
                     let result = history.record_next(cursor);
                     prop_assert_eq!(result.is_ok(), is_new);
                     if !is_new {
-                        prop_assert!(matches!(result, Err(VkError::BadResponse(_))));
+                        prop_assert!(matches!(result, Err(GraphQlError::Pagination(PaginationError::RepeatedCursor))));
                         break;
                     }
                 }

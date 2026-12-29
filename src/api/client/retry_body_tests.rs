@@ -1,9 +1,8 @@
 //! Attempt-count regressions for incomplete GraphQL response bodies.
 
+use super::GraphQLClient;
 use super::tests::{create_test_server, payload_for};
-use super::{GraphQLClient, ServerRetryAfter};
-use crate::VkError;
-use crate::api::RetryConfig;
+use crate::api::{GraphQlError, RetryConfig};
 use crate::bounded_http::MAX_RESPONSE_BODY_BYTES;
 use bytes::Bytes;
 use futures::StreamExt;
@@ -55,7 +54,7 @@ async fn incomplete_permanent_response_stops_after_one_request(
         .await
         .expect_err("permanent response must stop");
     assert!(
-        matches!(&error, VkError::HttpStatus(code, _) if *code == status.as_u16()),
+        matches!(&error, GraphQlError::HttpStatus { status: code, .. } if *code == status.as_u16()),
         "the completed HTTP status must survive body failure: {error:?}"
     );
     if status == StatusCode::UNAUTHORIZED {
@@ -101,7 +100,7 @@ async fn stalled_permanent_body_reports_status_promptly(
     .expect("permanent status must be reported before the body deadline")
     .expect_err("permanent status must fail");
     assert!(
-        matches!(&error, VkError::HttpStatus(code, _) if *code == status.as_u16()),
+        matches!(&error, GraphQlError::HttpStatus {status:code,..} if *code == status.as_u16()),
         "permanent failure must retain the numeric status: {error:?}"
     );
     assert!(
@@ -173,7 +172,7 @@ async fn advertised_oversized_permanent_body_retains_both_diagnostics(
         .await
         .expect_err("oversized permanent response must stop");
     assert!(
-        matches!(&error, VkError::HttpStatus(code, _) if *code == status.as_u16()),
+        matches!(&error, GraphQlError::HttpStatus {status:code,..} if *code == status.as_u16()),
         "permanent failure must retain the numeric status: {error:?}"
     );
     let diagnostic = error.to_string();
@@ -248,19 +247,21 @@ async fn server_refusal_retains_long_retry_hint_and_status(
         .run_payload::<Value>(&payload_for("UnavailableRead"), "UnavailableRead")
         .await
         .expect_err("wait exceeding budget must stop");
-    let VkError::RequestContext { source, .. } = &error else {
+    let GraphQlError::ServerRetryAfter {
+        status: actual_status,
+        retry_after,
+        ..
+    } = &error
+    else {
         panic!("server wait must retain a typed cause: {error:?}");
     };
-    let refusal = source
-        .downcast_ref::<ServerRetryAfter>()
-        .expect("typed server wait");
     assert_eq!(
-        refusal.status,
+        *actual_status,
         status.as_u16(),
         "the source must retain the HTTP status"
     );
     assert_eq!(
-        refusal.retry_after,
+        *retry_after,
         Duration::from_secs(60),
         "the wait must survive"
     );
@@ -338,7 +339,7 @@ async fn a_read_retries_one_refused_connection() {
         .await
         .expect_err("closed connections must fail after bounded retry");
     assert!(
-        matches!(&error, VkError::RequestContext { .. }),
+        matches!(&error, GraphQlError::Transport { .. }),
         "connection failure must retain request context: {error:?}"
     );
     let count = tokio::time::timeout(Duration::from_secs(2), accepted)

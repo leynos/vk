@@ -1,5 +1,6 @@
 //! Types used by the GraphQL client.
 
+use super::super::error::GraphQlProblem;
 use serde::Deserialize;
 
 /// A GitHub API authentication token.
@@ -81,12 +82,99 @@ pub(super) struct GraphQLResponse<T> {
     /// Data returned by the operation, when present.
     pub(super) data: Option<T>,
     /// Errors reported by the GraphQL service, when present.
-    pub(super) errors: Option<Vec<GraphQLError>>,
+    pub(super) errors: Option<Vec<GraphQlProblem>>,
 }
 
-/// An error reported in a GraphQL response.
-#[derive(Debug, Deserialize)]
-pub(super) struct GraphQLError {
-    /// Human-readable error message.
-    pub(super) message: String,
+impl GraphQLResponse<serde_json::Value> {
+    /// Record nulls before discarding partial data, including indexed paths.
+    pub(super) fn take_problems(&mut self) -> Vec<GraphQlProblem> {
+        let mut problems = self.errors.take().unwrap_or_default();
+        for problem in &mut problems {
+            problem.path_is_null = self
+                .data
+                .as_ref()
+                .zip(problem.path.as_deref())
+                .and_then(|(data, path)| {
+                    path.iter().try_fold(data, |node, segment| match segment {
+                        serde_json::Value::String(key) => node.get(key),
+                        index => node.get(usize::try_from(index.as_u64()?).ok()?),
+                    })
+                })
+                .is_some_and(serde_json::Value::is_null);
+        }
+        problems
+    }
+
+    /// Error statuses can have an empty or non-GraphQL body.
+    pub(super) fn error_details(body: &str) -> (Vec<GraphQlProblem>, bool) {
+        if let Ok(mut response) = serde_json::from_str::<Self>(body) {
+            (response.take_problems(), response.data.is_some())
+        } else {
+            let has_data = serde_json::from_str::<serde_json::Value>(body)
+                .is_ok_and(|value| value.get("data").is_some_and(|data| !data.is_null()));
+            (Vec::new(), has_data)
+        }
+    }
+}
+
+#[cfg(test)]
+mod property_tests {
+    //! Check null-path detection across varied values and path segments.
+
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::{Value, json};
+
+    fn problem(path: Vec<Value>) -> GraphQlProblem {
+        GraphQlProblem {
+            path_is_null: false,
+            kind: Some("NOT_FOUND".into()),
+            message: "missing".into(),
+            path: Some(path),
+            extensions: None,
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn take_problems_marks_only_existing_null_nodes(
+            key in "[a-z]{1,8}",
+            value in prop_oneof![
+                Just(Value::Null),
+                any::<i64>().prop_map(Value::from),
+                any::<bool>().prop_map(Value::from),
+                "[a-z]{0,12}".prop_map(Value::from),
+            ],
+            path_case in 0_u8..5,
+            layers in prop::collection::vec(any::<bool>(), 0..9),
+        ) {
+            let mut path = match path_case {
+                0 => vec![json!(key.clone()), json!(0)],
+                1 => vec![json!(key.clone()), json!(1)],
+                2 => vec![json!(format!("{key}_absent")), json!(0)],
+                3 => vec![json!(key.clone()), json!("0")],
+                _ => vec![json!(key.clone()), json!(1000)],
+            };
+            let expected = path_case == 0 && value.is_null();
+            let mut fields = serde_json::Map::new();
+            fields.insert(key, json!([value]));
+            let mut data = Value::Object(fields);
+            // Build the oracle from the inside out, independent of path traversal.
+            for array in layers {
+                if array {
+                    data = json!([null, data, 7]);
+                    path.insert(0, json!(1));
+                } else {
+                    data = json!({"child": data, "other": null});
+                    path.insert(0, json!("child"));
+                }
+            }
+            let mut response = GraphQLResponse {
+                data: Some(data),
+                errors: Some(vec![problem(path)]),
+            };
+            let actual = response.take_problems().first().expect("generated response has one problem").path_is_null;
+            prop_assert_eq!(actual, expected, "path case {} resolved incorrectly", path_case);
+        }
+    }
 }

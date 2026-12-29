@@ -3,7 +3,7 @@
 //! The module defines GraphQL query structures and pagination helpers so callers
 //! can fetch pull-request reviews and collate the latest review from each author.
 
-use crate::{GraphQLClient, VkError, ref_parser::RepoInfo};
+use crate::{GraphQLClient, MissingResource, VkError, ref_parser::RepoInfo};
 use std::collections::{HashMap, hash_map::Entry};
 
 mod wire;
@@ -44,24 +44,28 @@ pub async fn fetch_reviews(
 ) -> Result<Vec<PullRequestReview>, VkError> {
     // GraphQL `Int` maps to `i64`; a pull-request number beyond `i32::MAX`
     // cannot be valid, so range-check as `i32` before widening.
-    let number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
+    let gql_number = i64::from(i32::try_from(number).map_err(|_| VkError::InvalidNumber)?);
 
     let variables = reviews_query::Variables {
         owner: repo.owner.clone(),
         name: repo.name.clone(),
-        number,
+        number: gql_number,
         cursor: None,
     };
     client
-        .paginate_operation_as::<ReviewsQuery, ReviewData, PullRequestReview, _>(
+        .paginate_operation_as::<ReviewsQuery, ReviewData, PullRequestReview, _, crate::missing_resource::PageFailure>(
             variables,
             None,
             |data: ReviewData| {
-                let conn = data.repository.pull_request.reviews;
+                let repository = data.repository.ok_or(MissingResource::Repository)?;
+                let pull_request = repository
+                    .pull_request
+                    .ok_or(MissingResource::PullRequest(number))?;
+                let conn = pull_request.reviews;
                 Ok((conn.nodes, conn.page_info))
             },
         )
-        .await
+        .await.map_err(|error| error.for_pull_request(number))
 }
 
 /// Determine whether `new` should replace `existing` when collating reviews.
@@ -154,5 +158,7 @@ pub fn latest_reviews(reviews: Vec<PullRequestReview>) -> Vec<PullRequestReview>
     out
 }
 
+#[cfg(test)]
+mod missing_tests;
 #[cfg(test)]
 mod tests;

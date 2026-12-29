@@ -5,7 +5,7 @@ use crate::ref_parser::RepoInfo;
 use mockall::Sequence;
 use rstest::rstest;
 use thread_for_comment_query::{
-    ResponseData, ThreadForCommentQueryRepository, ThreadForCommentQueryRepositoryPullRequest,
+    ThreadForCommentQueryRepositoryPullRequest,
     ThreadForCommentQueryRepositoryPullRequestReviewThreads,
     ThreadForCommentQueryRepositoryPullRequestReviewThreadsNodes,
     ThreadForCommentQueryRepositoryPullRequestReviewThreadsNodesComments,
@@ -44,8 +44,8 @@ fn thread(
 /// Build a page of review threads, each holding one comment id, with the
 /// given pagination cursor.
 fn page(comment_ids: Vec<u64>, end_cursor: Option<&str>, has_next: bool) -> ThreadPage {
-    ResponseData {
-        repository: Some(ThreadForCommentQueryRepository {
+    ThreadPage {
+        repository: Some(ThreadRepository {
             pull_request: Some(ThreadForCommentQueryRepositoryPullRequest {
                 review_threads: ThreadForCommentQueryRepositoryPullRequestReviewThreads {
                     page_info: ThreadForCommentQueryRepositoryPullRequestReviewThreadsPageInfo {
@@ -123,7 +123,11 @@ fn thread_lookup_error_reports_the_terminal_lookup_result(
 }
 
 #[rstest]
-#[case::missing_threads(vec![ResponseData { repository: None }], VkError::BadResponse("missing review threads".into()))]
+#[case::missing_repository(vec![ThreadPage { repository: None }], VkError::ResourceNotFound(MissingResource::Repository))]
+#[case::missing_pull_request(
+    vec![ThreadPage { repository: Some(ThreadRepository { pull_request: None }) }],
+    VkError::ResourceNotFound(MissingResource::PullRequest(1)),
+)]
 #[case::missing_cursor(vec![page(vec![], None, true)], VkError::BadResponse("missing endCursor with hasNextPage".into()))]
 #[case::repeated_cursor(
     vec![
@@ -249,5 +253,37 @@ async fn reports_truncated_thread_comments_before_comment_not_found() {
 
     assert!(
         matches!(error, VkError::BadResponse(message) if message.contains("first 100 comments"))
+    );
+}
+
+#[rstest]
+#[case::repository(serde_json::json!({}), "repository")]
+#[case::pull_request(serde_json::json!({"repository": {}}), "pullRequest")]
+#[tokio::test]
+async fn omitted_thread_resource_is_malformed(
+    #[case] data: serde_json::Value,
+    #[case] field: &str,
+) {
+    use crate::test_utils::{TestClient, start_server};
+
+    let TestClient { client, join, .. } =
+        start_server(vec![serde_json::json!({"data": data}).to_string()]);
+    let repo = RepoInfo {
+        owner: "owner".into(),
+        name: "repo".into(),
+    };
+    let reference = CommentRef {
+        repo: &repo,
+        pull_number: 42,
+        comment_id: 1,
+    };
+    let error = get_thread_id(&client, reference)
+        .await
+        .expect_err("omitted field must fail");
+    join.abort();
+    let _ = join.await;
+    assert!(
+        matches!(&error, VkError::BadResponseSerde { message, .. } if message.contains(field)),
+        "omitted {field} must fail decoding: {error:?}"
     );
 }

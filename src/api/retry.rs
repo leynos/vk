@@ -1,6 +1,6 @@
 //! Retry configuration and policy helpers for GraphQL requests.
 
-use crate::VkError;
+use super::{EnvelopeKind, GraphQlError};
 use backon::ExponentialBuilder;
 use tokio::time::Duration;
 
@@ -57,172 +57,61 @@ pub fn build_retry_builder(config: RetryConfig) -> ExponentialBuilder {
     }
 }
 
-/// Determines whether a `VkError` is transient and should be retried.
-/// Returns `true` for typed connection, timeout, and body-read failures,
-/// HTTP 5xx, empty responses (`VkError::EmptyResponse`), and for
-/// `VkError::BadResponseSerde` errors only when
-/// `is_transient_serde_error(status, snippet)` returns true (indicating
-/// transient HTML-looking responses). All other `VkError` variants return
-/// `false`.
+/// Determine whether a typed GraphQL failure is safe to retry for a read.
 ///
 /// # Examples
 /// ```ignore
-/// use vk::VkError;
+/// use vk::api::GraphQlError;
 /// use vk::api::retry::should_retry;
-///
-/// let err = VkError::RequestContext {
-///     context: "ctx".into(),
-///     source: Box::new(std::io::Error::other("boom")),
-/// };
-/// assert!(!should_retry(&err));
+/// let error = GraphQlError::BodyLimit { context: "query".into() };
+/// assert!(!should_retry(&error));
 /// ```
-pub fn should_retry(err: &VkError) -> bool {
+pub fn should_retry(err: &GraphQlError) -> bool {
     match err {
-        VkError::RequestContext { source, .. } => matches!(
-            source.downcast_ref::<crate::api::client::TransportFailure>(),
-            Some(
-                crate::api::client::TransportFailure::Send(_)
-                    | crate::api::client::TransportFailure::Timeout(_)
-                    | crate::api::client::TransportFailure::Body(
-                        crate::bounded_http::BodyError::Read(_)
-                    )
-            )
-        ),
-        VkError::HttpStatus(status, _) => (500..600).contains(status),
-        VkError::EmptyResponse { .. } => true,
-        VkError::BadResponseSerde {
-            status, snippet, ..
-        } => is_transient_serde_error(*status, snippet),
+        GraphQlError::Transport { .. }
+        | GraphQlError::Timeout { .. }
+        | GraphQlError::BodyRead { .. }
+        | GraphQlError::ServerRetryAfter { .. }
+        | GraphQlError::MissingData { .. } => true,
+        GraphQlError::HttpStatus { status, .. } => (500..600).contains(status),
+        GraphQlError::MalformedEnvelope { status, kind, .. } => {
+            (500..600).contains(status)
+                || *status == 429
+                || (*status < 600 && *kind == EnvelopeKind::Html)
+        }
         _ => false,
-    }
-}
-
-/// Determine whether a deserialization error looks transient.
-///
-/// Standard HTML responses and 5xx/429 responses are retryable.
-fn is_transient_serde_error(status: u16, snippet: &str) -> bool {
-    match status {
-        429 | 500..=599 => true,
-        600.. => false,
-        _ => snippet.trim_start().starts_with('<'),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    //! Tests for the retry policy.
+    //! Typed retry-policy cases at the GraphQL core boundary.
 
-    use super::{is_transient_serde_error, should_retry};
-    use crate::VkError;
-    use crate::api::client::TransportFailure;
-    use crate::bounded_http::BodyError;
-    use crate::github_rate_limit::{LimitKind, RateLimit, RateLimitError};
+    use super::should_retry;
+    use crate::api::{EnvelopeKind, GraphQlError, PaginationError};
     use rstest::rstest;
-    use std::time::SystemTime;
 
     #[rstest]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(std::io::Error::other("boom")),
-        },
-        false
-    )]
-    #[case(
-        VkError::EmptyResponse {
-            status: 500,
-            operation: "op".into(),
-            snippet: "body".into(),
-        },
-        true
-    )]
-    #[case(
-        VkError::BadResponseSerde {
-            status: 429,
-            message: "bad".into(),
-            snippet: "<html>oops</html>".into(),
-        },
-        true
-    )]
-    #[case(
-        VkError::BadResponseSerde {
-            status: 400,
-            message: "bad".into(),
-            snippet: "{\"error\":\"nope\"}".into(),
-        },
-        false
-    )]
-    #[case(VkError::ApiErrors("boom".into()), false)]
-    #[case(VkError::HttpStatus(401, "authentication failed".into()), false)]
-    #[case(VkError::HttpStatus(500, "server failed".into()), true)]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(TransportFailure::Timeout(std::time::Duration::from_secs(1))),
-        },
-        true
-    )]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(TransportFailure::Send(Box::new(
-                std::io::Error::other("disconnected")
-            ))),
-        },
-        true
-    )]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(TransportFailure::Body(BodyError::TooLarge)),
-        },
-        false
-    )]
-    #[case(
-        VkError::RequestContext {
-            context: "ctx".into(),
-            source: Box::new(TransportFailure::Body(BodyError::Read(Box::new(
-                std::io::Error::other("broken body")
-            )))),
-        },
-        true
-    )]
-    fn should_retry_cases(#[case] err: VkError, #[case] expected: bool) {
-        assert_eq!(should_retry(&err), expected);
-    }
-
-    #[test]
-    fn a_typed_rate_limit_stops_the_generic_retry_loop() {
-        let error = VkError::RequestContext {
-            context: "GraphQL rate limit".into(),
-            source: Box::new(RateLimitError::new(
-                429,
-                RateLimit {
-                    kind: LimitKind::Secondary,
-                    wait: None,
-                },
-                SystemTime::UNIX_EPOCH,
-            )),
-        };
-        assert!(
-            !should_retry(&error),
-            "rate limits need the server's wait policy"
+    #[case(GraphQlError::Transport { context: "op".into(), source: Box::new(std::io::Error::other("disconnected")) }, true)]
+    #[case(GraphQlError::Timeout { context: "op".into(), duration: std::time::Duration::from_secs(1) }, true)]
+    #[case(GraphQlError::BodyRead { context: "op".into(), source: Box::new(std::io::Error::other("broken body")) }, true)]
+    #[case(GraphQlError::BodyLimit { context: "op".into() }, false)]
+    #[case(GraphQlError::ServerRetryAfter { context: "op".into(), status: 503, retry_after: std::time::Duration::from_secs(1), details: None }, true)]
+    #[case(GraphQlError::RequestBuild { context: "op".into(), source: Box::new(std::io::Error::other("bad URI")) }, false)]
+    #[case(GraphQlError::HttpStatus { status: 401, message: "authentication failed".into(), details: None }, false)]
+    #[case(GraphQlError::HttpStatus { status: 500, message: "server failed".into(), details: None }, true)]
+    #[case(GraphQlError::HttpStatus { status: 599, message: "server failed".into(), details: None }, true)]
+    #[case(GraphQlError::HttpStatus { status: 600, message: "extension status".into(), details: None }, false)]
+    #[case(GraphQlError::MissingData { status: 200, operation: "op".into(), snippet: "{}".into() }, true)]
+    #[case(GraphQlError::MalformedEnvelope { status: 400, message: "bad".into(), snippet: "{}".into(), kind: EnvelopeKind::Other }, false)]
+    #[case(GraphQlError::MalformedEnvelope { status: 400, message: "bad".into(), snippet: "<html>".into(), kind: EnvelopeKind::Html }, true)]
+    #[case(GraphQlError::MalformedEnvelope { status: 600, message: "bad".into(), snippet: "<html>".into(), kind: EnvelopeKind::Html }, false)]
+    #[case(GraphQlError::Pagination(PaginationError::RepeatedCursor), false)]
+    fn should_retry_cases(#[case] error: GraphQlError, #[case] expected: bool) {
+        assert_eq!(
+            should_retry(&error),
+            expected,
+            "retry classification must use the typed case"
         );
-    }
-
-    #[rstest]
-    #[case(500, "{}", true)]
-    #[case(599, "{}", true)]
-    #[case(600, "{}", false)]
-    #[case(600, "<html>", false)]
-    #[case(429, "{}", true)]
-    #[case(400, "<html>", true)]
-    #[case(400, "{\"error\":\"nope\"}", false)]
-    fn is_transient_serde_error_cases(
-        #[case] status: u16,
-        #[case] snippet: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_transient_serde_error(status, snippet), expected);
     }
 }

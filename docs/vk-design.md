@@ -173,16 +173,44 @@ all threads, including resolved ones, and selects the one containing the
 specified comment, trimming the thread so printing begins with that entry.
 
 Networking logic resides in [src/api/mod.rs](../src/api/mod.rs). It exports
-`GraphQLClient`, `Endpoint`, `Token`, and `RetryConfig`. `GraphQLClient::new`,
-`with_endpoint`, and `with_endpoint_retry` construct clients with the standard
-or an explicit endpoint and retry settings. Its public `run_operation` method
-accepts a `graphql_client::GraphQLQuery` operation and its generated variables;
-named operation documents under `graphql/` are checked against the vendored
-schema at compile time. Internal consumers use the `run_operation_as` and
-`paginate_operation_as` boundaries when a hand-written response target or
-cursor pagination is needed. Paginated operations implement `CursorVariables`,
-and traversal stops at 1,000 pages or on the first error, discarding
-accumulated items when an error occurs.
+`GraphQLClient`, `Endpoint`, `Token`, `RetryConfig`, `GraphQlError`, and
+`PageInfo`. `GraphQLClient::new`, `with_endpoint`, and `with_endpoint_retry`
+construct clients with the standard or an explicit endpoint and retry settings.
+Its public `run_operation` method accepts a `graphql_client::GraphQLQuery`
+operation and its generated variables; named operation documents under
+`graphql/` are checked against the vendored schema at compile time. Internal
+consumers use the `run_operation_as` and `paginate_operation_as` boundaries
+when a hand-written response target or cursor pagination is needed. Paginated
+operations implement `CursorVariables`, and traversal stops at 1,000 pages or
+on the first error, discarding accumulated items when an error occurs.
+
+The GraphQL client owns its request, response, and pagination error types.
+`GraphQlError` distinguishes construction, transport, timeout, body limit, HTTP
+status, rate limits, HTTP 5xx retry hints, envelope decoding, GraphQL errors,
+missing data, data decoding, and cursor failures. Malformed envelopes receive an
+`EnvelopeKind` at the decoder boundary, so retry classification does not
+inspect response text. A GraphQL problem retains GitHub's optional type, path,
+and extensions alongside its message. A completed non-success HTTP response
+retains its status and any structured GraphQL problems in `HttpGraphQlDetails`,
+including when an HTTP 5xx response supplies `Retry-After`. When GitHub sends
+both data and errors, the client returns the structured errors and records that
+partial data was discarded; its displayed diagnostic omits the raw body excerpt
+from diagnostics and retry traces, even when the problem list is malformed.
+Data presence is checked independently of problem decoding. HTTP failure
+excerpts are limited to plain text without JSON delimiters and complete GraphQL
+response objects without data. A prefix, including an HTML wrapper, cannot turn
+a malformed envelope into a printable excerpt. The retry policy matches typed
+cases. The command layer alone converts `GraphQlError` to `VkError` in
+`src/graphql_error_adapter.rs`; `src/error.rs` owns the command error type.
+
+`PageInfo` and `CursorHistory` live together under `src/api/pagination.rs`. The
+former validates a page's next cursor; the latter rejects repeated cursors.
+`PaginationError` distinguishes a missing cursor, a repeated cursor, and the
+1,000-page bound. Feature wire adapters treat nullable repository, pull
+request, and issue nodes as `MissingResource` values before mapping their
+response into domain data. These resource fields require a wire key: explicit
+`null` means a missing resource, while an omitted key is malformed response
+data.
 
 Requests are sent by a private hyper-based transport
 ([src/api/client/transport.rs](../src/api/client/transport.rs)) that uses
@@ -299,11 +327,12 @@ body limit and body-read failures. A query retries connection, timeout and
 body-read failures, HTTP 5xx, and a response lacking data. A request that
 cannot be built, including a relative endpoint URI, fails before sending. An
 oversized body or an ordinary HTTP 4xx is permanent. Completed HTTP failures
-retain their numeric status; HTTP 4xx except 403 and 429 report from headers
-without waiting for a stalled body, so no body excerpt or transcript is
-recorded. An advertised oversized early 4xx names both the status and the body
-limit. HTTP 403 retains at most 250 ms of the remaining request deadline to
-recognize a body-only limit. If its body takes longer, the failure names the
+retain their numeric status. HTTP 401 reports from headers without waiting for
+the body, as ADR 0010 requires. Other ordinary 4xx responses, except HTTP 429,
+use at most 250 ms of the remaining request deadline to retain completed body
+details without delaying stalled failures. An advertised oversized early 4xx
+names both the status and the body limit. For HTTP 403, that window can
+identify a body-only limit. If its body takes longer, the failure names the
 incomplete classification and elapsed classification window, rather than
 claiming a confirmed permission denial or the full request timeout. Rate-limit
 evidence already present in headers remains typed. This bound favours prompt
@@ -339,13 +368,16 @@ sequenceDiagram
     participant Client as GraphQLClient
     participant Server as GraphQL API
     participant Serde as serde_path_to_error
+    participant Adapter as Command error adapter
+    participant Caller as Command
     Client->>Server: Send GraphQL query
     Server-->>Client: Return JSON response
     Client->>Serde: Attempt to deserialize response
     alt Deserialization fails
         Serde-->>Client: Return error with path
         Client-->>Client: Format error with path and snippet
-        Client-->>Caller: Return VkError::BadResponseSerde
+        Client-->>Adapter: Return GraphQlError::UndecodableData
+        Adapter-->>Caller: Return VkError::BadResponseSerde
     else Deserialization succeeds
         Serde-->>Client: Return deserialized object
         Client-->>Caller: Return object
