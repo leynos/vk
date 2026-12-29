@@ -156,7 +156,9 @@ fn classify(
     not_found: impl FnOnce() -> AuthError,
 ) -> Result<Response<Bytes>, AuthError> {
     let response = response.map_err(|error| match error {
-        ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
+        ApiError::Http(HttpError::RateLimited(_) | HttpError::Timeout | HttpError::Transport) => {
+            AuthError::Unavailable
+        }
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => AuthError::Protocol,
         ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
     })?;

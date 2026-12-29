@@ -187,6 +187,7 @@ impl GraphQLClient {
             resp.body.as_bytes(),
             observed,
         ) {
+            metrics::record_rate_limit(limit, operation, resp.status, observed);
             return Err(VkError::RequestContext {
                 context: format!(
                     "HTTP status {} | body snippet: {}",

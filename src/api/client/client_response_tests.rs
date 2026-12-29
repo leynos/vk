@@ -140,3 +140,49 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
     join.abort();
     let _ = join.await;
 }
+
+#[test]
+fn stopped_response_emits_one_rate_limit_counter() {
+    use metrics::{Key, Label};
+    use metrics_util::{
+        MetricKind,
+        debugging::{DebugValue, DebuggingRecorder},
+    };
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    metrics::with_local_recorder(&recorder, || {
+        runtime.block_on(async {
+        let TestClient { client, join } = start_server_with_status(vec!["{}".to_owned()], StatusCode::TOO_MANY_REQUESTS);
+        let payload = serde_json::json!({"query": "query Limit { viewer { login } }", "variables": {}, "operationName": "Limit"});
+        let outcome = client.run_payload::<Value>(&payload, "Limit").await;
+        join.abort();
+        let _ = join.await;
+        assert!(outcome.is_err(), "rate-limited response must stop the command");
+        });
+    });
+    let key = metrics_util::CompositeKey::new(
+        MetricKind::Counter,
+        Key::from_parts(
+            "vk.api.graphql.rate_limit.total",
+            vec![
+                Label::new("adapter", "graphql"),
+                Label::new("kind", "unspecified"),
+                Label::new("outcome", "stopped"),
+            ],
+        ),
+    );
+    assert!(
+        snapshotter
+            .snapshot()
+            .into_vec()
+            .iter()
+            .any(|(recorded, _, _, value)| {
+                recorded == &key && matches!(value, DebugValue::Counter(1))
+            }),
+        "a real stopped response must increment the rate-limit counter exactly once"
+    );
+}

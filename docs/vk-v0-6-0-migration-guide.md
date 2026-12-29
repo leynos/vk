@@ -83,6 +83,14 @@ If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set
 `RUST_LOG=warn` to see the warning.
 
+## Retry commands after GitHub rate limits
+
+GraphQL reads no longer retry a rate-limited response automatically. Wait for
+the reported delay and rerun the command. The diagnostic identifies a primary,
+secondary or unspecified limit. Only a primary limit uses the allowance reset
+time. If GitHub supplies no usable delay, the diagnostic reports that the retry
+delay is unspecified.
+
 ## Verification
 
 Run the repository gates after upgrading:

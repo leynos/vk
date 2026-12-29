@@ -26,8 +26,11 @@ pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Why a request produced no response.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub(crate) enum HttpError {
+    /// A refusal head survived a failed body read.
+    #[error("rate-limited response body failed: {0}")]
+    RateLimited(#[source] Box<LimitedBody>),
     /// The request did not complete within its deadline.
     #[error("request timed out")]
     Timeout,
@@ -41,14 +44,19 @@ pub(crate) enum HttpError {
 
 impl HttpError {
     /// Stable name used as a metric label.
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(&self) -> &'static str {
         match self {
+            Self::RateLimited(_) => "rate_limited_body",
             Self::Timeout => "timeout",
             Self::Transport => "transport",
             Self::BodyTooLarge => "body_too_large",
         }
     }
 }
+
+#[path = "http/limited_body.rs"]
+mod limited_body;
+pub(crate) use limited_body::LimitedBody;
 
 /// Sends one bounded request and collects its response.
 pub(crate) trait HttpPort {

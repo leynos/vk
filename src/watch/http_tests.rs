@@ -117,21 +117,27 @@ async fn oversized_limit_keeps_rate_headers(#[case] opening: bool) {
     })
     .await;
     let transport = HyperHttp::new();
-    let response = if opening {
-        let Opened::Refused(response) = transport
+    let failure = if opening {
+        transport
             .open(get(address, "/events"))
             .await
-            .expect("retain refusal")
-        else {
-            panic!("a rate limit cannot open a stream");
-        };
-        response
+            .err()
+            .expect("oversized refusal body must fail")
     } else {
         transport
             .send(get(address, "/x"))
             .await
-            .expect("retain refusal")
+            .expect_err("oversized refusal body must fail")
     };
+    let HttpError::RateLimited(failure) = failure else {
+        panic!("retain rate-limit facts")
+    };
+    assert_eq!(
+        failure.failure,
+        HttpError::BodyTooLarge,
+        "preserve the collection failure"
+    );
+    let response = failure.response();
     assert_eq!(response.status(), 429, "preserve the status");
     assert_eq!(
         response
@@ -288,4 +294,83 @@ async fn chunks_yields_the_stream_body_then_ends() {
         payload.as_bytes(),
         "the stream should deliver every data frame before reporting its end"
     );
+}
+
+/// Refusal headers survive interruption and timeout, while ordinary failures remain errors.
+#[rstest::rstest]
+#[case::limited_interrupted(429, false)]
+#[case::limited_stalled(429, true)]
+#[case::limited_403_interrupted(403, false)]
+#[case::limited_403_stalled(403, true)]
+#[case::ordinary_interrupted(200, false)]
+#[case::ordinary_stalled(200, true)]
+#[tokio::test(start_paused = true)]
+async fn failed_body_preserves_refusal_evidence(
+    #[case] status: u16,
+    #[case] stalled: bool,
+    #[values(false, true)] opening: bool,
+) {
+    use tokio::io::AsyncWriteExt;
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fixture");
+    let address = listener.local_addr().expect("fixture address");
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept fixture connection");
+        let mut request = vec![0; 4096];
+        let received = tokio::io::AsyncReadExt::read(&mut socket, &mut request)
+            .await
+            .expect("read request");
+        assert!(
+            received > 0,
+            "client must send a request before the fixture refuses it"
+        );
+        let head = format!(
+            "HTTP/1.1 {status} Response\r\nContent-Length: 100\r\nRetry-After: 120\r\n\r\nx"
+        );
+        socket
+            .write_all(head.as_bytes())
+            .await
+            .expect("send partial body");
+        if stalled {
+            tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
+        }
+    });
+    let transport = HyperHttp::new();
+    let failure = if opening {
+        transport.open(get(address, "/partial")).await.err()
+    } else {
+        transport.send(get(address, "/partial")).await.err()
+    };
+    server.abort();
+    let _ = server.await;
+    let failure = failure.expect("incomplete body must fail");
+    let expected = if stalled {
+        HttpError::Timeout
+    } else {
+        HttpError::Transport
+    };
+    if status == 200 {
+        assert_eq!(
+            failure, expected,
+            "ordinary response must retain its collection error"
+        );
+    } else {
+        let HttpError::RateLimited(failure) = failure else {
+            panic!("authoritative rate limit must survive failed collection")
+        };
+        assert_eq!(failure.status.as_u16(), status, "keep refusal status");
+        assert_eq!(
+            failure
+                .headers
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok()),
+            Some("120"),
+            "keep refusal headers"
+        );
+        assert_eq!(
+            failure.failure, expected,
+            "keep collection failure category"
+        );
+    }
 }

@@ -157,7 +157,7 @@ impl Transport {
             endpoint,
             headers,
             payload,
-            operation: _,
+            operation,
             timeout,
         } = request;
         let context = RequestErrorContext::from_payload(payload);
@@ -194,13 +194,13 @@ impl Transport {
             .await
             .map_err(|error| {
                 let Some(limit) = limit else { return error };
+                super::metrics::record_rate_limit(limit, operation, status.as_u16(), observed);
+                let mut refusal =
+                    crate::github_rate_limit::RateLimitError::new(status.as_u16(), limit, observed);
+                refusal.collection_failure = Some(Box::new(error));
                 VkError::RequestContext {
                     context: context.with_status(Some(status.as_u16())),
-                    source: Box::new(crate::github_rate_limit::RateLimitError::new(
-                        status.as_u16(),
-                        limit,
-                        observed,
-                    )),
+                    source: Box::new(refusal),
                 }
             })
     }

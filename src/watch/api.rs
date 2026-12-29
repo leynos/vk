@@ -176,7 +176,7 @@ impl RequestCounts {
 }
 
 /// Why a request could not be sent or answered.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub(crate) enum ApiError {
     /// The transport failed.
     #[error(transparent)]
@@ -233,6 +233,10 @@ pub(crate) struct ApiClient<'a, H> {
 }
 
 impl<'a, H: HttpPort> ApiClient<'a, H> {
+    /// Observe responses with the ledger clock.
+    pub(crate) fn observed_at(&self) -> std::time::SystemTime {
+        self.budget.observed_at()
+    }
     /// Bind a transport to an origin, counters, and the shared budget.
     pub(crate) const fn new(
         http: &'a H,
@@ -300,13 +304,25 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
         let reservation = self.admit(Bucket { account, family }).await?;
         let record = RequestRecord::start(family.as_str());
         let span = tracing::debug_span!("watch_request", family = family.as_str());
-        let outcome = self.http.send(request).instrument(span).await;
+        let mut outcome = self.http.send(request).instrument(span).await;
+        if let Err(HttpError::RateLimited(failure)) = &mut outcome {
+            failure.observed = self.observed_at();
+        }
         let (ended, status) = match &outcome {
             Ok(response) => ("response", Some(response.status().as_u16())),
+            Err(HttpError::RateLimited(failure)) => {
+                ("rate_limited_body", Some(failure.status.as_u16()))
+            }
             Err(error) => (error.as_str(), None),
         };
         record.finish(ended, status);
-        let report = outcome.as_ref().ok().map(rate_report);
+        let report = match &outcome {
+            Ok(response) => Some(rate_report(response, self.observed_at())),
+            Err(HttpError::RateLimited(failure)) => {
+                Some(rate_report(&failure.response(), failure.observed))
+            }
+            Err(_) => None,
+        };
         self.settle(reservation, report.as_ref(), family.as_str());
         Ok(outcome?)
     }
@@ -358,43 +374,13 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
     }
 }
 
-impl<H: HttpPort + StreamPort> ApiClient<'_, H> {
-    /// Ask for the event stream at `path`.
-    ///
-    /// Opening a stream is one REST request: it is admitted and counted
-    /// like any other. The events that follow cost nothing.
-    pub(crate) async fn open_stream(
-        &self,
-        path: &str,
-        credential: &Secret,
-    ) -> Result<Opened<H::Body>, ApiError> {
-        let mut request = self.build(&Call::get(path), credential)?;
-        request
-            .headers_mut()
-            .insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-        let bucket = Bucket {
-            account: credential.account,
-            family: Family::Rest,
-        };
-        let reservation = self.admit(bucket).await?;
-        let record = RequestRecord::start("stream");
-        let span = tracing::debug_span!("watch_request", family = "stream");
-        let outcome = self.http.open(request).instrument(span).await;
-        // Only a refusal is a whole response whose headers can be read.
-        let (report, ended, status) = match &outcome {
-            Ok(Opened::Refused(response)) => {
-                let status = Some(response.status().as_u16());
-                (Some(rate_report(response)), "response", status)
-            }
-            Ok(Opened::Stream(_)) => (None, "stream", None),
-            Err(error) => (None, error.as_str(), None),
-        };
-        record.finish(ended, status);
-        self.settle(reservation, report.as_ref(), "stream");
-        Ok(outcome?)
-    }
-}
+#[path = "api_stream.rs"]
+mod stream;
 
 #[cfg(test)]
 #[path = "api_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "api_limited_tests.rs"]
+mod limited_tests;

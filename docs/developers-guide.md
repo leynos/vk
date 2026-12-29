@@ -218,6 +218,27 @@ clears the child environment and confines configuration discovery to a sandbox,
 plus transcript readers and operation assertions. `tests/resolve_transcript.rs`
 and `tests/resolve/transcript.rs` include them.
 
+### Shared rate-limit interpretation
+
+`src/github_rate_limit.rs` interprets status, headers and bounded body facts.
+GraphQL, reply and watch adapters own their response policy. The classifier
+performs no I/O. Only primary limits can use the allowance reset timestamp;
+other limits require a usable `Retry-After` or retain an unspecified delay.
+GraphQL stops emit `vk.api.graphql.rate_limit.total` with fixed `adapter`,
+`kind` and `outcome` labels through the existing metrics recorder. The
+structured warning includes status, limit kind and an optional delay without
+payloads or headers. The local recorder regression asserts a non-zero counter.
+The watch transport returns `HttpError::RateLimited(Box<LimitedBody>)` when
+headers establish a limit and collection fails. This internal adapter outcome
+retains status, headers and the original failure category. Its debug output
+omits headers. API orchestration supplies observation time and settles the
+reservation once before propagating the refusal. Authentication and snapshots
+classify it as transient; subscriptions retain the retry delay.  Watch reports
+use `Budget::observed_at`, backed by the same injected clock as ledger
+settlement. Stream refusal delays use that clock too. A boolean limit predicate
+uses the Unix epoch because the presence of a limit is independent of
+observation time. Tests control date-form hints through explicit times.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
@@ -310,10 +331,11 @@ Rules that hold across these modules:
   for each invocation. Anything that keeps a connection open asks
   `renewal_due_in` when it opens the connection and keeps that deadline,
   because another reader may renew the shared token first.
-- `budget::headers::is_rate_limited` is the one test for a rate limit. GitHub
-  names some limits only in the body, in a 403 message or a GraphQL error of an
-  answer with status 200, so it reads both, and `ApiClient::send` settles the
-  resulting pause with the ledger before any caller decodes the reply.
+- `budget::headers::is_rate_limited` delegates to the pure shared
+  `github_rate_limit::classify` interpreter. GitHub names some limits only in
+  the body, in a 403 message or a GraphQL error of an answer with status 200,
+  so it reads both, and `ApiClient::send` settles the resulting pause with the
+  ledger before any caller decodes the reply.
 - Every request is admitted by `budget::Budget` inside `api::ApiClient` (in
   `send`, or `open_stream` for the event stream) and settled there with the
   response's rate headers; nothing else reserves or settles, and no code sends
@@ -372,7 +394,8 @@ Rules that hold across these modules:
   `entry::refuse_unavailable_capabilities` before any credential is used.
 
 A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
-`response`, `stream`, `timeout`, `transport`, `body_too_large`, or `cancelled`.
+`response`, `stream`, `timeout`, `transport`, `body_too_large`,
+`rate_limited_body`, or `cancelled`.
 
 | Metric                                 | Labels                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
@@ -471,6 +494,10 @@ bespoke GraphQL client. It supports HTTPS for production endpoints and plain
 HTTP only for loopback stub servers used by tests. `GraphQLClient` owns request
 transcripts, non-2xx classification, and the `backon` retry loop; the transport
 only executes one HTTP attempt and maps failures to `VkError::RequestContext`.
+A typed `RateLimitError` in that context is excluded from automatic retries by
+`src/api/retry.rs`. The client reports the server delay for the caller to use.
+The watch-owned `src/watch/http/collection.rs` preserves refusal facts when a
+bounded body read fails.
 
 Each attempt has one total deadline covering request submission and response
 collection. Cancelling that deadline drops the in-flight request or body-read

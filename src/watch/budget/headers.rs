@@ -48,7 +48,7 @@ pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
         response.status(),
         response.headers(),
         response.body(),
-        SystemTime::now(),
+        std::time::UNIX_EPOCH,
     )
     .is_some()
 }
@@ -70,8 +70,8 @@ fn pause(limit: RateLimit, report: &RateReport) -> Pause {
 ///
 /// Headers that are absent or malformed are reported as unknown; they are
 /// never guessed at.
-pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
-    rate_report_at(response, SystemTime::now())
+pub(crate) fn rate_report(response: &Response<Bytes>, observed: SystemTime) -> RateReport {
+    rate_report_at(response, observed)
 }
 
 /// Read a report with an explicit observation time for date-form hints.
@@ -103,7 +103,11 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
-    use super::{Pause, RateReport, is_rate_limited, rate_report, rate_report_at};
+    use super::{Pause, RateReport, is_rate_limited, rate_report_at};
+
+    fn rate_report(response: &http::Response<bytes::Bytes>) -> RateReport {
+        rate_report_at(response, UNIX_EPOCH)
+    }
 
     /// A response with `status` and the given headers.
     fn response(status: u16, headers: &[(&str, &str)]) -> Response<Bytes> {

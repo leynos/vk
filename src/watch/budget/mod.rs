@@ -116,6 +116,8 @@ pub(crate) type Admission<'a> = Pin<Box<dyn Future<Output = Result<Reservation, 
 /// Permitted callers: `api::ApiClient` only. Every authenticated request
 /// crosses that client, so nothing else needs to reserve.
 pub(crate) trait Budget {
+    /// Observation time from the clock that owns ledger settlement.
+    fn observed_at(&self) -> std::time::SystemTime;
     /// Ask to send one request charged to `bucket`.
     ///
     /// Resolves to a [`Deferral`] when the request must not be sent now.
@@ -152,6 +154,9 @@ pub(crate) mod fake {
     }
 
     impl Budget for OpenBudget {
+        fn observed_at(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH
+        }
         fn reserve(&self, bucket: Bucket) -> Admission<'_> {
             let lease_id = self.reserved.borrow().len().to_string();
             self.reserved.borrow_mut().push(bucket);
@@ -190,6 +195,9 @@ pub(crate) mod fake {
     pub(crate) struct ClosedBudget(pub(crate) DeferralReason);
 
     impl Budget for ClosedBudget {
+        fn observed_at(&self) -> std::time::SystemTime {
+            std::time::UNIX_EPOCH
+        }
         fn reserve(&self, _bucket: Bucket) -> Admission<'_> {
             let deferral = Deferral {
                 reason: self.0,

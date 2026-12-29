@@ -59,6 +59,9 @@ pub(crate) struct RateLimit {
     )
 )]
 pub(crate) struct RateLimitError {
+    /// Original failed collection when the response head already established a limit.
+    #[source]
+    pub(crate) collection_failure: Option<Box<dyn std::error::Error + Send + Sync>>,
     /// HTTP status returned by GitHub.
     pub(crate) status: u16,
     /// Stable rate-limit name.
@@ -73,6 +76,7 @@ impl RateLimitError {
     /// For example, a primary 403 with a 60-second wait reports `Some(60)`.
     pub(crate) fn new(status: u16, limit: RateLimit, observed: SystemTime) -> Self {
         Self {
+            collection_failure: None,
             status,
             kind: limit.kind.as_str(),
             retry_after_seconds: limit.retry_after_seconds(observed),

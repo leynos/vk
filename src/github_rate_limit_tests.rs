@@ -120,6 +120,7 @@ fn parses_retry_after_once(#[case] value: &'static str, #[case] expected: Option
 #[rstest]
 #[case::duration(Wait::For(Duration::from_secs(30)), 30)]
 #[case::future_reset(Wait::Until(UNIX_EPOCH + Duration::from_secs(90)), 30)]
+#[case::fractional_reset(Wait::Until(UNIX_EPOCH + Duration::new(60, 1)), 1)]
 #[case::past_reset(Wait::Until(UNIX_EPOCH + Duration::from_secs(30)), 0)]
 fn reports_wait_duration(#[case] wait: Wait, #[case] seconds: u64) {
     let limit = RateLimit {
@@ -132,4 +133,52 @@ fn reports_wait_duration(#[case] wait: Wait, #[case] seconds: u64) {
         Some(seconds),
         "wrong wait duration"
     );
+}
+
+proptest::proptest! {
+    #[test]
+    fn rounds_future_resets_up(seconds in 0u32..1_000_000, nanos in 1u32..1_000_000_000) {
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let remaining = Duration::new(u64::from(seconds), nanos);
+        let limit = RateLimit { kind: LimitKind::Primary, wait: Some(Wait::Until(now + remaining)) };
+        proptest::prop_assert_eq!(limit.retry_after_seconds(now), Some(u64::from(seconds) + 1));
+    }
+
+    #[test]
+    fn expired_resets_have_no_remaining_delay(seconds in 0u32..1_000_000) {
+        let reset = UNIX_EPOCH + Duration::from_secs(10);
+        let now = reset + Duration::from_secs(u64::from(seconds));
+        let limit = RateLimit { kind: LimitKind::Primary, wait: Some(Wait::Until(reset)) };
+        proptest::prop_assert_eq!(limit.retry_after_seconds(now), Some(0));
+    }
+
+    #[test]
+    fn parses_seconds_with_ascii_whitespace(seconds in proptest::prelude::any::<u64>(), spaces in 0usize..5) {
+        let mut map = HeaderMap::new();
+        let value = format!("{}{}{}", " ".repeat(spaces), seconds, "\t".repeat(spaces));
+        map.insert("retry-after", HeaderValue::from_str(&value).expect("valid decimal header"));
+        proptest::prop_assert_eq!(retry_after(&map, UNIX_EPOCH), Some(Duration::from_secs(seconds)));
+    }
+
+    #[test]
+    fn non_primary_limits_ignore_primary_reset(reset in proptest::prelude::any::<u32>(), secondary in proptest::prelude::any::<bool>()) {
+        let mut map = HeaderMap::new();
+        map.insert("x-ratelimit-reset", HeaderValue::from_str(&reset.to_string()).expect("valid reset"));
+        let body = if secondary { br#"{"message":"secondary rate limit"}"#.as_slice() } else { b"".as_slice() };
+        let limit = classify(StatusCode::TOO_MANY_REQUESTS, &map, body, UNIX_EPOCH).expect("429 is limited");
+        proptest::prop_assert_ne!(limit.kind, LimitKind::Primary);
+        proptest::prop_assert!(!matches!(limit.wait, Some(Wait::Until(_))));
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn limit_presence_is_independent_of_observation_time(first in proptest::prelude::any::<u32>(), second in proptest::prelude::any::<u32>(), status in proptest::sample::select(vec![200u16, 403, 429])) {
+        let map = headers(&[("retry-after", "Thu, 01 Jan 1970 00:02:00 GMT")]);
+        let status = StatusCode::from_u16(status).expect("valid HTTP status");
+        let observed = |seconds| UNIX_EPOCH + Duration::from_secs(u64::from(seconds));
+        let first = classify(status, &map, b"", observed(first)).map(|limit| limit.kind);
+        let second = classify(status, &map, b"", observed(second)).map(|limit| limit.kind);
+        proptest::prop_assert_eq!(first, second);
+    }
 }

@@ -491,3 +491,11 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+### GraphQL response observation time
+
+The direct GraphQL transport reads system time when the response arrives to
+interpret GitHub HTTP-date hints and primary reset timestamps. It owns this
+observation at its network boundary. The pure classifier accepts an explicit
+time so tests cover reset rounding independently. Watch uses its injected clock
+because its ledger and scheduler must share a time source.
