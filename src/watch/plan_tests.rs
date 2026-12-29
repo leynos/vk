@@ -300,3 +300,20 @@ fn other_authentication_failures_keep_their_meaning_for_required_checks() {
         "only a missing permission is a policy that cannot be read"
     );
 }
+
+proptest::proptest! {
+    #[test]
+    fn display_limits_match_the_domain_range(limit in proptest::prop_oneof![
+        proptest::prelude::any::<u32>(), 1..=MAX_LIMIT
+    ]) {
+        let mut candidate = WatchPlan::from_args(&valid_args(), false)
+            .expect("valid baseline").0;
+        candidate.limit = limit;
+        let result = WatchPlan::try_new(candidate);
+        if (1..=MAX_LIMIT).contains(&limit) {
+            proptest::prop_assert!(result.is_ok(), "valid limit {limit} must be accepted");
+        } else {
+            proptest::prop_assert_eq!(result, Err(PlanError::InvalidLimit), "invalid limit {}", limit);
+        }
+    }
+}

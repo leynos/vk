@@ -120,3 +120,115 @@ async fn session_uses_the_injected_source_for_both_reads() {
         "no concrete HTTP snapshot adapter was constructed"
     );
 }
+
+#[rstest::rstest]
+#[case::required(true, Verdict::Satisfied, vec!["build"])]
+#[case::all(false, Verdict::Failed, vec!["build", "optional"])]
+#[tokio::test]
+async fn assembled_reader_selects_the_session_evidence(
+    #[case] required: bool,
+    #[case] expected_verdict: Verdict,
+    #[case] expected_names: Vec<&str>,
+) {
+    let plan = plan(|args| args.required = required);
+    let host = host();
+    let clock = FakeClock::new();
+    let provider = FakeProvider::issuing("ghs_renewed");
+    let tokens = Tokens::new(
+        &clock,
+        &provider,
+        plan.token_scope(),
+        credential("ghs_initial", 3600),
+    );
+    let http = FakeHttp::default();
+    let reply = super::page(
+        super::HEAD,
+        super::HEAD,
+        &super::json!([
+            super::check_run("build", "COMPLETED", Some("SUCCESS")),
+            super::check_run("optional", "COMPLETED", Some("FAILURE"))
+        ]),
+        None,
+    );
+    for _ in 0..2 {
+        http.reply(200, &reply);
+        if required {
+            http.reply(
+                200,
+                &super::json!([{
+                    "type": "required_status_checks",
+                    "parameters": {"required_status_checks": [{"context": "build"}]}
+                }]),
+            );
+            http.reply(404, &super::json!({"message": "Branch not protected"}));
+        }
+    }
+    let counts = RequestCounts::default();
+    let budget = OpenBudget::default();
+    let capability = FakeCapability::default();
+    let sources = crate::watch::entry::sources::Sources {
+        http: &http,
+        host: &host,
+        counts: &counts,
+        budget: &budget,
+    };
+    let reader = sources.reader(&plan, &clock, &tokens);
+    let first = reader
+        .fetch()
+        .await
+        .expect("assembled source fetches evidence");
+    assert_eq!(
+        first
+            .checks()
+            .iter()
+            .map(|check| check.name.as_str())
+            .collect::<Vec<_>>(),
+        expected_names,
+        "source passes only selected evidence to observation"
+    );
+    // Refill the candidate read consumed above before session verification.
+    http.reply(200, &reply);
+    if required {
+        http.reply(200, &super::json!([{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "build"}]}}]));
+        http.reply(404, &super::json!({"message": "Branch not protected"}));
+    }
+    let listener = Listener {
+        api: sources.api(),
+        tokens: &tokens,
+        clock: &clock,
+        capability: &capability,
+        installation_id: tokens.credential.borrow().installation_id,
+        resource_url: plan.target.url(),
+    };
+    let session = Session {
+        plan: &plan,
+        host: &host,
+        clock: &clock,
+        source: &reader,
+        listener,
+    };
+    let mut cancel = pin!(pending());
+    let mut sink = NoProgress;
+    let observation = session
+        .observe_target(Reporting {
+            cancel: cancel.as_mut(),
+            sink: &mut sink,
+        })
+        .await;
+    let Outcome::Completed { verdict, snapshot } = observation.outcome else {
+        panic!("selected terminal checks must complete");
+    };
+    assert_eq!(
+        verdict, expected_verdict,
+        "optional failure decides only all-observed mode"
+    );
+    assert_eq!(
+        snapshot
+            .checks()
+            .iter()
+            .map(|check| check.name.as_str())
+            .collect::<Vec<_>>(),
+        expected_names,
+        "observer retains selected source evidence"
+    );
+}
