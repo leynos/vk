@@ -105,3 +105,30 @@ make check-fmt
 make lint
 make test
 ```
+
+## Missing discussion targets return status 3
+
+A missing `#discussion_r<ID>` target now returns exit status 3, including a
+`pr` request with no threads. Previously this could return status 0. Update
+scripts that treated empty output as a successful discussion lookup.
+
+## Timeout settings apply to REST writes
+
+`--http-timeout`, `--connect-timeout`, `VK_HTTP_TIMEOUT` and
+`VK_CONNECT_TIMEOUT` are rejected for `pr`, `issue`, `watch` and `context`.
+They are also rejected for `resolve` without a non-blank reply message when
+REST resolution is enabled. Without that feature, any supplied message returns
+the unavailable-reply error first, including a blank message. A resolve request
+without a message rejects timeout settings in either build. Remove these flags
+and configuration keys and unset the environment variables for commands without
+REST writes. See the [timeout guidance](users-guide.md).
+
+## API destination overrides require trusted URLs
+
+`GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` accept HTTPS or HTTP to a numeric
+loopback address. Remote HTTP, embedded credentials, queries and fragments are
+refused with an invalid API endpoint error before the transcript is created.
+Replace remote HTTP overrides with HTTPS and remove embedded credentials,
+queries and fragments. `GITHUB_API_URL` is read only for a non-blank
+`resolve --message` reply. See
+[trusted API destinations](users-guide.md#choose-a-trusted-api-destination).

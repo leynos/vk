@@ -2,7 +2,8 @@
 
 use super::{CommentRef, graphql, resolve_comment};
 use crate::ref_parser::RepoInfo;
-use std::{path::Path, process::Stdio, time::Duration};
+use camino::Utf8Path;
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -69,7 +70,7 @@ async fn real_resolve_suspension_child() {
 
 /// Suspend the real lookup before allowing sibling work to inspect its span.
 #[tokio::test]
-async fn pending_resolve_does_not_scope_sibling_work() {
+async fn pending_resolve_does_not_scope_sibling_work() -> std::io::Result<()> {
     let api = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind GraphQL stub");
@@ -77,7 +78,12 @@ async fn pending_resolve_does_not_scope_sibling_work() {
         .await
         .expect("bind coordination gate");
     let sandbox = tempfile::tempdir().expect("create child environment sandbox");
-    let child = spawn_isolated_child(&api, &gate, sandbox.path());
+    let child = spawn_isolated_child(
+        &api,
+        &gate,
+        Utf8Path::from_path(sandbox.path())
+            .ok_or_else(|| std::io::Error::other("sandbox path is not UTF-8"))?,
+    );
     let mut request = accept_graphql_request(&api).await;
     let child = release_sibling_and_check_span(&gate, child).await;
     finish_graphql_request(&mut request).await;
@@ -90,13 +96,14 @@ async fn pending_resolve_does_not_scope_sibling_work() {
         "isolated resolution test failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    Ok(())
 }
 
 /// Keep the child free of ambient credentials and point it only at loopback.
 fn spawn_isolated_child(
     api: &TcpListener,
     gate: &TcpListener,
-    sandbox: &Path,
+    sandbox: &Utf8Path,
 ) -> tokio::process::Child {
     let executable = crate::test_process_paths().executable.expect("test binary");
     let mut child = tokio::process::Command::new(executable);

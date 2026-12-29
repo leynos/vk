@@ -57,6 +57,10 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
+- `src/commands/review.rs`: Review selection, projection and injected loading.
+- `src/dispatch.rs`: Startup environment composition and command dispatch.
+- `src/github_request.rs`: Shared GitHub request headers and deadlines.
+- `src/http_status.rs`: Bounded HTTP status labels shared by adapters.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
 - `src/printer/`: Terminal output formatting and presentation logic.

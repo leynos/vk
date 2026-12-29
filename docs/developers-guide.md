@@ -198,6 +198,15 @@ parameter where a test must exercise the unavailable case. Keep changes within
 the module that owns the behaviour unless a shared abstraction has a clear
 reuse policy.
 
+Review selection, projection and injected loading belong to
+`src/commands/review.rs`, as described in
+[review selection and rendering](vk-design.md#review-selection-and-rendering).
+`src/resolve/workflow.rs` owns lookup, optional reply and resolution order
+([resolve sequencing](vk-design.md#resolve-sequencing)). `src/dispatch.rs`
+composes the startup environment and rejects timeout options for commands
+without REST writes
+([configuration and features](vk-design.md#configuration-and-features)).
+
 Before extracting a helper, port, or abstraction, check whether one already
 exists and document the new ownership boundary in the relevant design or
 developer document.
@@ -209,15 +218,14 @@ the supplied transcript path and, if that file cannot be created, emits a
 unrecorded client. `vk pr`, `vk issue`, and `vk resolve` all use it so their
 transcript and fallback behaviour cannot drift.
 
-The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
-`src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
-`connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
-`run_resolve` in `src/commands.rs` builds the value through `resolve_options`,
-and `resolve_comment` takes it as its third argument. The transcript test
-helpers in `tests/support/transcript.rs` provide `isolated_vk_command`, which
-clears the child environment and confines configuration discovery to a sandbox,
-plus transcript readers and operation assertions. `tests/resolve_transcript.rs`
-and `tests/resolve/transcript.rs` include them.
+The `vk resolve` command constructs the shared client with the configured
+transcript and validated endpoint before composing the lookup, optional reply
+and resolution effects. `resolve_comment` takes the reference and those
+injected effects. The transcript test helpers in `tests/support/transcript.rs`
+provide `isolated_vk_command`, which clears the child environment and confines
+configuration discovery to a sandbox, plus transcript readers and operation
+assertions. `tests/resolve_transcript.rs` and `tests/resolve/transcript.rs`
+include them.
 
 ### Filesystem access
 
