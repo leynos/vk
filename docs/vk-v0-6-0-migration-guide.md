@@ -96,10 +96,16 @@ make test
 ## REST timeout options have command-specific scope
 
 `--http-timeout` and `--connect-timeout` now fail with exit code 2 and an
-`argument_conflict` usage error on `context`, `watch`, `pr`, `issue`, and
-`resolve` without `unstable-rest-resolve`. These options no longer apply
-silently. Remove them from aliases for these commands and from global
-configuration loaded by `pr`, `issue`, or feature-disabled `resolve`.
+`argument_conflict` usage error on `context`, `watch`, `pr`, and `issue`. With
+`unstable-rest-resolve` enabled, `resolve` also rejects them when its message
+is missing or blank. With that feature disabled, any supplied message returns
+`ReplyUnavailable` before timeout validation. Without a message, `resolve`
+rejects the timeout options in either build.
+
+These options no longer apply silently. Remove them from aliases for commands
+without a REST reply. For `pr`, `issue`, and `resolve` without a non-blank
+message, also remove the global `http_timeout` and `connect_timeout` keys and
+unset `VK_HTTP_TIMEOUT` and `VK_CONNECT_TIMEOUT` in their environment.
 
 `vk reply` honours `VK_HTTP_TIMEOUT`, `VK_CONNECT_TIMEOUT` and the top-level
 `http_timeout` and `connect_timeout` configuration keys. Command-line values
