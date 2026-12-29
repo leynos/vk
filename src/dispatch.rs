@@ -3,19 +3,10 @@
 use crate::{
     Cli, Commands, GlobalArgs, VkError,
     agent_context::write_context,
-    commands::{run_issue, run_pr, run_resolve},
+    commands::{reject_timeouts, run_issue, run_pr, run_resolve},
     config_loader, exit_unless_success, reply, watch,
 };
 use std::sync::Arc;
-
-/// Reject timeout options on commands without a REST write.
-pub(crate) fn reject_timeouts(global: &GlobalArgs) -> Result<(), VkError> {
-    if global.http_timeout.is_some() || global.connect_timeout.is_some() {
-        Err(VkError::UnsupportedTimeout)
-    } else {
-        Ok(())
-    }
-}
 
 /// Load configuration and run the selected sub-command.
 pub(crate) async fn dispatch<

@@ -297,3 +297,27 @@ async fn null_comment_path_is_error(
 }
 
 mod filters;
+
+#[tokio::test]
+async fn null_comment_continuation_preserves_the_missing_thread_id() {
+    let first = serde_json::json!({"data": {"repository": {"pullRequest": {
+        "reviewThreads": {
+            "nodes": [{"id": "missing-thread", "isResolved": false, "isOutdated": false,
+                "comments": {"nodes": [comment("first")],
+                    "pageInfo": {"hasNextPage": true, "endCursor": "cursor"}}}],
+            "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }
+    }}}});
+    let TestClient { client, join, .. } = start_server(vec![
+        first.to_string(),
+        serde_json::json!({"data": {"node": null}}).to_string(),
+    ]);
+    let result =
+        fetch_review_threads_with_options(&client, &repo(), 42, FetchOptions::unresolved_current())
+            .await;
+    join.shutdown().await;
+    assert!(
+        matches!(&result, Err(VkError::MissingThreadNode { thread_id }) if thread_id.as_ref() == "missing-thread"),
+        "a vanished continuation node must retain its thread identifier: {result:?}"
+    );
+}

@@ -23,10 +23,10 @@ async fn oversized_body_is_rejected_and_next_request_is_served() {
         .request(next)
         .await
         .expect("listener must survive rejection");
-    assert_ne!(
+    assert_eq!(
         second.status(),
-        StatusCode::PAYLOAD_TOO_LARGE,
-        "follow-up must be served"
+        StatusCode::NOT_FOUND,
+        "follow-up must reach the router and return its expected 404"
     );
 }
 
@@ -53,9 +53,9 @@ async fn non_ascii_authorization_is_rejected_without_stopping_listener() {
         .request(next)
         .await
         .expect("listener must survive rejection");
-    assert_ne!(
+    assert_eq!(
         second.status(),
-        StatusCode::BAD_REQUEST,
-        "follow-up must be served"
+        StatusCode::NOT_FOUND,
+        "follow-up must reach the router and return its expected 404"
     );
 }

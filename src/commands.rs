@@ -27,6 +27,15 @@ use std::time::Duration;
 #[cfg(feature = "unstable-rest-resolve")]
 use crate::github_request::{DEFAULT_CONNECT_TIMEOUT_SECS, DEFAULT_HTTP_TIMEOUT_SECS};
 
+/// Reject timeout options on commands without a REST write.
+pub(crate) fn reject_timeouts(global: &GlobalArgs) -> Result<(), VkError> {
+    if global.http_timeout.is_some() || global.connect_timeout.is_some() {
+        Err(VkError::UnsupportedTimeout)
+    } else {
+        Ok(())
+    }
+}
+
 /// Context shared by the pull-request output and fetching stages.
 struct PrContext {
     /// Repository containing the pull request.
@@ -192,7 +201,7 @@ fn validate_resolve_settings(args: &ResolveArgs, global: &GlobalArgs) -> Result<
         .as_deref()
         .is_none_or(|body| body.trim().is_empty())
     {
-        crate::dispatch::reject_timeouts(global)?;
+        reject_timeouts(global)?;
     }
     Ok(())
 }

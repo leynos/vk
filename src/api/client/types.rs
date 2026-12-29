@@ -194,6 +194,32 @@ mod property_tests {
 
     proptest! {
         #[test]
+        fn endpoint_policy_covers_destination_components(
+            scheme in prop::sample::select(vec!["https", "HTTPS", "http", "HTTP", "ftp"]),
+            host in prop::sample::select(vec![
+                ("127.0.0.1", true), ("127.0.0.2", true), ("[::1]", true),
+                ("192.0.2.1", false), ("[2001:db8::1]", false),
+                ("[::ffff:127.0.0.1]", false), ("localhost", false),
+                ("enterprise.example", false),
+            ]),
+            credentials in any::<bool>(),
+            query in any::<bool>(),
+            fragment in any::<bool>(),
+            path in "[a-z/]{0,20}",
+            port in prop::option::of(1_u16..=65535),
+        ) {
+            let userinfo = if credentials { "user:secret@" } else { "" };
+            let port = port.map_or_else(String::new, |number| format!(":{number}"));
+            let query_text = if query { "?key=value" } else { "" };
+            let fragment_text = if fragment { "#section" } else { "" };
+            let raw = format!("{scheme}://{userinfo}{}{port}/{path}{query_text}{fragment_text}", host.0);
+            let transport = scheme.eq_ignore_ascii_case("https")
+                || (scheme.eq_ignore_ascii_case("http") && host.1);
+            let expected = transport && !credentials && !query && !fragment;
+            prop_assert_eq!(Endpoint::new(&raw).is_ok(), expected,
+                "destination policy must match independently generated components: {}", raw);
+        }
+        #[test]
         fn take_problems_marks_only_existing_null_nodes(
             key in "[a-z]{1,8}",
             value in prop_oneof![

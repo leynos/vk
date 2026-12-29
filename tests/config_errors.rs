@@ -97,3 +97,33 @@ fn missing_selected_config_file_fails_the_run(
             .and(predicate::str::contains("missing.toml")),
     );
 }
+
+#[rstest]
+#[case::personal(&["pr", "1"], true)]
+#[case::context(&["context"], false)]
+#[case::watch(&["watch", "https://github.com/o/r/pull/1"], false)]
+fn personal_configuration_is_loaded_only_after_command_selection(
+    #[case] arguments: &[&str],
+    #[case] reads_personal_config: bool,
+) {
+    let dir = tempfile::tempdir().expect("create dispatch sandbox");
+    let config = dir.path().join("broken.toml");
+    capfs::write_file(&config, "not = [valid").expect("write invalid personal config");
+    let mut command = isolated_vk(dir.path());
+    command
+        .env("VK_CONFIG_PATH", &config)
+        .args(["--http-timeout", "3"])
+        .args(arguments);
+    let assertion = command.assert().code(2).stdout("");
+    if reads_personal_config {
+        assertion.stderr(
+            predicate::str::contains("configuration error")
+                .and(predicate::str::contains("broken.toml")),
+        );
+    } else {
+        assertion.stderr(
+            predicate::str::contains("require reply or a REST resolve message")
+                .and(predicate::str::contains("configuration error").not()),
+        );
+    }
+}
