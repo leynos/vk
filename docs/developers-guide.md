@@ -223,10 +223,11 @@ The crate-private `api::build_graphql_client` helper in `src/api/client/mod.rs`
 is the single constructor for commands that need a `GraphQLClient`. It applies
 the supplied transcript path and, if that file cannot be created, emits a
 `WARN` event (visible when `RUST_LOG` enables warnings) and falls back to an
-unrecorded client. `vk pr`, `vk issue`, and the personal-authentication path of
-`vk resolve` use it so their transcript and fallback behaviour cannot drift.
-The App-authenticated resolver uses `AppGraphql`, which records only operation
-and HTTP status metadata.
+unrecorded client. With personal authentication, `vk pr`, `vk issue`, and
+`vk resolve` all use this helper for consistent transcript and fallback
+behaviour. With App authentication, all three commands use `AppCommand`. The
+App resolver uses `AppGraphql`, which records only the operation and HTTP
+status.
 
 The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
 `src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
