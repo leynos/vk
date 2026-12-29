@@ -101,7 +101,7 @@ fn run_with_selected_file(
 #[case::before_subcommand(SelectorKind::BeforeSubcommand)]
 #[case::after_subcommand(SelectorKind::AfterSubcommand)]
 fn selected_file_supplies_subcommand_values(#[case] selector: SelectorKind) {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_selected_file(
         &stub,
@@ -115,7 +115,7 @@ fn selected_file_supplies_subcommand_values(#[case] selector: SelectorKind) {
 
 #[test]
 fn automatic_subcommand_values_cannot_hide_a_selected_file_defect() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_selected_file(
         &stub,
@@ -129,7 +129,7 @@ fn automatic_subcommand_values_cannot_hide_a_selected_file_defect() {
 
 #[test]
 fn selected_file_replaces_conflicting_automatic_subcommand_values() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_selected_file(
         &stub,
@@ -175,7 +175,7 @@ fn run_with_two_selectors(
 
 #[test]
 fn cli_selected_file_wins_over_a_loaded_environment_selector() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_two_selectors(
         &stub,
@@ -193,7 +193,7 @@ fn cli_selected_file_wins_over_a_loaded_environment_selector() {
 
 #[test]
 fn a_malformed_environment_subcommand_section_is_ignored_when_the_cli_selector_wins() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_two_selectors(
         &stub,
@@ -212,7 +212,7 @@ fn a_malformed_environment_subcommand_section_is_ignored_when_the_cli_selector_w
 
 #[test]
 fn missing_environment_selector_fails_even_when_the_cli_selector_loads() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
     let dir = tempfile::tempdir().expect("create temp dir");
     let cli = dir.path().join("cli.toml");
     let missing = dir.path().join("missing.toml");
@@ -243,7 +243,7 @@ fn missing_environment_selector_fails_even_when_the_cli_selector_loads() {
 
 #[test]
 fn empty_cli_selector_is_rejected_before_any_request() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
     let dir = tempfile::tempdir().expect("create temp dir");
 
     let mut cmd = Command::cargo_bin("vk").expect("binary");
@@ -267,7 +267,7 @@ fn empty_cli_selector_is_rejected_before_any_request() {
 
 #[test]
 fn literal_config_path_after_the_terminator_is_a_file_filter() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
     let dir = tempfile::tempdir().expect("create temp dir");
 
     let mut cmd = Command::cargo_bin("vk").expect("binary");
@@ -299,7 +299,7 @@ fn literal_config_path_after_the_terminator_is_a_file_filter() {
 
 #[rstest]
 fn file_value_of_the_wrong_type_fails_the_merge_without_an_environment_override() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_bad_file_value(&stub, None)
         .failure()
@@ -314,7 +314,7 @@ fn file_value_of_the_wrong_type_fails_the_merge_without_an_environment_override(
 
 #[rstest]
 fn environment_value_replaces_the_file_value_before_it_is_deserialized() {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
 
     run_with_bad_file_value(&stub, Some("true"))
         .failure()

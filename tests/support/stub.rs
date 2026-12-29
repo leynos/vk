@@ -20,10 +20,10 @@ pub struct StubServer {
 impl StubServer {
     /// Bind an ephemeral loopback port and answer every request with a 500.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the loopback listener cannot bind or report its address.
-    pub fn start() -> Self {
+    /// Returns listener binding and address errors.
+    pub fn start() -> std::io::Result<Self> {
         let request_lines = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&request_lines);
         let listener = ProcessListener::start(move |request| {
@@ -40,13 +40,12 @@ impl StubServer {
                 *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
                 response
             }
-        })
-        .expect("start process stub");
-        Self {
+        })?;
+        Ok(Self {
             url: format!("http://{}", listener.address),
             _listener: listener,
             request_lines,
-        }
+        })
     }
 
     /// Request lines received so far.

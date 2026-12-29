@@ -335,8 +335,18 @@ async fn records_graphql_requests() {
         ScriptedReply::json(200, r#"{"data":{}}"#),
     ])
     .expect("start loopback server");
-    // Construct the client under test with server.url() as its endpoint.
-    assert_eq!(server.hits(), 0, "no request was sent yet");
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut socket = tokio::net::TcpStream::connect(server.address).await.expect("connect");
+    let request = concat!(
+        "POST /graphql HTTP/1.1\r\nHost: localhost\r\n",
+        "Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+    );
+    socket.write_all(request.as_bytes()).await.expect("send");
+    let mut response = String::new();
+    socket.read_to_string(&mut response).await.expect("response");
+    assert!(response.starts_with("HTTP/1.1 200 "), "expected success: {response}");
+    assert_eq!(server.hits(), 1, "one request must reach the responder");
+    assert_eq!(server.requests()[0], serde_json::json!({}), "capture the JSON body");
     server.shutdown().await;
 }
 ```
@@ -422,7 +432,7 @@ let mock_response = load_fixture("pr_with_comments.json");
        .unwrap()
 });
 
-//... run vk command with.env("GITHUB_GRAPHQL_URL", format!("http://{}", addr))...
+//... run vk command with.env("GITHUB_GRAPHQL_URL", server.url())...
 ```
 
 Scenario 2: GraphQL Error Response
@@ -537,7 +547,7 @@ cmd.env("GITHUB_TOKEN", "fake_token_for_testing");
 cmd.env("VK_REPO", "leynos/vk");
 
 // Redirect the application to the mock API server.
-let mock_server_url = format!("http://{}", addr);
+let mock_server_url = server.url();
 cmd.env("GITHUB_GRAPHQL_URL", mock_server_url);
 ```
 
@@ -791,22 +801,22 @@ async fn test_configuration_is_read_from_temp_file() {
     // 2. Write the desired configuration into the file.
     writeln!(config_file, "repo = \"leynos/vk\"").unwrap();
 
-    // 3. Set up the mock server (as in previous sections).
-    let (addr, handler) = start_mock_server().await;
-    let mock_response = load_fixture("pr_with_comments.json");
-    *handler.lock().unwrap() = Box::new(move |_req| {
-        Response::builder().body(Body::from(mock_response.clone())).unwrap()
-    });
+    // 3. Serve a maintained GraphQL fixture on the shared listener.
+    let server = vk::test_utils::scripted_http::ScriptedServer::start(vec![
+        vk::test_utils::scripted_http::ScriptedReply::json(
+            200, include_str!("../tests/fixtures/review_threads_multiple_files.json"),
+        ),
+    ]).expect("start configuration stub");
 
     // ACT
     let mut cmd = Command::cargo_bin("vk").unwrap();
     cmd
-       .env("GITHUB_GRAPHQL_URL", format!("http://{}", addr))
+       .env("GITHUB_GRAPHQL_URL", server.url())
        .env("GITHUB_TOKEN", "dummy_token")
         // 4. Point the command to the temporary config file.
         // Here we use an argument, but one could also use.current_dir()
         // if the app searches in the current directory.
-       .arg("--config")
+       .arg("--config-path")
        .arg(config_file.path()) // Pass the path of the temporary file.
        .args(&["pr", "1"]);     // Use a PR number, relying on the repo from the file.
 
@@ -816,6 +826,7 @@ async fn test_configuration_is_read_from_temp_file() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     insta::assert_snapshot!(stdout);
 
+    server.shutdown().await;
     // 5. Cleanup is automatic. `config_file` is dropped here, and the
     // underlying file on disk is deleted.
 }
@@ -859,8 +870,8 @@ Here is a checklist of essential error conditions to test for `vk`:
     issue.
 
   - **Test Strategy:** Configure the scripted server to return an HTTP
-    `503 Service Unavailable` status code or to simply close the connection
-    without responding. Assert that `vk` fails and prints a user-friendly
+    `503 Service Unavailable` status code. Use a raw-socket fixture to close
+    the connection without responding. Assert that `vk` fails and prints a user-friendly
     network error message to `stderr` (e.g., "Error: Failed to connect to
     GitHub API").
 

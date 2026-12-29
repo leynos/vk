@@ -123,12 +123,21 @@ pub fn serve_stream(request: Recorded, state: Arc<Mutex<State>>) -> super::Reply
             }
         },
     );
-    Response::builder()
-        .header("content-type", "text/event-stream")
-        .header("cache-control", "no-cache")
-        .header("connection", "close")
-        .body(StreamBody::new(frames).boxed_unsync())
-        .expect("stream response")
+    let mut response = Response::new(StreamBody::new(frames).boxed_unsync());
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-type",
+        hyper::header::HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(
+        "cache-control",
+        hyper::header::HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        "connection",
+        hyper::header::HeaderValue::from_static("close"),
+    );
+    response
 }
 
 /// Number of checks reads the stub has received.

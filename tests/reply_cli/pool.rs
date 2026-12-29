@@ -32,7 +32,7 @@ fn home(
     config: &str,
     files: &[(&str, &str)],
 ) -> Result<(TempDir, StubServer), Box<dyn std::error::Error>> {
-    let stub = StubServer::start();
+    let stub = StubServer::start().expect("start process stub");
     let config = config.replace("http://127.0.0.1:9", stub.url());
     let home = tempfile::tempdir()?;
     let dir = Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;

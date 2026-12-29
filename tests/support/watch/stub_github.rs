@@ -196,18 +196,25 @@ impl StubGitHub {
 /// Translate a bounded HTTP request into a GitHub model operation.
 async fn serve(request: Request<Incoming>, state: Arc<Mutex<State>>) -> Reply {
     let (parts, body) = request.into_parts();
-    let bytes = Limited::new(body, 1_048_576)
-        .collect()
-        .await
-        .expect("bounded watch request")
-        .to_bytes();
+    let bytes = match Limited::new(body, 1_048_576).collect().await {
+        Ok(body) => body.to_bytes(),
+        Err(error) => {
+            let mut response = Response::new(Full::new(Bytes::new()).boxed_unsync());
+            *response.status_mut() = if error.is::<http_body_util::LengthLimitError>() {
+                hyper::StatusCode::PAYLOAD_TOO_LARGE
+            } else {
+                hyper::StatusCode::BAD_REQUEST
+            };
+            return response;
+        }
+    };
     let recorded = Recorded {
         method: parts.method.to_string(),
         path: parts.uri.to_string(),
         authorization: parts
             .headers
             .get("authorization")
-            .map_or("", |value| value.to_str().expect("ASCII authorization"))
+            .map_or("", |value| value.to_str().unwrap_or_default())
             .to_owned(),
         body: String::from_utf8_lossy(&bytes).into_owned(),
     };
