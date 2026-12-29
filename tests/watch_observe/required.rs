@@ -51,7 +51,8 @@ fn build_passes_and_an_optional_check_fails(harness: &Harness) {
 }
 
 #[rstest]
-fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: Harness) {
+fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
@@ -83,7 +84,8 @@ fn a_failing_check_that_is_not_required_does_not_fail_the_watch(harness: Harness
 }
 
 #[rstest]
-fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
+fn the_same_checks_fail_a_watch_of_everything_observed(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
@@ -128,11 +130,12 @@ fn the_same_checks_fail_a_watch_of_everything_observed(harness: Harness) {
     "1 satisfied, 0 failed, 0 pending (required checks;"
 )]
 fn a_human_reader_is_told_what_the_verdict_covers(
-    harness: Harness,
+    harness: std::io::Result<Harness>,
     #[case] arguments: &[&str],
     #[case] exit_code: i32,
     #[case] sentence: &str,
 ) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));
@@ -149,7 +152,10 @@ fn a_human_reader_is_told_what_the_verdict_covers(
 }
 
 #[rstest]
-fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harness) {
+fn a_required_failure_under_classic_protection_fails_the_verdict(
+    harness: std::io::Result<Harness>,
+) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .with_policy(|policy| policy.require_by_protection("build"));
@@ -169,7 +175,8 @@ fn a_required_failure_under_classic_protection_fails_the_verdict(harness: Harnes
 }
 
 #[rstest]
-fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
+fn a_required_check_that_never_reports_is_never_success(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.require_by_protection("deploy");
@@ -202,7 +209,8 @@ fn a_required_check_that_never_reports_is_never_success(harness: Harness) {
 }
 
 #[rstest]
-fn a_branch_that_requires_nothing_gives_no_verdict(harness: Harness) {
+fn a_branch_that_requires_nothing_gives_no_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
@@ -220,7 +228,8 @@ fn a_branch_that_requires_nothing_gives_no_verdict(harness: Harness) {
 }
 
 #[rstest]
-fn an_installation_without_the_permission_gives_no_verdict(harness: Harness) {
+fn an_installation_without_the_permission_gives_no_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.withhold_administration();
@@ -249,7 +258,8 @@ fn an_installation_without_the_permission_gives_no_verdict(harness: Harness) {
 }
 
 #[rstest]
-fn protection_that_refuses_the_token_gives_no_verdict(harness: Harness) {
+fn protection_that_refuses_the_token_gives_no_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness.github.with_policy(|policy| {
         policy.require_by_ruleset("build");
         policy.refuse_protection();
@@ -276,10 +286,11 @@ fn protection_that_refuses_the_token_gives_no_verdict(harness: Harness) {
 #[case::required(&["--required", "--json", "--timeout", BOUND], true)]
 #[case::all_observed(&["--json"], false)]
 fn only_a_watch_of_required_checks_asks_to_read_branch_protection(
-    harness: Harness,
+    harness: std::io::Result<Harness>,
     #[case] options: &[&str],
     #[case] asks_for_administration: bool,
 ) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .with_policy(|policy| policy.require_by_ruleset("build"));

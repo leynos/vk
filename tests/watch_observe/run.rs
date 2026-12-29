@@ -33,9 +33,9 @@ fn watch_run(harness: &Harness, options: &[&str]) -> WatchRun {
 /// A stub whose run is seen running once and then passes on attempt 2, with
 /// a `lint` job that fails although the workflow allows it to.
 #[fixture]
-fn passing_run() -> Harness {
+fn passing_run() -> std::io::Result<Harness> {
     let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
+    let github = StubGitHub::start()?;
     github.configure(&sandbox);
     github.enqueue_run(
         &run_state(2, "in_progress", None),
@@ -51,14 +51,14 @@ fn passing_run() -> Harness {
             ("lint", "completed", Some("failure")),
         ],
     );
-    Harness { sandbox, github }
+    Ok(Harness { sandbox, github })
 }
 
 /// A stub whose run is re-run while it is being watched.
 #[fixture]
-fn rerun_while_watched() -> Harness {
+fn rerun_while_watched() -> std::io::Result<Harness> {
     let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
+    let github = StubGitHub::start()?;
     github.configure(&sandbox);
     github.enqueue_run(
         &run_state(1, "in_progress", None),
@@ -68,11 +68,12 @@ fn rerun_while_watched() -> Harness {
         &run_state(2, "completed", Some("success")),
         &[("build", "completed", Some("success"))],
     );
-    Harness { sandbox, github }
+    Ok(Harness { sandbox, github })
 }
 
 #[rstest]
-fn a_run_that_passes_exits_zero_and_names_its_attempt(passing_run: Harness) {
+fn a_run_that_passes_exits_zero_and_names_its_attempt(passing_run: std::io::Result<Harness>) {
+    let passing_run = passing_run.expect("initialize watch fixture");
     let run = watch_run(&passing_run, &["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 0, "the run passed: {run:?}");
@@ -93,7 +94,8 @@ fn a_run_that_passes_exits_zero_and_names_its_attempt(passing_run: Harness) {
 }
 
 #[rstest]
-fn a_run_is_read_with_a_token_that_can_only_read_actions(passing_run: Harness) {
+fn a_run_is_read_with_a_token_that_can_only_read_actions(passing_run: std::io::Result<Harness>) {
+    let passing_run = passing_run.expect("initialize watch fixture");
     let run = watch_run(&passing_run, &["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 0, "the run passed: {run:?}");
@@ -145,7 +147,8 @@ fn a_run_is_read_with_a_token_that_can_only_read_actions(passing_run: Harness) {
 }
 
 #[rstest]
-fn a_run_transcript_speaks_of_the_attempt_and_its_jobs(passing_run: Harness) {
+fn a_run_transcript_speaks_of_the_attempt_and_its_jobs(passing_run: std::io::Result<Harness>) {
+    let passing_run = passing_run.expect("initialize watch fixture");
     let run = watch_run(&passing_run, &["--timeout", "30s"]);
 
     assert_eq!(run.code, 0, "the run passed: {run:?}");
@@ -153,7 +156,8 @@ fn a_run_transcript_speaks_of_the_attempt_and_its_jobs(passing_run: Harness) {
 }
 
 #[rstest]
-fn a_rerun_ends_the_watch_as_superseded(rerun_while_watched: Harness) {
+fn a_rerun_ends_the_watch_as_superseded(rerun_while_watched: std::io::Result<Harness>) {
+    let rerun_while_watched = rerun_while_watched.expect("initialize watch fixture");
     let run = watch_run(&rerun_while_watched, &["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 4, "a re-run supersedes the watch: {run:?}");
@@ -172,7 +176,11 @@ fn a_rerun_ends_the_watch_as_superseded(rerun_while_watched: Harness) {
 #[rstest]
 #[case::required("--required")]
 #[case::follow_head("--follow-head")]
-fn pull_request_options_are_refused_before_any_request(passing_run: Harness, #[case] flag: &str) {
+fn pull_request_options_are_refused_before_any_request(
+    passing_run: std::io::Result<Harness>,
+    #[case] flag: &str,
+) {
+    let passing_run = passing_run.expect("initialize watch fixture");
     let run = watch_run(&passing_run, &["--json", flag]);
 
     assert_eq!(run.code, 2, "the option does not apply to a run: {run:?}");
@@ -190,7 +198,8 @@ fn pull_request_options_are_refused_before_any_request(passing_run: Harness, #[c
 }
 
 #[rstest]
-fn a_run_cannot_be_watched_over_an_event_stream(passing_run: Harness) {
+fn a_run_cannot_be_watched_over_an_event_stream(passing_run: std::io::Result<Harness>) {
+    let passing_run = passing_run.expect("initialize watch fixture");
     let run = watch_run(&passing_run, &["--json", "--transport", "sse"]);
 
     assert_eq!(run.code, 5, "no stream covers a workflow run: {run:?}");

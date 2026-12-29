@@ -414,25 +414,43 @@ The true power of this embedded mocking approach is the ability to easily
 simulate a wide range of API behaviours to test `vk`'s resilience and error
 handling.
 
+The following helper is local to these examples. It sends one request to the
+scripted listener and returns the HTTP response, so every example exercises its
+configured response. Command tests additionally point the binary at
+`server.url()` and assert the resulting output and exit status.
+
+```rust
+async fn request_fixture(
+    server: &vk::test_utils::scripted_http::ScriptedServer,
+) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut socket = tokio::net::TcpStream::connect(server.address).await?;
+    socket.write_all(concat!(
+        "POST /graphql HTTP/1.1\r\nHost: localhost\r\n",
+        "Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+    ).as_bytes()).await?;
+    let mut response = String::new();
+    socket.read_to_string(&mut response).await?;
+    Ok(response)
+}
+```
+
 Scenario 1: Successful Query
 
 The test configures the handler to return the contents of a fixture with a 200
 OK status.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
-let mock_response = load_fixture("pr_with_comments.json");
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(move |_req| {
-    Response::builder()
-       .status(StatusCode::OK)
-       .header("Content-Type", "application/json")
-       .body(Body::from(mock_response.clone()))
-       .unwrap()
-});
-
-//... run vk command with.env("GITHUB_GRAPHQL_URL", server.url())...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    200,
+    include_str!("../tests/fixtures/review_threads_multiple_files.json"),
+)]).expect("start successful response fixture");
+let response = request_fixture(&server).await.expect("read successful fixture");
+assert!(response.starts_with("HTTP/1.1 200 "), "expected success: {response}");
+assert_eq!(server.hits(), 1, "the example sends one query");
+server.shutdown().await;
 ```
 
 Scenario 2: GraphQL Error Response
@@ -442,42 +460,34 @@ placing the error details inside a JSON errors object. The mock server can
 simulate this perfectly.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
-let error_response = r#"{
-    "data": null,
-    "errors":
-    }]
-}"#;
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(move |_req| {
-    Response::builder()
-       .status(StatusCode::OK)
-       .header("Content-Type", "application/json")
-       .body(Body::from(error_response))
-       .unwrap()
-});
-
-//... run vk command and assert that stderr contains the GraphQL error message...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    200,
+    r#"{"data":null,"errors":[{"message":"Resource not accessible"}]}"#,
+)]).expect("start GraphQL error fixture");
+let response = request_fixture(&server).await.expect("read GraphQL error fixture");
+assert!(response.contains("Resource not accessible"), "expected GraphQL error: {response}");
+assert_eq!(server.hits(), 1, "the failed query must reach the fixture");
+server.shutdown().await;
 ```
 
-Scenario 3: Network Error
+Scenario 3: HTTP Service Refusal
 
-To test how vk handles network-level failures, the handler can be configured to
-return an HTTP error status code like 503 Service Unavailable.
+To test how `vk` handles a service refusing a request, configure an HTTP error
+status code such as 503 Service Unavailable. A broken connection requires the
+specialized raw-socket fixture described above.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(|_req| {
-    Response::builder()
-       .status(StatusCode::SERVICE_UNAVAILABLE)
-       .body(Body::from("The service is temporarily unavailable."))
-       .unwrap()
-});
-
-//... run vk command and assert that it fails with a network error message...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    503, r#"{"message":"The service is temporarily unavailable"}"#,
+)]).expect("start unavailable response fixture");
+let response = request_fixture(&server).await.expect("read unavailable fixture");
+assert!(response.starts_with("HTTP/1.1 503 "), "expected refusal: {response}");
+assert_eq!(server.hits(), 1, "one refused attempt must reach the fixture");
+server.shutdown().await;
 ```
 
 This level of programmatic control over the mock API's behaviour is what
@@ -627,12 +637,11 @@ that control colours, bolding, table layouts, and more.[^2]
 Attempting to validate this styled output with a traditional assertion like
 `assert_eq!` would be a maintenance nightmare. A developer would have to
 manually construct and hardcode strings containing cryptic escape sequences,
-like `\u{1b} A snapshot testing library like `insta\` works by capturing the
-*entire raw output* of a command on its first run and saving it to a dedicated
-file (a "snapshot"). On all subsequent runs, the new output is compared to this
-saved snapshot. If there is any difference, the test fails, and the library
-presents a "diff" that clearly highlights the changes.[^13] This allows the
-developer to:
+like `\u{1b}[1m` for bold text. A snapshot testing library like `insta` works by
+capturing the *entire raw output* of a command on its first run and saving it to
+a dedicated file (a "snapshot"). On subsequent runs, the new output is compared
+to this saved snapshot. If there is a difference, the test fails and the library
+presents a diff showing the changes.[^13] This allows the developer to:
 
 <!-- mdformat off -->
 
@@ -898,11 +907,11 @@ help ensure the long-term health of the test suite.
   and to diagnose failures.
 
 - **Refactor with Helper Functions:** Repetitive setup and teardown logic
-  should be extracted into helper functions. The `start_mock_server` function
-  is a prime example. This practice, often referred to as making code DRY
-  (Don't Repeat Yourself), keeps the body of the test functions focused on the
-  specific Arrange-Act-Assert logic for that scenario, making them shorter and
-  easier to read.[^21] These helpers can be placed in a shared
+  should be extracted into helper functions. The `ScriptedServer::start`
+  constructor is a concrete example. This practice, often referred to as making
+  code DRY (Don't Repeat Yourself), keeps the body of the test functions
+  focused on the specific Arrange-Act-Assert logic for that scenario, making
+  them shorter and easier to read.[^21] These helpers can be placed in a shared
 
   `tests/helpers.rs` module.
 

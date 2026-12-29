@@ -43,17 +43,18 @@ fn environment_variable(world: &RefCell<World>, name: &str, value: &str) {
 const HEAD: &str = "1111111111111111111111111111111111111111";
 
 #[given("GitHub reports a check that is pending and then succeeds")]
-fn github_reports_pending_then_success(world: &RefCell<World>) {
+fn github_reports_pending_then_success(world: &RefCell<World>) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    let github = world.github();
+    let github = world.github()?;
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    Ok(())
 }
 
 #[given("GitHub reports a failed check on the second page")]
-fn github_reports_failure_on_second_page(world: &RefCell<World>) {
+fn github_reports_failure_on_second_page(world: &RefCell<World>) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    let github = world.github();
+    let github = world.github()?;
     // The routine read and its verification each fetch both pages.
     for _ in 0..2 {
         github.enqueue_page(
@@ -63,35 +64,40 @@ fn github_reports_failure_on_second_page(world: &RefCell<World>) {
         );
         github.enqueue_checks(HEAD, &[("deploy-check", "COMPLETED", Some("FAILURE"))]);
     }
+    Ok(())
 }
 
 #[given("GitHub reports a passing check at head {head:string}")]
-fn github_reports_pass_at_head(world: &RefCell<World>, head: &str) {
+fn github_reports_pass_at_head(world: &RefCell<World>, head: &str) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
     world
-        .github()
+        .github()?
         .enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    Ok(())
 }
 
 #[given("GitHub reports a pending check and then a passing check at head {head:string}")]
-fn github_reports_push_while_running(world: &RefCell<World>, head: &str) {
+fn github_reports_push_while_running(world: &RefCell<World>, head: &str) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    let github = world.github();
+    let github = world.github()?;
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(head, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    Ok(())
 }
 
 #[given("GitHub reports a check that never finishes")]
-fn github_reports_endless_check(world: &RefCell<World>) {
+fn github_reports_endless_check(world: &RefCell<World>) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
     world
-        .github()
+        .github()?
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
+    Ok(())
 }
 
 #[given("the GitHub App is not installed on the repository")]
-fn app_is_not_installed(world: &RefCell<World>) {
-    world.borrow_mut().github().fail_installation_lookup(404);
+fn app_is_not_installed(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.fail_installation_lookup(404);
+    Ok(())
 }
 
 #[when("I run vk watch with {options:string}")]

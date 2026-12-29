@@ -57,11 +57,11 @@ impl Harness {
 }
 
 #[fixture]
-fn harness() -> Harness {
+fn harness() -> std::io::Result<Harness> {
     let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
+    let github = StubGitHub::start()?;
     github.configure(&sandbox);
-    Harness { sandbox, github }
+    Ok(Harness { sandbox, github })
 }
 
 /// Replace the wall-clock timestamp so that a document can be snapshotted.
@@ -77,7 +77,8 @@ fn without_timestamp(mut document: Value) -> String {
 }
 
 #[rstest]
-fn checks_that_pass_exit_zero_with_one_result_document(harness: Harness) {
+fn checks_that_pass_exit_zero_with_one_result_document(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -130,7 +131,8 @@ fn checks_that_pass_exit_zero_with_one_result_document(harness: Harness) {
 }
 
 #[rstest]
-fn a_failure_on_a_later_page_fails_the_verdict(harness: Harness) {
+fn a_failure_on_a_later_page_fails_the_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     for _ in 0..2 {
         harness.github.enqueue_page(
             HEAD,
@@ -172,10 +174,11 @@ fn a_failure_on_a_later_page_fails_the_verdict(harness: Harness) {
     &[]
 )]
 fn a_moved_head_is_superseded_even_when_it_passes(
-    harness: Harness,
+    harness: std::io::Result<Harness>,
     #[case] reads: &[(&str, &str, Option<&str>)],
     #[case] options: &[&str],
 ) {
+    let harness = harness.expect("initialize watch fixture");
     for (head, status, conclusion) in reads {
         harness
             .github
@@ -200,7 +203,8 @@ fn a_moved_head_is_superseded_even_when_it_passes(
 }
 
 #[rstest]
-fn a_personal_token_in_the_environment_is_never_sent(mut harness: Harness) {
+fn a_personal_token_in_the_environment_is_never_sent(harness: std::io::Result<Harness>) {
+    let mut harness = harness.expect("initialize watch fixture");
     harness.sandbox.set_env("GITHUB_TOKEN", PERSONAL_TOKEN);
     harness.sandbox.set_env("VK_GITHUB_TOKEN", PERSONAL_TOKEN);
     harness.github.fail_installation_lookup(404);
@@ -234,7 +238,8 @@ fn a_personal_token_in_the_environment_is_never_sent(mut harness: Harness) {
 }
 
 #[rstest]
-fn the_deadline_exits_with_the_last_observation(harness: Harness) {
+fn the_deadline_exits_with_the_last_observation(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -262,7 +267,8 @@ fn the_deadline_exits_with_the_last_observation(harness: Harness) {
 }
 
 #[rstest]
-fn the_human_transcript_goes_to_stdout(harness: Harness) {
+fn the_human_transcript_goes_to_stdout(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "QUEUED", None)]);
@@ -309,9 +315,10 @@ fn missing_host_configuration_is_a_usage_error() {
 
 #[cfg(unix)]
 #[rstest]
-fn an_interrupt_exits_with_130_and_one_diagnostic(harness: Harness) {
+fn an_interrupt_exits_with_130_and_one_diagnostic(harness: std::io::Result<Harness>) {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
+    let harness = harness.expect("initialize watch fixture");
 
     harness
         .github

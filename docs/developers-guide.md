@@ -137,6 +137,13 @@ lives in [`tests/support/git_fixture.rs`](../tests/support/git_fixture.rs);
 helpers own only fixture setup and observation. Domain assertions remain in the
 test that states the behaviour.
 
+The watch stand-in returns listener startup errors to its fallible fixtures and
+BDD setup steps. Its malformed request bodies produce HTTP 413 or 400 before
+GitHub dispatch. A malformed scripted response header produces HTTP 500 with a
+fixed diagnostic body, so the command observes the fixture failure. The private
+`invalid_scripted_reply` helper belongs to this watch adapter and is used only
+when constructing a scripted HTTP response.
+
 Tests must not change the process environment or working directory. Code that
 reads the environment takes an `ortho_config::EnvSource`: production passes
 `ProcessEnv`, and tests pass a `MapEnv` (see `resolve_github_token_in` in

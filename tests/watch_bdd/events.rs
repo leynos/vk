@@ -31,31 +31,34 @@ fn assert_request_count(
 }
 
 #[given("GitHub streams an event after the first checks read")]
-fn github_streams_an_event(world: &RefCell<World>) {
+fn github_streams_an_event(world: &RefCell<World>) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .stream_events(&[StreamStep::EventAfterReads(1)]);
+    Ok(())
 }
 
 #[given("GitHub reports a check that is pending twice and then succeeds")]
-fn github_reports_pending_twice_then_success(world: &RefCell<World>) {
+fn github_reports_pending_twice_then_success(world: &RefCell<World>) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    let github = world.github();
+    let github = world.github()?;
     // Running on two reads, so the watch is in its long pause when the
     // stream hangs up; only the loss can cause the third read.
     for _ in 0..2 {
         github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     }
     github.enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
+    Ok(())
 }
 
 #[given("GitHub streams an event after the first checks read and hangs up after the second")]
-fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) {
-    world.borrow_mut().github().stream_events(&[
+fn github_streams_an_event_and_hangs_up(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.stream_events(&[
         StreamStep::EventAfterReads(1),
         StreamStep::CloseAfterReads(2),
     ]);
+    Ok(())
 }
 
 #[then("the stream reports the transport became {transport:string} because {reason:string}")]
@@ -77,8 +80,9 @@ fn stream_reports_transport_change(world: &RefCell<World>, transport: &str, reas
 }
 
 #[given("GitHub answers the event stream request with a JSON document")]
-fn github_answers_stream_with_json(world: &RefCell<World>) {
-    world.borrow_mut().github().answer_streams_with_json();
+fn github_answers_stream_with_json(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.answer_streams_with_json();
+    Ok(())
 }
 
 #[then("GitHub received {count:usize} event stream request")]

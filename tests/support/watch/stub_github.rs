@@ -93,16 +93,14 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 impl StubGitHub {
     /// Start a stub on an unused loopback port.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics when the listener cannot be bound.
-    #[must_use]
-    pub fn start() -> Self {
+    /// Returns listener binding and address errors.
+    pub fn start() -> std::io::Result<Self> {
         let state = Arc::new(Mutex::new(State::default()));
         let shared = Arc::clone(&state);
-        let listener = ProcessListener::start(move |request| serve(request, Arc::clone(&shared)))
-            .expect("start watch stub");
-        Self { listener, state }
+        let listener = ProcessListener::start(move |request| serve(request, Arc::clone(&shared)))?;
+        Ok(Self { listener, state })
     }
 
     /// The origin to put in host configuration.
@@ -237,12 +235,14 @@ fn reply(recorded: &Recorded, state: &Mutex<State>) -> Reply {
         .header("content-type", "application/json")
         .header("connection", "close");
     for line in metering.lines() {
-        let (key, value) = line.split_once(':').expect("scripted header");
+        let Some((key, value)) = line.split_once(':') else {
+            return invalid_scripted_reply();
+        };
         builder = builder.header(key, value.trim());
     }
     builder
         .body(Full::new(Bytes::from(reply)).boxed_unsync())
-        .expect("scripted reply")
+        .unwrap_or_else(|_| invalid_scripted_reply())
 }
 
 /// Record `request` and choose its status and body.
@@ -346,4 +346,13 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
     state.quota.meter_graphql();
     // The last page repeats, so a test scripts only the states it cares about.
     state.pages.answer(&request.body)
+}
+
+/// Make malformed fixture setup visible to the command as a server failure.
+fn invalid_scripted_reply() -> Reply {
+    let mut response = Response::new(
+        Full::new(Bytes::from_static(b"invalid scripted response headers")).boxed_unsync(),
+    );
+    *response.status_mut() = hyper::StatusCode::INTERNAL_SERVER_ERROR;
+    response
 }

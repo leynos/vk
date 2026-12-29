@@ -10,46 +10,55 @@ use super::watch_support::field;
 use super::{HEAD, world};
 
 #[given("the base branch requires the check {context:string} by a ruleset")]
-fn branch_requires_by_ruleset(world: &RefCell<World>, context: &str) {
+fn branch_requires_by_ruleset(world: &RefCell<World>, context: &str) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .with_policy(|policy| policy.require_by_ruleset(context));
+    Ok(())
 }
 
 #[given("the base branch requires the check {context:string} by branch protection")]
-fn branch_requires_by_protection(world: &RefCell<World>, context: &str) {
+fn branch_requires_by_protection(world: &RefCell<World>, context: &str) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .with_policy(|policy| policy.require_by_protection(context));
+    Ok(())
 }
 
 #[given("the GitHub App may not read branch protection")]
-fn app_may_not_read_protection(world: &RefCell<World>) {
+fn app_may_not_read_protection(world: &RefCell<World>) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .with_policy(PolicyScript::withhold_administration);
+    Ok(())
 }
 
 #[given("GitHub refuses to show branch protection")]
-fn github_refuses_protection(world: &RefCell<World>) {
+fn github_refuses_protection(world: &RefCell<World>) -> std::io::Result<()> {
     world
         .borrow_mut()
-        .github()
+        .github()?
         .with_policy(PolicyScript::refuse_protection);
+    Ok(())
 }
 
 #[given("GitHub reports that {passed:string} passed and {failed:string} failed")]
-fn github_reports_a_pass_and_a_failure(world: &RefCell<World>, passed: &str, failed: &str) {
-    world.borrow_mut().github().enqueue_checks(
+fn github_reports_a_pass_and_a_failure(
+    world: &RefCell<World>,
+    passed: &str,
+    failed: &str,
+) -> std::io::Result<()> {
+    world.borrow_mut().github()?.enqueue_checks(
         HEAD,
         &[
             (passed, "COMPLETED", Some("SUCCESS")),
             (failed, "COMPLETED", Some("FAILURE")),
         ],
     );
+    Ok(())
 }
 
 #[then("the result selects {selection:string} checks")]

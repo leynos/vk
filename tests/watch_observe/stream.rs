@@ -41,7 +41,8 @@ fn without_timestamps(records: &[Value]) -> String {
 }
 
 #[rstest]
-fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
+fn a_stream_reports_progress_and_ends_with_the_result(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -77,7 +78,8 @@ fn a_stream_reports_progress_and_ends_with_the_result(harness: Harness) {
 }
 
 #[rstest]
-fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness) {
+fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -99,7 +101,8 @@ fn a_stream_without_a_verdict_ends_with_a_diagnostic_on_stderr(harness: Harness)
 }
 
 #[rstest]
-fn stream_requires_json(harness: Harness) {
+fn stream_requires_json(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     let run = harness.watch(&["--stream"]);
 
     assert_eq!(run.code, 2, "--stream alone is a usage error: {run:?}");

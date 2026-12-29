@@ -11,17 +11,18 @@ use super::{HEAD, Harness, OTHER as PUSHED};
 /// A stub whose pull request is pushed to while its first check runs, and
 /// whose new head then passes.
 #[fixture]
-fn pushed_while_running() -> Harness {
+fn pushed_while_running() -> std::io::Result<Harness> {
     let sandbox = WatchSandbox::new();
-    let github = StubGitHub::start();
+    let github = StubGitHub::start()?;
     github.configure(&sandbox);
     github.enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     github.enqueue_checks(PUSHED, &[("build", "COMPLETED", Some("SUCCESS"))]);
-    Harness { sandbox, github }
+    Ok(Harness { sandbox, github })
 }
 
 #[rstest]
-fn a_push_ends_a_pinned_watch(pushed_while_running: Harness) {
+fn a_push_ends_a_pinned_watch(pushed_while_running: std::io::Result<Harness>) {
+    let pushed_while_running = pushed_while_running.expect("initialize watch fixture");
     let run = pushed_while_running.watch(&["--json", "--timeout", "30s"]);
 
     assert_eq!(run.code, 4, "a moved head is superseded: {run:?}");
@@ -35,7 +36,8 @@ fn a_push_ends_a_pinned_watch(pushed_while_running: Harness) {
 }
 
 #[rstest]
-fn a_push_is_followed_on_request(pushed_while_running: Harness) {
+fn a_push_is_followed_on_request(pushed_while_running: std::io::Result<Harness>) {
+    let pushed_while_running = pushed_while_running.expect("initialize watch fixture");
     let run = pushed_while_running.watch(&["--json", "--follow-head", "--timeout", "30s"]);
 
     assert_eq!(run.code, 0, "the new head passed: {run:?}");
@@ -62,7 +64,8 @@ fn a_push_is_followed_on_request(pushed_while_running: Harness) {
 }
 
 #[rstest]
-fn a_followed_push_is_announced_in_the_transcript(pushed_while_running: Harness) {
+fn a_followed_push_is_announced_in_the_transcript(pushed_while_running: std::io::Result<Harness>) {
+    let pushed_while_running = pushed_while_running.expect("initialize watch fixture");
     let run = pushed_while_running.watch(&["--follow-head", "--timeout", "30s"]);
 
     assert_eq!(run.code, 0, "the new head passed: {run:?}");
@@ -75,7 +78,8 @@ fn a_followed_push_is_announced_in_the_transcript(pushed_while_running: Harness)
 }
 
 #[rstest]
-fn following_and_expecting_a_head_conflict(pushed_while_running: Harness) {
+fn following_and_expecting_a_head_conflict(pushed_while_running: std::io::Result<Harness>) {
+    let pushed_while_running = pushed_while_running.expect("initialize watch fixture");
     let run = pushed_while_running.watch(&["--json", "--follow-head", "--expect-head", HEAD]);
 
     assert_eq!(
