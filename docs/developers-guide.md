@@ -136,8 +136,9 @@ to end set variables on the child with `Command::env`.
 
 CLI and configuration structures live in [src/cli_args.rs](../src/cli_args.rs).
 Global configuration loading lives in
-[src/config_loader.rs](../src/config_loader.rs), which preserves configuration
-discovery inputs before subcommand parsing.
+[src/config_loader.rs](../src/config_loader.rs), which receives
+`Cli::config_path` after clap parsing and rebuilds a joined `--config-path=`
+discovery argument. Literal arguments after `--` never become selectors.
 
 When adding a user-facing option:
 

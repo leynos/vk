@@ -332,17 +332,48 @@ fn environment_value_replaces_the_file_value_before_it_is_deserialized() {
 #[case::after(SelectorKind::AfterSubcommand)]
 fn cli_selector_supplies_global_values(#[case] selector: SelectorKind) {
     let stub = StubServer::start();
-    run_with_selected_file(
-        &stub,
-        Some((".vk.toml", "repo = 42\n")),
-        "repo = \"selected/repository\"\n",
-        selector,
+    let dir = tempfile::tempdir().expect("create isolated configuration directory");
+    let selected = dir.path().join("selected.toml");
+    capfs::write_file(&dir.path().join(".vk.toml"), "repo = 42\n").expect("write decoy");
+    capfs::write_file(
+        &selected,
+        "repo = \"selected/repository\"\ntranscript = \"selected-transcript.jsonl\"\n",
     )
-    .failure()
-    .stderr(predicate::str::contains("configuration error").not());
-    let requests = stub.requests();
+    .expect("write selected global settings");
+    let mut command = Command::cargo_bin("vk").expect("binary");
+    command
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", stub.url())
+        .current_dir(dir.path());
+    match selector {
+        SelectorKind::BeforeSubcommand | SelectorKind::Environment => {
+            command
+                .arg("--config-path")
+                .arg(&selected)
+                .args(["pr", "1"]);
+        }
+        SelectorKind::AfterSubcommand => {
+            command.args(["pr", "1", "--config-path"]).arg(&selected);
+        }
+    }
+    command
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("configuration error").not());
+    let capability = cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority())
+        .expect("open fixture directory");
+    let transcript = capability
+        .read_to_string("selected-transcript.jsonl")
+        .expect("selected global transcript setting must create output");
     assert!(
-        !requests.is_empty(),
-        "the CLI-selected file must replace the invalid global automatic value: {requests:?}"
+        transcript.contains("selected") && transcript.contains("repository"),
+        "selected global repository must reach the recorded request: {transcript}"
+    );
+    assert!(
+        !stub.requests().is_empty(),
+        "the configured repository must reach the API"
     );
 }
