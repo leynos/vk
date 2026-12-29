@@ -33,6 +33,12 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+When GitHub refuses a GraphQL read for a rate limit, `vk` reports whether the
+limit is primary, secondary or unspecified. It reports a valid `Retry-After`
+delay for any limit and uses the reset time only for a primary limit. Wait for
+that delay before repeating the command. `vk reply` stops after a rate-limited
+write and also reports its retry delay.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is

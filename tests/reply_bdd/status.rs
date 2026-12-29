@@ -141,3 +141,27 @@ fn rate_limit_headers_precede_a_stalled_body(#[case] case: &str) -> std::io::Res
     );
     Ok(())
 }
+
+#[rstest]
+#[case(Phase::Post, "429 primary")]
+#[case(Phase::Preflight, "403 invalid delay")]
+#[case(Phase::Post, "403 invalid delay")]
+fn primary_limit_keeps_reset_without_reposting(
+    #[case] phase: Phase,
+    #[case] signal: &str,
+) -> std::io::Result<()> {
+    let script = format!("{} status {signal}", phase.prefix());
+    let result = sandbox::run(&script, "issuecomment-4002", false)?;
+    assert_eq!(
+        result.record.routes,
+        phase.routes(false),
+        "no extra write after a refusal"
+    );
+    assert_eq!(result.code, 6, "an expired reset is still a refusal");
+    assert_eq!(
+        result.document.get("retry_after_seconds"),
+        Some(&json!(0)),
+        "a past primary reset gives a known zero delay"
+    );
+    Ok(())
+}
