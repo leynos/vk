@@ -99,7 +99,8 @@ fn collapse_excessive_newlines(input: String) -> String {
 ///
 /// For a review comment by `mona` with body `Hello`, calling
 /// `write_formattable(&mut buf, &MadSkin::default(), &comment)?` writes
-/// the banner `💬  mona wrote:` followed by `Hello` on the next line.
+/// a styled banner. After stripping ANSI codes, the first two lines are
+/// `💬  mona wrote:` and `Hello`.
 /// See `write_formattable_example` for the executable example.
 fn write_formattable<W: std::io::Write, T: Formattable>(
     mut out: W,

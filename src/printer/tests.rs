@@ -86,10 +86,10 @@ fn print_reviews_formats_authors_and_states() {
 }
 
 #[rstest]
-#[case(Some("bob"))]
-#[case(None)]
-fn write_review_formats_banner(#[case] login: Option<&str>) {
-    let state = login.map_or("APPROVED", |_| "CHANGES_REQUESTED");
+fn write_review_formats_banner(
+    #[values(Some("bob"), None)] login: Option<&str>,
+    #[values("APPROVED", "CHANGES_REQUESTED")] state: &str,
+) {
     let expected_login = login.unwrap_or("(unknown)");
     let review = PullRequestReview {
         body: "Nice".into(),
@@ -100,10 +100,13 @@ fn write_review_formats_banner(#[case] login: Option<&str>) {
     let mut buf = Vec::new();
     write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains(state));
-    // The review banner must carry the memo icon from `vk::icons`.
-    assert!(out.contains(ICON_REVIEW));
+    let plain = strip_ansi_codes(&out);
+    let banner = format!("{ICON_REVIEW}  {expected_login} {state}:");
+    assert_eq!(
+        plain.lines().next(),
+        Some(banner.as_str()),
+        "review banner must show the supplied state independently of the author"
+    );
 }
 
 #[test]
