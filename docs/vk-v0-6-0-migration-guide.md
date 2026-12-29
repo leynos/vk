@@ -66,11 +66,11 @@ without an App host file keep their previous identity selection. See
 ### Upgrade an existing GitHub App host
 
 Before upgrading a host with `watch-host.toml`, approve the App's additional
-`issues: read` and `contents: write` grants and approve them for its repository
-installation. `vk issue` and `vk resolve` report a withheld grant instead of
-falling back to a personal token. A holder of the App private key can mint a
-token with the contents write grant, so retain the host file and key
-permissions described under
+`pull_requests: read`, `issues: read`, and `contents: write` grants and approve
+them for its repository installation. `vk issue` and `vk resolve` report a
+withheld grant instead of falling back to a personal token. A holder of the App
+private key can mint a token with the contents write grant, so retain the host
+file and key permissions described under
 [Set up the GitHub App](users-guide.md#set-up-the-github-app) and review the
 [per-command grants](users-guide.md#github-app-permissions).
 

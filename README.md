@@ -60,7 +60,9 @@ The CLI provides three subcommands:
   `unstable-rest-resolve` feature).
 
 Default builds reject `vk resolve -m` and `--message` with exit code 2 before
-making any request. Use `vk reply` to post a reply, then run `vk resolve`.
+making any request. Use `vk reply` to post a reply, then run `vk resolve`. Under
+the GitHub App identity, any supplied `--message` value is refused before any
+request in every build.
 
 `vk` loads default values for subcommands from configuration files and
 environment variables. When these defaults omit the required `reference` field,

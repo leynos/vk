@@ -289,7 +289,11 @@ mod tests {
         let cause = decode_app_response::<serde_json::Value>(&body)
             .expect_err("GraphQL errors fail decoding");
 
-        assert_eq!(cause, AppRequestCause::GraphqlErrors(1));
+        assert_eq!(
+            cause,
+            AppRequestCause::GraphqlErrors(1),
+            "an unclassified error retains only its count"
+        );
         assert!(
             !cause.to_string().contains("ghs_echoed_token"),
             "the cause must not quote the echoed credential: {cause}"

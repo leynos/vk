@@ -80,5 +80,6 @@ lifecycle exclusion remain unchanged.
 `vk issue`, and `vk resolve` to optional GitHub App authentication. Because ADR
 004 rejects the App for the `vk reply` command, `vk resolve --message` is
 refused whenever the App identity is selected; on the personal path,
-`--message` keeps posting with the personal token. The REST reply helper is
+`--message` posts with the personal token only when `unstable-rest-resolve` is
+enabled. Without that feature, no reply is posted. The REST reply helper is
 never used with an App installation token.

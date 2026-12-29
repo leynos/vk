@@ -14,12 +14,6 @@ use tempfile::TempDir;
 /// A valid watch target used across the suites.
 pub const PR_URL: &str = "https://github.com/leynos/example/pull/7";
 
-/// Look up `key` in a JSON document, yielding `null` when it is absent.
-#[must_use]
-pub fn field<'a>(document: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
-    document.get(key).unwrap_or(&serde_json::Value::Null)
-}
-
 /// An isolated home directory and environment for one test.
 pub struct WatchSandbox {
     /// Temporary home; removed when the sandbox drops.
@@ -57,22 +51,6 @@ impl WatchRun {
             stdout: String::from_utf8(stdout).expect("stdout is UTF-8"),
             stderr: String::from_utf8(stderr).expect("stderr is UTF-8"),
         }
-    }
-
-    /// Parse stdout as exactly one JSON document followed by a newline.
-    ///
-    /// # Panics
-    ///
-    /// Panics when stdout is not one newline-terminated JSON document.
-    #[must_use]
-    pub fn stdout_document(&self) -> serde_json::Value {
-        assert_eq!(
-            self.stdout.matches('\n').count(),
-            1,
-            "stdout must hold exactly one line: {:?}",
-            self.stdout
-        );
-        serde_json::from_str(&self.stdout).expect("stdout must be one JSON document")
     }
 
     /// Parse stderr as exactly one JSON document followed by a newline.

@@ -40,7 +40,9 @@ Token precedence (highest to lowest):
 
 When `watch-host.toml` configures a GitHub App, `vk pr`, `vk issue`, and
 `vk resolve` use the App unless a non-empty `--github-token` is passed. Hosts
-without that file keep using this personal token.
+without the default host file keep using this personal token. If
+`VK_WATCH_HOST_CONFIG` selects a missing file, the command reports a
+configuration error.
 
 Once set, `vk` can run normally:
 

@@ -9,8 +9,9 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
-use super::stub_github::{Recorded, StreamStep};
-use super::watch_support::field;
+use super::stub_github::Recorded;
+use super::stub_github_watch_controls::StreamStep;
+use super::watch_assertions::field;
 use super::{HEAD, world};
 
 /// Check that exactly `expected` of the requests GitHub received satisfy

@@ -473,6 +473,14 @@ A request's `family` is `rest`, `graphql`, or `stream`, and its `outcome` is
 
 _Table 1: Watch metrics and their labels._
 
+Process-test roots select the stub extension modules they use from
+`tests/support/watch/stub_github_*.rs`. App response scripting, check pages,
+run pages, and watch controls compile only in their consuming test binaries.
+`watch_assertions.rs` similarly owns watch-only JSON assertion helpers. The
+shared stub owns server state and request handling. Extensions are private test
+adapters and expose no production interface. This keeps dead-code validation
+active without module-wide lint expectations.
+
 Process tests run the real binary against `tests/support/watch/stub_github.rs`,
 a loopback stand-in for the requests a watch makes. Unscripted, it answers as
 an account outside the Event Streams preview does; `stream_events` enrols it

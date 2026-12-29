@@ -8,7 +8,8 @@ use rstest::rstest;
 use serde_json::Value;
 
 use super::sandbox;
-use super::watch_support::{WatchSandbox, field};
+use super::watch_assertions::field;
+use super::watch_support::WatchSandbox;
 
 /// The context document the binary writes.
 fn context(sandbox: &WatchSandbox) -> Value {

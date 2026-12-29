@@ -85,7 +85,11 @@ async fn reads_retry_transient_transport_failure() {
         .await
         .expect("the second attempt succeeds");
 
-    assert_eq!(value, json!({ "viewer": { "login": "octo" } }));
+    assert_eq!(
+        value,
+        json!({ "viewer": { "login": "octo" } }),
+        "the retry decodes the viewer response"
+    );
     assert_eq!(
         runtime.http.sent().len(),
         2,

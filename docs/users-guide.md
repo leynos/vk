@@ -59,9 +59,11 @@ The same value can be supplied through `VK_REPO` or a configuration file:
 repo = "leynos/vk"
 ```
 
-An explicitly supplied repository value that fails validation is rejected as an
-invalid reference; `vk` does not fall back to `FETCH_HEAD` or `origin`. Only an
-absent default repository uses those Git sources.
+When a bare number or branch lookup uses an explicitly supplied repository
+value that fails validation, `vk` rejects it as an invalid reference without
+falling back to `FETCH_HEAD` or `origin`. Only an absent default repository
+uses those Git sources. A full GitHub URL names its own repository and does not
+read the default.
 
 Set `VK_CONFIG_PATH` or pass `--config-path` to choose a specific configuration
 file. The selected file supplies both global settings and each subcommand's
@@ -193,8 +195,8 @@ App reads retry transient transport failures and server errors for up to three
 attempts, each admitted through the shared request ledger. Mutations are sent
 once and never retried automatically. If a mutation response is lost,
 ambiguous, or carries no resolved-thread payload, `vk resolve` reports that the
-outcome is uncertain and tells you to check the review thread before running it
-again.
+outcome is uncertain and instructs the operator to check the review thread
+before running it again.
 
 To find the thread, the resolver queries the pull request's `reviewThreads`
 connection and scans the first 100 comments in each thread for the requested
@@ -551,10 +553,11 @@ refuses the token and the watch exits 3. Set `RUST_LOG=vk=debug` to see why a
 response could not be interpreted.
 
 Operators upgrading a host that already has `watch-host.toml` should approve
-the additional `issues: read` and `contents: write` grants on the App and its
-installation before upgrading `vk`; the next `vk issue` or `vk resolve` reports
-the withheld grant rather than falling back. Hosts without this file do not
-change identity. The file name stays `watch-host.toml` for compatibility.
+the additional `pull_requests: read`, `issues: read`, and `contents: write`
+grants on the App and its installation before upgrading `vk`; the next
+`vk issue` or `vk resolve` reports the withheld grant rather than falling back.
+Hosts without this file do not change identity. The file name stays
+`watch-host.toml` for compatibility.
 
 Use an absolute `XDG_CONFIG_HOME` for default discovery. If it is missing,
 empty or relative, VK uses an absolute `HOME` and its `.config` directory. With

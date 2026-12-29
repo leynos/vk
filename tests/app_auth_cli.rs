@@ -21,18 +21,14 @@ mod pagination;
 mod redaction;
 #[path = "app_auth_cli/repository.rs"]
 mod repository;
-#[expect(
-    dead_code,
-    reason = "shared watch test support; this suite uses a subset"
-)]
 #[path = "support/watch/stub_github.rs"]
 mod stub_github;
+#[path = "support/watch/stub_github_app.rs"]
+mod stub_github_app;
+#[path = "support/watch/stub_github_watch.rs"]
+mod stub_github_watch;
 #[path = "app_auth_cli/support.rs"]
 mod support;
-#[expect(
-    dead_code,
-    reason = "shared watch test support; this suite uses a subset"
-)]
 #[path = "support/watch/mod.rs"]
 mod watch_support;
 
@@ -332,7 +328,8 @@ fn transcript_and_output_never_contain_the_key_or_token() {
         !run.stderr.is_empty(),
         "debug logging is enabled for this credential check"
     );
-    let recorded = read_file(&transcript).expect("transcript is written");
+    let path = camino::Utf8Path::from_path(&transcript).expect("sandbox path is UTF-8");
+    let recorded = read_file(path).expect("transcript is written");
     assert_no_app_secrets(&harness, &recorded);
     assert!(
         !recorded.contains("reviewThreads") && !recorded.contains("\"request\""),

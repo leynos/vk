@@ -121,8 +121,11 @@ pub enum VkError {
     AppMutationUncertain(Box<dyn std::error::Error + Send + Sync>),
     /// `vk resolve --message` cannot post a reply as the GitHub App.
     #[error(
-        "vk resolve --message cannot post a reply as the GitHub App; omit --message or pass \
-         --github-token to use your personal token"
+        "{}",
+        concat!(
+            "vk resolve --message cannot post a reply as the GitHub App; omit --message or pass ",
+            "--github-token to use your personal token"
+        )
     )]
     AppReplyUnsupported,
 }

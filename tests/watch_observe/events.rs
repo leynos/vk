@@ -8,8 +8,8 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::stub_github::StreamStep;
-use super::watch_support::field;
+use super::stub_github_watch_controls::StreamStep;
+use super::watch_assertions::field;
 use super::{HEAD, Harness, harness};
 
 /// Path of the request that creates a subscription.

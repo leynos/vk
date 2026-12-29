@@ -11,10 +11,10 @@
 ///
 /// ```
 /// # use vk::repo_segment::is_valid_segment;
-/// assert!(is_valid_segment("leynos"));
-/// assert!(is_valid_segment("my.repo"));
-/// assert!(!is_valid_segment("repo?x"));
-/// assert!(!is_valid_segment(".."));
+/// assert!(is_valid_segment("leynos"), "ordinary owners are valid");
+/// assert!(is_valid_segment("my.repo"), "dots within names are valid");
+/// assert!(!is_valid_segment("repo?x"), "query delimiters are invalid");
+/// assert!(!is_valid_segment(".."), "parent directory segments are invalid");
 /// ```
 #[must_use]
 pub(crate) fn is_valid_segment(segment: &str) -> bool {

@@ -28,7 +28,9 @@ fn graphql_error_echoing_token_is_redacted_from_output_and_transcript() {
         run.stderr
     );
     assert_no_app_secrets(&harness, &run.stderr);
-    let recorded = read_file(&transcript).expect("transcript is written");
+    let recorded =
+        read_file(camino::Utf8Path::from_path(&transcript).expect("sandbox path is UTF-8"))
+            .expect("transcript is written");
     assert_no_app_secrets(&harness, &recorded);
     assert!(
         !recorded.contains("\"response\"") && !recorded.contains("\"request\""),

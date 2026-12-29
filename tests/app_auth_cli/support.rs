@@ -1,11 +1,11 @@
 //! Shared helpers for the App-authentication process tests.
 
+use camino::Utf8Path;
 use std::io;
-use std::path::Path;
 use std::process::Command as StdCommand;
 
 use cap_std::ambient_authority;
-use cap_std::fs::Dir;
+use cap_std::fs_utf8::Dir;
 use serde_json::{Value, json};
 
 use crate::stub_github::{STUB_TOKEN, StubGitHub};
@@ -81,17 +81,17 @@ pub(super) fn assert_no_app_secrets(harness: &Harness, text: &str) {
 }
 
 /// Read the file at `path` as UTF-8 text through its parent capability.
-pub(super) fn read_file(path: &Path) -> io::Result<String> {
+pub(super) fn read_file(path: &Utf8Path) -> io::Result<String> {
     let name = path.file_name().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{} does not name a file", path.display()),
+            format!("{path} does not name a file"),
         )
     })?;
     let parent = path
         .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .filter(|parent| !parent.as_str().is_empty())
+        .unwrap_or_else(|| Utf8Path::new("."));
     Dir::open_ambient_dir(parent, ambient_authority())?.read_to_string(name)
 }
 

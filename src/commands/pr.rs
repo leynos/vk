@@ -54,10 +54,13 @@ fn prepare_reference(
             context: resolve_branch_and_repo(default_repo, None)?,
             comment: None,
         }),
-        Some(input) if is_fragment_only(input) => Ok(PreparedReference::FromBranch {
-            context: resolve_branch_and_repo(default_repo, None)?,
-            comment: Some(parse_fragment_only(input)?),
-        }),
+        Some(input) if is_fragment_only(input) => {
+            let comment = parse_fragment_only(input)?;
+            Ok(PreparedReference::FromBranch {
+                context: resolve_branch_and_repo(default_repo, None)?,
+                comment: Some(comment),
+            })
+        }
         Some(input) => {
             let (repo, number, comment) = parse_pr_thread_reference(input, default_repo)?;
             Ok(PreparedReference::Resolved {

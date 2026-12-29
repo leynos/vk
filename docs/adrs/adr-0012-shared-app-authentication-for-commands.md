@@ -94,7 +94,8 @@ data it later reads.
 - Under the App identity, any supplied `vk resolve --message` value, including
   empty or whitespace-only text, is refused before any credential or request.
   The App adapter does not use the REST reply helper: on the non-App path,
-  `--message` continues to post with the personal token. The dedicated reply
+  `--message` posts with the personal token only when `unstable-rest-resolve`
+  is enabled. Without that feature, no reply is posted. The dedicated reply
   identity in ADR 004 belongs to `vk reply`.
 - App GraphQL reads retry transient transport failures and server errors for at
   most three attempts, with a fresh ledger admission for each attempt.

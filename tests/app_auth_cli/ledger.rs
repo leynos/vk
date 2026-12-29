@@ -19,7 +19,8 @@ fn ledger_remaining(harness: &Harness) -> (String, Option<Value>) {
         .sandbox
         .home()
         .join(".local/state/vk/watch-ledger.json");
-    let text = read_file(&path).expect("shared ledger exists");
+    let text = read_file(camino::Utf8Path::from_path(&path).expect("sandbox path is UTF-8"))
+        .expect("shared ledger exists");
     let ledger: Value = serde_json::from_str(&text).expect("ledger is JSON");
     let authority = harness
         .github
