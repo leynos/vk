@@ -368,10 +368,30 @@ fn cli_selector_supplies_global_values(#[case] selector: SelectorKind) {
     let transcript = capability
         .read_to_string("selected-transcript.jsonl")
         .expect("selected global transcript setting must create output");
+    let exchanges: Vec<serde_json::Value> = transcript
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid transcript exchange"))
+        .collect();
     assert!(
-        transcript.contains("selected") && transcript.contains("repository"),
-        "selected global repository must reach the recorded request: {transcript}"
+        !exchanges.is_empty(),
+        "the configured transcript must record an exchange"
     );
+    for exchange in exchanges {
+        assert_eq!(
+            exchange
+                .pointer("/request/variables/owner")
+                .and_then(serde_json::Value::as_str),
+            Some("selected"),
+            "the configured owner must be sent: {exchange}"
+        );
+        assert_eq!(
+            exchange
+                .pointer("/request/variables/name")
+                .and_then(serde_json::Value::as_str),
+            Some("repository"),
+            "the configured repository name must be sent: {exchange}"
+        );
+    }
     assert!(
         !stub.requests().is_empty(),
         "the configured repository must reach the API"
