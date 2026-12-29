@@ -83,6 +83,25 @@ If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set
 `RUST_LOG=warn` to see the warning.
 
+## 1. Update scripts that select a discussion
+
+Scripts running `vk pr URL#discussion_r<ID>` must handle status 3 when the
+comment is missing, including a pull request with no threads. These cases
+previously exited with status 0. A matching outdated thread hidden by default
+still exits with status 0 and prints a hint to use `-o` / `--show-outdated`. See
+[Focus on one discussion](users-guide.md#focus-on-one-discussion).
+
+| Affected caller                            | Migration impact                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------ |
+| Scripts selecting a discussion             | Handle status 3 for missing comments instead of assuming status 0. |
+| Callers selecting a hidden outdated thread | Use `-o` / `--show-outdated` to display the matching thread.       |
+
+Migration checklist for discussion callers follows.
+
+- Update missing-comment handling to accept status 3.
+- Check the no-threads case as well as a stale discussion identifier.
+- Use `--show-outdated` when hidden historical discussions should be displayed.
+
 ## Verification
 
 Run the repository gates after upgrading:

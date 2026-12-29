@@ -4,7 +4,9 @@ use super::handle_banner;
 use super::is_utf8_locale;
 use super::locale_is_utf8;
 use ortho_config::MapEnv;
+use proptest::prelude::*;
 use rstest::rstest;
+use std::io::{self, Write};
 
 /// Build an environment holding only the locale variables that are set.
 fn locale_env(lc_all: Option<&str>, lc_ctype: Option<&str>, lang: Option<&str>) -> MapEnv {
@@ -302,4 +304,120 @@ fn failed_outdated_hint_reports_output_failure() {
         matches!(failure, crate::VkError::Io(ref source) if source.kind() == std::io::ErrorKind::WriteZero),
         "preserve the failed hint write: {failure:?}"
     );
+}
+
+struct BrokenPipeWriter;
+
+impl Write for BrokenPipeWriter {
+    fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct FlushFailureWriter;
+
+impl Write for FlushFailureWriter {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+    }
+}
+
+#[test]
+fn outdated_hint_ignores_broken_pipe_from_write() {
+    let result = super::handle_empty_threads(BrokenPipeWriter, &[], Some(7));
+    assert!(
+        result.is_ok(),
+        "a closed output pipe is a successful exit: {result:?}"
+    );
+}
+
+#[test]
+fn outdated_hint_preserves_flush_failure() {
+    let failure = super::handle_empty_threads(FlushFailureWriter, &[], Some(7))
+        .expect_err("a flush error must be returned");
+    assert!(
+        matches!(failure, crate::VkError::Io(ref source) if source.kind() == io::ErrorKind::PermissionDenied),
+        "the flush error kind must be preserved: {failure:?}"
+    );
+}
+
+fn thread_with_comment(
+    comment_id: u64,
+    is_outdated: bool,
+    is_resolved: bool,
+) -> crate::ReviewThread {
+    crate::ReviewThread {
+        is_outdated,
+        is_resolved,
+        comments: crate::review_threads::CommentConnection {
+            nodes: vec![crate::review_threads::ReviewComment {
+                url: format!("https://github.com/o/r/pull/1#discussion_r{comment_id}"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+proptest! {
+    #[test]
+    fn discussion_selection_matches_comment_presence_and_visibility(
+        comments in prop::collection::vec((1u64..=12, any::<bool>(), any::<bool>()), 0..12),
+        comment_id in 1u64..=14,
+        show_outdated in any::<bool>(),
+    ) {
+        let has_comment = comments.iter().any(|(id, _, _)| *id == comment_id);
+        let expected_status = comments.iter().find(|(id, _, _)| *id == comment_id)
+            .map(|(_, outdated, resolved)| (*outdated, *resolved));
+        let threads = comments.into_iter().map(|(id, outdated, resolved)| {
+            thread_with_comment(id, outdated, resolved)
+        }).collect();
+        let result = super::select_discussion(threads, comment_id, show_outdated);
+
+        prop_assert_eq!(
+            matches!(&result, Err(crate::VkError::CommentNotFound { comment_id: missing }) if *missing == comment_id),
+            !has_comment,
+            "missing is equivalent to no thread containing {}: {:?}", comment_id, result
+        );
+        match result {
+            Err(error) => prop_assert!(
+                !has_comment && matches!(error, crate::VkError::CommentNotFound { .. }),
+                "only absent comments produce a not-found error: {error:?}"
+            ),
+            Ok(Some(thread)) => {
+                prop_assert!(has_comment, "a returned thread contains comment {comment_id}");
+                prop_assert!(
+                    show_outdated || !thread.is_outdated,
+                    "hidden outdated threads are not returned: {thread:?}"
+                );
+                prop_assert_eq!(
+                    thread.comments.nodes.first().map(|comment| comment.url.ends_with(&format!("#discussion_r{comment_id}"))),
+                    Some(true),
+                    "the returned thread is the matching discussion"
+                );
+                prop_assert_eq!(
+                    (thread.is_outdated, thread.is_resolved),
+                    expected_status.expect("present matching discussion has status"),
+                    "the returned thread preserves its generated status flags"
+                );
+            }
+            Ok(None) => {
+                prop_assert!(!show_outdated, "showing outdated discussions cannot hide a match");
+                prop_assert_eq!(
+                    expected_status.map(|(outdated, _)| outdated),
+                    Some(true),
+                    "a hidden result requires a present outdated matching thread"
+                );
+            }
+        }
+    }
 }

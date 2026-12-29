@@ -148,7 +148,8 @@ displays the discussion.
 
 **Migration for scripts.** A missing discussion now exits with status 3,
 including when the pull request has no threads. Previously it exited with
-status 0. Scripts can use status 3 to detect a stale or incorrect link.
+status 0. Scripts can use status 3 to detect a stale or incorrect link. See the
+[migration task for discussion scripts](vk-v0-6-0-migration-guide.md#1-update-scripts-that-select-a-discussion).
 
 ## Resolve a review thread
 
