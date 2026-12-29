@@ -556,8 +556,9 @@ Operators upgrading a host that already has `watch-host.toml` should approve
 the additional `pull_requests: read`, `issues: read`, and `contents: write`
 grants on the App and its installation before upgrading `vk`; the next
 `vk issue` or `vk resolve` reports the withheld grant rather than falling back.
-Hosts without this file do not change identity. The file name stays
-`watch-host.toml` for compatibility.
+With no `VK_WATCH_HOST_CONFIG` override, hosts without the default file keep
+their previous identity selection. The file name stays `watch-host.toml` for
+compatibility.
 
 Use an absolute `XDG_CONFIG_HOME` for default discovery. If it is missing,
 empty or relative, VK uses an absolute `HOME` and its `.config` directory. With
@@ -595,10 +596,11 @@ These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
 or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
 `VK_WATCH_HOST_CONFIG` names an alternative file, so whoever sets the
-environment chooses the key: set it only where they are trusted to. If that
-variable names a path with no file, `vk pr`, `vk issue`, and `vk resolve`
-report a GitHub App configuration error instead of falling back to a personal
-token.
+environment chooses the key, so set it only where they are trusted to. Without
+a non-empty `--github-token` override, a path naming no file makes `vk pr`,
+`vk issue`, and `vk resolve` report a GitHub App configuration error. They do
+not fall back to a personal token. A non-empty CLI token selects personal
+authentication before host-file loading and bypasses that error.
 
 #### GitHub App permissions
 

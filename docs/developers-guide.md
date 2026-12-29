@@ -313,10 +313,11 @@ Table: Ownership within `src/github_app/`.
 | `telemetry`           | Request and budget metrics shared by every App-authenticated command.                         |
 
 `src/commands/auth.rs` selects between the App and the existing personal-token
-path. An explicit non-empty `--github-token` keeps the personal path; otherwise
-a configured host selects the App and a missing default host file keeps the
-previous personal behaviour. A path named by `VK_WATCH_HOST_CONFIG` that is
-missing or invalid is reported, and App failures never fall back. The App
+path. An explicit non-empty `--github-token` selects personal authentication
+before host-file loading. Otherwise, a configured host selects the App. With no
+`VK_WATCH_HOST_CONFIG` override, an absent default file keeps the previous
+personal behaviour. Without the CLI token override, a missing or invalid
+explicit host path is reported, and App failures never fall back. The App
 adapter keeps the installation token inside the metered client and never routes
 it through the personal client's environment-selected endpoint or the REST
 reply helper.

@@ -59,8 +59,10 @@ installation, and never reads the personal token; see
 [Describe the commands to an agent](users-guide.md#describe-the-commands-to-an-agent).
 On a host with `watch-host.toml`, `vk pr`, `vk issue`, and `vk resolve` now
 use the same GitHub App identity instead of a configured personal token. An
-explicit `--github-token` selects the personal token for one invocation. Hosts
-without an App host file keep their previous identity selection. See
+explicit non-empty `--github-token` selects the personal token for one
+invocation and bypasses host-file loading. With no `VK_WATCH_HOST_CONFIG`
+override, hosts without the default file keep their previous identity
+selection. See
 [Authenticate with GitHub](users-guide.md#authenticate-with-github).
 
 ### Upgrade an existing GitHub App host
@@ -79,10 +81,12 @@ value is empty or whitespace-only. Omit `--message` to resolve without posting
 a reply, or pass `--github-token` to use the personal-token reply path. See
 [Resolve a review thread](users-guide.md#resolve-a-review-thread).
 
-If `VK_WATCH_HOST_CONFIG` names a missing file, `vk pr`, `vk issue`, and
-`vk resolve` now report a GitHub App configuration error rather than falling
-back to a personal token. Unset the variable to use normal host-file discovery,
-or point it at an existing trusted file; see
+Without a non-empty `--github-token` override, a missing file selected by
+`VK_WATCH_HOST_CONFIG` makes `vk pr`, `vk issue`, and `vk resolve` report a
+GitHub App configuration error. They do not fall back to a personal token. An
+explicit non-empty CLI token selects personal authentication before host-file
+loading. Unset the variable to use normal host-file discovery, or point it at
+an existing trusted file. See
 [Set up the GitHub App](users-guide.md#set-up-the-github-app).
 
 ### New experimental reply command
