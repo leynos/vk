@@ -89,10 +89,12 @@ marked "to be confirmed".
 
 The public command enumeration contains `pr`, `issue`, `resolve`, `watch`, and
 `context`. A failed command prints `Error: <message>` to standard error and
-exits with 2 for a missing token, 3 for a review comment that cannot be found,
-and 1 otherwise; `watch` uses its own classes, listed under §4. `watch` and
-`context` emit machine-readable output, and `context` describes the whole
-command tree as JSON. There is no `reply` command.[^2]
+exits with 2 for a missing token or an unsupported `resolve --message` in a
+default build, 3 for a review comment that cannot be found, and 1 otherwise;
+`watch` uses its own classes, listed under §4. `watch` and `context` emit
+machine-readable output, and `context` describes the whole command tree as
+JSON. The separate experimental `reply` command is documented in
+[the users’ guide](users-guide.md#reply-to-a-comment-experimental).[^2]
 
 References are parsed in `src/ref_parser/`. A URL must have the host
 `github.com` and a path of `owner/repo/<segment>/<number>`, with `pull` or
@@ -112,8 +114,10 @@ injected `ortho_config::EnvSource`.
 
 `vk resolve <REF> --message <TEXT>` posts a reply only when the binary is built
 with the `unstable-rest-resolve` feature, which is not a default feature.
-Without it the message is accepted and discarded. With it, the command:
+Without it the command rejects `--message` with exit code 2 before making any
+request and directs the user to `vk reply`. With it, the command:
 
+- builds the GraphQL client and transcript writer, then looks up the thread;
 - trims the message and skips the request when nothing remains;
 - sends `POST /repos/{owner}/{repo}/pulls/{number}/comments/{id}/replies`
   through octocrab's raw route, using the identifier from the fragment as given
@@ -121,7 +125,12 @@ Without it the message is accepted and discarded. With it, the command:
 - treats a 404 as a warning and continues to resolve the thread, and treats
   any other non-success status or a timeout as fatal;
 - neither retries nor reads the reply back, and reports no URL;
-- then resolves the thread through GraphQL.
+- then resolves the thread through GraphQL. If that resolution fails after a
+  successful reply, the error reports the posted reply and advises checking the
+  thread before retrying without `--message`.
+
+Default builds reject unsupported `resolve --message` and defer retirement of
+the `unstable-rest-resolve` feature until a separate decision.
 
 The existing command posts as the caller and passes the referenced comment ID
 directly. GitHub documents the thread root as the reply target.[^3] The

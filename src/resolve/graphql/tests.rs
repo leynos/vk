@@ -251,3 +251,101 @@ async fn reports_truncated_thread_comments_before_comment_not_found() {
         matches!(error, VkError::BadResponse(message) if message.contains("first 100 comments"))
     );
 }
+
+/// Model absent nodes independently of connection pagination metadata.
+fn absent_nodes_page(cursor: Option<&str>, has_next: bool) -> ThreadPage {
+    let mut result = page(vec![], cursor, has_next);
+    result
+        .repository
+        .as_mut()
+        .expect("repository")
+        .pull_request
+        .as_mut()
+        .expect("pull request")
+        .review_threads
+        .nodes = None;
+    result
+}
+
+#[rstest]
+#[case::later_match(true)]
+#[case::all_absent(false)]
+#[tokio::test]
+async fn absent_nodes_preserve_pagination(#[case] later_match: bool) {
+    let mut mock = MockReviewCommentsFetcher::new();
+    let mut sequence = Sequence::new();
+    mock.expect_fetch_review_comments()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(|query| {
+            assert_eq!(query.after, None, "first page must have no cursor");
+            Ok(absent_nodes_page(Some("next"), true))
+        });
+    mock.expect_fetch_review_comments()
+        .times(1)
+        .in_sequence(&mut sequence)
+        .returning(move |query| {
+            assert_eq!(
+                query.after.as_deref(),
+                Some("next"),
+                "continue after absent nodes"
+            );
+            Ok(if later_match {
+                page(vec![42], None, false)
+            } else {
+                absent_nodes_page(None, false)
+            })
+        });
+    let repo = RepoInfo {
+        owner: "o".into(),
+        name: "r".into(),
+    };
+    let result = get_thread_id(
+        &mock,
+        CommentRef {
+            repo: &repo,
+            pull_number: 1,
+            comment_id: 42,
+        },
+    )
+    .await;
+    if later_match {
+        assert_eq!(
+            result.expect("later thread"),
+            "thread-42",
+            "later page must supply the thread"
+        );
+    } else {
+        assert!(
+            matches!(result, Err(VkError::CommentNotFound { comment_id: 42 })),
+            "all absent pages must report the missing comment"
+        );
+    }
+}
+
+#[tokio::test]
+async fn null_resolution_payload_is_rejected() {
+    use std::convert::Infallible;
+    use third_wheel::hyper::{
+        Body, Response, Server,
+        service::{make_service_fn, service_fn},
+    };
+    let service = make_service_fn(|_| async {
+        Ok::<_, Infallible>(service_fn(|_| async {
+            Ok::<_, Infallible>(Response::new(Body::from(
+                r#"{"data":{"resolveReviewThread":null}}"#,
+            )))
+        }))
+    });
+    let server = Server::bind(&"127.0.0.1:0".parse().expect("loopback address")).serve(service);
+    let endpoint = format!("http://{}", server.local_addr());
+    let task = tokio::spawn(server);
+    let client = GraphQLClient::with_endpoint("token", endpoint, None).expect("client");
+    let result = resolve_thread(&client, "thread-42").await;
+    task.abort();
+    let _ = task.await;
+    assert!(
+        matches!(result, Err(VkError::BadResponse(message)) if message.as_ref() == "missing resolveReviewThread"),
+        "null mutation payload must not report successful resolution"
+    );
+}

@@ -216,8 +216,11 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
 
+    #[rstest::rstest]
+    #[case("")]
+    #[case("   ")]
     #[tokio::test]
-    async fn skips_whitespace_reply_without_request() {
+    async fn skips_whitespace_reply_without_request(#[case] body: &str) {
         let rest = RestClient::new(
             "token",
             Some("https://example.test"),
@@ -234,9 +237,36 @@ mod tests {
             pull_number: 1,
             comment_id: 42,
         };
-        post_reply(&rest, reference, "   ")
+        let posted = post_reply(&rest, reference, body)
             .await
             .expect("skip whitespace reply");
-        assert_eq!(rest.request_count.load(Ordering::SeqCst), 0);
+        assert!(!posted, "empty replies must not be reported as posted");
+        assert_eq!(
+            rest.request_count.load(Ordering::SeqCst),
+            0,
+            "empty replies must send no request"
+        );
+    }
+    #[rstest::rstest]
+    #[case(StatusCode::NOT_FOUND, false)]
+    #[case(StatusCode::OK, true)]
+    #[case(StatusCode::CREATED, true)]
+    #[case(StatusCode::NO_CONTENT, true)]
+    fn response_reports_acknowledgement(#[case] status: StatusCode, #[case] expected: bool) {
+        let repo = RepoInfo {
+            owner: "o".into(),
+            name: "r".into(),
+        };
+        let reference = CommentRef {
+            repo: &repo,
+            pull_number: 1,
+            comment_id: 42,
+        };
+        let posted = handle_reply_response(status, Instant::now(), reference, "/replies")
+            .expect("nonfatal reply status");
+        assert_eq!(
+            posted, expected,
+            "acknowledgement must reflect HTTP {status}"
+        );
     }
 }

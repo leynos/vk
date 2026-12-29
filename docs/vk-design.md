@@ -53,10 +53,12 @@ identity and explicit token-pool selection.
   from the printed threads.
 
 - **Resolve threads**: `vk resolve <comment-ref>` resolves the thread via the
-  `resolveReviewThread` GraphQL mutation. When compiled with the
-  `unstable-rest-resolve` feature and a reply message is supplied (`-m`), it
-  posts a reply via the REST API before resolving. The REST reply is served
-  through [octocrab](https://docs.rs/octocrab) (see
+  `resolveReviewThread` GraphQL mutation. Default builds reject `-m` and
+  `--message` with exit code 2 before making any request and direct users to
+  `vk reply`. When compiled with the `unstable-rest-resolve` feature and a
+  reply message is supplied (`-m`), it looks up the thread before posting a
+  reply via the REST API and resolving. The REST reply is served through
+  [octocrab](https://docs.rs/octocrab) (see
   [ADR 001](adrs/adr-0001-github-api-client-modernisation.md)), pinning
   `x-github-api-version: 2022-11-28`; status handling stays in `vk` via
   octocrab's raw request route. If the REST reply fails the command aborts
@@ -88,7 +90,9 @@ identity and explicit token-pool selection.
   truncated; a transport failure, including a response-body read failure after
   headers arrive, produces no entry for that attempt. A transcript that cannot
   be opened emits a `WARN` event, visible when `RUST_LOG` enables warnings, and
-  resolution continues without recording.
+  resolution continues without recording. If a reply was acknowledged but
+  resolution fails, the error reports the posted reply and advises checking the
+  thread before retrying without `--message` to avoid posting it again.
 
 - **Configurable timeouts**: `--http-timeout` and `--connect-timeout`
   override the default 10 s request and 5 s connection limits for REST replies.

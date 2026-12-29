@@ -1,4 +1,9 @@
-//! A failed mutation must distinguish a posted reply from a missing reply target.
+//! Exercise parameterised failures after a REST reply attempt in `vk resolve`.
+//!
+//! Cover posted, missing and null-payload outcomes through the parent
+//! `tests/resolve.rs` harness, reusing its `ScriptReplies` and `run_script`.
+//! Check reporting after mutation failure, with a non-zero exit and exactly one
+//! reply request. Report a posted reply only when the server returns CREATED.
 
 use hyper::StatusCode;
 use rstest::rstest;

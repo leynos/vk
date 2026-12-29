@@ -452,6 +452,20 @@ Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx
 status to `VkError::RequestContext` with the route and status.
 
+`post_reply` and `handle_reply_response` return `Ok(true)` only when the server
+acknowledges the reply with a successful status. An empty or whitespace-only
+body skips the request and returns `Ok(false)`. A 404 also returns `Ok(false)`
+so resolution can continue without claiming that a reply was posted. When a
+reply succeeds but `resolve_thread` fails, `resolve_comment` returns a partial-
+success error that says the reply was posted and advises checking the thread
+before retrying without `--message`.
+
+`resolve_comment` builds the GraphQL client and its optional transcript writer,
+looks up the thread, posts an optional REST reply when the
+`unstable-rest-resolve` feature is enabled, then resolves the thread through
+GraphQL. Without that feature, supplying `--message` returns
+`VkError::ReplyUnavailable` with exit code 2 before any request.
+
 The REST reply boundary emits bounded metrics through the `metrics` crate. The
 `vk.resolve.rest_reply.requests.total` counter and
 `vk.resolve.rest_reply.duration.seconds` histogram use the fixed `outcome`,
