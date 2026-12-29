@@ -923,7 +923,7 @@ lookup into lifecycle policy. The target read returns a parsed server time with
 the comment. `Listing::All` supports explicit tracking checks, while
 `Listing::Recent` requires that date to reconcile an uncertain write. Do not
 infer a missing date from local time. The API adapter counts requests for
-presentation. The service compares failure categories, and `entry::diagnostic`
+presentation. The service compares failure categories, and `entry::exit_code`
 alone assigns process exits.
 
 Only the runtime adapter and test fakes implement `service::Stages`. The
@@ -941,7 +941,7 @@ invocation. Represent failures, remote write state and recovery results with
 the typed `FailureClass`, `WriteState` and `Reconciliation` enums in
 `src/reply/outcome.rs`. Attach `RecoveryContext` once when the command
 completes. Produce string labels only at diagnostic and telemetry boundaries;
-let `entry::diagnostic` own the exhaustive exit-code match. Translate REST
+let `entry::exit_code` own the exhaustive exit-code match. Translate REST
 account types, the bot login suffix and deleted authors in `api/parse.rs`; pass
 author facts and the normalized mention name to `core.rs`. The former REST
 adapter-local `author_kind` function and its test-only re-export were removed.
