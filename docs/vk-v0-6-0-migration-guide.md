@@ -83,6 +83,19 @@ If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set
 `RUST_LOG=warn` to see the warning.
 
+## Check redirected output
+
+Scripts that redirect `vk pr` or `vk issue` should check the exit status before
+using the output. A failed write or flush to standard output now exits with
+status 1 instead of 0. Standard error shows `Error: io error: <detail>`, where
+the operating system supplies the detail. Discard partial output, check the
+destination permissions and available space, then retry. A closed pipe still
+ends quietly with status 0.
+
+For example, `vk pr not-a-ref` now leaves standard output empty and reports
+`Error: invalid reference` on standard error. Scripts that expect an opening
+banner should handle reference errors before parsing the output.
+
 ## Verification
 
 Run the repository gates after upgrading:

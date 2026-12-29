@@ -69,6 +69,7 @@ mod tests {
 
     struct Probe {
         calls: usize,
+        last_flush: Option<usize>,
         fail_at: usize,
         kind: ErrorKind,
     }
@@ -91,6 +92,7 @@ mod tests {
         }
 
         fn flush(&mut self) -> io::Result<()> {
+            self.last_flush = Some(self.calls + 1);
             self.record()
         }
     }
@@ -98,11 +100,17 @@ mod tests {
     fn assert_failures(kind: ErrorKind, render: impl Fn(&mut Probe) -> io::Result<()>) {
         let mut probe = Probe {
             calls: 0,
+            last_flush: None,
             fail_at: 0,
             kind,
         };
         render(&mut probe).expect("baseline rendering must succeed");
-        assert!(probe.calls > 1, "exercise both content and flush");
+        assert!(probe.calls > 1, "render content before flushing");
+        assert_eq!(
+            probe.last_flush,
+            Some(probe.calls),
+            "each renderer must flush after its final write"
+        );
         for index in 1..=probe.calls {
             probe.calls = 0;
             probe.fail_at = index;

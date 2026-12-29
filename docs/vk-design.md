@@ -151,11 +151,12 @@ avoiding unnecessary requests. After fetching the data, `write_pr` emits the
 `code review` banner, summary and reviews. It emits the `review comments`
 banner only when there are threads to render with `write_thread`. The final
 banner reads `end of code review`. Each writer stops at the first error. Both
-`pr` and `issue` flush before returning success. The shared `finish_output`
-boundary treats a broken pipe as successful termination and propagates other
-write and flush failures as `VkError::Io`. Review threads missing the GraphQL
-`isOutdated` field are treated as current (client-side default) to preserve
-legacy fixture compatibility.
+`pr` and `issue` flush after completing output. An earlier write failure skips
+the flush. The shared `finish_output` boundary treats a broken pipe as
+successful termination and propagates other write and flush failures as
+`VkError::Io`. Review threads missing the GraphQL `isOutdated` field are
+treated as current (client-side default) to preserve legacy fixture
+compatibility.
 
 ### Watching CI and describing commands
 
