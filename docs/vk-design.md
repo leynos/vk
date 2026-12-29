@@ -577,11 +577,11 @@ lookup disambiguates same-name branches across forks.
 ### Test fixtures for Git-aware code
 
 The `commands` and `ref_parser` test suites exercise the resolution order
-through `GitRepoFixture` in `src/test_utils/`. It builds a hermetic temporary
-Git repository via `git init` and `git symbolic-ref`, with optional
-`with_origin` and `with_fetch_head` builders. All constructors return
-`io::Result<Self>` so a broken test environment surfaces a clear error instead
-of a panic.
+through `GitRepoFixture` in `crates/vk-test-support/src/git_fixture.rs`. It
+builds a hermetic temporary Git repository via `git init` and
+`git symbolic-ref`, with optional `with_origin` and `with_fetch_head` builders.
+All constructors return `io::Result<Self>` so a broken test environment
+surfaces a clear error instead of a panic.
 
 The fixture never changes the process working directory. The resolution code
 takes the directory to run `git` in

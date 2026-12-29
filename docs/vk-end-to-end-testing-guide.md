@@ -331,7 +331,7 @@ test that needs a specific response for every request should assert its hit
 count as well.
 
 ```rust
-use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
+use vk_test_support::scripted_http::{ScriptedReply, ScriptedServer};
 use http_body_util::Full;
 use hyper::{Request, body::Bytes};
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
