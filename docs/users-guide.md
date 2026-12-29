@@ -269,8 +269,9 @@ A selected project configuration can set `json`, `track`, `mention` and
 `VK_CMDS_REPLY_TRACK` override those values, and command-line options take
 precedence. Only the default host file controls credentials, the pool,
 lifecycle policy and the API origin. Only `https://api.github.com` and HTTP
-loopback IP addresses for testing are supported. Replace any other `api_origin`
-before upgrading. Personal token and transcript flags are rejected.
+loopback IP addresses for testing are supported. Accepted loopback origins are
+normalized before constructing requests. Replace any other `api_origin` before
+upgrading. Personal token and transcript flags are rejected.
 
 Preview the exact message first. A preview authenticates and reads the target.
 It sends no comment. Human preview output includes `Posting as: @LOGIN`, and

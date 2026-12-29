@@ -36,7 +36,7 @@ impl ApiOrigin {
         }
         let url = Url::parse(trimmed).map_err(|_| OriginError)?;
         if is_loopback_http(&url) && is_bare_origin(&url) {
-            Ok(Self(trimmed.to_owned()))
+            Ok(Self(url.origin().ascii_serialization()))
         } else {
             Err(OriginError)
         }
@@ -81,4 +81,39 @@ fn is_bare_origin(url: &Url) -> bool {
         && url.fragment().is_none()
         && url.username().is_empty()
         && url.password().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Normalized origins must drive every authenticated adapter consistently.
+
+    use super::ApiOrigin;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::space("http://127.0.0.1:8080 ", "127.0.0.1:8080")]
+    #[case::default_port("http://127.0.0.1:80/", "127.0.0.1")]
+    #[case::ipv6("http://[0:0:0:0:0:0:0:1]:8080/", "[::1]:8080")]
+    fn normalized_origins_drive_requests_and_budget_keys(
+        #[case] text: &str,
+        #[case] authority: &str,
+    ) {
+        let origin = ApiOrigin::parse(text).expect("trusted loopback origin");
+        let expected = format!("http://{authority}");
+        assert_eq!(
+            origin.authority(),
+            authority,
+            "budget key must use the normalized authority"
+        );
+        assert_eq!(
+            origin.url("/graphql"),
+            format!("{expected}/graphql"),
+            "requests must use the normalized origin"
+        );
+        assert_eq!(
+            origin.into_string(),
+            expected,
+            "reply adapter must receive the normalized origin"
+        );
+    }
 }

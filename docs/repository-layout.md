@@ -55,6 +55,7 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/agent_context.rs`: The `vk context` document, assembled from the
   `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
+- `src/api_origin.rs`: Trusted API origin validation shared by reply and watch.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
