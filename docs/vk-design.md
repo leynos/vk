@@ -160,7 +160,7 @@ contract; [VK watch design](vk-watch-design.md) describes it and
 [ADR 003](adrs/adr-0003-watch-app-authentication.md) records why it
 authenticates as a GitHub App. `vk pr`, `vk issue`, and `vk resolve` share the
 App sign-in, `watch-host.toml` loader, and request ledger under
-[src/github_app/](../src/github_app/); [ADR 0012](adrs/adr-0012-shared-app-authentication-for-commands.md)
+[src/github_app/](../src/github_app/). [ADR 0012][shared-app-authentication]
 records that boundary and the per-command permissions. The App GraphQL adapter
 keeps response text out of diagnostics and transcripts, retries transient read
 failures within a fixed bound, classifies rate-limited 403 replies as rate
@@ -474,3 +474,5 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+[shared-app-authentication]: adrs/adr-0012-shared-app-authentication-for-commands.md

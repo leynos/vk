@@ -38,11 +38,14 @@ Token precedence (highest to lowest):
 - `~/.config/vk/config.toml` (or the file referenced by
   `VK_CONFIG_PATH`)
 
-When `watch-host.toml` configures a GitHub App, `vk pr`, `vk issue`, and
-`vk resolve` use the App unless a non-empty `--github-token` is passed. Hosts
-without the default host file keep using this personal token. If
-`VK_WATCH_HOST_CONFIG` selects a missing file, the command reports a
-configuration error.
+A non-empty `--github-token` selects personal authentication for `vk pr`,
+`vk issue`, and `vk resolve` and bypasses host-file loading. Otherwise, a
+GitHub App host configuration selects App authentication.
+
+`VK_WATCH_HOST_CONFIG` can select an App configuration even when the default
+host file is absent. Without the CLI token override, a missing explicitly
+selected file produces a configuration error. When no host-file override is set
+and the default file is absent, the existing personal-token rules apply.
 
 Once set, `vk` can run normally:
 
