@@ -142,6 +142,25 @@ envelope decoding, retry, and pagination live in the unpublished `vk-graphql`
 crate. Command adapters retain credentials and transcript policy. Shared
 fixtures live in the unpublished `vk-test-support` development dependency.
 
+## Workspace checks
+
+The root package `vk`, `vk-graphql`, and `vk-test-support` are all workspace
+members and all three appear in `default-members`. The coverage workflow checks
+the package boundary described in
+[ADR 0011](adrs/adr-0011-separate-command-and-graphql-crates.md). Run these
+commands from the workspace root to build the library independently, inspect
+its normal dependencies, and exercise the standalone consumer.
+
+```sh
+cargo build --locked --package vk-graphql --lib
+cargo tree --locked -p vk-graphql --edges normal --prefix none
+cargo run --locked --package vk-graphql --example consumer
+```
+
+The dependency tree must exclude `vk`, `vk-test-support`, `clap`, and
+`ortho_config`. Run `cargo test --test cli_args_merge` to exercise both
+argument merge suites with the shared command types.
+
 ## Test expectations
 
 Add or update tests whenever behaviour changes. Use the smallest test layer
@@ -203,8 +222,8 @@ subcommand loaders require `ortho_config::RequiredConfigSchema` in addition to
 `OrthoConfig`, `Serialize`, `Default`, and `CommandFactory`. Deriving
 `OrthoConfig` supplies the schema; a hand-written implementation must derive or
 implement `RequiredConfigSchema` before it can use the typed loaders. The
-generic test helper in `tests/support/subcommand.rs` carries the same bound, and
-`tests/ui/missing_required_schema.rs` pins the compile-time failure.
+generic test helper in `tests/cli_merge_suite/sub_support.rs` carries the same
+bound, and `tests/ui/missing_required_schema.rs` pins the compile-time failure.
 
 Explicit configuration selectors fail closed. A non-empty `VK_CONFIG_PATH` or
 `--config-path` value must load, even when an automatic candidate exists. Leave
@@ -314,10 +333,10 @@ path to a preselected root. One watch read bypasses it: `LedgerStore::peek` in
 `Dir::open_ambient_dir(path, ambient_authority())` directly, so a reader
 without the lock sees one complete ledger, and that read does not pass through
 `fs_access`. Integration tests call `ambient_authority` through
-`tests/support/capfs.rs`, whose helper returns `io::Result` instead of
-panicking, and also directly in the quota tests that build a sandbox directory
-(`tests/watch_bdd/quota.rs` and `tests/watch_observe/quota.rs`). `cap-std` is a
-regular dependency (it was already a dev-dependency).
+`crates/vk-test-support/src/capfs.rs`, whose helper returns `io::Result`
+instead of panicking, and also directly in the quota tests that build a sandbox
+directory (`tests/watch_bdd/quota.rs` and `tests/watch_observe/quota.rs`).
+`cap-std` is a regular dependency (it was already a dev-dependency).
 
 `cap-std` resolves symlinks within the opened directory and refuses one whose
 target escapes it, including an absolute target, which `std::fs` would follow.
@@ -467,13 +486,13 @@ stream sends an event or hangs up, counted in checks reads so that no test
 sleeps. A listening watch polls only every few minutes, so stream tests set a
 deadline far shorter than that. Its base branch requires nothing until
 `with_policy` gives it a ruleset or branch protection, or withholds the
-permission to read them. The sandbox in `tests/support/watch/mod.rs` clears the
-environment and uses a temporary home, so a developer's token or host
-configuration cannot leak into a test. The key pair under
-`tests/fixtures/watch/` is a throwaway generated for these tests; it
-authenticates nothing and must never be replaced by a real key. Git does not
-preserve owner-only permissions, so tests copy the private half to a temporary
-file with mode `0600` before loading it.
+permission to read them. The sandbox in
+`crates/vk-test-support/src/watch_support.rs` clears the environment and uses a
+temporary home, so a developer's token or host configuration cannot leak into a
+test. The key pair under `tests/fixtures/watch/` is a throwaway generated for
+these tests; it authenticates nothing and must never be replaced by a real key.
+Git does not preserve owner-only permissions, so tests copy the private half to
+a temporary file with mode `0600` before loading it.
 
 ### Agent context
 

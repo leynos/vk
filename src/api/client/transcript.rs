@@ -23,12 +23,10 @@ impl PreparedTranscript {
     /// # Examples
     ///
     /// ```no_run
-    /// # use crate::api::{GraphQLClient, GraphQlError, PreparedTranscript};
-    /// # fn demo(path: &std::path::Path) -> Result<(), GraphQlError> {
+    /// # use crate::api::{GraphQlError, client::PreparedTranscript};
+    /// # fn demo(path: &std::path::Path) -> Result<Option<PreparedTranscript>, GraphQlError> {
     /// let transcript = PreparedTranscript::open(path)?;
-    /// let client = GraphQLClient::new("token", Some(transcript))?;
-    /// # let _ = client;
-    /// # Ok(())
+    /// Ok(Some(transcript))
     /// # }
     /// ```
     pub fn open(path: &std::path::Path) -> Result<Self, crate::api::GraphQlError> {

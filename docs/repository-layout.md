@@ -89,8 +89,9 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `tests/fixtures/`: Stable sample data used by tests.
 - `tests/snapshots/`: `insta` snapshot output; update deliberately and review
   diffs carefully.
-- `tests/support/`: Target-specific merge cases and workflow readers. Shared
-  HTTP and Git fixtures live in `crates/vk-test-support/`.
+- `tests/cli_merge_suite/`: Argument merge cases and helpers for
+  `tests/cli_args_merge.rs`. Shared HTTP and Git fixtures live in
+  `crates/vk-test-support/`.
 - `tests/workflow_contracts/`: Modules of the `tests/workflow_contracts.rs`
   binary, which holds contracts over the repository's own workflow files; the
   reader they share lives in `tests/support/workflows/`.
