@@ -19,7 +19,7 @@ jobs:
   delayed-comment:
     permissions:
       pull-requests: write # needed to post comments
-    uses: leynos/shared-actions/.github/workflows/delayed-pr-comment.yml@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11 # shared-actions revision 56b5ee0b
+    uses: leynos/shared-actions/.github/workflows/delayed-pr-comment.yml@e4193921e37f79a246609f55f0c8eff17a81c23f # shared-actions revision 56b5ee0b
     with:
       pr_number: ${{ inputs.pr_number }}
       delay_minutes: ${{ inputs.delay_minutes }}
