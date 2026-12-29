@@ -347,7 +347,15 @@ Rules that hold across these modules:
   verdict rests on a remembered policy. The wrapper is for pull request targets
   only and is composed in `session`. `snapshot::answered` is the shared first
   step of classifying a reply, for callers that read a refusal differently from
-  `snapshot::response::usable`.
+  `snapshot::response::usable`. Known non-check rule types are explicitly
+  classified in `Rule::requirements` in `src/watch/policy/read.rs` and
+  contribute no requirements. New GitHub rule types must be classified there.
+  Other types fail closed as `PolicyLoss::UnsupportedRule`. Their diagnostic
+  name must be an identifier of at most 64 bytes, otherwise it becomes
+  `"unrecognized"`. `PolicyLoss` carries this name and is no longer `Copy`, and
+  `FetchFailure` is also no longer `Copy`. Callers borrow these values. A null
+  or absent `checkSuites` makes the snapshot incomplete because
+  `superseded_suites` returns `None`.
 - A name taken from a reply is checked before it is placed in a request path:
   `policy::read::branch_path` refuses dot and empty segments and
   percent-encodes the rest.

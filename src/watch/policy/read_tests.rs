@@ -364,3 +364,6 @@ async fn a_name_that_is_not_a_branch_sends_nothing() {
         outcome.urls
     );
 }
+
+#[path = "rule_tests.rs"]
+mod rules;
