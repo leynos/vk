@@ -1,4 +1,9 @@
-//! Exercise selector spelling and position through the actual command grammar.
+//! Verify that only clap's parsed selector reaches configuration discovery.
+//!
+//! Exercise `crate::Cli` in `src/main.rs` and `discovery_args` in the parent
+//! loader across selector spellings and positions. Keep literal arguments after
+//! `--` and file filters outside discovery. Complement the sibling module's
+//! finite `rstest` cases with generated selector values.
 
 use clap::Parser;
 use proptest::prelude::*;

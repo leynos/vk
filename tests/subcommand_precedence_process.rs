@@ -326,3 +326,23 @@ fn environment_value_replaces_the_file_value_before_it_is_deserialized() {
         "the merged configuration should reach the API with GraphQL POST requests: {requests:?}"
     );
 }
+
+#[rstest]
+#[case::before(SelectorKind::BeforeSubcommand)]
+#[case::after(SelectorKind::AfterSubcommand)]
+fn cli_selector_supplies_global_values(#[case] selector: SelectorKind) {
+    let stub = StubServer::start();
+    run_with_selected_file(
+        &stub,
+        Some((".vk.toml", "repo = 42\n")),
+        "repo = \"selected/repository\"\n",
+        selector,
+    )
+    .failure()
+    .stderr(predicate::str::contains("configuration error").not());
+    let requests = stub.requests();
+    assert!(
+        !requests.is_empty(),
+        "the CLI-selected file must replace the invalid global automatic value: {requests:?}"
+    );
+}
