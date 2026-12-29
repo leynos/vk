@@ -110,18 +110,21 @@ make test
 
 A missing `#discussion_r<ID>` target now returns exit status 3, including a
 `pr` request with no threads. Previously this could return status 0. Update
-scripts that treated empty output as a successful discussion lookup.
+scripts that treated empty output as a successful discussion lookup. See
+[focus on one discussion](users-guide.md#focus-on-one-discussion).
 
 ## Timeout settings apply to REST writes
 
 `--http-timeout`, `--connect-timeout`, `VK_HTTP_TIMEOUT` and
-`VK_CONNECT_TIMEOUT` are rejected for `pr`, `issue`, `watch` and `context`.
-They are also rejected for `resolve` without a non-blank reply message when
-REST resolution is enabled. Without that feature, any supplied message returns
-the unavailable-reply error first, including a blank message. A resolve request
-without a message rejects timeout settings in either build. Remove these flags
-and configuration keys and unset the environment variables for commands without
-REST writes. See the [timeout guidance](users-guide.md).
+`VK_CONNECT_TIMEOUT` are rejected for `pr` and `issue`. `watch` and `context`
+reject the CLI timeout flags before loading global settings; they do not load
+the timeout environment variables. They are also rejected for `resolve` without
+a non-blank reply message when REST resolution is enabled. Without that
+feature, any supplied message returns the unavailable-reply error first,
+including a blank message. A resolve request without a message rejects timeout
+settings in either build. Remove these flags and configuration keys and unset
+the environment variables for commands without REST writes. See the
+[REST reply timeout guidance](users-guide.md#resolve-a-review-thread).
 
 ## API destination overrides require trusted URLs
 
