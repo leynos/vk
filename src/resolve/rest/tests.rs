@@ -101,3 +101,47 @@ async fn blank_reply_skips_an_active_listener_but_nonblank_reply_reaches_it() {
     server.abort();
     let _ = server.await;
 }
+
+/// Spawn an isolated process so native root overrides cannot affect other tests.
+#[test]
+#[cfg(target_os = "linux")]
+fn native_root_loading_failure_is_reported() {
+    let roots = tempfile::tempdir().expect("create empty certificate store");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "resolve::rest::tests::empty_native_store_child",
+            "--ignored",
+        ])
+        .env("SSL_CERT_FILE", roots.path().join("missing.pem"))
+        .env("SSL_CERT_DIR", roots.path())
+        .output()
+        .expect("run isolated native trust test");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the subprocess must execute the selected native-root regression: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(
+        output.status.success(),
+        "native trust child must pass: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// Invoked by the parent test with an empty native certificate store.
+#[test]
+#[ignore = "requires the isolated empty certificate store supplied by the parent"]
+#[cfg(target_os = "linux")]
+fn empty_native_store_child() {
+    let result = RestClient::new(
+        "token",
+        None,
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+    );
+    assert!(
+        matches!(result, Err(crate::VkError::RequestContext { ref context, .. }) if context.as_ref() == "load native certificate roots"),
+        "an unusable native trust store must fail before dispatch"
+    );
+}

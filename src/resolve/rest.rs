@@ -86,8 +86,18 @@ impl RestClient {
                 http::HeaderValue::from_static("application/vnd.github+json"),
             ),
         ];
+        let https = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_native_roots()
+            .map_err(|source| VkError::RequestContext {
+                context: "load native certificate roots".boxed(),
+                source: Box::new(source),
+            })?
+            .https_or_http()
+            .enable_http1()
+            .build();
         let Ok(client) = octocrab::OctocrabBuilder::new_empty()
             .with_service(crate::github_request::write_pool::<octocrab::OctoBody>(
+                https,
                 connect_timeout,
             ))
             .with_layer(&ExtraHeadersLayer::new(std::sync::Arc::new(headers)))

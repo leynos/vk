@@ -31,7 +31,12 @@ impl Transport {
         let authorization = crate::github_request::bearer(token)
             .map_err(|_| Failure::authentication("token_file_invalid"))?;
 
-        let client = crate::github_request::write_pool(connect_timeout);
+        let https = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .build();
+        let client = crate::github_request::write_pool(https, connect_timeout);
         Ok(Self {
             origin: origin.to_owned(),
             authorization,

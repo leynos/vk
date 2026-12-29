@@ -883,9 +883,14 @@ The reply service owns the `ReplyApi` port. Only the REST adapter and tests
 implement it. Keep composition and duplicate placement independent of HTTP, and
 keep the only write in the service's dispatch path. Redirect and retry features
 stay disabled. The reply client uses Hyper, `hyper-timeout` and bundled WebPKI
-roots. Keep octocrab's native trust settings for `resolve` per
-[ADR 0005](adrs/adr-0005-isolate-reply-transport.md). Unix private-file and
-body readers use `open_file` to reject non-regular handles.
+roots. Both REST adapters supply their own TLS connector to
+`github_request::write_pool`, which owns connection deadlines and disables
+cancelled-request retries. That helper accepts connectors only from these two
+adapters. The optional `resolve` adapter loads native roots and propagates
+certificate-loading failures before dispatch, preserving its trust settings per
+[ADR 0005](adrs/adr-0005-isolate-reply-transport.md).
+Unix private-file and body readers use `open_file` to reject non-regular
+handles.
 
 The binary shares timeout parsing, early argument scanning and signal handling
 between `watch` and `reply` through `src/cli_common/`. Each command owns its

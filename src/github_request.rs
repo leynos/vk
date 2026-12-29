@@ -18,8 +18,12 @@ pub(crate) fn bearer(token: &str) -> Result<HeaderValue, InvalidHeaderValue> {
     Ok(value)
 }
 
-/// Build an independent pool for one adapter. Never replay a cancelled write.
+/// Build an independent pool using the adapter's chosen trust roots.
+///
+/// Both REST adapters share connection limits and cancellation behaviour.
+/// Each supplies its connector to preserve its own certificate policy.
 pub(crate) fn write_pool<B>(
+    https: hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::HttpConnector>,
     connect_timeout: std::time::Duration,
 ) -> hyper_util::client::legacy::Client<
     hyper_timeout::TimeoutConnector<
@@ -35,11 +39,6 @@ where
     use hyper_timeout::TimeoutConnector;
     use hyper_util::client::legacy::Client;
     use hyper_util::rt::TokioExecutor;
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http()
-        .enable_http1()
-        .build();
     let mut connector = TimeoutConnector::new(https);
     connector.set_connect_timeout(Some(connect_timeout));
     Client::builder(TokioExecutor::new())
