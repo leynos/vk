@@ -245,3 +245,17 @@ pub(crate) mod fake {
         }
     }
 }
+
+#[cfg(test)]
+mod diagnostic_tests {
+    //! Stable machine code for local authentication request failures.
+
+    #[test]
+    fn local_request_failure_keeps_its_machine_code() {
+        assert_eq!(
+            super::AuthError::InvalidRequest.code(),
+            "unexpected_response",
+            "local auth failure retains its documented code"
+        );
+    }
+}

@@ -90,3 +90,12 @@ Feature: Watch CI for a pull request revision
     Then the exit code is 8
     And stdout is empty
     And stderr is one diagnostic document with code "timeout"
+
+  Scenario: A malformed installation token is a local failure
+    Given GitHub issues a token with an invalid header value
+    When I run vk watch with "--json"
+    Then the exit code is 5
+    And stdout is empty
+    And stderr is one diagnostic document with code "unexpected_response"
+    And the local diagnostic describes request construction
+    And no checks were read

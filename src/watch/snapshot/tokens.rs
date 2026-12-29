@@ -289,6 +289,7 @@ mod tests {
     #[case::signing(Some(AuthError::Signing), "signing")]
     #[case::key_invalid(Some(AuthError::KeyInvalid { path: "app.pem".to_owned() }), "signing")]
     #[case::protocol(Some(AuthError::Protocol), "protocol")]
+    #[case::local(Some(AuthError::InvalidRequest), "invalid_request")]
     #[case::deferred(Some(AuthError::Deferred(DeferralReason::Reserve)), "deferred")]
     #[tokio::test]
     async fn each_renewal_is_counted_by_outcome(

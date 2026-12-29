@@ -199,6 +199,7 @@ mod tests {
     #[case::access(Stop::AccessDenied, 3, "access_denied")]
     #[case::signing(Stop::Signing, 3, "signing_failed")]
     #[case::protocol(Stop::Protocol, 5, "unexpected_response")]
+    #[case::local(Stop::InvalidRequest, 5, "unexpected_response")]
     #[case::policy(
         Stop::RequirementsUnavailable(PolicyLoss::ProtectionInaccessible),
         5,

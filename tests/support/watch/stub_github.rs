@@ -59,6 +59,8 @@ pub struct Recorded {
 struct State {
     /// Status for the installation lookup; 200 when unset.
     installation_status: Option<u16>,
+    /// A token body for malformed-header scenarios.
+    token_reply: Option<String>,
     /// GraphQL pages to return in order; the last one repeats.
     pages: checks::Pages,
     /// Scripted reads of a workflow run.
@@ -137,6 +139,11 @@ impl StubGitHub {
     /// Answer the installation lookup with `status` instead of success.
     pub fn fail_installation_lookup(&self, status: u16) {
         lock(&self.state).installation_status = Some(status);
+    }
+
+    /// Issue a malformed token to exercise the local request boundary.
+    pub fn issue_invalid_header_token(&self) {
+        lock(&self.state).token_reply = Some("invalid\ntoken".to_owned());
     }
 
     /// Queue one complete page of checks for a pull request at `head`.
@@ -343,7 +350,7 @@ fn answer_token_exchange(request: &Recorded, state: &State) -> (u16, String) {
         let message = "The permissions requested are not granted to this installation.";
         return (422, json!({ "message": message }).to_string());
     }
-    let reply = json!({ "token": STUB_TOKEN, "expires_at": "2099-01-01T00:00:00Z" });
+    let reply = json!({ "token": state.token_reply.as_deref().unwrap_or(STUB_TOKEN), "expires_at": "2099-01-01T00:00:00Z" });
     (201, reply.to_string())
 }
 

@@ -218,6 +218,12 @@ async fn a_deferred_request_is_not_sent_and_is_retried() {
 
 #[test]
 fn construction_failure_ends_subscription_locally() {
+    assert!(
+        StreamLoss::InvalidRequest
+            .describe()
+            .contains("could not build"),
+        "local stream failure describes request construction"
+    );
     let refusal = Refusal::from(crate::watch::api::ApiError::InvalidRequest);
     assert!(
         matches!(refusal, Refusal::Final(StreamLoss::InvalidRequest)),

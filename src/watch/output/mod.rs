@@ -145,9 +145,20 @@ mod tests {
 
     use std::time::Duration;
 
-    use super::{HEARTBEAT_INTERVAL, Silence, write_diagnostic};
+    use super::{HEARTBEAT_INTERVAL, Silence, Window, write_diagnostic};
     use crate::watch::diagnostic::Diagnostic;
     use crate::watch::plan::OutputMode;
+
+    proptest::proptest! {
+        #[test]
+        fn presentation_window_conserves_records(total in 0usize..=10_000, limit in 0usize..=10_000) {
+            let window = Window::new(total, limit);
+            proptest::prop_assert_eq!(window.returned, total.min(limit));
+            proptest::prop_assert!(window.returned <= total && window.returned <= limit);
+            proptest::prop_assert_eq!(window.visible(0..total).count(), window.returned);
+            proptest::prop_assert_eq!(window.hidden() + window.returned, total);
+        }
+    }
 
     /// Render a diagnostic to a string in `mode`.
     fn render(mode: OutputMode, diagnostic: &Diagnostic) -> String {
