@@ -796,7 +796,9 @@ temporary files and directories that are automatically cleaned up when they go
 out of scope.[^19]
 
 The following example demonstrates how to test that `vk` correctly reads a
-repository setting from a temporary configuration file.
+repository setting from a temporary configuration file. Non-empty review
+threads cause a second query for reviews, so both responses are scripted. The
+executable regression in `tests/scripted_http.rs` covers this workflow.
 
 ```rust
 use assert_cmd::Command;
@@ -815,6 +817,9 @@ async fn test_configuration_is_read_from_temp_file() {
     let server = vk::test_utils::scripted_http::ScriptedServer::start(vec![
         vk::test_utils::scripted_http::ScriptedReply::json(
             200, include_str!("../tests/fixtures/review_threads_multiple_files.json"),
+        ),
+        vk::test_utils::scripted_http::ScriptedReply::json(
+            200, include_str!("../tests/fixtures/reviews_empty.json"),
         ),
     ]).expect("start configuration stub");
 

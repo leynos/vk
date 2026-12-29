@@ -139,3 +139,72 @@ async fn capture_preserves_arrival_order() -> std::io::Result<()> {
     server.shutdown().await;
     Ok(())
 }
+
+/// The documented configuration workflow serves every query the command needs.
+#[rstest]
+#[tokio::test]
+async fn configuration_example_reads_repository_from_file() {
+    use std::io::Write as _;
+
+    let directory = tempfile::tempdir().expect("create isolated configuration directory");
+    let mut config_file = tempfile::NamedTempFile::new_in(directory.path())
+        .expect("create selected configuration file");
+    writeln!(config_file, "repo = \"leynos/vk\"").expect("write repository setting");
+    let server = scripted_http::ScriptedServer::start(vec![
+        scripted_http::ScriptedReply::json(
+            200,
+            include_str!("fixtures/review_threads_multiple_files.json"),
+        ),
+        scripted_http::ScriptedReply::json(200, include_str!("fixtures/reviews_empty.json")),
+    ])
+    .expect("start configuration example listener");
+    let mut command = assert_cmd::Command::new(assert_cmd::cargo::cargo_bin!("vk"));
+    command
+        .timeout(std::time::Duration::from_secs(30))
+        .env_clear()
+        .env("HOME", directory.path())
+        .env("XDG_CONFIG_HOME", directory.path())
+        .env("XDG_CONFIG_DIRS", directory.path())
+        .env("GITHUB_GRAPHQL_URL", server.url())
+        .env("GITHUB_TOKEN", "dummy_token")
+        .current_dir(directory.path())
+        .arg("--config-path")
+        .arg(config_file.path())
+        .args(["pr", "1"]);
+    let output = tokio::task::spawn_blocking(move || command.output())
+        .await
+        .expect("join configuration example command")
+        .expect("run configuration example command");
+    let hits = server.hits();
+    let requests = server.requests();
+    server.shutdown().await;
+
+    assert!(
+        output.status.success(),
+        "configuration command failed: {output:?}"
+    );
+    assert_eq!(
+        hits, 2,
+        "non-empty threads require a separate reviews query"
+    );
+    for request in requests {
+        assert_eq!(
+            request
+                .pointer("/variables/owner")
+                .and_then(serde_json::Value::as_str),
+            Some("leynos"),
+            "the request must use the configured repository owner"
+        );
+        assert_eq!(
+            request
+                .pointer("/variables/name")
+                .and_then(serde_json::Value::as_str),
+            Some("vk"),
+            "the request must use the configured repository name"
+        );
+    }
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("src/lib.rs"),
+        "the command must render the scripted non-empty review threads: {output:?}"
+    );
+}
