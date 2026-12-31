@@ -253,12 +253,18 @@ pub async fn run_issue(
     let stdout = std::io::stdout();
     let mut handle = stdout.lock();
     if handle_print_result(
-        skin.write_text_on(&mut handle, &format!("**{}**", issue.title)),
+        skin.write_text_on(
+            &mut handle,
+            &format!("**{}**", crate::sanitize::single_line(&issue.title)),
+        ),
         "issue title",
     ) {
         return Ok(());
     }
-    if handle_print_result(skin.write_text_on(&mut handle, &issue.body), "issue body") {
+    if handle_print_result(
+        skin.write_text_on(&mut handle, &crate::sanitize::markdown_body(&issue.body)),
+        "issue body",
+    ) {
         return Ok(());
     }
     if handle_print_result(writeln!(handle), "issue footer") {

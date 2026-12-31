@@ -113,3 +113,45 @@ async fn run_payload_reports_details(#[case] case: TestCase) {
     join.abort();
     let _ = join.await;
 }
+
+#[test]
+fn retry_uses_the_response_before_terminal_filtering() {
+    let response = super::HttpResponse {
+        status: 200,
+        body: "\n<html>busy\x1b</html>".to_owned(),
+    };
+    let error = super::GraphQLClient::process_graphql_response::<Value>(&response, "Read")
+        .expect_err("HTML is not a GraphQL response");
+    assert!(
+        super::should_retry(&error),
+        "leading whitespace must not hide transient HTML"
+    );
+    let diagnostic = error.to_string();
+    assert!(
+        !diagnostic.contains(['\r', '\n', '\x1b', '\u{202e}']),
+        "the entire diagnostic must be single-line and free of remote controls: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic.contains("�<html>busy�</html>"),
+        "the diagnostic must replace both the newline and escape character: {error:?}"
+    );
+}
+
+#[test]
+fn graphql_errors_do_not_render_decoded_controls() {
+    let response = super::HttpResponse {
+        status: 200,
+        body: r#"{"errors":[{"message":"left\n\u001b\u202eright"}]}"#.to_owned(),
+    };
+    let error = super::GraphQLClient::process_graphql_response::<Value>(&response, "Read")
+        .expect_err("a remote error must be reported");
+    let diagnostic = error.to_string();
+    assert!(
+        !diagnostic.contains(['\r', '\n', '\x1b', '\u{202e}']),
+        "the entire diagnostic must be single-line and free of remote controls: {diagnostic:?}"
+    );
+    assert!(
+        diagnostic.contains("left���right"),
+        "replace the newline and both controls in the error"
+    );
+}

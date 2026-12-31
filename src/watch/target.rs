@@ -185,7 +185,7 @@ pub(crate) fn parse_target(text: &str) -> Result<Target, TargetError> {
         // A path of the right length for a pull request that names some
         // other resource: say which resources are understood.
         [other, _] => Err(TargetError::UnsupportedResource {
-            found: super::sanitize::for_display(other),
+            found: crate::sanitize::for_display(other),
         }),
         _ => Err(TargetError::NotCanonical),
     }

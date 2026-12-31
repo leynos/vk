@@ -66,14 +66,24 @@ fn print_reviews_formats_authors_and_states() {
     assert!(out.contains("APPROVED"));
 }
 
+struct BannerAuthor {
+    login: Option<&'static str>,
+    expected: &'static str,
+}
+
+const UNKNOWN: BannerAuthor = BannerAuthor {
+    login: None,
+    expected: "(unknown)",
+};
+
 #[rstest]
-#[case(Some("bob"), "bob", "CHANGES_REQUESTED")]
-#[case(None, "(unknown)", "APPROVED")]
-fn write_review_formats_banner(
-    #[case] login: Option<&str>,
-    #[case] expected_login: &str,
-    #[case] state: &str,
-) {
+#[case(BannerAuthor { login: Some("bob"), expected: "bob" }, "CHANGES_REQUESTED")]
+#[case(UNKNOWN, "APPROVED")]
+fn write_review_formats_banner(#[case] author: BannerAuthor, #[case] state: &str) {
+    let BannerAuthor {
+        login,
+        expected: expected_login,
+    } = author;
     let review = PullRequestReview {
         body: "Nice".into(),
         submitted_at: Some(Utc::now()),
@@ -83,10 +93,13 @@ fn write_review_formats_banner(
     let mut buf = Vec::new();
     write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains(state));
+    assert!(
+        out.contains(expected_login),
+        "missing review author {expected_login}"
+    );
+    assert!(out.contains(state), "missing review state {state}");
     // The review banner must carry the memo icon from `vk::icons`.
-    assert!(out.contains(ICON_REVIEW));
+    assert!(out.contains(ICON_REVIEW), "missing review icon");
 }
 
 #[test]
@@ -105,9 +118,13 @@ fn write_review_collapses_details() {
 }
 
 #[rstest]
-#[case(Some("carol"), "carol")]
-#[case(None, "(unknown)")]
-fn write_comment_body_formats_banner(#[case] login: Option<&str>, #[case] expected_login: &str) {
+#[case(BannerAuthor { login: Some("carol"), expected: "carol" })]
+#[case(UNKNOWN)]
+fn write_comment_body_formats_banner(#[case] author: BannerAuthor) {
+    let BannerAuthor {
+        login,
+        expected: expected_login,
+    } = author;
     let comment = ReviewComment {
         body: "Hi".into(),
         author: login.map(|l| User { login: l.into() }),
@@ -116,10 +133,13 @@ fn write_comment_body_formats_banner(#[case] login: Option<&str>, #[case] expect
     let mut buf = Vec::new();
     write_comment_body(&mut buf, &MadSkin::default(), &comment).expect("write comment");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains("wrote"));
+    assert!(
+        out.contains(expected_login),
+        "missing comment author {expected_login}"
+    );
+    assert!(out.contains("wrote"), "missing attribution");
     // Ensure the banner icon is included in the rendered output.
-    assert!(out.contains(ICON_COMMENT));
+    assert!(out.contains(ICON_COMMENT), "missing comment icon");
 }
 
 #[test]
@@ -136,15 +156,22 @@ fn write_comment_body_collapses_details() {
 }
 
 #[rstest]
-#[case("", "")]
-#[case("a", "a")]
-#[case("a\nb", "a\nb")]
-#[case("a\n\nb", "a\n\nb")]
-#[case("a\n\n\nb", "a\n\nb")]
-#[case("a\n\n\n\nb", "a\n\nb")]
-#[case("a\n\n\nb\n\n\nc", "a\n\nb\n\nc")]
-fn collapse_excessive_newlines_handles_edge_cases(#[case] input: &str, #[case] expected: &str) {
-    assert_eq!(collapse_excessive_newlines(input.to_string()), expected);
+#[case(("", ""))]
+#[case(("a", "a"))]
+#[case(("a\nb", "a\nb"))]
+#[case(("a\n\nb", "a\n\nb"))]
+#[case(("a\n\n\nb", "a\n\nb"))]
+#[case(("a\n\n\n\nb", "a\n\nb"))]
+#[case(("a\n\n\nb\n\n\nc", "a\n\nb\n\nc"))]
+#[case(("```\na\n\n\nb\n```", "```\na\n\n\nb\n```"))]
+#[case(("    a\n\n\n    b", "    a\n\n\n    b"))]
+fn collapse_excessive_newlines_handles_edge_cases(#[case] example: (&str, &str)) {
+    let (input, expected) = example;
+    assert_eq!(
+        collapse_excessive_newlines(input.to_string()),
+        expected,
+        "collapse runs in {input:?}"
+    );
 }
 
 #[test]
@@ -272,3 +299,77 @@ impl std::io::Write for FailWriter {
         Ok(())
     }
 }
+
+#[rstest]
+#[case::escape('\u{1b}')]
+#[case::bell('\u{7}')]
+#[case::c1('\u{9b}')]
+#[case::carriage_return('\r')]
+#[case::direction('\u{202e}')]
+fn github_fields_are_filtered_before_styling(#[case] control: char) {
+    let text = format!("a{control}b");
+    let author = || {
+        Some(User {
+            login: text.clone(),
+        })
+    };
+    let review = PullRequestReview {
+        body: text.clone(),
+        state: text.clone(),
+        submitted_at: None,
+        author: author(),
+    };
+    let mut comment = diff_comment(&text, &text);
+    comment.path.clone_from(&text);
+    comment.diff_hunk = format!("@@ -1 +1 @@\n+{text}");
+    comment.author = author();
+    let mut out = Vec::new();
+    let skin = MadSkin::default();
+    write_review(&mut out, &skin, &review).expect("render review");
+    write_thread(&mut out, &skin, &thread_with(vec![comment])).expect("render thread");
+    crate::summary::write_summary(&mut out, &[(text.clone(), 1)]).expect("render summary");
+    let rendered = String::from_utf8(out).expect("UTF-8 rendering");
+    assert!(!rendered.contains(&text), "raw field leaked: {rendered:?}");
+    assert_eq!(
+        rendered.matches("a�b").count(),
+        9,
+        "expected every field: {rendered:?}"
+    );
+    assert!(
+        rendered.contains("\x1b[1m"),
+        "retain the local author styling"
+    );
+}
+
+#[test]
+fn review_text_preserves_literal_markup_and_filters_decoded_controls() {
+    let mut comment = diff_comment(
+        "**日本語** 🎉\n\nalpha\tbeta\n\n    Box<U>\n\n`Vec<T>`\n\n<details><summary>a&#x202e;b</summary>hidden</details>",
+        "https://example.com",
+    );
+    comment.diff_hunk = "@@ -1 +1 @@\n+last\r".into();
+    let mut out = Vec::new();
+    write_thread(&mut out, &MadSkin::default(), &thread_with(vec![comment]))
+        .expect("display review");
+    let rendered = String::from_utf8(out).expect("UTF-8 review");
+    assert!(
+        rendered.contains("\x1b[1m日本語\x1b[0m"),
+        "Markdown bold styling must survive filtering: {rendered:?}"
+    );
+    for expected in [
+        "日本語",
+        "🎉",
+        "alpha\tbeta",
+        "Box<U>",
+        "Vec<T>",
+        "a�b",
+        "last�",
+    ] {
+        assert!(
+            rendered.contains(expected),
+            "missing {expected} in {rendered:?}"
+        );
+    }
+}
+
+mod markdown;

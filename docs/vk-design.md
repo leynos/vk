@@ -202,6 +202,29 @@ GraphQL path uses. These transport choices are governed by ADR 001.
 
 ## Utility
 
+The comment renderer uses `pulldown-cmark` source offsets to identify inline,
+indented and fenced code without changing the Markdown passed to Termimad. Only
+HTML preprocessing and spacing normalization share `html::literal_ranges`. The
+former protects autolinks, bracketed inline link and image destinations, and
+literal tags and entities in code. It also protects reference definition source
+spans, including duplicate labels and multiline labels, destinations or titles,
+by parsing disjoint candidate regions. The first definition remains the
+effective link target. Candidate parsing excludes source spans that the full
+Markdown parser identifies as raw HTML blocks, so a bracket-led line inside
+HTML cannot protect a details tag from collapse. The private candidate parser
+stays within HTML preprocessing; renderers reuse `html::literal_ranges` rather
+than parsing definitions again. The latter preserves blank lines within code.
+Response snippets retain their original characters for retry decisions and
+transcript storage. Error formatting neutralizes controls for display.
+
+The binary's `sanitize` module owns terminal text filtering. Apply
+`single_line` to external labels and diagnostics. Use `markdown_body` for raw
+bodies to normalize CRLF before replacing lone carriage returns. Formatted
+diffs use `multiline` directly because the formatter adds line feeds after
+splitting the original lines. Filter HTML-decoded text again because entities
+can introduce controls. Watch retains its bounded `for_display` adapter. Keep
+raw values for identity, matching and transcript storage.
+
 Splitting the printing logic into reusable `write_*` functions enables testing
 without capturing stdout. The behavioural test `write_thread_emits_diff_once`
 verifies that diffs appear only once per thread.

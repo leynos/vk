@@ -133,6 +133,11 @@ If the repository or issue does not exist, `vk issue` reports
 GraphQL's signed 32-bit `Int` range; an out-of-range number is rejected before
 the request is sent.
 
+When displaying GitHub text, `vk pr` and `vk issue` replace control characters
+and bidirectional formatting marks with `�`. Bodies and diff hunks preserve
+tabs and line feeds. A CRLF pair renders as one line break. A lone carriage
+return becomes `�`. The filter leaves Markdown styling and Unicode text intact.
+
 ## Focus on one discussion
 
 Pass a GitHub discussion fragment to show one review thread:

@@ -3,17 +3,16 @@
 //! This module defines CLI structure, error types, and the main entry point.
 //! Subcommand execution lives in dedicated modules for clarity.
 
+mod agent_context;
 pub mod api;
+mod auth;
 #[path = "bool_predicates_lib.rs"]
 mod bool_predicates;
 mod boxed;
+mod branch_pr;
 mod cli_args;
 mod cli_common;
 mod commands;
-// configuration helpers have been folded into `ortho_config`
-mod agent_context;
-mod auth;
-mod branch_pr;
 mod config_loader;
 mod diff;
 mod fs_access;
@@ -27,6 +26,7 @@ mod reply;
 mod resolve;
 mod review_threads;
 mod reviews;
+mod sanitize;
 mod summary;
 #[cfg(test)]
 mod test_utils;
@@ -186,7 +186,7 @@ pub enum VkError {
     #[error("bad response: {0}")]
     BadResponse(Box<str>),
     /// The API returned no data for a successful GraphQL operation.
-    #[error("empty GraphQL response (status {status}) for {operation}: {snippet}")]
+    #[error("empty GraphQL response (status {status}) for {operation}: {}", sanitize::single_line(.snippet))]
     EmptyResponse {
         /// HTTP status returned by the API.
         status: u16,
@@ -196,7 +196,7 @@ pub enum VkError {
         snippet: Box<str>,
     },
     /// The API response could not be deserialized.
-    #[error("malformed response (status {status}): {message} | snippet:{snippet}")]
+    #[error("malformed response (status {status}): {message} | snippet:{}", sanitize::single_line(.snippet))]
     BadResponseSerde {
         /// HTTP status returned by the API.
         status: u16,
@@ -359,7 +359,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
         let code = watch::startup_failure_exit(early_mode, error, &mut std::io::stderr().lock());
         std::process::exit(code.into());
     }
-    eprintln!("Error: {error}");
+    eprintln!("Error: {}", sanitize::single_line(&error.to_string()));
     let code = match error {
         VkError::MissingAuth => 2,
         VkError::CommentNotFound { .. } => 3,

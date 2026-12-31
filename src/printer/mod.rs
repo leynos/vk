@@ -8,6 +8,7 @@ use termimad::MadSkin;
 use crate::diff::format_comment_diff;
 use crate::html::collapse_details;
 use crate::reviews::PullRequestReview;
+use crate::sanitize::{markdown_body, multiline, single_line};
 use crate::{ReviewComment, ReviewThread};
 use vk::icons::{ICON_COMMENT, ICON_FILE, ICON_PERMALINK, ICON_REVIEW};
 
@@ -21,7 +22,7 @@ fn write_author_line<W: std::io::Write>(
     writeln!(
         out,
         "{icon}  \x1b[1m{}\x1b[0m{suffix}",
-        login.unwrap_or("(unknown)")
+        single_line(login.unwrap_or("(unknown)"))
     )
 }
 
@@ -69,7 +70,7 @@ impl Formattable for PullRequestReview {
     }
 
     fn suffix(&self) -> String {
-        format!(" {}:", self.state)
+        format!(" {}:", single_line(&self.state))
     }
 }
 
@@ -85,22 +86,24 @@ impl Formattable for PullRequestReview {
 /// let mut buf = Vec::new();
 /// write_formattable(&mut buf, &MadSkin::default(), &comment).unwrap();
 /// ```
-/// Collapse sequences of more than two newlines into at most two newlines.
+/// Limit runs of line feeds outside Markdown code to two.
 fn collapse_excessive_newlines(input: String) -> String {
     if !input.contains("\n\n\n") {
         return input;
     }
 
     let mut buf = String::with_capacity(input.len());
+    let mut code = crate::html::literal_ranges(&input).peekable();
     let mut newline_count = 0;
-    for ch in input.chars() {
-        if ch == '\n' {
+    for (index, ch) in input.char_indices() {
+        while code.next_if(|range| range.end <= index).is_some() {}
+        let literal = code.peek().is_some_and(|range| range.contains(&index));
+        if ch == '\n' && !literal {
             newline_count += 1;
-            if newline_count <= 2 {
-                buf.push(ch);
-            }
         } else {
             newline_count = 0;
+        }
+        if newline_count <= 2 {
             buf.push(ch);
         }
     }
@@ -115,7 +118,8 @@ fn write_formattable<W: std::io::Write, T: Formattable>(
 ) -> anyhow::Result<()> {
     let suffix = item.suffix();
     write_author_line(&mut out, item.icon(), item.author_login(), &suffix)?;
-    let collapsed = collapse_details(item.body());
+    // HTML decoding can introduce controls through numeric entities.
+    let collapsed = multiline(&collapse_details(&markdown_body(item.body())));
     let collapsed = collapse_excessive_newlines(collapsed);
     let formatted = skin.text(&collapsed, None);
     std::io::Write::write_fmt(&mut out, format_args!("{formatted}"))
@@ -164,12 +168,12 @@ fn write_thread_comment<W: std::io::Write>(
     include_diff: bool,
 ) -> anyhow::Result<()> {
     writeln!(out)?;
-    writeln!(out, "{ICON_PERMALINK} {}", comment.url)?;
+    writeln!(out, "{ICON_PERMALINK} {}", single_line(&comment.url))?;
     writeln!(out)?;
     if include_diff {
-        writeln!(out, "{ICON_FILE} {}:", comment.path)?;
+        writeln!(out, "{ICON_FILE} {}:", single_line(&comment.path))?;
         let diff = format_comment_diff(comment)?;
-        write!(out, "{diff}")?;
+        write!(out, "{}", multiline(&diff))?;
         writeln!(out)?;
     }
     write_comment_body(&mut out, skin, comment)?;

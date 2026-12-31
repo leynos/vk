@@ -70,7 +70,11 @@ pub fn write_summary<W: std::io::Write>(
     writeln!(out, "Summary:")?;
     for (path, count) in summary {
         let label = if *count == 1 { "comment" } else { "comments" };
-        writeln!(out, "{path}: {count} {label}")?;
+        writeln!(
+            out,
+            "{}: {count} {label}",
+            crate::sanitize::single_line(path)
+        )?;
     }
     writeln!(out)?;
     Ok(())

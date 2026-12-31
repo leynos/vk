@@ -31,26 +31,18 @@ where
     I: Iterator<Item = &'a str>,
 {
     let mut parsed = Vec::new();
-    for l in lines {
-        if l.starts_with('+') {
-            parsed.push((None, new_line, l.to_owned()));
-            if let Some(ref mut n) = new_line {
-                *n += 1;
-            }
-        } else if l.starts_with('-') {
-            parsed.push((old_line, None, l.to_owned()));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
+    for line in lines {
+        if line.starts_with('+') {
+            parsed.push((None, new_line, line.to_owned()));
+            new_line = new_line.map(|number| number + 1);
+        } else if line.starts_with('-') {
+            parsed.push((old_line, None, line.to_owned()));
+            old_line = old_line.map(|number| number + 1);
         } else {
-            let text = l.strip_prefix(' ').unwrap_or(l);
+            let text = line.strip_prefix(' ').unwrap_or(line);
             parsed.push((old_line, new_line, format!(" {text}")));
-            if let Some(ref mut o) = old_line {
-                *o += 1;
-            }
-            if let Some(ref mut n) = new_line {
-                *n += 1;
-            }
+            old_line = old_line.map(|number| number + 1);
+            new_line = new_line.map(|number| number + 1);
         }
     }
     parsed
@@ -100,11 +92,7 @@ fn format_diff_with(
     comment: &ReviewComment,
     hunk_re: Option<&Regex>,
 ) -> Result<String, std::fmt::Error> {
-    let diff_lines: Vec<&str> = comment
-        .diff_hunk
-        .lines()
-        .map(|l| l.trim_end_matches('\r'))
-        .collect();
+    let diff_lines: Vec<&str> = comment.diff_hunk.lines().collect();
     let mut lines_iter = diff_lines.iter().copied();
     let Some(header) = lines_iter.next() else {
         return Ok(String::new());
@@ -159,6 +147,19 @@ mod tests {
 
     use super::*;
     use std::fmt::Write;
+
+    #[test]
+    fn diff_keeps_lone_carriage_returns_for_the_terminal_filter() {
+        let data = include_str!("../tests/fixtures/review_comment.json");
+        let mut comment: ReviewComment = serde_json::from_str(data).expect("deserialize");
+        comment.diff_hunk = "@@ -1 +1 @@\r\n-old\r\n+new\r".into();
+        let diff = format_comment_diff(&comment).expect("format mixed endings");
+        assert!(diff.contains("-old\n"), "a CRLF pair ends a line: {diff:?}");
+        assert!(
+            diff.contains("+new\r\n"),
+            "keep lone CR before the generated LF: {diff:?}"
+        );
+    }
 
     #[test]
     fn format_comment_diff_sample() {

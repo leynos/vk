@@ -185,6 +185,19 @@ default, no-default, and individual format feature builds keep compiling.
 
 ## API and command boundaries
 
+Use `html::literal_ranges` when protecting Markdown from HTML parsing or
+whitespace normalization. It uses the `pulldown-cmark` runtime dependency to
+identify code and link destinations, including repeated definitions. Renderers
+should share those boundaries so that the two stages agree.
+
+Filter GitHub text at the display boundary in `src/sanitize.rs`. Use
+`single_line` for labels and diagnostics and `markdown_body` for raw Markdown.
+Filter before Markdown rendering so that the renderer’s own styling survives.
+Apply `multiline` after HTML decoding and to formatted diffs. Reinterpreting a
+generated diff newline as part of an original CRLF pair would hide a lone
+carriage return. The watch adapter uses `for_display` for bounded fields. Keep
+raw strings for matching, retry classification and transcript storage.
+
 GitHub API behaviour belongs under [src/api/](../src/api/). Command
 orchestration belongs under [src/commands/](../src/commands/), while terminal
 rendering belongs under [src/printer/](../src/printer/). Within `commands`,
