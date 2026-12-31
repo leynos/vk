@@ -1,15 +1,14 @@
 //! The production budget: admission against the shared ledger file.
 
-use std::cell::Cell;
+use super::lease_ids::LeaseIds;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 
-use super::model::{Allowance, Lease, Observed, Policy};
+use super::model::{Allowance, Lease, LeaseReceipt, Observed, Policy};
 use super::store::LedgerStore;
 use super::{
-    Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, Pause, RateReport,
-    Reservation,
+    Account, Admission, Bucket, Budget, Deferral, DeferralReason, Family, RateReport, Reservation,
 };
 use crate::watch::clock::Clock;
 use crate::watch::http::REQUEST_TIMEOUT;
@@ -26,9 +25,6 @@ const BUSY_ATTEMPTS: u32 = 8;
 const BUSY_PAUSE_MIN: Duration = Duration::from_millis(100);
 /// Longest wait for a request in flight.
 const BUSY_PAUSE_MAX: Duration = Duration::from_millis(400);
-/// Pause after a rate limit that does not say how long to wait. GitHub asks
-/// for at least a minute.
-const UNSPECIFIED_PAUSE: Duration = Duration::from_secs(60);
 
 /// Allowance that watch never spends, by API family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +45,8 @@ pub(crate) struct FileBudget<'a, C> {
     owner: String,
     /// Allowance kept back.
     reserves: Reserves,
-    /// Counter that makes this process's reservations distinct.
-    next_lease: Cell<u64>,
+    /// Shared sequence source for reservations made in this process.
+    lease_ids: LeaseIds,
 }
 
 impl<'a, C: Clock> FileBudget<'a, C> {
@@ -62,12 +58,18 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         reserves: Reserves,
     ) -> Self {
         Self {
+            lease_ids: LeaseIds::process(),
             store,
             clock,
             owner: format!("{api_host}|{app_id}"),
             reserves,
-            next_lease: Cell::new(0),
         }
+    }
+
+    /// Supply a sequence before a test budget admits any reservations.
+    #[cfg(test)]
+    fn with_lease_ids(self, lease_ids: LeaseIds) -> Self {
+        Self { lease_ids, ..self }
     }
 
     /// Where the ledger lives.
@@ -109,11 +111,9 @@ impl<'a, C: Clock> FileBudget<'a, C> {
         }
     }
 
-    /// A reservation for one unit, distinct from every other this process
-    /// or another has made.
+    /// Start with one unit until the ledger supplies an operation estimate.
     fn lease(&self, now: DateTime<Utc>) -> Lease {
-        let sequence = self.next_lease.get();
-        self.next_lease.set(sequence.wrapping_add(1));
+        let sequence = self.lease_ids.next();
         Lease {
             id: format!("{}-{sequence}", std::process::id()),
             cost: 1,
@@ -125,20 +125,25 @@ impl<'a, C: Clock> FileBudget<'a, C> {
     fn try_reserve(&self, bucket: Bucket) -> Result<Reservation, Deferral> {
         let now = self.clock.now();
         let key = self.key(bucket);
-        let lease = self.lease(now);
+        let mut lease = self.lease(now);
         let lease_id = lease.id.clone();
         let policy = self.policy(bucket.family);
         let admitted = self.store.update(|ledger| {
             ledger.prune(now);
-            ledger
-                .allowances
-                .entry(key.clone())
-                .or_default()
-                .admit(lease, now, policy)
+            let allowance = ledger.allowances.entry(key.clone()).or_default();
+            if bucket.family == Family::Graphql {
+                lease.cost = allowance.estimated_points.unwrap_or(1).max(1);
+            }
+            let cost = lease.cost;
+            (allowance.admit(lease, now, policy), cost)
         });
         match admitted {
-            Ok(Ok(())) => Ok(Reservation { key, lease_id }),
-            Ok(Err(refused)) => Err(refused),
+            Ok((Ok(()), cost)) => Ok(Reservation {
+                key,
+                lease_id,
+                cost,
+            }),
+            Ok((Err(refused), _)) => Err(refused),
             Err(error) => {
                 // Without the ledger this process cannot know what others
                 // have spent, so it sends nothing.
@@ -172,16 +177,12 @@ impl<'a, C: Clock> FileBudget<'a, C> {
 
 /// Convert what a response reported into ledger terms at `now`.
 fn observed(report: &RateReport, now: DateTime<Utc>) -> Observed {
-    let cooldown_until = report.pause.and_then(|pause| match pause {
-        Pause::For(duration) => Some(now + duration),
-        Pause::UntilReset => report.reset_at,
-        Pause::Unspecified => Some(now + UNSPECIFIED_PAUSE),
-    });
     Observed {
+        points: report.points,
         limit: report.limit,
         remaining: report.remaining,
         reset_at: report.reset_at,
-        cooldown_until,
+        cooldown_until: report.cooldown_until(now),
     }
 }
 
@@ -201,7 +202,14 @@ impl<C: Clock> Budget for FileBudget<'_, C> {
                 .allowances
                 .entry(reservation.key.clone())
                 .or_insert_with(Allowance::default)
-                .settle(&reservation.lease_id, observed.as_ref(), now);
+                .settle(
+                    LeaseReceipt {
+                        id: &reservation.lease_id,
+                        admitted_cost: reservation.cost,
+                    },
+                    observed.as_ref(),
+                    now,
+                );
         });
         if observed
             .as_ref()

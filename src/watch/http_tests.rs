@@ -153,6 +153,8 @@ async fn open_streams_a_response_whose_type_has_leading_whitespace() {
         Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "  text/event-stream")
+            .header("x-ratelimit-remaining", "321")
+            .header("x-ratelimit-reset", "1700000000")
             .body(Full::new(Bytes::from_static(b"data: hi\n\n")))
             .expect("build a stream response")
     })
@@ -164,9 +166,23 @@ async fn open_streams_a_response_whose_type_has_leading_whitespace() {
         .await
         .expect("open the stream");
 
-    let Opened::Stream(_) = opened else {
+    let Opened::Stream(head, _) = opened else {
         panic!("a 200 response typed `text/event-stream` after spaces should stream");
     };
+    assert_eq!(
+        head.headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|value| value.to_str().ok()),
+        Some("321"),
+        "stream opening retains the remaining allowance"
+    );
+    assert_eq!(
+        head.headers()
+            .get("x-ratelimit-reset")
+            .and_then(|value| value.to_str().ok()),
+        Some("1700000000"),
+        "stream opening retains its reset window"
+    );
 }
 
 /// A non-stream refusal is collected and returned with its status.
@@ -186,7 +202,7 @@ async fn open_collects_a_refused_response() {
         .open(get(address, "/events"))
         .await
         .expect("open the refusal");
-    let Opened::Refused(response) = opened else {
+    let Opened::Collected(response) = opened else {
         panic!("a 404 should be collected as a refusal, not streamed");
     };
 
@@ -224,7 +240,7 @@ async fn chunks_yields_the_stream_body_then_ends() {
         .open(get(address, "/events"))
         .await
         .expect("open the stream");
-    let Opened::Stream(mut chunks) = opened else {
+    let Opened::Stream(_, mut chunks) = opened else {
         panic!("a 200 `text/event-stream` response should stream");
     };
 

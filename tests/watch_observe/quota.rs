@@ -275,9 +275,26 @@ fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: Harness) {
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
     harness.github.limit_next_graphql(60);
 
+    let before = chrono::Utc::now();
     let first = harness.watch(&["--json", "--timeout", "3s"]);
     let second = harness.watch(&["--json", "--timeout", "3s"]);
 
+    let after = chrono::Utc::now();
+    let bounds = (before + chrono::Duration::seconds(60))..=(after + chrono::Duration::seconds(60));
+    for watch in [&first, &second] {
+        let retry = watch.stderr_document();
+        let when = retry
+            .get("retry_after")
+            .and_then(Value::as_str)
+            .expect("the first rate-limited read and later deferrals name the retry time");
+        let deadline = chrono::DateTime::parse_from_rfc3339(when)
+            .expect("retry_after is an absolute timestamp")
+            .with_timezone(&chrono::Utc);
+        assert!(
+            bounds.contains(&deadline),
+            "retry_after must follow the configured 60-second pause: {when}"
+        );
+    }
     assert_eq!(
         (first.code, second.code),
         (8, 8),

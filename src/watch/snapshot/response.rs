@@ -1,10 +1,11 @@
 //! Classify what GitHub answered before anything is decoded from it.
 
+use chrono::{DateTime, Utc};
 use http::{Response, StatusCode};
 use hyper::body::Bytes;
 
 use crate::watch::api::ApiError;
-use crate::watch::budget::is_rate_limited;
+use crate::watch::budget::{Deferral, DeferralReason, is_rate_limited, rate_report};
 use crate::watch::http::HttpError;
 use crate::watch::reducer::FetchFailure;
 
@@ -16,19 +17,27 @@ use crate::watch::reducer::FetchFailure;
 ///
 /// # Errors
 ///
-/// Returns a transient failure for a timeout, a server error, or a rate
-/// limit; a deferral when the request was not admitted; and a protocol
+/// Returns a transient failure for a timeout or server error; a deferral
+/// for a rate limit or an unadmitted request; and a protocol
 /// failure when the request or its reply was malformed.
 pub(crate) fn answered(
     response: Result<Response<Bytes>, ApiError>,
+    now: DateTime<Utc>,
 ) -> Result<Response<Bytes>, FetchFailure> {
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
         ApiError::InvalidRequest => FetchFailure::InvalidRequest,
         ApiError::Http(HttpError::BodyTooLarge) => FetchFailure::Protocol,
-        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral.reason),
+        ApiError::Deferred(deferral) => FetchFailure::Deferred(deferral),
     })?;
-    if is_rate_limited(&response) || response.status().is_server_error() {
+    if is_rate_limited(&response) {
+        let until = rate_report(&response).cooldown_until(now);
+        return Err(FetchFailure::Deferred(Deferral {
+            reason: DeferralReason::Cooldown,
+            until,
+        }));
+    }
+    if response.status().is_server_error() {
         return Err(FetchFailure::Transient);
     }
     Ok(response)
@@ -43,8 +52,9 @@ pub(crate) fn answered(
 /// failure for anything unexpected.
 pub(super) fn usable(
     response: Result<Response<Bytes>, ApiError>,
+    now: DateTime<Utc>,
 ) -> Result<Response<Bytes>, FetchFailure> {
-    let response = answered(response)?;
+    let response = answered(response, now)?;
     match response.status() {
         StatusCode::OK => Ok(response),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
@@ -62,7 +72,8 @@ pub(super) fn usable(
 
 #[test]
 fn invalid_request_is_a_local_failure() {
-    let error = answered(Err(ApiError::InvalidRequest)).expect_err("no response was received");
+    let error = answered(Err(ApiError::InvalidRequest), DateTime::<Utc>::UNIX_EPOCH)
+        .expect_err("no response was received");
     assert_eq!(
         error,
         FetchFailure::InvalidRequest,

@@ -133,7 +133,7 @@ const fn describe_blocking(subject: Subject, blocking: Blocking) -> &'static str
         (Blocking::UpstreamUnavailable, _) => "GitHub could not be read; trying again",
         (Blocking::Verifying, Subject::Checks) => "checks finished; confirming with a final read",
         (Blocking::Verifying, Subject::Run) => "the run finished; confirming with a final read",
-        (Blocking::Deferred(reason), _) => describe_deferral(reason),
+        (Blocking::Deferred(deferral), _) => describe_deferral(deferral.reason),
     }
 }
 

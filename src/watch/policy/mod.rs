@@ -16,7 +16,7 @@ mod select;
 use std::cell::RefCell;
 use std::time::Duration;
 
-pub(crate) use read::read;
+pub(crate) use read::{Branch, read};
 pub(crate) use select::select;
 
 use super::api::ApiClient;
@@ -92,7 +92,16 @@ where
     /// Read the policy for `base` from GitHub and remember it.
     async fn refreshed(&self, base: &Base) -> Result<Vec<Requirement>, FetchFailure> {
         let token = self.tokens.fresh().await?;
-        let requirements = read(&self.api, &token, self.target, &base.ref_name).await?;
+        let requirements = read(
+            &self.api,
+            &token,
+            Branch {
+                target: self.target,
+                name: &base.ref_name,
+            },
+            self.clock,
+        )
+        .await?;
         if requirements.is_empty() {
             return Err(FetchFailure::NoRequiredChecks);
         }

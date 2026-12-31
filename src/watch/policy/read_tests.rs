@@ -3,9 +3,11 @@
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::{Requirement, branch_path, read};
+use super::{Branch, Requirement, branch_path, read};
 use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts, Secret};
 use crate::watch::budget::fake::OpenBudget;
+use crate::watch::budget::{Deferral, DeferralReason};
+use crate::watch::clock::fake::FakeClock;
 use crate::watch::http::HttpError;
 use crate::watch::http::fake::FakeHttp;
 use crate::watch::reducer::{FetchFailure, PolicyLoss};
@@ -52,7 +54,16 @@ async fn read_branch(http: &FakeHttp, branch: &str) -> Outcome {
         repo: "widgets".to_owned(),
         number: 7,
     };
-    let result = read(&api, &token, &target, branch).await;
+    let result = read(
+        &api,
+        &token,
+        Branch {
+            target: &target,
+            name: branch,
+        },
+        &FakeClock::new(),
+    )
+    .await;
     Outcome {
         result,
         urls: http.sent().into_iter().map(|sent| sent.url).collect(),
@@ -277,11 +288,23 @@ async fn a_rate_limit_or_a_lost_connection_is_tried_again_later() {
     let dropped = FakeHttp::default();
     dropped.fail(HttpError::Transport);
 
-    for http in [&limited, &dropped] {
+    for (http, expected) in [
+        (
+            &limited,
+            FetchFailure::Deferred(Deferral {
+                reason: DeferralReason::Cooldown,
+                until: Some(
+                    chrono::DateTime::<chrono::Utc>::UNIX_EPOCH
+                        + std::time::Duration::from_secs(30),
+                ),
+            }),
+        ),
+        (&dropped, FetchFailure::Transient),
+    ] {
         let outcome = read_branch(http, "main").await;
         assert_eq!(
             outcome.result,
-            Err(FetchFailure::Transient),
+            Err(expected),
             "a refusal for haste says nothing about the policy"
         );
     }

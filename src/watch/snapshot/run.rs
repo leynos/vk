@@ -169,7 +169,7 @@ impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
         token: &Secret,
     ) -> Result<T, FetchFailure> {
         let response = self.api.get(path, token).await;
-        decode(response)
+        decode(response, self.clock.now())
     }
 
     /// Read every job of `attempt`, or as many as the bound allows.
@@ -210,8 +210,9 @@ impl<'a, H: HttpPort, C: Clock, P: TokenProvider> RunSnapshots<'a, H, C, P> {
 /// Decode a reply GitHub answered successfully.
 fn decode<T: DeserializeOwned>(
     response: Result<Response<Bytes>, ApiError>,
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<T, FetchFailure> {
-    let response = usable(response)?;
+    let response = usable(response, now)?;
     serde_json::from_slice(response.body()).map_err(|_| FetchFailure::Protocol)
 }
 

@@ -22,6 +22,8 @@ pub(crate) enum Pause {
 /// The rate-limit facts carried by one response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct RateReport {
+    /// Actual cost reported by a GraphQL operation.
+    pub(crate) points: Option<u32>,
     /// Size of the allowance.
     pub(crate) limit: Option<u32>,
     /// Units GitHub says remain.
@@ -30,6 +32,53 @@ pub(crate) struct RateReport {
     pub(crate) reset_at: Option<DateTime<Utc>>,
     /// The pause GitHub asked for, when it limited this request.
     pub(crate) pause: Option<Pause>,
+}
+
+/// Pause after a rate limit that gives no usable retry time.
+pub(crate) const UNSPECIFIED_PAUSE: Duration = Duration::from_secs(60);
+
+impl RateReport {
+    /// Absolute end of the response's requested pause, when it has one.
+    pub(crate) fn cooldown_until(self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.pause.and_then(|pause| match pause {
+            Pause::For(duration) => Some(now + duration),
+            Pause::UntilReset => self.reset_at,
+            Pause::Unspecified => Some(now + UNSPECIFIED_PAUSE),
+        })
+    }
+
+    /// Only the watch rollup query can report points. Decode that projection
+    /// independently of the verdict so a partial response still costs quota.
+    pub(crate) fn for_request(response: &Response<Bytes>, family: super::Family) -> Self {
+        let mut report = rate_report(response);
+        if family == super::Family::Graphql {
+            report.points = serde_json::from_slice::<CostEnvelope>(response.body())
+                .ok()
+                .map(|reply| reply.data.rate_limit.cost)
+                .filter(|cost| *cost > 0);
+        }
+        report
+    }
+}
+
+/// The small accounting projection ignores all check and repository data.
+#[derive(serde::Deserialize)]
+struct CostEnvelope {
+    /// Partial GraphQL data may still include a rate limit.
+    data: CostData,
+}
+/// Quota facts from one response.
+#[derive(serde::Deserialize)]
+struct CostData {
+    /// Cost of the operation.
+    #[serde(rename = "rateLimit")]
+    rate_limit: Cost,
+}
+/// Points spent on this operation.
+#[derive(serde::Deserialize)]
+struct Cost {
+    /// A positive number of points when known.
+    cost: u32,
 }
 
 /// Parse a header holding one unsigned decimal number.
@@ -114,6 +163,7 @@ fn pause(response: &Response<Bytes>, report: &RateReport) -> Option<Pause> {
 pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
     let headers = response.headers();
     let report = RateReport {
+        points: None,
         limit: number(headers, "x-ratelimit-limit"),
         remaining: number(headers, "x-ratelimit-remaining"),
         reset_at: number::<i64>(headers, "x-ratelimit-reset")
@@ -162,6 +212,7 @@ mod tests {
         assert_eq!(
             report,
             RateReport {
+                points: None,
                 limit: Some(5000),
                 remaining: Some(4321),
                 reset_at: DateTime::<Utc>::from_timestamp(3600, 0),
@@ -202,14 +253,18 @@ mod tests {
         #[case] headers: &[(&str, &str)],
         #[case] expected: Option<Pause>,
     ) {
-        let response = response(status, headers);
+        assert_pause(&response(status, headers), expected);
+    }
+
+    /// Both header and body cases must agree on classification and cooldown.
+    fn assert_pause(response: &Response<Bytes>, expected: Option<Pause>) {
         assert_eq!(
-            rate_report(&response).pause,
+            rate_report(response).pause,
             expected,
-            "unexpected pause for {status} with {headers:?}"
+            "unexpected pause for response {response:?}"
         );
         assert_eq!(
-            is_rate_limited(&response),
+            is_rate_limited(response),
             expected.is_some(),
             "a pause is reported exactly when the response is a rate limit"
         );
@@ -257,16 +312,25 @@ mod tests {
         #[case] body: serde_json::Value,
         #[case] expected: Option<Pause>,
     ) {
-        let response = answer(status, &body);
-        assert_eq!(
-            rate_report(&response).pause,
-            expected,
-            "unexpected pause for {status} with {body}"
+        assert_pause(&answer(status, &body), expected);
+    }
+    #[rstest]
+    #[case(crate::watch::budget::Family::Graphql, 7, Some(7))]
+    #[case(crate::watch::budget::Family::Graphql, 0, None)]
+    #[case(crate::watch::budget::Family::Rest, 7, None)]
+    fn partial_response_cost_is_charged_only_to_graphql(
+        #[case] family: crate::watch::budget::Family,
+        #[case] cost: u32,
+        #[case] expected: Option<u32>,
+    ) {
+        let response = answer(
+            200,
+            &json!({"data":{"rateLimit":{"cost":cost}},"errors":[{"message":"partial"}]}),
         );
         assert_eq!(
-            is_rate_limited(&response),
-            expected.is_some(),
-            "a pause is reported exactly when the response is a rate limit"
+            super::RateReport::for_request(&response, family).points,
+            expected,
+            "partial data must preserve only positive GraphQL cost"
         );
     }
 }

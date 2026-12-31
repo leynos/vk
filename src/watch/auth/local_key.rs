@@ -19,7 +19,7 @@ use serde_json::json;
 use super::{AuthError, InstallationCredential, TokenProvider, TokenScope};
 use crate::fs_access::{PrivateFileError, read_private_file};
 use crate::watch::api::{ApiClient, ApiError, Secret};
-use crate::watch::budget::is_rate_limited;
+use crate::watch::budget::{Deferral, DeferralReason, rate_report};
 use crate::watch::clock::Clock;
 use crate::watch::http::{HttpError, HttpPort};
 
@@ -137,9 +137,11 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
     async fn installation_id(&self, jwt: &Secret, scope: TokenScope<'_>) -> Result<u64, AuthError> {
         let path = format!("/repos/{}/{}/installation", scope.owner, scope.repo);
         let response = self.api.get(&path, jwt).await;
-        let response = classify(response, scope, || AuthError::NotInstalled {
-            owner: scope.owner.to_owned(),
-            repo: scope.repo.to_owned(),
+        let response = classify(response, scope, self.clock.now(), || {
+            AuthError::NotInstalled {
+                owner: scope.owner.to_owned(),
+                repo: scope.repo.to_owned(),
+            }
         })?;
         let reply: InstallationReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
@@ -153,17 +155,21 @@ impl<'a, H: HttpPort, C: Clock> LocalKeyProvider<'a, H, C> {
 fn classify(
     response: Result<Response<Bytes>, ApiError>,
     scope: TokenScope<'_>,
+    now: chrono::DateTime<chrono::Utc>,
     not_found: impl FnOnce() -> AuthError,
 ) -> Result<Response<Bytes>, AuthError> {
     let response = response.map_err(|error| match error {
         ApiError::Http(HttpError::Timeout | HttpError::Transport) => AuthError::Unavailable,
         ApiError::InvalidRequest => AuthError::InvalidRequest,
         ApiError::Http(HttpError::BodyTooLarge) => AuthError::Protocol,
-        ApiError::Deferred(deferral) => AuthError::Deferred(deferral.reason),
+        ApiError::Deferred(deferral) => AuthError::Deferred(deferral),
     })?;
-    if is_rate_limited(&response) {
-        // A limited 403 says nothing about what the App is permitted.
-        return Err(AuthError::Unavailable);
+    let report = rate_report(&response);
+    if report.pause.is_some() {
+        return Err(AuthError::Deferred(Deferral {
+            reason: DeferralReason::Cooldown,
+            until: report.cooldown_until(now),
+        }));
     }
     match response.status() {
         status if status.is_success() => Ok(response),
@@ -196,7 +202,7 @@ impl<H: HttpPort, C: Clock> TokenProvider for LocalKeyProvider<'_, H, C> {
         let body = json!({ "repositories": [scope.repo], "permissions": permissions });
         let path = format!("/app/installations/{installation_id}/access_tokens");
         let response = self.api.post(&path, &jwt, &body).await;
-        let response = classify(response, scope, || AuthError::AppRejected)?;
+        let response = classify(response, scope, self.clock.now(), || AuthError::AppRejected)?;
         let reply: TokenReply =
             serde_json::from_slice(response.body()).map_err(|_| AuthError::Protocol)?;
         Ok(InstallationCredential {
