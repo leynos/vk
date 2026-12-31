@@ -102,14 +102,14 @@ vk pr 191 --show-outdated
 ```
 
 The review summary shows the latest review from each author, read across every
-page GitHub returns. When no thread remains after the applicable selection —
-the file filters, or the single thread picked out by a `#discussion_r<ID>`
-fragment — `vk` reports the empty state and returns before reading reviews. A
-pull request whose threads are all resolved therefore shows no review summary,
-unless you name one of its discussions with a fragment. The summary is not the
-pull request's review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in
-force until that author submits a later decisive review or the review is
-dismissed, so the newest review can be `COMMENTED` while the decision is still
+page GitHub returns. Without a fragment, an empty filtered list makes `vk`
+report the empty state and return before reading reviews. A missing
+`#discussion_r<ID>` target instead exits with status 3. A pull request whose
+threads are all resolved therefore shows no review summary, unless you name one
+of its discussions with a fragment. The summary is not the pull request's
+review decision: GitHub keeps an earlier `CHANGES_REQUESTED` in force until
+that author submits a later decisive review or the review is dismissed, so the
+newest review can be `COMMENTED` while the decision is still
 `CHANGES_REQUESTED`. `vk` does not fetch or display `reviewDecision`, so read
 the per-author states together rather than treating the summary as a merge
 recommendation.
@@ -142,8 +142,14 @@ vk pr 191#discussion_r123456789
 ```
 
 When a `#discussion_r<ID>` fragment is present, file filters are ignored and
-both resolved and unresolved threads are searched so the specific discussion
-can be found.
+both resolved and unresolved threads are searched. By default, an outdated
+match prints a hint and exits successfully. With `--show-outdated` (`-o`), `vk`
+displays the discussion.
+
+**Migration for scripts.** A missing discussion now exits with status 3,
+including when the pull request has no threads. Previously it exited with
+status 0. Scripts can use status 3 to detect a stale or incorrect link. See the
+[migration task for discussion scripts](vk-v0-6-0-migration-guide.md#1-update-scripts-that-select-a-discussion).
 
 ## Resolve a review thread
 
