@@ -188,14 +188,20 @@ async fn rules_that_cannot_be_read_are_a_policy_loss(#[case] status: u16) {
     );
 }
 
+#[rstest]
+#[case::workflows("workflows", json!({ "workflows": [{ "path": ".github/workflows/ci.yml" }] }))]
+#[case::future("future_check", json!({ "required_status_checks": true }))]
 #[tokio::test]
-async fn a_rule_requiring_workflows_is_not_supported() {
+async fn unknown_rules_keep_their_name_regardless_of_parameters(
+    #[case] kind: &str,
+    #[case] parameters: Value,
+) {
     let http = FakeHttp::default();
     http.reply(
         200,
         &json!([
             status_rule(&[("build", None)]),
-            { "type": "workflows", "parameters": { "workflows": [{ "path": ".github/workflows/ci.yml" }] } }
+            { "type": kind, "parameters": parameters }
         ]),
     );
 
@@ -203,7 +209,9 @@ async fn a_rule_requiring_workflows_is_not_supported() {
 
     assert_eq!(
         outcome.result,
-        Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule)),
+        Err(FetchFailure::Requirements(PolicyLoss::UnsupportedRule(
+            kind.into()
+        ))),
         "a requirement that cannot be mapped to check names is not dropped"
     );
 }
@@ -356,3 +364,6 @@ async fn a_name_that_is_not_a_branch_sends_nothing() {
         outcome.urls
     );
 }
+
+#[path = "rule_tests.rs"]
+mod rules;

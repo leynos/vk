@@ -9,6 +9,8 @@ const NOT_ACCESSIBLE: &str = "Resource not accessible by integration";
 /// The policy of the base branch. Unscripted, the branch requires nothing.
 #[derive(Default)]
 pub struct PolicyScript {
+    /// Additional rule alongside named requirements, normally deletion.
+    pub extra_rule: Option<String>,
     /// Checks a ruleset requires.
     ruleset: Vec<String>,
     /// Checks classic branch protection requires.
@@ -117,7 +119,7 @@ impl PolicyScript {
             .map(|context| json!({ "context": context }))
             .collect();
         json!([
-            { "type": "deletion", "ruleset_id": 1 },
+            { "type": self.extra_rule.as_deref().unwrap_or("deletion"), "ruleset_id": 1 },
             { "type": "required_status_checks", "ruleset_id": 2, "parameters": {
                 "strict_required_status_checks_policy": false,
                 "required_status_checks": checks

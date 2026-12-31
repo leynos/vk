@@ -39,6 +39,7 @@ pub fn page(
             "baseRefOid": STUB_BASE,
             "commits": { "nodes": [ { "commit": {
                 "oid": head,
+                "checkSuites": { "totalCount": 0, "nodes": [] },
                 "statusCheckRollup": { "contexts": {
                     "pageInfo": {
                         "hasNextPage": next_cursor.is_some(),
