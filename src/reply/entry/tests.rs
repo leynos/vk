@@ -22,7 +22,7 @@ async fn stalled_selected_configuration_obeys_the_cli_deadline() {
             let _ = entered.send(());
             // Real time is only a safety backstop if scheduling regresses.
             let _ = wait.recv_timeout(Duration::from_secs(5));
-            Ok(args.clone())
+            Ok((args.clone(), super::GlobalArgs::default()))
         })
         .await
     });
@@ -242,4 +242,43 @@ fn inactive_trace_never_installs_globals(#[case] json: bool, #[case] setting: &s
         panic!("inactive trace must not install globals")
     });
     assert!(trace.is_none(), "inactive trace cannot produce a collector");
+}
+
+#[test]
+fn request_deadlines_merge_without_loading_personal_options() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("selected.toml");
+    crate::fs_access::write_string(
+        &file,
+        "http_timeout = 9\nconnect_timeout = 2\ngithub_token = 123\n",
+    )?;
+    let env = std::sync::Arc::new(
+        ortho_config::MapEnv::new()
+            .with_var("VK_HTTP_TIMEOUT", "6")
+            .with_var("VK_GITHUB_TOKEN", "unused"),
+    );
+    let loaded = super::preferences::request_timeouts(
+        super::GlobalArgs::default(),
+        Some(&file),
+        env.clone(),
+    )
+    .expect("load only request deadlines");
+    assert_eq!(loaded.http_timeout, Some(6), "environment overrides file");
+    assert_eq!(
+        loaded.connect_timeout,
+        Some(2),
+        "file supplies connection timeout"
+    );
+    assert!(
+        loaded.github_token.is_none(),
+        "personal credentials must stay outside reply"
+    );
+    let cli = super::GlobalArgs {
+        http_timeout: Some(4),
+        ..Default::default()
+    };
+    let merged =
+        super::preferences::request_timeouts(cli, Some(&file), env).expect("merge CLI deadlines");
+    assert_eq!(merged.http_timeout, Some(4), "CLI overrides environment");
+    Ok(())
 }

@@ -28,10 +28,10 @@ pub struct GlobalArgs {
     /// Write HTTP transcript to this file for debugging
     #[arg(long)]
     pub transcript: Option<std::path::PathBuf>,
-    /// HTTP request timeout in seconds
+    /// REST reply request timeout in seconds
     #[arg(long, value_name = "SECS")]
     pub http_timeout: Option<u64>,
-    /// HTTP connection timeout in seconds
+    /// REST reply connection timeout in seconds
     #[arg(long, value_name = "SECS")]
     pub connect_timeout: Option<u64>,
 }
@@ -120,7 +120,7 @@ pub struct ResolveArgs {
         short = 'm',
         long = "message",
         value_name = "MESSAGE",
-        help = "Reply text to post before resolving the comment"
+        help = "Reply before resolving (requires unstable-rest-resolve, otherwise use vk reply)"
     )]
     pub message: Option<String>,
 }

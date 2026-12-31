@@ -210,13 +210,11 @@ pub(crate) async fn get_thread_id(
             })
             .await?;
         let threads = review_threads_from_page(data)?;
-        if let Some(nodes) = threads.nodes {
-            let (id, page_truncated) = find_thread_in_page(nodes, &target);
-            if let Some(id) = id {
-                return Ok(id);
-            }
-            comments_truncated |= page_truncated;
+        let (id, page_truncated) = find_thread_in_page(threads.nodes.unwrap_or_default(), &target);
+        if let Some(id) = id {
+            return Ok(id);
         }
+        comments_truncated |= page_truncated;
         let Some(next) = next_thread_cursor(&threads.page_info, &mut cursor_history)? else {
             break;
         };
@@ -230,14 +228,15 @@ pub(crate) async fn get_thread_id(
 
 /// Mark a review thread as resolved through the typed mutation.
 pub(crate) async fn resolve_thread(gql: &GraphQLClient, thread_id: &str) -> Result<(), VkError> {
-    // The mutation's response is intentionally unconsumed beyond a successful
-    // deserialization, so the generated `ResponseData` is discarded.
-    let _ = gql
+    let response = gql
         .run_operation::<ResolveReviewThreadMutation>(resolve_review_thread_mutation::Variables {
             id: thread_id.to_string(),
         })
         .await?;
-    Ok(())
+    response
+        .resolve_review_thread
+        .map(|_| ())
+        .ok_or_else(|| VkError::BadResponse("missing resolveReviewThread".into()))
 }
 
 #[cfg(test)]
