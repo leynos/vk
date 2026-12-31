@@ -939,3 +939,10 @@ Run `cargo test --test reply_cli` for early failures and
 files, a simulated GitHub CLI and a loopback HTTP service to the child. Assert
 request order, stored content, exit status and output framing. Never use live
 credentials or post to GitHub in these tests.
+
+## Mutation testing
+
+`.github/workflows/mutation-testing.yml` runs cargo-mutants daily over what
+changed, and over everything when started by hand, through the shared
+`shared-actions` workflow. It is informational: a surviving mutant points at a
+test gap and blocks nothing.
