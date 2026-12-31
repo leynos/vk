@@ -208,6 +208,9 @@ fn handle_reply_response(
 }
 
 #[cfg(test)]
+mod property_tests;
+
+#[cfg(test)]
 mod tests {
     //! Tests for the REST comment-resolution client.
 

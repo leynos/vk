@@ -1,5 +1,7 @@
 //! Unit tests for GraphQL review-thread resolution.
 
+mod properties;
+
 use super::*;
 use crate::ref_parser::RepoInfo;
 use mockall::Sequence;

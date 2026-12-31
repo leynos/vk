@@ -117,7 +117,8 @@ with the `unstable-rest-resolve` feature, which is not a default feature.
 Without it the command rejects `--message` with exit code 2 before making any
 request and directs the user to `vk reply`. With it, the command:
 
-- builds the GraphQL client and transcript writer, then looks up the thread;
+- builds the GraphQL client, with a transcript writer when a transcript path is
+  supplied and the file can be opened, then looks up the thread;
 - trims the message and skips the request when nothing remains;
 - sends `POST /repos/{owner}/{repo}/pulls/{number}/comments/{id}/replies`
   through octocrab's raw route, using the identifier from the fragment as given

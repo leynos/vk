@@ -110,10 +110,11 @@ making any request, and direct users to `vk reply`. Scripts that relied on a
 successful `vk resolve --message` while the message was discarded must use
 `vk reply` followed by `vk resolve` instead. See
 [Resolve a review thread](users-guide.md#resolve-a-review-thread) for the
-default and feature-enabled behavior.
+default and feature-enabled behaviour.
 
 Builds with `unstable-rest-resolve` look up the thread before posting an
-optional REST reply. The transcript file is created before the lookup. If the
+optional REST reply. With `--transcript`, the file is created before the
+lookup; if it cannot be opened, resolution continues without recording. If the
 reply is posted but resolution cannot be confirmed, the error reports the
 posted reply and advises checking the thread before retrying without
 `--message`, avoiding a duplicate reply. See
