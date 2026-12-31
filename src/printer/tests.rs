@@ -67,13 +67,11 @@ fn print_reviews_formats_authors_and_states() {
 }
 
 #[rstest]
-#[case(Some("bob"), "bob", "CHANGES_REQUESTED")]
-#[case(None, "(unknown)", "APPROVED")]
-fn write_review_formats_banner(
-    #[case] login: Option<&str>,
-    #[case] expected_login: &str,
-    #[case] state: &str,
-) {
+#[case(Some("bob"))]
+#[case(None)]
+fn write_review_formats_banner(#[case] login: Option<&str>) {
+    let state = login.map_or("APPROVED", |_| "CHANGES_REQUESTED");
+    let expected_login = login.unwrap_or("(unknown)");
     let review = PullRequestReview {
         body: "Nice".into(),
         submitted_at: Some(Utc::now()),
@@ -240,7 +238,11 @@ fn print_reviews_propagates_writer_errors() {
     };
     let skin = MadSkin::default();
     let err = print_reviews(FailWriter, &skin, &[review]).expect_err("should fail");
-    assert!(err.downcast_ref::<std::io::Error>().is_some());
+    assert_eq!(
+        err.kind(),
+        std::io::ErrorKind::Other,
+        "preserve writer failure"
+    );
 }
 
 #[test]
@@ -258,7 +260,11 @@ fn write_thread_propagates_writer_errors() {
     };
     let skin = MadSkin::default();
     let err = write_thread(FailWriter, &skin, &thread).expect_err("should fail");
-    assert!(err.downcast_ref::<std::io::Error>().is_some());
+    assert_eq!(
+        err.kind(),
+        std::io::ErrorKind::Other,
+        "preserve writer failure"
+    );
 }
 
 struct FailWriter;
