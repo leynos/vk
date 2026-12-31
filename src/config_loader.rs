@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 mod subcommand;
 
+#[cfg(test)]
+pub(crate) use subcommand::load_subcommand_args_with_env;
 pub(crate) use subcommand::{load_subcommand_args, selected_config_path};
 
 /// Load global configuration layers without letting an empty CLI flatten group

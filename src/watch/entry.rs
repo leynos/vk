@@ -166,7 +166,12 @@ fn with_command_line_only_fields(merged: WatchArgs, cli: &WatchArgs) -> WatchArg
         json: cli.json,
         stream: cli.stream,
         no_input: cli.no_input,
-        ..merged
+        required: cli.required,
+        transport: merged.transport,
+        timeout: merged.timeout,
+        limit: merged.limit,
+        plain: merged.plain,
+        color: merged.color,
     }
 }
 
@@ -262,6 +267,10 @@ fn parse_diagnostic(error: &clap::Error) -> Diagnostic {
 }
 
 #[cfg(test)]
+#[path = "entry/config_tests.rs"]
+mod config_tests;
+
+#[cfg(test)]
 mod tests {
     //! Tests for how the transcript's decoration is chosen.
 
@@ -269,7 +278,53 @@ mod tests {
     use ortho_config::MapEnv;
     use rstest::rstest;
 
-    use super::{Style, WatchPlan, style_of};
+    use super::{Style, WatchArgs, WatchPlan, style_of, with_command_line_only_fields};
+
+    #[rstest]
+    #[case::unset(false)]
+    #[case::set(true)]
+    fn invocation_fields_come_only_from_the_cli(#[case] enabled: bool) {
+        let cli = WatchArgs {
+            target: "https://github.com/o/r/pull/1".into(),
+            required: enabled,
+            expect_head: enabled.then(|| "a".repeat(40)),
+            follow_head: !enabled,
+            json: enabled,
+            stream: enabled,
+            no_input: enabled,
+            ..WatchArgs::default()
+        };
+        let merged = WatchArgs {
+            target: "invalid".into(),
+            required: !enabled,
+            expect_head: (!enabled).then(|| "b".repeat(40)),
+            follow_head: enabled,
+            json: !enabled,
+            stream: !enabled,
+            no_input: !enabled,
+            timeout: Some("2m".into()),
+            ..WatchArgs::default()
+        };
+        let actual = with_command_line_only_fields(merged, &cli);
+        assert_eq!(actual.target, cli.target, "retain the requested target");
+        assert_eq!(actual.required, cli.required, "retain the verdict policy");
+        assert_eq!(
+            actual.expect_head, cli.expect_head,
+            "retain the pinned revision"
+        );
+        assert_eq!(
+            actual.follow_head, cli.follow_head,
+            "retain the follow policy"
+        );
+        assert_eq!(actual.json, cli.json, "retain output framing");
+        assert_eq!(actual.stream, cli.stream, "retain streaming policy");
+        assert_eq!(actual.no_input, cli.no_input, "retain input policy");
+        assert_eq!(
+            actual.timeout.as_deref(),
+            Some("2m"),
+            "preserve preferences"
+        );
+    }
     use crate::{Cli, Commands};
 
     #[rstest]

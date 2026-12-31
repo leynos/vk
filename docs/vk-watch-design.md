@@ -627,10 +627,17 @@ remains CLI over environment over selected file layers.[^R16]
 [cmds.watch]
 timeout = "45m"
 transport = "auto"
-required = false
-follow_head = false
 limit = 50
 ```
+
+Only the command line selects the target, revision and verdict policy
+(`--expect-head`, `--follow-head`, `--required`), output framing (`--json`,
+`--stream`) and input policy (`--no-input`). Configuration files and
+environment variables may set `timeout`, `transport`, `limit`, `plain` and
+`color`. The configuration deserializer excludes the command-line-only fields,
+so even a value of the wrong type in a file or environment layer cannot reject
+the invocation. The composition entry point restores those fields from the
+parsed arguments after preference merging.
 
 Credential-provider and host-budget configuration form a separate trust
 boundary, not another low-priority preference layer. No mutable “active

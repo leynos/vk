@@ -198,3 +198,88 @@ fn other_commands_keep_their_parse_errors(sandbox: WatchSandbox) {
         run.stderr
     );
 }
+
+#[rstest]
+#[case::file(false)]
+#[case::environment(true)]
+fn workflow_run_ignores_invocation_settings(
+    mut sandbox: WatchSandbox,
+    #[case] from_environment: bool,
+) {
+    let args = ["watch", "https://github.com/o/r/actions/runs/1"];
+    let baseline = sandbox.run(&args);
+    assert!(
+        baseline.stderr.contains("host_config_missing"),
+        "a workflow run must reach host discovery: {baseline:?}"
+    );
+    let settings = [
+        ("target", "invalid"),
+        ("required", "true"),
+        ("expect_head", "invalid"),
+        ("follow_head", "true"),
+        ("json", "true"),
+        ("stream", "true"),
+        ("no_input", "true"),
+    ];
+    if from_environment {
+        for (key, value) in settings {
+            sandbox.set_env(
+                &format!("VK_CMDS_WATCH_{}", key.to_ascii_uppercase()),
+                value,
+            );
+        }
+    } else {
+        let file = concat!(
+            "[cmds.watch]\ntarget = 'invalid'\nrequired = true\n",
+            "expect_head = 'invalid'\nfollow_head = true\n",
+            "json = true\nstream = true\nno_input = true\n",
+        );
+        cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
+            .expect("open sandbox home")
+            .write("vk.toml", file)
+            .expect("write watch settings");
+        sandbox.set_env("VK_CONFIG_PATH", "vk.toml");
+    }
+    let run = sandbox.run(&args);
+    assert_eq!(
+        (run.code, run.stdout, run.stderr),
+        (baseline.code, baseline.stdout, baseline.stderr),
+        "configured invocation fields must leave a workflow run unchanged"
+    );
+}
+
+#[rstest]
+#[case::automatic("automatic")]
+#[case::selected("selected")]
+#[case::environment("environment")]
+fn malformed_required_configuration_does_not_reject_an_invocation(
+    mut sandbox: WatchSandbox,
+    #[case] source: &str,
+) {
+    if source == "environment" {
+        sandbox.set_env("VK_CMDS_WATCH_REQUIRED", "[true]");
+    } else {
+        let name = if source == "automatic" {
+            ".vk.toml"
+        } else {
+            "selected.toml"
+        };
+        cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())
+            .expect("open the sandbox home")
+            .write(name, "[cmds.watch]\nrequired = [true]\n")
+            .expect("write malformed watch setting");
+        if source == "selected" {
+            sandbox.set_env("VK_CONFIG_PATH", name);
+        }
+    }
+
+    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+
+    assert_eq!(run.code, 2, "host discovery still fails: {run:?}");
+    assert_eq!(run.stdout, "", "a diagnostic writes nothing to stdout");
+    assert_eq!(
+        field(&run.stderr_document(), "code"),
+        "host_config_missing",
+        "{source} must not fail at watch configuration deserialization"
+    );
+}
