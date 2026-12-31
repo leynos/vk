@@ -18,19 +18,22 @@ use super::watch_support::{WatchRun, field};
 use super::{PR_URL, world};
 
 #[given("GitHub has {points:u32} points of its GraphQL allowance left")]
-fn github_has_points_left(world: &RefCell<World>, points: u32) {
+fn github_has_points_left(world: &RefCell<World>, points: u32) -> std::io::Result<()> {
     // The default reserve is 1000 points, so 1001 pays for one read.
-    world.borrow_mut().github().grant_graphql(points);
+    world.borrow_mut().github()?.grant_graphql(points);
+    Ok(())
 }
 
 #[given("GitHub refuses the next checks read for {seconds:u32} seconds")]
-fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) {
-    world.borrow_mut().github().limit_next_graphql(seconds);
+fn github_refuses_next_read(world: &RefCell<World>, seconds: u32) -> std::io::Result<()> {
+    world.borrow_mut().github()?.limit_next_graphql(seconds);
+    Ok(())
 }
 
 #[given("GitHub leaves every checks read unanswered")]
-fn github_leaves_reads_unanswered(world: &RefCell<World>) {
-    world.borrow_mut().github().hold_graphql();
+fn github_leaves_reads_unanswered(world: &RefCell<World>) -> std::io::Result<()> {
+    world.borrow_mut().github()?.hold_graphql();
+    Ok(())
 }
 
 /// Start a watch with a distant deadline, wait until the stub says its read

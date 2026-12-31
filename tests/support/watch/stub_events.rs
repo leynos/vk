@@ -5,12 +5,13 @@
 //! stream: when it sends an event and when it hangs up, each counted in
 //! checks reads the stub has received, so that a test needs no sleeps.
 
+use http_body_util::{BodyExt, StreamBody};
+use hyper::{
+    Response,
+    body::{Bytes, Frame},
+};
 use std::collections::VecDeque;
-use std::io::Write;
-use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -47,8 +48,6 @@ pub struct EventScript {
     is_stream_json: bool,
     /// What the next stream attached does before it idles.
     steps: VecDeque<StreamStep>,
-    /// Streams being served.
-    workers: Vec<JoinHandle<()>>,
 }
 
 impl EventScript {
@@ -63,11 +62,6 @@ impl EventScript {
     pub const fn enable_without_streams(&mut self) {
         self.is_enabled = true;
         self.is_stream_json = true;
-    }
-
-    /// Take the threads serving streams, to wait for them to finish.
-    pub fn take_workers(&mut self) -> Vec<JoinHandle<()>> {
-        std::mem::take(&mut self.workers)
     }
 
     /// Answer a subscription request that is not a stream being opened.
@@ -99,38 +93,51 @@ pub fn opens_stream(request: &Recorded, state: &Mutex<State>) -> bool {
     is_stream && presents_installation_token(request) && events.is_enabled && !events.is_stream_json
 }
 
-/// Record the request and serve the stream on a thread of its own, so that
-/// the stub goes on answering reads while the stream is open.
-pub fn serve_stream(
-    mut stream: TcpStream,
-    request: Recorded,
-    state: &Arc<Mutex<State>>,
-    is_stopping: Arc<AtomicBool>,
-) -> std::io::Result<()> {
-    stream.write_all(
-        concat!(
-            "HTTP/1.1 200 OK\r\n",
-            "content-type: text/event-stream\r\n",
-            "cache-control: no-cache\r\n",
-            "connection: close\r\n\r\n",
-        )
-        .as_bytes(),
-    )?;
-    stream.flush()?;
+/// Feed the connection until the script closes it or the reader leaves.
+pub fn serve_stream(request: Recorded, state: Arc<Mutex<State>>) -> super::Reply {
     let steps = {
-        let mut locked = lock(state);
+        let mut locked = lock(&state);
         locked.requests.push(request);
         std::mem::take(&mut locked.events.steps)
     };
-    let worker = {
-        let state = Arc::clone(state);
-        std::thread::spawn(move || {
-            // A client that hangs up ends its own stream and nothing else.
-            let _ignored = run_stream(stream, steps, &state, &is_stopping);
-        })
-    };
-    lock(state).events.workers.push(worker);
-    Ok(())
+    let frames = futures::stream::unfold(
+        (steps, state, None),
+        |(mut steps, state, mut last)| async move {
+            loop {
+                let data = match take_due(&mut steps, checks_reads(&state)) {
+                    Some(StreamStep::CloseAfterReads(_)) => return None,
+                    Some(StreamStep::EventAfterReads(_)) => EVENT,
+                    None if last.is_none_or(|sent: Instant| sent.elapsed() >= HEARTBEAT_EVERY) => {
+                        last = Some(Instant::now());
+                        b": heartbeat\n\n"
+                    }
+                    None => {
+                        tokio::time::sleep(TICK).await;
+                        continue;
+                    }
+                };
+                return Some((
+                    Ok(Frame::data(Bytes::from_static(data))),
+                    (steps, state, last),
+                ));
+            }
+        },
+    );
+    let mut response = Response::new(StreamBody::new(frames).boxed_unsync());
+    let headers = response.headers_mut();
+    headers.insert(
+        "content-type",
+        hyper::header::HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(
+        "cache-control",
+        hyper::header::HeaderValue::from_static("no-cache"),
+    );
+    headers.insert(
+        "connection",
+        hyper::header::HeaderValue::from_static("close"),
+    );
+    response
 }
 
 /// Number of checks reads the stub has received.
@@ -148,38 +155,4 @@ fn take_due(steps: &mut VecDeque<StreamStep>, reads: usize) -> Option<StreamStep
         StreamStep::EventAfterReads(due) | StreamStep::CloseAfterReads(due) => reads >= *due,
     };
     if is_due { steps.pop_front() } else { None }
-}
-
-/// Send a heartbeat when one is due.
-fn beat(stream: &mut TcpStream, last: &mut Option<Instant>) -> std::io::Result<()> {
-    if last.is_some_and(|sent| sent.elapsed() < HEARTBEAT_EVERY) {
-        return Ok(());
-    }
-    *last = Some(Instant::now());
-    stream.write_all(b": heartbeat\n\n")?;
-    stream.flush()
-}
-
-/// Follow `steps`, then idle on heartbeats until the stub stops or the
-/// client hangs up.
-fn run_stream(
-    mut stream: TcpStream,
-    mut steps: VecDeque<StreamStep>,
-    state: &Mutex<State>,
-    is_stopping: &AtomicBool,
-) -> std::io::Result<()> {
-    let mut last_heartbeat = None;
-    while !is_stopping.load(Ordering::SeqCst) {
-        match take_due(&mut steps, checks_reads(state)) {
-            Some(StreamStep::CloseAfterReads(_)) => return Ok(()),
-            Some(StreamStep::EventAfterReads(_)) => {
-                stream.write_all(EVENT)?;
-                stream.flush()?;
-            }
-            None => {}
-        }
-        beat(&mut stream, &mut last_heartbeat)?;
-        std::thread::sleep(TICK);
-    }
-    Ok(())
 }

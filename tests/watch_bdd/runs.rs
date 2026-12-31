@@ -35,22 +35,25 @@ fn enqueue_running_then_passing(github: &StubGitHub, running_attempt: u64, finis
 }
 
 #[given("GitHub reports a workflow run on attempt {attempt:u64} that is running and then passes")]
-fn github_reports_run_that_passes(world: &RefCell<World>, attempt: u64) {
-    enqueue_running_then_passing(world.borrow_mut().github(), attempt, attempt);
+fn github_reports_run_that_passes(world: &RefCell<World>, attempt: u64) -> std::io::Result<()> {
+    enqueue_running_then_passing(world.borrow_mut().github()?, attempt, attempt);
+    Ok(())
 }
 
 #[given("GitHub reports a workflow run on attempt {attempt:u64} that fails")]
-fn github_reports_run_that_fails(world: &RefCell<World>, attempt: u64) {
+fn github_reports_run_that_fails(world: &RefCell<World>, attempt: u64) -> std::io::Result<()> {
     let mut world = world.borrow_mut();
-    world.github().enqueue_run(
+    world.github()?.enqueue_run(
         &run_state(attempt, "completed", Some("failure")),
         &[("build", "completed", Some("failure"))],
     );
+    Ok(())
 }
 
 #[given("GitHub reports a workflow run that is re-run while it is watched")]
-fn github_reports_rerun(world: &RefCell<World>) {
-    enqueue_running_then_passing(world.borrow_mut().github(), 1, 2);
+fn github_reports_rerun(world: &RefCell<World>) -> std::io::Result<()> {
+    enqueue_running_then_passing(world.borrow_mut().github()?, 1, 2);
+    Ok(())
 }
 
 #[then("the result is for attempt {attempt:u64} of workflow run {run_id:string}")]

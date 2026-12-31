@@ -46,7 +46,8 @@ fn pending_then_passing(harness: &Harness) {
 }
 
 #[rstest]
-fn an_event_ends_the_wait_long_before_the_next_poll(harness: Harness) {
+fn an_event_ends_the_wait_long_before_the_next_poll(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
     harness
         .github
@@ -80,7 +81,8 @@ fn an_event_ends_the_wait_long_before_the_next_poll(harness: Harness) {
 }
 
 #[rstest]
-fn an_account_outside_the_preview_is_polled_and_asked_only_once(harness: Harness) {
+fn an_account_outside_the_preview_is_polled_and_asked_only_once(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
 
     let first = harness.watch(&["--json", "--timeout", "20s"]);
@@ -103,7 +105,8 @@ fn an_account_outside_the_preview_is_polled_and_asked_only_once(harness: Harness
 }
 
 #[rstest]
-fn a_polling_watch_does_not_ask_for_a_stream(harness: Harness) {
+fn a_polling_watch_does_not_ask_for_a_stream(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
     harness.github.stream_events(&[]);
 
@@ -119,7 +122,8 @@ fn a_polling_watch_does_not_ask_for_a_stream(harness: Harness) {
 }
 
 #[rstest]
-fn a_required_stream_that_is_refused_gives_no_verdict(harness: Harness) {
+fn a_required_stream_that_is_refused_gives_no_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
@@ -154,7 +158,8 @@ fn a_required_stream_that_is_refused_gives_no_verdict(harness: Harness) {
 }
 
 #[rstest]
-fn a_required_stream_that_attaches_gives_a_verdict(harness: Harness) {
+fn a_required_stream_that_attaches_gives_a_verdict(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
     harness
         .github
@@ -171,7 +176,10 @@ fn a_required_stream_that_attaches_gives_a_verdict(harness: Harness) {
 }
 
 #[rstest]
-fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(harness: Harness) {
+fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(
+    harness: std::io::Result<Harness>,
+) {
+    let harness = harness.expect("initialize watch fixture");
     // Running on the first two reads, so the watch is in its long pause
     // when the stream hangs up; only the loss can cause the third read.
     for _ in 0..2 {
@@ -221,7 +229,8 @@ fn a_stream_that_drops_is_reported_and_the_watch_goes_on_by_polling(harness: Har
 }
 
 #[rstest]
-fn a_person_is_told_the_watch_is_listening(harness: Harness) {
+fn a_person_is_told_the_watch_is_listening(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
     harness
         .github
@@ -239,7 +248,8 @@ fn a_person_is_told_the_watch_is_listening(harness: Harness) {
 }
 
 #[rstest]
-fn a_reply_that_is_not_a_stream_is_never_read_as_one(harness: Harness) {
+fn a_reply_that_is_not_a_stream_is_never_read_as_one(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     pending_then_passing(&harness);
     harness.github.answer_streams_with_json();
 

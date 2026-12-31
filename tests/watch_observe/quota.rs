@@ -71,7 +71,8 @@ fn blocking(run: &WatchRun) -> Option<String> {
 }
 
 #[rstest]
-fn the_ledger_records_what_github_reported_and_no_secret(harness: Harness) {
+fn the_ledger_records_what_github_reported_and_no_secret(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "COMPLETED", Some("SUCCESS"))]);
@@ -160,9 +161,12 @@ impl Drop for Streaming {
 }
 
 #[rstest]
-fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Harness) {
+fn concurrent_watches_together_spend_only_what_is_above_the_reserve(
+    harness: std::io::Result<Harness>,
+) {
     /// Points above the default reserve of 1000.
     const SPENDABLE: usize = 5;
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -201,7 +205,8 @@ fn concurrent_watches_together_spend_only_what_is_above_the_reserve(harness: Har
 /// The ledger is written before the watch starts, saying that only the
 /// reserve is left, so the first read the watch attempts is the one refused.
 #[rstest]
-fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
+fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -222,7 +227,8 @@ fn a_watch_that_finds_only_the_reserve_left_sends_nothing(harness: Harness) {
 /// watch's read unanswered, so the one spendable point is promised to a read
 /// in flight for as long as the second watch needs to ask for it.
 #[rstest]
-fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
+fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);
@@ -269,7 +275,8 @@ fn a_point_promised_to_a_read_in_flight_is_not_spent_twice(harness: Harness) {
 }
 
 #[rstest]
-fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: Harness) {
+fn a_pause_is_recorded_once_and_no_process_retries_into_it(harness: std::io::Result<Harness>) {
+    let harness = harness.expect("initialize watch fixture");
     harness
         .github
         .enqueue_checks(HEAD, &[("build", "IN_PROGRESS", None)]);

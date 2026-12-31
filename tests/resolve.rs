@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 
 #[path = "utils/capture.rs"]
 mod capture;
+#[path = "resolve/capture_limits.rs"]
+mod capture_limits;
 mod resolve_async_mitm;
 #[path = "support/transcript.rs"]
 mod transcript_support;
@@ -29,24 +31,32 @@ mod pagination;
 mod transcript;
 
 fn assert_reply_request(req: &Request<Bytes>) {
-    assert_eq!(req.body().as_ref(), br#"{"body":"done"}"#);
+    assert_eq!(
+        req.body().as_ref(),
+        br#"{"body":"done"}"#,
+        "expected reply payload and GitHub headers"
+    );
     assert_eq!(
         req.headers().get(AUTHORIZATION).expect("authorization"),
-        "Bearer dummy"
+        "Bearer dummy",
+        "expected reply payload and GitHub headers"
     );
     assert_eq!(
         req.headers().get(ACCEPT).expect("accept"),
-        "application/vnd.github+json"
+        "application/vnd.github+json",
+        "expected reply payload and GitHub headers"
     );
     assert_eq!(
         req.headers()
             .get("x-github-api-version")
             .expect("GitHub API version"),
-        "2022-11-28"
+        "2022-11-28",
+        "expected reply payload and GitHub headers"
     );
     assert_eq!(
         req.headers().get(CONTENT_TYPE).expect("content type"),
-        "application/json"
+        "application/json",
+        "expected reply payload and GitHub headers"
     );
 }
 
@@ -185,7 +195,7 @@ async fn resolve_flows_reply(
             "stderr: {stderr}"
         );
     }
-    assert_eq!(calls.as_slice(), expected);
+    assert_eq!(calls.as_slice(), expected, "resolve flows reply");
 }
 
 /// A REST reply 404 is non-fatal, but a complete GraphQL lookup that cannot
@@ -270,7 +280,8 @@ async fn resolve_normalizes_api_uri_trailing_slashes(#[case] api_uri_suffix: &st
             "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
             "POST /graphql",
-        ]
+        ],
+        "resolve normalizes api uri trailing slashes"
     );
 }
 
@@ -371,6 +382,7 @@ async fn resolve_skips_empty_reply() {
     assert_eq!(
         calls.lock().expect("lock").as_slice(),
         ["POST /graphql", "POST /graphql"],
+        "resolve skips empty reply",
     );
 }
 

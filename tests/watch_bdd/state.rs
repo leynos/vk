@@ -32,13 +32,19 @@ impl World {
     }
 
     /// The GitHub stand-in, started and configured on first use.
-    pub fn github(&mut self) -> &StubGitHub {
-        let sandbox = &self.sandbox;
-        self.github.get_or_insert_with(|| {
-            let github = StubGitHub::start();
-            github.configure(sandbox);
-            github
-        })
+    ///
+    /// # Errors
+    ///
+    /// Returns listener binding and address errors during lazy startup.
+    pub fn github(&mut self) -> std::io::Result<&StubGitHub> {
+        if self.github.is_none() {
+            let github = StubGitHub::start()?;
+            github.configure(&self.sandbox);
+            self.github = Some(github);
+        }
+        self.github
+            .as_ref()
+            .ok_or_else(|| std::io::Error::other("watch stub was not initialized"))
     }
 
     /// The GitHub stand-in a Given step started.

@@ -84,10 +84,15 @@ integration (CI) pipeline.
 > in `tests/utils/capture.rs` start plain hyper loopback stub servers.
 > `vk_cmd` in `tests/utils/command.rs` points the binary at the stub through
 > the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables.
-> The `third-wheel` crate is used
-> only for the hyper types it re-exports in some unit-test helpers; it is not
-> run as a proxy. Treat MITM-proxy passages that follow as background context
-> rather than a description of the current implementation.
+> The shared listener in `tests/support/scripted_http.rs` accepts handlers
+> supplied by those wrappers. The process tests run the same listener on a
+> dedicated runtime through `ProcessListener`. The watch model supplies event
+> frames and holds pending requests until cancellation. Async tests call
+> `shutdown().await` to drain connections and surface responder assertions.
+> Scripted JSON capture reserves one slot per request before reading the body.
+> Empty bodies use JSON null. Malformed and oversized bodies receive errors.
+> The project no longer depends on `third-wheel`. Treat the proxy examples
+> below as historical context.
 
 To achieve a hermetic and comprehensive E2E testing environment for `vk`, this
 guide employs a carefully selected "testing triad" of Rust crates. Each
@@ -101,17 +106,9 @@ provide a holistic solution.
   for success or failure and inspecting the contents of the standard error
   (`stderr`) stream for user-facing error messages.[^8]
 
-- `third-wheel`: In the implemented harness this crate is not run as a proxy.
-  It is a Man-in-the-Middle (MITM) proxy, written in Rust,[^11] but the tests
-  use only the hyper types it re-exports in some unit-test helpers. Network
-  isolation is instead achieved by running plain hyper loopback stub servers
-  (see `tests/utils/mod.rs`) and pointing `vk` at them via the
-  `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL` environment variables. Rather than
-  intercepting traffic, these stub servers receive the binary's requests
-  directly and return controlled, predefined responses. This makes the tests
-  completely independent of the network and ensures that the API's behaviour is
-  deterministic for every test run. The MITM-proxy descriptions that follow are
-  retained as background on the original design.
+- `hyper`, `hyper-util`, and `http-body-util`: These crates run the bounded
+  loopback listener shared by the unit and integration tests. The test helpers
+  send requests directly to it and record only the data each assertion needs.
 
 - `insta`: This crate is the output verifier, specialized for snapshot testing.
   Given that `vk` produces complex, styled terminal output via `termimad`,
@@ -147,7 +144,7 @@ release binary, keeping it lean and free of unnecessary code.
 The following dependencies are required to build the complete E2E test suite for
 `vk`. Each one plays a specific, interconnected role within the test
 architecture. For instance, loopback stubs require the `tokio` runtime, while
-some unit-test helpers obtain hyper types through `third-wheel` re-exports. The
+the shared fixture uses the same modern hyper stack as the application. The
 stubs serve predefined JSON responses, which are loaded and handled using
 `serde_json`. This interconnectedness highlights how the chosen stack forms a
 self-contained ecosystem for testing.
@@ -158,24 +155,26 @@ To set up the project, add the following `[dev-dependencies]` section to the
 ```toml
 [dev-dependencies]
 assert_cmd = "2.0"
-insta = { version = "1.34", features = ["redactions"] }
-third-wheel = "0.6"
-tokio = { version = "1.0", features = ["full"] }
+insta = { version = "1.43", features = ["redactions"] }
+hyper = "1"
+hyper-util = "0.1"
+http-body-util = "0.1"
+tokio = { version = "1.36.0", features = ["full", "test-util"] }
 serde_json = "1.0"
-tempfile = "3.8"
+tempfile = "3.22.0"
 predicates = "3.1"
 ```
 
 The table below outlines the purpose of each dependency within the test suite.
 
-| Crate       | Recommended Version | Purpose in Test Suite                                                                                                                                   |
-| ----------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| assert_cmd  | ~2.0                | The core test orchestrator for executing the vk binary and asserting on its behaviour.[^8]                                                              |
-| insta       | ~1.34               | For snapshot testing of the styled terminal output, handling the complexity of termimad.[^17] The redactions feature is enabled to handle dynamic data. |
-| third-wheel | ~0.6                | Re-exports hyper types used by unit-test helpers; it does not proxy requests or provide network isolation.[^18]                                         |
-| tokio       | ~1.0                | An async runtime for loopback stub servers and test logic. The full feature flag is recommended for simplicity.                                         |
-| serde_json  | ~1.0                | A utility for loading and manipulating the JSON fixture files used as mock API responses.                                                               |
-| tempfile    | ~3.8                | For creating temporary configuration files and directories to test vk's configuration logic in an isolated manner.[^19]                                 |
+| Crate      | Recommended Version | Purpose in Test Suite                                                                                                                                   |
+| ---------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| assert_cmd | ~2.0                | The core test orchestrator for executing the vk binary and asserting on its behaviour.[^8]                                                              |
+| insta      | ~1.43               | For snapshot testing of the styled terminal output, handling the complexity of termimad.[^17] The redactions feature is enabled to handle dynamic data. |
+| hyper      | ~1.0                | Handles loopback HTTP requests using the same major version as the application.                                                                         |
+| tokio      | ~1.0                | An async runtime for loopback stub servers and test logic. The test-util feature enables paused-clock tests.                                            |
+| serde_json | ~1.0                | A utility for loading and manipulating the JSON fixture files used as mock API responses.                                                               |
+| tempfile   | ~3.22               | For creating temporary configuration files and directories to test vk's configuration logic in an isolated manner.[^19]                                 |
 
 ### Test File Organization: Following Rust Conventions
 
@@ -204,9 +203,9 @@ vk/
   any unit tests that might exist within the `src/` directory.
 
 - `tests/fixtures/`: This directory will house the JSON files used as mock API
-  responses for the `third-wheel` server. Separating test data (fixtures) from
-  test code (`e2e.rs`) is a crucial practice for keeping the test suite clean
-  and organized.
+  responses for the loopback server. Separating test data (fixtures) from test
+  code (`e2e.rs`) is a crucial practice for keeping the test suite clean and
+  organized.
 
 - `pr_123_comments.json`: An example fixture file containing a valid JSON
   response from the GitHub GraphQL API for a specific pull request.
@@ -316,79 +315,47 @@ names, `start_mitm` in `tests/utils/mod.rs` and `start_mitm_capture` in
 dispatch each request to a shared response handler. The `vk_cmd` helper in
 `tests/utils/command.rs` sets the `GITHUB_GRAPHQL_URL` and `GITHUB_API_URL`
 environment variables so the binary sends its requests to that stub server. No
-proxying or TLS interception occurs, and `third-wheel` is present only for the
-hyper types it re-exports in some unit-test helpers.
+proxying or TLS interception occurs, and the shared listener uses modern
+`hyper` directly.
 
-### Step-by-Step: Embedding the third-wheel Mock Server
+### Use the shared scripted server
 
-Since `third-wheel` is an asynchronous server, any test that uses it must be
-executed within an asynchronous runtime. The `tokio` crate is the de facto
-standard for this in the Rust ecosystem. By annotating a test with
-`#[tokio::test]`, the test function becomes an `async` function capable of
-running asynchronous code, such as starting and managing the mock server.
-
-The following code demonstrates a reusable helper function,
-`start_mock_server`, which encapsulates the logic for setting up and running the
-`third-wheel` proxy.
+The `ScriptedServer` helper returns each JSON response in order and records
+parsed request bodies. The example below exercises the real loopback server.
+The helper repeats an empty JSON response after the script is exhausted, so a
+test that needs a specific response for every request should assert its hit
+count as well.
 
 ```rust
-// In tests/e2e.rs, or a new tests/helpers.rs module
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use third_wheel::{ThirdWheel, MitmProxy};
-use third_wheel::hyper::{Body, Request, Response, StatusCode};
-
-// This type alias simplifies the handler signature. The handler will be
-// a shared, mutable function that determines the mock server's behaviour.
-type Handler = Arc<Mutex<Box<dyn Fn(&Request<Body>) -> Response<Body> + Send>>>;
-
-/// Starts a third-wheel mock server on a random available port.
-///
-/// The server's behaviour is defined by the `handler` closure. It returns the
-/// server's address and a clone of the handler so the test can dynamically
-/// change the mock response.
-async fn start_mock_server() -> (SocketAddr, Handler) {
-    // Define a default handler that returns a 404 Not Found for any request.
-    // This is a safe default to ensure tests fail if they don't specify a mock response.
-    let handler: Handler = Arc::new(Mutex::new(Box::new(|_req| {
-        Response::builder()
-           .status(StatusCode::NOT_FOUND)
-           .body(Body::from("Mock response not configured for this request."))
-           .unwrap()
-    })));
-
-    let handler_clone = handler.clone();
-
-    // The MitmProxy requires a function that will be called for each intercepted request.
-    let proxy = MitmProxy::new(Box::new(move |req, _ctx| {
-        // We lock the mutex to access the current handler function and execute it.
-        // This allows the test to change the server's behaviour on the fly.
-        let h = handler_clone.lock().unwrap();
-        h(req)
-    }));
-
-    // Bind the server to port 0, which tells the OS to assign a random available port.
-    // This is crucial for running tests in parallel without port conflicts.
-    let (addr, wheel) = ThirdWheel::new(Box::new(proxy))
-       .bind("127.0.0.1:0".parse().unwrap())
-       .await
-       .unwrap();
-
-    // Spawn the server in a separate tokio task so it runs in the background
-    // without blocking the main test thread.
-    tokio::spawn(wheel);
-
-    (addr, handler)
+#[tokio::test]
+async fn records_graphql_requests() {
+    let server = ScriptedServer::start(vec![
+        ScriptedReply::json(200, r#"{"data":{}}"#),
+    ])
+    .expect("start loopback server");
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut socket = tokio::net::TcpStream::connect(server.address).await.expect("connect");
+    let request = concat!(
+        "POST /graphql HTTP/1.1\r\nHost: localhost\r\n",
+        "Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+    );
+    socket.write_all(request.as_bytes()).await.expect("send");
+    let mut response = String::new();
+    socket.read_to_string(&mut response).await.expect("response");
+    assert!(response.starts_with("HTTP/1.1 200 "), "expected success: {response}");
+    assert_eq!(server.hits(), 1, "one request must reach the responder");
+    assert_eq!(server.requests()[0], serde_json::json!({}), "capture the JSON body");
+    server.shutdown().await;
 }
 ```
 
-This helper function provides a powerful and flexible foundation. A test can
-call it to get a running server, and then modify the `handler` to define the
-exact response needed for that specific test case. This programmatic approach
-to mocking is a key advantage of the `third-wheel` library, as it avoids the
-need for complex, static configuration files and allows for highly isolated and
-readable tests.
+A command test may use `tests/utils/mod.rs` for a mutable response handler or
+`tests/utils/capture.rs` when it needs a raw request body. Both delegate
+listener lifetime and connection cleanup to the shared server. Stalled,
+truncated, and over-sized responses have separate helpers because those failure
+modes require a particular socket or body behaviour.
 
 ### Managing and Using Mock API Fixtures
 
@@ -447,25 +414,43 @@ The true power of this embedded mocking approach is the ability to easily
 simulate a wide range of API behaviours to test `vk`'s resilience and error
 handling.
 
+The following helper is local to these examples. It sends one request to the
+scripted listener and returns the HTTP response, so every example exercises its
+configured response. Command tests additionally point the binary at
+`server.url()` and assert the resulting output and exit status.
+
+```rust
+async fn request_fixture(
+    server: &vk::test_utils::scripted_http::ScriptedServer,
+) -> std::io::Result<String> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut socket = tokio::net::TcpStream::connect(server.address).await?;
+    socket.write_all(concat!(
+        "POST /graphql HTTP/1.1\r\nHost: localhost\r\n",
+        "Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+    ).as_bytes()).await?;
+    let mut response = String::new();
+    socket.read_to_string(&mut response).await?;
+    Ok(response)
+}
+```
+
 Scenario 1: Successful Query
 
 The test configures the handler to return the contents of a fixture with a 200
 OK status.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
-let mock_response = load_fixture("pr_with_comments.json");
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(move |_req| {
-    Response::builder()
-       .status(StatusCode::OK)
-       .header("Content-Type", "application/json")
-       .body(Body::from(mock_response.clone()))
-       .unwrap()
-});
-
-//... run vk command with.env("GITHUB_GRAPHQL_URL", format!("http://{}", addr))...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    200,
+    include_str!("../tests/fixtures/review_threads_multiple_files.json"),
+)]).expect("start successful response fixture");
+let response = request_fixture(&server).await.expect("read successful fixture");
+assert!(response.starts_with("HTTP/1.1 200 "), "expected success: {response}");
+assert_eq!(server.hits(), 1, "the example sends one query");
+server.shutdown().await;
 ```
 
 Scenario 2: GraphQL Error Response
@@ -475,42 +460,34 @@ placing the error details inside a JSON errors object. The mock server can
 simulate this perfectly.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
-let error_response = r#"{
-    "data": null,
-    "errors":
-    }]
-}"#;
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(move |_req| {
-    Response::builder()
-       .status(StatusCode::OK)
-       .header("Content-Type", "application/json")
-       .body(Body::from(error_response))
-       .unwrap()
-});
-
-//... run vk command and assert that stderr contains the GraphQL error message...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    200,
+    r#"{"data":null,"errors":[{"message":"Resource not accessible"}]}"#,
+)]).expect("start GraphQL error fixture");
+let response = request_fixture(&server).await.expect("read GraphQL error fixture");
+assert!(response.contains("Resource not accessible"), "expected GraphQL error: {response}");
+assert_eq!(server.hits(), 1, "the failed query must reach the fixture");
+server.shutdown().await;
 ```
 
-Scenario 3: Network Error
+Scenario 3: HTTP Service Refusal
 
-To test how vk handles network-level failures, the handler can be configured to
-return an HTTP error status code like 503 Service Unavailable.
+To test how `vk` handles a service refusing a request, configure an HTTP error
+status code such as 503 Service Unavailable. A broken connection requires the
+specialized raw-socket fixture described above.
 
 ```rust
-// Inside a #[tokio::test] function
-let (addr, handler) = start_mock_server().await;
+use vk::test_utils::scripted_http::{ScriptedReply, ScriptedServer};
 
-*handler.lock().unwrap() = Box::new(|_req| {
-    Response::builder()
-       .status(StatusCode::SERVICE_UNAVAILABLE)
-       .body(Body::from("The service is temporarily unavailable."))
-       .unwrap()
-});
-
-//... run vk command and assert that it fails with a network error message...
+let server = ScriptedServer::start(vec![ScriptedReply::json(
+    503, r#"{"message":"The service is temporarily unavailable"}"#,
+)]).expect("start unavailable response fixture");
+let response = request_fixture(&server).await.expect("read unavailable fixture");
+assert!(response.starts_with("HTTP/1.1 503 "), "expected refusal: {response}");
+assert_eq!(server.hits(), 1, "one refused attempt must reach the fixture");
+server.shutdown().await;
 ```
 
 This level of programmatic control over the mock API's behaviour is what
@@ -580,7 +557,7 @@ cmd.env("GITHUB_TOKEN", "fake_token_for_testing");
 cmd.env("VK_REPO", "leynos/vk");
 
 // Redirect the application to the mock API server.
-let mock_server_url = format!("http://{}", addr);
+let mock_server_url = server.url();
 cmd.env("GITHUB_GRAPHQL_URL", mock_server_url);
 ```
 
@@ -660,12 +637,12 @@ that control colours, bolding, table layouts, and more.[^2]
 Attempting to validate this styled output with a traditional assertion like
 `assert_eq!` would be a maintenance nightmare. A developer would have to
 manually construct and hardcode strings containing cryptic escape sequences,
-like `\u{1b} A snapshot testing library like `insta\` works by capturing the
-*entire raw output* of a command on its first run and saving it to a dedicated
-file (a "snapshot"). On all subsequent runs, the new output is compared to this
-saved snapshot. If there is any difference, the test fails, and the library
-presents a "diff" that clearly highlights the changes.[^13] This allows the
-developer to:
+like `\u{1b}[1m` for bold text. A snapshot testing library like `insta` works
+by capturing the *entire raw output* of a command on its first run and saving
+it to a dedicated file (a "snapshot"). On subsequent runs, the new output is
+compared to this saved snapshot. If there is a difference, the test fails and
+the library presents a diff showing the changes.[^13] This allows the developer
+to:
 
 <!-- mdformat off -->
 
@@ -786,106 +763,16 @@ When this test runs, any string matching the regex (e.g.,
 before being compared to the snapshot. The `.snap` file itself will contain
 `[timestamp]`, making the test deterministic and robust against changing data.
 
-## A Complete E2E Test Case: From Arrangement to Assertion
+## A complete command test
 
-This section synthesizes all the concepts from the preceding sections into a
-single, fully-worked example. It provides a complete, heavily commented E2E
-test case that serves as a practical template for testing a common `vk` use
-case. The test follows the classic Arrange-Act-Assert pattern, a best practice
-for structuring tests to be clear and understandable.[^6]
-
-**Scenario:** The test will verify the behaviour of the `vk pr <url>` command
-for a pull request that contains one unresolved comment thread. It will ensure
-the command succeeds and that the rendered terminal output is correct.
-
-```rust
-// In tests/e2e.rs
-
-use assert_cmd::Command;
-use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
-use third_wheel::{ThirdWheel, MitmProxy};
-use third_wheel::hyper::{Body, Request, Response, StatusCode};
-
-// Helper functions `start_mock_server` and `load_fixture` are assumed
-// to be defined as shown in Section 3.
-
-// The test function must be an async function running on the tokio runtime
-// to accommodate the asynchronous mock server.
-#[tokio::test]
-async fn test_pr_command_with_single_comment_renders_correctly() {
-    //=========================================================================
-    // 1. ARRANGE: Set up the entire test environment.
-    //=========================================================================
-
-    // Start the embedded third-wheel mock server. This gives us its address
-    // and a handle to control its response behaviour.
-    let (mock_server_addr, handler) = start_mock_server().await;
-    let mock_server_url = format!("http://{}", mock_server_addr);
-
-    // Load the mock API response from a JSON fixture file. This ensures the
-    // test uses a consistent and realistic data payload.
-    let mock_response_body = load_fixture("pr_with_comments.json");
-
-    // Configure the mock server's behaviour for this test.
-    // The handler mutex is locked and a closure assigned for
-    // any incoming request.
-    *handler.lock().unwrap() = Box::new(move |_req: &Request<Body>| {
-        Response::builder()
-           .status(StatusCode::OK)
-           .header("Content-Type", "application/json")
-           .body(Body::from(mock_response_body.clone()))
-           .unwrap()
-    });
-
-    //=========================================================================
-    // 2. ACT: Execute the command-line tool.
-    //=========================================================================
-
-    // Create a command to run the `vk` binary.
-    let mut cmd = Command::cargo_bin("vk").unwrap();
-
-    // Configure the command's environment and arguments.
-    cmd
-        // Redirect vk to the mock API server. This step isolates the
-        // test from the network.
-       .env("GITHUB_GRAPHQL_URL", &mock_server_url)
-        // Provide a dummy token, as the application may require one,
-        // even if the mock server does not validate it.
-       .env("GITHUB_TOKEN", "dummy_token")
-        // Pass the command-line arguments to simulate the user's action.
-       .args(&["pr", "https://github.com/leynos/vk/pull/1"]);
-
-    //=========================================================================
-    // 3. ASSERT: Verify the outcome of the execution.
-    //=========================================================================
-
-    // Execute the command and capture the full output (stdout, stderr, status).
-    let output = cmd.output().expect("Failed to execute vk command");
-
-    // First, assert that the process exited successfully.
-    // A non-zero exit code would indicate a crash or an unexpected error.
-    assert!(output.status.success(), "Command should exit with success code");
-
-    // Convert the raw stdout bytes to a string for snapshot testing.
-    let stdout = String::from_utf8(output.stdout).expect("stdout is not valid UTF-8");
-    let stderr = String::from_utf8(output.stderr).expect("stderr is not valid UTF-8");
-
-    // Assert that stderr is empty, as no errors or warnings are expected.
-    assert_eq!(stderr, "", "stderr should be empty on success");
-
-    // Finally, use insta to perform a snapshot assertion on the stdout.
-    // This will compare the full, styled terminal output against the
-    // stored snapshot in `tests/snapshots/e2e__....snap`.
-    insta::assert_snapshot!(stdout);
-}
-```
-
-This complete example demonstrates the synergy of the testing stack. `tokio` and
-`third-wheel` create the controlled environment, `assert_cmd` executes the
-application within that environment, and `insta` provides the final, robust
-verification of the application's primary output. This structure forms a
-powerful and reusable pattern for all other E2E tests in the suite.
+The maintained example is [`tests/e2e/pr_basic.rs`](../tests/e2e/pr_basic.rs).
+Its scenarios start a loopback listener with `start_mitm`, set the child
+process's `GITHUB_GRAPHQL_URL` and `GITHUB_TOKEN`, and run the compiled `vk`
+binary. They assert the process status and rendered output after the server has
+answered the scripted GraphQL request. The fixtures in `tests/fixtures/`
+provide stable response bodies. The code in that test is exercised by
+`make test` and should be copied from the current checkout when adding a new
+command scenario.
 
 ## Advanced Techniques and Maintainability Patterns
 
@@ -909,7 +796,9 @@ temporary files and directories that are automatically cleaned up when they go
 out of scope.[^19]
 
 The following example demonstrates how to test that `vk` correctly reads a
-repository setting from a temporary configuration file.
+repository setting from a temporary configuration file. Non-empty review
+threads cause a second query for reviews, so both responses are scripted. The
+executable regression in `tests/scripted_http.rs` covers this workflow.
 
 ```rust
 use assert_cmd::Command;
@@ -924,31 +813,39 @@ async fn test_configuration_is_read_from_temp_file() {
     // 2. Write the desired configuration into the file.
     writeln!(config_file, "repo = \"leynos/vk\"").unwrap();
 
-    // 3. Set up the mock server (as in previous sections).
-    let (addr, handler) = start_mock_server().await;
-    let mock_response = load_fixture("pr_with_comments.json");
-    *handler.lock().unwrap() = Box::new(move |_req| {
-        Response::builder().body(Body::from(mock_response.clone())).unwrap()
-    });
+    // 3. Serve a maintained GraphQL fixture on the shared listener.
+    let server = vk::test_utils::scripted_http::ScriptedServer::start(vec![
+        vk::test_utils::scripted_http::ScriptedReply::json(
+            200, include_str!("../tests/fixtures/review_threads_multiple_files.json"),
+        ),
+        vk::test_utils::scripted_http::ScriptedReply::json(
+            200, include_str!("../tests/fixtures/reviews_empty.json"),
+        ),
+    ]).expect("start configuration stub");
 
     // ACT
     let mut cmd = Command::cargo_bin("vk").unwrap();
     cmd
-       .env("GITHUB_GRAPHQL_URL", format!("http://{}", addr))
+       .env("GITHUB_GRAPHQL_URL", server.url())
        .env("GITHUB_TOKEN", "dummy_token")
         // 4. Point the command to the temporary config file.
         // Here we use an argument, but one could also use.current_dir()
         // if the app searches in the current directory.
-       .arg("--config")
+       .arg("--config-path")
        .arg(config_file.path()) // Pass the path of the temporary file.
        .args(&["pr", "1"]);     // Use a PR number, relying on the repo from the file.
 
     // ASSERT
-    let output = cmd.output().unwrap();
-    assert!(output.status.success());
+    // Keep the runtime free to serve the child process's HTTP request.
+    let output = tokio::task::spawn_blocking(move || cmd.output())
+        .await
+        .expect("join configuration command")
+        .expect("run configuration command");
+    assert!(output.status.success(), "configuration command failed: {output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     insta::assert_snapshot!(stdout);
 
+    server.shutdown().await;
     // 5. Cleanup is automatic. `config_file` is dropped here, and the
     // underlying file on disk is deleted.
 }
@@ -981,7 +878,8 @@ Here is a checklist of essential error conditions to test for `vk`:
     `vk pr 999999`). The GitHub API will return a valid JSON response
     containing an `errors` object.
 
-  - **Test Strategy:** Configure `third-wheel` to serve a fixture containing a
+  - **Test Strategy:** Configure the scripted server to serve a fixture
+    containing a
     GraphQL error payload. Assert that `vk` exits with a failure code and that
     the error message from the API is printed to `stderr`.
 
@@ -990,9 +888,9 @@ Here is a checklist of essential error conditions to test for `vk`:
   - **Scenario:** The GitHub API is down or there is a network connectivity
     issue.
 
-  - **Test Strategy:** Configure `third-wheel` to return an HTTP
-    `503 Service Unavailable` status code or to simply close the connection
-    without responding. Assert that `vk` fails and prints a user-friendly
+  - **Test Strategy:** Configure the scripted server to return an HTTP
+    `503 Service Unavailable` status code. Use a raw-socket fixture to close
+    the connection without responding. Assert that `vk` fails and prints a user-friendly
     network error message to `stderr` (e.g., "Error: Failed to connect to
     GitHub API").
 
@@ -1019,11 +917,11 @@ help ensure the long-term health of the test suite.
   and to diagnose failures.
 
 - **Refactor with Helper Functions:** Repetitive setup and teardown logic
-  should be extracted into helper functions. The `start_mock_server` function
-  is a prime example. This practice, often referred to as making code DRY
-  (Don't Repeat Yourself), keeps the body of the test functions focused on the
-  specific Arrange-Act-Assert logic for that scenario, making them shorter and
-  easier to read.[^21] These helpers can be placed in a shared
+  should be extracted into helper functions. The `ScriptedServer::start`
+  constructor is a concrete example. This practice, often referred to as making
+  code DRY (Don't Repeat Yourself), keeps the body of the test functions
+  focused on the specific Arrange-Act-Assert logic for that scenario, making
+  them shorter and easier to read.[^21] These helpers can be placed in a shared
 
   `tests/helpers.rs` module.
 
@@ -1111,9 +1009,6 @@ July 20, 2025, <https://doc.rust-lang.org/book/ch11-03-test-organization.html>
 
 \[^17\]: insta - [crates.io](http://crates.io): Rust Package Registry, accessed
 on July 20, 2025, <https://crates.io/crates/insta>
-
-\[^18\]: third-wheel - [crates.io](http://crates.io): Rust Package Registry,
-accessed on July 20, 2025, <https://crates.io/crates/third-wheel>
 
 \[^19\]: tempfile - Rust - [Docs.rs](http://Docs.rs), accessed on
 July 20, 2025, <https://docs.rs/tempfile>
