@@ -47,15 +47,24 @@ pub struct EventScript {
     is_stream_json: bool,
     /// What the next stream attached does before it idles.
     steps: VecDeque<StreamStep>,
+    /// Optional release signal for that stream's scripted close step.
+    close_gate: Option<Arc<AtomicBool>>,
     /// Streams being served.
     workers: Vec<JoinHandle<()>>,
 }
 
+/// Steps and release gate owned by one attached stream worker.
+struct ActiveStream {
+    steps: VecDeque<StreamStep>,
+    close_gate: Option<Arc<AtomicBool>>,
+}
+
 impl EventScript {
     /// Enrol the account and script the first stream attached.
-    pub fn enable(&mut self, steps: &[StreamStep]) {
+    pub fn enable(&mut self, steps: &[StreamStep], close_gate: Option<Arc<AtomicBool>>) {
         self.is_enabled = true;
         self.steps = steps.iter().copied().collect();
+        self.close_gate = close_gate;
     }
 
     /// Enrol the account, but answer a request for the stream with a JSON
@@ -117,16 +126,19 @@ pub fn serve_stream(
         .as_bytes(),
     )?;
     stream.flush()?;
-    let steps = {
+    let script = {
         let mut locked = lock(state);
         locked.requests.push(request);
-        std::mem::take(&mut locked.events.steps)
+        ActiveStream {
+            steps: std::mem::take(&mut locked.events.steps),
+            close_gate: locked.events.close_gate.take(),
+        }
     };
     let worker = {
         let state = Arc::clone(state);
         std::thread::spawn(move || {
             // A client that hangs up ends its own stream and nothing else.
-            let _ignored = run_stream(stream, steps, &state, &is_stopping);
+            let _ignored = run_stream(stream, script, &state, &is_stopping);
         })
     };
     lock(state).events.workers.push(worker);
@@ -143,11 +155,22 @@ fn checks_reads(state: &Mutex<State>) -> usize {
 }
 
 /// Take the step at the front of `steps` if `reads` makes it due.
-fn take_due(steps: &mut VecDeque<StreamStep>, reads: usize) -> Option<StreamStep> {
-    let is_due = match steps.front()? {
-        StreamStep::EventAfterReads(due) | StreamStep::CloseAfterReads(due) => reads >= *due,
+fn take_due(script: &mut ActiveStream, reads: usize) -> Option<StreamStep> {
+    let is_due = match script.steps.front()? {
+        StreamStep::EventAfterReads(due) => reads >= *due,
+        StreamStep::CloseAfterReads(due) => {
+            reads >= *due
+                && script
+                    .close_gate
+                    .as_ref()
+                    .is_none_or(|gate| gate.load(Ordering::SeqCst))
+        }
     };
-    if is_due { steps.pop_front() } else { None }
+    if is_due {
+        script.steps.pop_front()
+    } else {
+        None
+    }
 }
 
 /// Send a heartbeat when one is due.
@@ -164,13 +187,13 @@ fn beat(stream: &mut TcpStream, last: &mut Option<Instant>) -> std::io::Result<(
 /// client hangs up.
 fn run_stream(
     mut stream: TcpStream,
-    mut steps: VecDeque<StreamStep>,
+    mut script: ActiveStream,
     state: &Mutex<State>,
     is_stopping: &AtomicBool,
 ) -> std::io::Result<()> {
     let mut last_heartbeat = None;
     while !is_stopping.load(Ordering::SeqCst) {
-        match take_due(&mut steps, checks_reads(state)) {
+        match take_due(&mut script, checks_reads(state)) {
             Some(StreamStep::CloseAfterReads(_)) => return Ok(()),
             Some(StreamStep::EventAfterReads(_)) => {
                 stream.write_all(EVENT)?;

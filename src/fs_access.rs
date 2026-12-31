@@ -21,11 +21,25 @@
 //! The restriction is intentional.
 
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File};
 use zeroize::{Zeroize, Zeroizing};
+
+/// Locate the trusted vk configuration directory without consulting the checkout.
+///
+/// For example, a relative XDG value falls back to an absolute home directory.
+pub(crate) fn host_config_dir(env: &dyn ortho_config::EnvSource) -> Option<PathBuf> {
+    let absolute = |key| {
+        env.get(key)
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    absolute("XDG_CONFIG_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
+        .map(|directory| directory.join("vk"))
+}
 
 /// Split `path` into the directory that holds it and the file name.
 fn parent_and_name(path: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {

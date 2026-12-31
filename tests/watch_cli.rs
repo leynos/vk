@@ -198,3 +198,40 @@ fn other_commands_keep_their_parse_errors(sandbox: WatchSandbox) {
         run.stderr
     );
 }
+
+#[cfg(unix)]
+#[rstest]
+fn rejects_a_group_writable_host_file(sandbox: WatchSandbox) -> std::io::Result<()> {
+    use cap_std::fs::{Dir, Permissions, PermissionsExt};
+    let dir = Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())?;
+    dir.create_dir_all(".config/vk")?;
+    dir.write(".config/vk/watch-host.toml", "app_id = 1\n")?;
+    dir.set_permissions(".config/vk/watch-host.toml", Permissions::from_mode(0o664))?;
+    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+    assert_eq!(run.code, 2, "untrusted host settings must fail: {run:?}");
+    assert_eq!(
+        field(&run.stderr_document(), "code"),
+        "host_config_invalid",
+        "permissions must reject the host file"
+    );
+    Ok(())
+}
+
+#[rstest]
+fn ignores_a_relative_xdg_host_file(mut sandbox: WatchSandbox) -> std::io::Result<()> {
+    let dir = cap_std::fs::Dir::open_ambient_dir(sandbox.home(), cap_std::ambient_authority())?;
+    dir.create_dir_all("decoy/vk")?;
+    dir.write("decoy/vk/watch-host.toml", "invalid TOML")?;
+    sandbox.set_env("XDG_CONFIG_HOME", "decoy");
+    let run = sandbox.run(&["watch", PR_URL, "--json"]);
+    assert_eq!(
+        run.code, 2,
+        "missing trusted host settings must fail: {run:?}"
+    );
+    assert_eq!(
+        field(&run.stderr_document(), "code"),
+        "host_config_missing",
+        "the existing relative decoy must be ignored"
+    );
+    Ok(())
+}

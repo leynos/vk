@@ -249,3 +249,36 @@ fn unknown_option_uses_reply_json() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn ignores_relative_xdg_credentials() -> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    let dir = cap_std::fs::Dir::open_ambient_dir(home.path(), cap_std::ambient_authority())?;
+    dir.create_dir_all("decoy/vk")?;
+    dir.create_dir_all(".config/vk")?;
+    dir.write("decoy/vk/config.toml", "invalid TOML")?;
+    dir.write(
+        ".config/vk/config.toml",
+        "[reply]\ngithub_token_file='~/credential'\nlifecycle_login='owner'\n",
+    )?;
+    dir.write("credential", "")?;
+    #[cfg(unix)]
+    {
+        use cap_std::fs::{Permissions, PermissionsExt};
+        dir.set_permissions(".config/vk/config.toml", Permissions::from_mode(0o600))?;
+        dir.set_permissions("credential", Permissions::from_mode(0o600))?;
+    }
+    let output = reply()
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", "decoy")
+        .args(["-m", "hello"])
+        .output()?;
+    let error = diagnostic(&output, 3)?;
+    assert_eq!(
+        error.get("code").ok_or("missing code")?,
+        "token_file_empty",
+        "the absolute HOME configuration must be used"
+    );
+    Ok(())
+}
