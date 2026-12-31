@@ -326,3 +326,74 @@ fn environment_value_replaces_the_file_value_before_it_is_deserialized() {
         "the merged configuration should reach the API with GraphQL POST requests: {requests:?}"
     );
 }
+
+#[rstest]
+#[case::before(SelectorKind::BeforeSubcommand)]
+#[case::after(SelectorKind::AfterSubcommand)]
+fn cli_selector_supplies_global_values(#[case] selector: SelectorKind) {
+    let stub = StubServer::start();
+    let dir = tempfile::tempdir().expect("create isolated configuration directory");
+    let selected = dir.path().join("selected.toml");
+    capfs::write_file(&dir.path().join(".vk.toml"), "repo = 42\n").expect("write decoy");
+    capfs::write_file(
+        &selected,
+        "repo = \"selected/repository\"\ntranscript = \"selected-transcript.jsonl\"\n",
+    )
+    .expect("write selected global settings");
+    let mut command = Command::cargo_bin("vk").expect("binary");
+    command
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .env("XDG_CONFIG_DIRS", dir.path())
+        .env("GITHUB_GRAPHQL_URL", stub.url())
+        .current_dir(dir.path());
+    match selector {
+        SelectorKind::BeforeSubcommand | SelectorKind::Environment => {
+            command
+                .arg("--config-path")
+                .arg(&selected)
+                .args(["pr", "1"]);
+        }
+        SelectorKind::AfterSubcommand => {
+            command.args(["pr", "1", "--config-path"]).arg(&selected);
+        }
+    }
+    command
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("configuration error").not());
+    let capability = cap_std::fs::Dir::open_ambient_dir(dir.path(), cap_std::ambient_authority())
+        .expect("open fixture directory");
+    let transcript = capability
+        .read_to_string("selected-transcript.jsonl")
+        .expect("selected global transcript setting must create output");
+    let exchanges: Vec<serde_json::Value> = transcript
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("valid transcript exchange"))
+        .collect();
+    assert!(
+        !exchanges.is_empty(),
+        "the configured transcript must record an exchange"
+    );
+    for exchange in exchanges {
+        assert_eq!(
+            exchange
+                .pointer("/request/variables/owner")
+                .and_then(serde_json::Value::as_str),
+            Some("selected"),
+            "the configured owner must be sent: {exchange}"
+        );
+        assert_eq!(
+            exchange
+                .pointer("/request/variables/name")
+                .and_then(serde_json::Value::as_str),
+            Some("repository"),
+            "the configured repository name must be sent: {exchange}"
+        );
+    }
+    assert!(
+        !stub.requests().is_empty(),
+        "the configured repository must reach the API"
+    );
+}

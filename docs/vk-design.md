@@ -461,12 +461,12 @@ selection; environment and CLI values still sit above it. Without a selector,
 the upstream subcommand loader keeps automatic discovery unchanged. Arguments
 after `--` are literals and are never treated as selectors.
 
-The application loader in `config_loader.rs` preserves the generated
-`--config-path` argument, filters the empty CLI flatten group, and prepends the
-global defaults. The outer `Cli` exposes the hidden, global `--config-path`
-option so the selector reaches that loader from the binary and is accepted
-after the subcommand as well as before it. It does not pre-validate the
-selected file because v0.12.0 marks every non-empty selector as a required
-discovery candidate; parse and selection failures are propagated as
-`VkError::Config` so the user sees a `configuration error: …` message instead
-of a silent fallback.
+The application loader in `config_loader.rs` receives `Cli::config_path` after
+clap parsing and rebuilds a joined `--config-path=` argument for discovery. It
+filters the empty CLI flatten group and prepends global defaults. The outer
+`Cli` exposes the hidden, global `--config-path` option so the selector reaches
+that loader from the binary and is accepted after the subcommand as well as
+before it. It does not pre-validate the selected file because v0.12.0 marks
+every non-empty selector as a required discovery candidate; parse and selection
+failures are propagated as `VkError::Config` so the user sees a
+`configuration error: …` message instead of a silent fallback.

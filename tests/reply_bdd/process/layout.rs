@@ -78,6 +78,9 @@ pub(super) fn spawn_reply(process: ReplyProcess<'_>) -> io::Result<Child> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_vk"));
     command
         .env_clear()
+        // Each behavioural case owns a child. Bound its async pool so parallel
+        // cases do not multiply the host CPU count inside short deadlines.
+        .env("TOKIO_WORKER_THREADS", "1")
         .env("HOME", process.home)
         .env("XDG_CONFIG_HOME", process.home);
     if process.pool {

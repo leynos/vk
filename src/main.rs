@@ -100,11 +100,7 @@ enum Commands {
 )]
 struct Cli {
     /// Path to an explicit configuration file.
-    ///
-    /// The global loader reads the same process arguments and forwards this
-    /// selector to `OrthoConfig` discovery, where it is a required candidate.
-    /// Subcommand configuration reads the selected file's `[cmds.<name>]`
-    /// sections from the same file chain.
+    /// `OrthoConfig` uses this parsed selector for global and command settings.
     #[arg(long, value_name = "PATH", hide = true, global = true)]
     config_path: Option<std::path::PathBuf>,
     /// Subcommand to execute.
@@ -312,7 +308,10 @@ async fn dispatch(
         };
         return run_watch(&invocation).await;
     }
-    let mut global = config_loader::load_global_args_without_cli_overrides()?;
+    let mut global = config_loader::load_global_args_without_cli_overrides(
+        config_path,
+        &Arc::new(ortho_config::ProcessEnv),
+    )?;
     global.merge(global_cli);
 
     match command {
