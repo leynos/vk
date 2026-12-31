@@ -172,7 +172,7 @@ impl<'a> HumanProgress<'a> {
 
 impl ProgressSink for HumanProgress<'_> {
     fn idle(&mut self, elapsed: Duration) -> io::Result<()> {
-        if !self.silence.is_heartbeat_due(elapsed) {
+        if !self.silence.take_heartbeat(elapsed) {
             return Ok(());
         }
         let minutes = elapsed.as_secs().checked_div(60).unwrap_or_default();
@@ -263,7 +263,7 @@ pub(crate) fn write_summary(out: &mut dyn Write, summary: &Summary<'_>) -> io::R
     let age = (summary.now - snapshot.observed_at).num_seconds().max(0);
     let revision = for_display(&short_sha(&snapshot.head_sha));
     let tally = describe_counts(Counts::of(snapshot.reported()));
-    let (attempt, selection) = match (snapshot.attempt, summary.is_required) {
+    let (attempt, selection) = match (snapshot.attempt(), summary.is_required) {
         (Some(attempt), _) => (format!(", attempt {attempt}"), "jobs of the run"),
         (None, true) => (String::new(), "required checks"),
         (None, false) => (String::new(), "all observed checks"),
@@ -292,7 +292,7 @@ fn has_only_optional_failures(summary: &Summary<'_>) -> bool {
     let has_failure = reported
         .iter()
         .any(|check| check.state == CheckState::Failure);
-    let is_all_observed_pull_request = summary.snapshot.attempt.is_none() && !summary.is_required;
+    let is_all_observed_pull_request = summary.snapshot.attempt().is_none() && !summary.is_required;
     is_all_observed_pull_request && has_failure && failed_required(reported) == Some(0)
 }
 
@@ -308,7 +308,7 @@ fn failure_listing(snapshot: &Snapshot) -> &[CheckRecord] {
     {
         reported
     } else {
-        &snapshot.checks
+        snapshot.checks()
     }
 }
 

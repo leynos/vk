@@ -35,7 +35,7 @@ async fn a_context_that_cannot_be_read_is_unknown(#[case] node: Value) {
 
     assert_eq!(
         snapshot
-            .checks
+            .checks()
             .first()
             .map(|check| (check.kind, check.state)),
         Some((CheckKind::Unreadable, CheckState::Unknown)),
@@ -66,7 +66,7 @@ async fn only_the_newest_run_of_a_check_in_its_suite_is_evidence(
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
-    let states = snapshot.checks.iter().map(|check| check.state);
+    let states = snapshot.checks().iter().map(|check| check.state);
     assert_eq!(
         states.collect::<Vec<_>>(),
         expected,
@@ -120,7 +120,7 @@ async fn githubs_required_marking_is_kept_and_its_absence_is_not_a_no() {
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
-    let markings = snapshot.checks.iter().map(|check| check.is_required);
+    let markings = snapshot.checks().iter().map(|check| check.is_required);
     assert_eq!(
         markings.collect::<Vec<_>>(),
         [Some(true), Some(false), None],
@@ -180,7 +180,7 @@ async fn only_the_latest_suite_of_a_workflow_is_evidence(
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
-    let states = snapshot.checks.iter().map(|check| check.state);
+    let states = snapshot.checks().iter().map(|check| check.state);
     assert_eq!(
         (states.collect::<Vec<_>>(), snapshot.completeness),
         (expected, Completeness::Complete),
@@ -223,9 +223,9 @@ async fn a_run_without_an_identifier_in_a_superseded_suite_is_not_evidence() {
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
     assert!(
-        snapshot.checks.is_empty(),
+        snapshot.checks().is_empty(),
         "an older suite's success answers nothing, whether or not its run is numbered: {:?}",
-        snapshot.checks
+        snapshot.checks()
     );
 }
 
@@ -273,7 +273,7 @@ async fn a_newer_suite_seen_only_on_a_later_page_supersedes_earlier_evidence(
 
     // An incomplete read is never a verdict, so only a complete one's checks matter.
     let read: Vec<&str> = snapshot
-        .checks
+        .checks()
         .iter()
         .map(|check| check.name.as_str())
         .collect();

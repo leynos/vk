@@ -89,7 +89,7 @@ async fn reads_checks_and_statuses_from_one_page() {
         "one page is the whole collection"
     );
     let summary: Vec<_> = snapshot
-        .checks
+        .checks()
         .iter()
         .map(|check| (check.name.as_str(), check.kind, check.state))
         .collect();
@@ -104,7 +104,7 @@ async fn reads_checks_and_statuses_from_one_page() {
     );
     assert_eq!(
         snapshot
-            .checks
+            .checks()
             .first()
             .and_then(|check| check.app.as_deref()),
         Some("actions"),
@@ -158,7 +158,7 @@ async fn follows_pagination_so_a_late_failure_is_seen() {
     let snapshot = fetched.result.expect("snapshot is read");
 
     assert_eq!(
-        snapshot.checks.last().map(|check| check.state),
+        snapshot.checks().last().map(|check| check.state),
         Some(CheckState::Failure),
         "a failure on the second page is part of the evidence"
     );
@@ -247,7 +247,7 @@ async fn pagination_is_bounded_by_pages_and_says_why_it_stopped(
         (
             snapshot.completeness,
             fetched.graphql_requests,
-            snapshot.checks.len() <= 1000
+            snapshot.checks().len() <= 1000
         ),
         (Completeness::Incomplete(reason), requests, true),
         "a read that cannot finish is incomplete, and nothing is read past the bounds"
@@ -265,7 +265,10 @@ async fn a_commit_without_a_rollup_has_no_checks() {
 
     let snapshot = fetch(&http).await.result.expect("snapshot is read");
 
-    assert!(snapshot.checks.is_empty(), "no rollup means no checks yet");
+    assert!(
+        snapshot.checks().is_empty(),
+        "no rollup means no checks yet"
+    );
     assert_eq!(
         snapshot.completeness,
         Completeness::Complete,

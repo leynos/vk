@@ -19,6 +19,8 @@ pub(super) struct StreamState {
     policy: Option<Requirement>,
     /// The last word from the adapter, once it has spoken.
     status: Option<Result<(), StreamLoss>>,
+    /// Successful attachments including the initial connection.
+    attachments: u32,
     /// The transport last reported, so that only changes are reported.
     reported: Option<(Transport, Option<StreamLoss>)>,
 }
@@ -33,6 +35,32 @@ enum Requirement {
 }
 
 impl WatchState {
+    /// Last announced mode and total stream attachments for result provenance.
+    pub(crate) fn transport_summary(&self) -> (Transport, u32) {
+        (
+            self.stream
+                .reported
+                .map_or(Transport::Poll, |(mode, _)| mode),
+            self.stream.attachments,
+        )
+    }
+
+    /// Return a fallback only on entry to polling. A changed loss reason
+    /// alone must not increment the counter a second time.
+    pub(crate) fn step_with_fallback(
+        &mut self,
+        input: super::Input,
+    ) -> (Vec<Effect>, Option<(StreamLoss, u32)>) {
+        let previous = self.stream.reported;
+        let effects = self.step(input);
+        let fallback = match (previous, self.stream.reported) {
+            (Some((Transport::Poll, _)), _) => None,
+            (_, Some((Transport::Poll, Some(loss)))) => Some((loss, self.stream.attachments)),
+            _ => None,
+        };
+        (effects, fallback)
+    }
+
     /// Use an event stream as `policy` says.
     pub(crate) const fn with_stream(mut self, policy: StreamPolicy) -> Self {
         self.stream.policy = match policy {
@@ -64,7 +92,10 @@ impl WatchState {
         }
         match signal {
             StreamSignal::Hint => self.invalidate(),
-            StreamSignal::Attached => self.stream_became(Ok(())),
+            StreamSignal::Attached => {
+                self.stream.attachments = self.stream.attachments.saturating_add(1);
+                self.stream_became(Ok(()))
+            }
             StreamSignal::Unavailable(loss) if requirement == Requirement::Required => {
                 self.finish(Outcome::Stopped(Stop::StreamUnavailable(loss)))
             }
@@ -127,7 +158,7 @@ impl WatchState {
         self.last.as_ref().is_none_or(|snapshot| {
             let has_unannounced = |check: &CheckRecord| !matches!(check.kind, CheckKind::CheckRun);
             snapshot.completeness != Completeness::Complete
-                || snapshot.checks.iter().any(has_unannounced)
+                || snapshot.checks().iter().any(has_unannounced)
         })
     }
 

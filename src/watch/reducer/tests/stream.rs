@@ -3,6 +3,8 @@
 //! The named cases follow the design's "attach, then observe" steps. The
 //! property for `INV-dirty` is in `overtaken`.
 
+#[path = "stream_transitions.rs"]
+mod transitions;
 use rstest::rstest;
 
 use super::{HEAD, fetched, finished, snapshot};
@@ -48,7 +50,10 @@ fn pending_status() -> Snapshot {
 /// A pending snapshot whose checks are all of `kind`.
 fn pending_of(kind: CheckKind) -> Snapshot {
     let mut snapshot = pending();
-    for check in &mut snapshot.checks {
+    let crate::watch::snapshot::Evidence::PullRequest(records) = &mut snapshot.evidence else {
+        panic!("fixture requires pull request checks")
+    };
+    for check in records {
         check.kind = kind;
     }
     snapshot

@@ -1,7 +1,8 @@
 //! Tests for invocation validation.
 
-use super::{DEFAULT_LIMIT, UsageError, WatchPlan};
-use crate::cli_args::{TransportPolicy, WatchArgs};
+use super::TransportPolicy;
+use super::{DEFAULT_LIMIT, MAX_LIMIT, PlanError, UsageError, WatchPlan};
+use crate::cli_args::WatchArgs;
 use crate::cli_common::duration::DEFAULT_TIMEOUT;
 use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, REQUIRED_CHECKS_PERMISSIONS};
 use crate::watch::diagnostic::Diagnostic;
@@ -18,6 +19,42 @@ fn valid_args() -> WatchArgs {
         target: "https://github.com/leynos/vk/pull/7".to_owned(),
         ..WatchArgs::default()
     }
+}
+
+#[rstest]
+#[case::required(true, HeadPolicy::Pin(None))]
+#[case::pinned(false, HeadPolicy::Pin(Some(SHA.to_owned())))]
+#[case::following(false, HeadPolicy::Follow)]
+fn domain_constructor_rejects_pull_request_policy_for_runs(
+    #[case] is_required: bool,
+    #[case] head_policy: HeadPolicy,
+) {
+    let mut candidate = WatchPlan::from_args(&valid_args(), false)
+        .expect("valid baseline")
+        .0;
+    candidate.target = crate::watch::target::parse_target(RUN_URL).expect("valid run");
+    candidate.is_required_selection = is_required;
+    candidate.head_policy = head_policy;
+    assert_eq!(
+        WatchPlan::try_new(candidate),
+        Err(PlanError::RunPolicy),
+        "run policy is rejected independently of CLI parsing"
+    );
+}
+
+#[rstest]
+#[case::zero(0)]
+#[case::above_max(MAX_LIMIT + 1)]
+fn domain_constructor_rejects_invalid_limits(#[case] limit: u32) {
+    let mut candidate = WatchPlan::from_args(&valid_args(), false)
+        .expect("valid baseline")
+        .0;
+    candidate.limit = limit;
+    assert_eq!(
+        WatchPlan::try_new(candidate),
+        Err(PlanError::InvalidLimit),
+        "display limit is checked without command-line arguments"
+    );
 }
 
 #[test]
@@ -262,4 +299,21 @@ fn other_authentication_failures_keep_their_meaning_for_required_checks() {
         (3, "app_rejected"),
         "only a missing permission is a policy that cannot be read"
     );
+}
+
+proptest::proptest! {
+    #[test]
+    fn display_limits_match_the_domain_range(limit in proptest::prop_oneof![
+        proptest::prelude::any::<u32>(), 1..=MAX_LIMIT
+    ]) {
+        let mut candidate = WatchPlan::from_args(&valid_args(), false)
+            .expect("valid baseline").0;
+        candidate.limit = limit;
+        let result = WatchPlan::try_new(candidate);
+        if (1..=MAX_LIMIT).contains(&limit) {
+            proptest::prop_assert!(result.is_ok(), "valid limit {limit} must be accepted");
+        } else {
+            proptest::prop_assert_eq!(result, Err(PlanError::InvalidLimit), "invalid limit {}", limit);
+        }
+    }
 }

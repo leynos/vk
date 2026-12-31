@@ -127,6 +127,11 @@ seen at a read of the run record before the verdict; it never silently follows
 a rerun. The verification read's run record is the last observation: the jobs
 read after it, and the time before publication, are not covered.
 
+The command adapter in `src/watch/entry/arguments.rs` rejects run-incompatible
+options before its private `head_policy` function validates the revision flags.
+Only plan construction interprets these flags. The reducer receives the
+resulting pin or follow policy without depending on command-line types.
+
 ### Human output
 
 Print the target and revision, an initial summary, meaningful changes, and a
@@ -230,6 +235,33 @@ Use a pure reducer over typed inputs: target identity, snapshot, stream hint,
 timer, credential refresh, admission decision, and cancellation. Network and
 rendering adapters supply or consume these values; neither decides whether the
 checks passed.
+
+### Composition and observation
+
+The entry adapter translates command options into watch transport and colour
+policies. Startup keeps authentication and output framing in their existing
+order. Its source factory selects one snapshot reader after authentication and
+shares the request budget and counters with the event listener. The observation
+session receives that reader as a `SnapshotSource`; it does not choose a
+reader. The reducer owns the last reported transport and attachment count.
+Telemetry observes its fallback transitions and uses the same bounded HTTP
+status labels as the other command adapters.
+
+`WatchPlan::try_new` checks target, head, required-selection, and display-limit
+invariants independently of CLI spelling. The constructor owns those domain
+rules; `entry/arguments` retains flag parsing, diagnostic names, and the
+pre-authentication rejection order. Only the checked constructor can wrap
+`PlanInputs` in a `WatchPlan`. Callers can read its fields through `Deref` and
+cannot mutate them through the wrapper. The post-authentication source factory
+remains in `entry/sources`, and the observer emits metrics from reducer
+transitions.
+
+Pull request evidence holds the checks used for both evaluation and display.
+Run evidence bundles the attempt, one authoritative run record, and its jobs.
+Its checked constructor requires a `WorkflowRun` verdict record and only `Job`
+display records; an adapter that supplies another kind fails as a protocol
+error. Only the run record determines the verdict, even when a job fails or the
+jobs list is empty.
 
 ### Target and evidence identities
 

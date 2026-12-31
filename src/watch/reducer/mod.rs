@@ -163,7 +163,7 @@ impl WatchState {
             return vec![self.fetch(None)];
         }
         let mut effects = Vec::new();
-        if let Some(stop) = self.bind_attempt(snapshot.attempt) {
+        if let Some(stop) = self.bind_attempt(snapshot.attempt()) {
             return self.finish(Outcome::Stopped(stop));
         }
         let candidate = match self.bind(&snapshot.head_sha) {
@@ -262,7 +262,7 @@ impl WatchState {
             }
             return self.finish(Outcome::Stopped(Stop::EvidenceIncomplete(reason)));
         }
-        let verdict = match evaluate(&snapshot.checks) {
+        let verdict = match evaluate(snapshot.checks()) {
             Evaluation::Satisfied => Verdict::Satisfied,
             Evaluation::Failed => Verdict::Failed,
             Evaluation::Unclassifiable => {
@@ -284,7 +284,7 @@ impl WatchState {
         if snapshot.pr_state != PrState::Open {
             return self.finish(Outcome::Stopped(Stop::TargetClosed(snapshot.pr_state)));
         }
-        let blocking = if snapshot.checks.is_empty() {
+        let blocking = if snapshot.checks().is_empty() {
             Blocking::NoChecks
         } else {
             Blocking::ChecksPending
@@ -375,7 +375,7 @@ impl Candidate {
     /// The candidate that `snapshot` proposes for `verdict`.
     fn proposed_by(snapshot: &Snapshot, verdict: Verdict) -> Self {
         let mut evidence: Vec<EvidenceId> = snapshot
-            .checks
+            .checks()
             .iter()
             .map(|check| (check.name.clone(), check.kind, check.app_id))
             .collect();

@@ -133,12 +133,6 @@ struct Driver<'a, S, C> {
     sink: &'a mut dyn ProgressSink,
     /// The state machine being driven.
     state: WatchState,
-    /// Transport most recently reported.
-    transport: Transport,
-    /// Times the event stream attached, counting the first.
-    attachments: u32,
-    /// Whether the transport last reported was polling.
-    is_polling: bool,
     /// The snapshot request in flight, if any.
     read: Option<Read<'a>>,
     /// Monotonic time at which the pause under way ends.
@@ -160,9 +154,6 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
             clock,
             sink,
             state,
-            transport: Transport::Poll,
-            attachments: 0,
-            is_polling: false,
             read: None,
             tick_at: None,
             queue,
@@ -184,10 +175,11 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
     fn apply(&mut self, effect: Effect) -> Option<Observation> {
         match effect {
             Effect::Finish(outcome) => {
+                let (transport, attachments) = self.state.transport_summary();
                 return Some(Observation {
                     outcome,
-                    transport: self.transport,
-                    reconnects: self.attachments.saturating_sub(1),
+                    transport,
+                    reconnects: attachments.saturating_sub(1),
                 });
             }
             Effect::Report(progress) => self.report(&progress),
@@ -204,20 +196,8 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
         None
     }
 
-    /// Show `progress`, remembering a change of transport.
-    ///
-    /// The reducer reports each change once, so a change to polling after a
-    /// stream loss is counted here; a required stream that cannot be had
-    /// ends the watch instead and reports none.
+    /// Deliver progress to the configured sink.
     fn report(&mut self, progress: &Progress) {
-        if let Progress::Transport { mode, reason } = progress {
-            let is_polling = *mode == Transport::Poll;
-            if let (true, false, Some(loss)) = (is_polling, self.is_polling, reason) {
-                telemetry::record_stream_fallback(*loss, self.attachments);
-            }
-            self.is_polling = is_polling;
-            self.transport = *mode;
-        }
         if self.sink.report(progress).is_err() {
             // Nobody is reading any more, so stop spending requests; this
             // supersedes the rest of the batch.
@@ -241,7 +221,7 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
 
     /// Let the sink note that the driver is about to wait, cancelling if
     /// the sink can no longer be written to. Returns whether it did.
-    fn is_cancelled_by_idle_sink(&mut self) -> bool {
+    fn announce_idle_or_cancel(&mut self) -> bool {
         let is_closed = self.sink.idle(self.clock.elapsed()).is_err();
         if is_closed {
             self.cancel();
@@ -267,11 +247,8 @@ impl<'a, S: SnapshotSource, C: Clock> Driver<'a, S, C> {
             Input::Stream(signal) => Some(*signal),
             _ => None,
         };
-        if let Some(signal) = signal {
-            telemetry::record_stream_signal(signal);
-        }
-        self.attachments += u32::from(signal == Some(StreamSignal::Attached));
-        let effects = self.state.step(input);
+        let (effects, fallback) = self.state.step_with_fallback(input);
+        telemetry::record_transition(signal, fallback);
         self.queue = effects.into();
     }
 }
@@ -300,7 +277,7 @@ where
         if let Some(observation) = driver.run_queue() {
             return observation;
         }
-        if driver.is_cancelled_by_idle_sink() {
+        if driver.announce_idle_or_cancel() {
             continue;
         }
         let woke = driver

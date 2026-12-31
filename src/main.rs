@@ -18,6 +18,7 @@ mod config_loader;
 mod diff;
 mod fs_access;
 mod html;
+mod http_status;
 mod issues;
 #[cfg(test)]
 mod main_tests;
@@ -47,8 +48,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::sync::Arc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use thiserror::Error;
 
 use agent_context::write_context;

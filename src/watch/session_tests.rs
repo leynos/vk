@@ -14,7 +14,7 @@ use std::time::Duration;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::Session;
+use super::Startup;
 use crate::cli_args::{TransportPolicy, WatchArgs};
 use crate::watch::api::{ApiOrigin, RequestCounts};
 use crate::watch::auth::AuthError;
@@ -35,6 +35,8 @@ mod budget;
 mod delivery;
 #[path = "session_tests/run_target.rs"]
 mod run_target;
+#[path = "session_tests/source.rs"]
+mod source;
 #[path = "session_tests/stream.rs"]
 mod stream;
 #[path = "session_tests/transport.rs"]
@@ -115,14 +117,17 @@ async fn run_with<F: Future<Output = ()>>(
     let clock = FakeClock::new();
     let counts = RequestCounts::default();
     let capability = FakeCapability::default();
-    let session = Session {
+    let session = Startup {
         plan,
         host: &host,
-        http,
+        sources: crate::watch::entry::sources::Sources {
+            http,
+            host: &host,
+            counts: &counts,
+            budget: wiring.budget,
+        },
         clock: &clock,
         provider: wiring.provider,
-        counts: &counts,
-        budget: wiring.budget,
         capability: &capability,
         mode: wiring.mode,
         style: Style::decorated(false),

@@ -280,7 +280,7 @@ impl<N: Fn() -> DateTime<Utc>> ProgressSink for StreamProgress<'_, N> {
     fn idle(&mut self, elapsed: Duration) -> io::Result<()> {
         // A watch held back before its first read is as silent as any
         // other, so a heartbeat may precede `started`, as `deferred` may.
-        if !self.silence.is_heartbeat_due(elapsed) {
+        if !self.silence.take_heartbeat(elapsed) {
             return Ok(());
         }
         self.write(Event::Heartbeat {

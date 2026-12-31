@@ -149,8 +149,8 @@ impl TargetSection {
             Target::Run(run) => Self::WorkflowRun {
                 url,
                 run_id: run.run_id.to_string(),
-                attempt: snapshot.attempt,
-                state: snapshot.checks.first().map(|run| run.state.as_str()),
+                attempt: snapshot.attempt(),
+                state: snapshot.run_state().map(CheckState::as_str),
                 head_sha,
             },
         }

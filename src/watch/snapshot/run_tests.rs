@@ -120,12 +120,12 @@ async fn reads_the_run_and_the_jobs_of_its_current_attempt() {
 
     let snapshot = fetched.result.expect("the run is read");
     assert_eq!(
-        (snapshot.head_sha.as_str(), snapshot.attempt),
+        (snapshot.head_sha.as_str(), snapshot.attempt()),
         (HEAD, Some(2)),
         "the snapshot is bound to the run's commit and attempt"
     );
     let evidence: Vec<_> = snapshot
-        .checks
+        .checks()
         .iter()
         .map(|check| (check.name.as_str(), check.kind, check.state))
         .collect();
@@ -135,7 +135,7 @@ async fn reads_the_run_and_the_jobs_of_its_current_attempt() {
         "the run itself is the only evidence"
     );
     let listed: Vec<_> = snapshot
-        .jobs
+        .reported()
         .iter()
         .map(|job| (job.name.as_str(), job.kind, job.state))
         .collect();
@@ -212,7 +212,7 @@ async fn the_run_conclusion_is_classified(
     let snapshot = fetch(&http).await.result.expect("the run is read");
 
     assert_eq!(
-        snapshot.checks.first().map(|check| check.state),
+        snapshot.checks().first().map(|check| check.state),
         Some(expected),
         "unexpected state for {status}/{conclusion:?}"
     );
@@ -233,7 +233,7 @@ async fn a_run_without_a_name_is_still_evidence() {
     let snapshot = fetch(&http).await.result.expect("the run is read");
 
     assert_eq!(
-        snapshot.checks.first().map(|check| check.name.as_str()),
+        snapshot.checks().first().map(|check| check.name.as_str()),
         Some("(workflow run)"),
         "a placeholder names the run"
     );
@@ -249,7 +249,7 @@ async fn follows_job_pages_until_every_job_is_read() {
     let fetched = fetch(&http).await;
 
     let snapshot = fetched.result.expect("the run is read");
-    assert_eq!(snapshot.jobs.len(), 150, "both pages are collected");
+    assert_eq!(snapshot.reported().len(), 150, "both pages are collected");
     assert_eq!(
         snapshot.completeness,
         Completeness::Complete,
@@ -304,7 +304,7 @@ async fn stops_collecting_jobs_at_the_bound() {
         "a truncated job list is never presented as complete"
     );
     assert_eq!(
-        snapshot.jobs.len(),
+        snapshot.reported().len(),
         MAX_RECORDS,
         "collection stops at the bound"
     );
@@ -393,7 +393,7 @@ async fn jobs_are_read_again_only_when_the_run_changes_or_they_are_old(
 
     let snapshot = fetched.result.expect("the run is read");
     assert_eq!(
-        (fetched.rest_requests, snapshot.jobs.len()),
+        (fetched.rest_requests, snapshot.reported().len()),
         (requests, 1),
         "an unchanged tick reads the run alone, and the jobs it shows are kept"
     );

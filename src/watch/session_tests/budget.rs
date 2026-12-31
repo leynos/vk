@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures::future::lazy;
 use rstest::rstest;
 
-use super::{Session, Wiring, host, plan, run_with};
+use super::{Startup, Wiring, host, plan, run_with};
 use crate::watch::api::RequestCounts;
 use crate::watch::auth::fake::{FakeProvider, credential};
 use crate::watch::auth::{
@@ -182,14 +182,17 @@ async fn refused<P: TokenProvider>(
 ) -> Diagnostic {
     let (host, counts) = (host(), RequestCounts::default());
     let (budget, capability) = (OpenBudget::default(), FakeCapability::default());
-    let session = Session {
+    let session = Startup {
         plan,
         host: &host,
-        http: &FakeHttp::default(),
+        sources: crate::watch::entry::sources::Sources {
+            http: &FakeHttp::default(),
+            host: &host,
+            counts: &counts,
+            budget: &budget,
+        },
         clock,
         provider,
-        counts: &counts,
-        budget: &budget,
         capability: &capability,
         mode: OutputMode::Json,
         style: Style::PLAIN,

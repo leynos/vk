@@ -83,8 +83,8 @@ pub(crate) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
 ///
 /// ```ignore
 /// let mut silence = Silence::default();
-/// assert!(!silence.is_heartbeat_due(Duration::ZERO));
-/// assert!(silence.is_heartbeat_due(HEARTBEAT_INTERVAL));
+/// assert!(!silence.take_heartbeat(Duration::ZERO));
+/// assert!(silence.take_heartbeat(HEARTBEAT_INTERVAL));
 /// ```
 #[derive(Debug, Default)]
 pub(crate) struct Silence {
@@ -101,7 +101,7 @@ impl Silence {
 
     /// Whether a heartbeat is due at `elapsed`; saying so starts the next
     /// interval.
-    pub(crate) fn is_heartbeat_due(&mut self, elapsed: Duration) -> bool {
+    pub(crate) fn take_heartbeat(&mut self, elapsed: Duration) -> bool {
         let since = *self.since.get_or_insert(elapsed);
         let is_due = elapsed.saturating_sub(since) >= HEARTBEAT_INTERVAL;
         if is_due {
@@ -168,7 +168,7 @@ mod tests {
         let minutes = |count: u64| Duration::from_secs(count * 60);
         let mut silence = Silence::default();
         let due: Vec<bool> = [1, 4, 6, 8, 11, 12]
-            .map(|minute| silence.is_heartbeat_due(minutes(minute)))
+            .map(|minute| silence.take_heartbeat(minutes(minute)))
             .to_vec();
         assert_eq!(
             due,
@@ -177,7 +177,7 @@ mod tests {
         );
         silence.end();
         assert!(
-            !silence.is_heartbeat_due(minutes(30)),
+            !silence.take_heartbeat(minutes(30)),
             "a write starts the count again"
         );
     }

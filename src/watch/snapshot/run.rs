@@ -248,14 +248,15 @@ impl<H: HttpPort, C: Clock, P: TokenProvider> SnapshotSource for RunSnapshots<'_
             app_id: None,
             is_required: None,
         };
+        let evidence = crate::watch::snapshot::Evidence::run(run.run_attempt, evidence, jobs)
+            .map_err(|_| FetchFailure::Protocol)?;
         Ok(Snapshot {
             requirements: None,
             head_sha: run.head_sha,
             base: Base::default(),
             pr_state: PrState::Open,
-            attempt: Some(run.run_attempt),
-            checks: vec![evidence],
-            jobs,
+
+            evidence,
             completeness,
             observed_at: self.clock.now(),
         })

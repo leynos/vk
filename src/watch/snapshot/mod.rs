@@ -22,8 +22,8 @@ pub(crate) use fetch::{GraphqlSnapshots, SnapshotSource};
 #[cfg(test)]
 pub(crate) use fetch::INACCESSIBLE_CHECK;
 pub(crate) use model::{
-    Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, IncompleteReason, PrState,
-    Requirement, Snapshot,
+    Base, CheckKind, CheckRecord, CheckState, Completeness, Counts, Evidence, IncompleteReason,
+    PrState, Requirement, Snapshot,
 };
 pub(crate) use response::answered;
 pub(crate) use run::RunSnapshots;
