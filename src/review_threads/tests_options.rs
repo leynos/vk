@@ -1,6 +1,6 @@
 //! Tests for fetching review threads with options, retries and number bounds.
 
-use super::tests::{comment, pagination_client, repo};
+use super::tests::{UNRESOLVED_INCLUDING_OUTDATED, comment, pagination_client, repo};
 use super::*;
 use crate::VkError;
 use crate::api::GraphQLClient;
@@ -46,7 +46,7 @@ async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_cl
         client, join, hits, ..
     } = retry_client.await;
     let threads =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
+        fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
             .await
             .expect("fetch threads");
     let ids: Vec<_> = threads.iter().map(|t| t.id.as_str()).collect();
@@ -61,14 +61,10 @@ async fn retries_bad_page_and_preserves_order(repo: RepoInfo, #[future] retry_cl
 async fn rejects_out_of_range_number(repo: RepoInfo) {
     let client = GraphQLClient::new("token", None).expect("client");
     let number = i32::MAX as u64 + 1;
-    let err = fetch_review_threads_with_options(
-        &client,
-        &repo,
-        number,
-        FetchOptions::unresolved_current(),
-    )
-    .await
-    .expect_err("error");
+    let err =
+        fetch_review_threads_with_options(&client, &repo, number, UNRESOLVED_INCLUDING_OUTDATED)
+            .await
+            .expect_err("error");
     assert!(matches!(err, VkError::InvalidNumber));
 }
 
@@ -90,7 +86,7 @@ async fn accepts_max_i32_number(repo: RepoInfo) {
         &client,
         &repo,
         i32::MAX as u64,
-        FetchOptions::unresolved_current(),
+        UNRESOLVED_INCLUDING_OUTDATED,
     )
     .await
     .expect("should accept i32::MAX");
@@ -241,7 +237,7 @@ async fn threads_with_many_comments_do_not_duplicate_first_page(
 ) {
     let TestClient { client, join, .. } = pagination_client.await;
     let threads =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
+        fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
             .await
             .expect("fetch threads");
     let thread = threads.first().expect("thread present");

@@ -20,7 +20,6 @@ use tokio::time::sleep;
 use tracing::warn;
 
 use crate::VkError;
-use crate::boxed::BoxedStr;
 use vk::environment;
 
 use self::helpers::{
@@ -192,7 +191,7 @@ impl GraphQLClient {
                     resp.status,
                     snippet(&resp.body, BODY_SNIPPET_LEN)
                 )
-                .boxed(),
+                .into(),
                 source,
             });
         }
@@ -215,8 +214,8 @@ impl GraphQLClient {
             let snippet = snippet(body, BODY_SNIPPET_LEN);
             VkError::BadResponseSerde {
                 status,
-                message: e.to_string().boxed(),
-                snippet: snippet.boxed(),
+                message: e.to_string().into(),
+                snippet: snippet.into(),
             }
         })?;
         if let Some(errs) = resp.errors {
@@ -226,8 +225,8 @@ impl GraphQLClient {
             let body_snippet = snippet(body, BODY_SNIPPET_LEN);
             return Err(VkError::EmptyResponse {
                 status,
-                operation: operation.to_string().boxed(),
-                snippet: body_snippet.boxed(),
+                operation: operation.into(),
+                snippet: body_snippet.into(),
             });
         };
         match serde_path_to_error::deserialize::<_, T>(value.clone()) {
@@ -244,8 +243,8 @@ impl GraphQLClient {
                 let inner = e.into_inner();
                 Err(VkError::BadResponseSerde {
                     status,
-                    message: format!("{inner} at {path}").boxed(),
-                    snippet: snippet.boxed(),
+                    message: format!("{inner} at {path}").into(),
+                    snippet: snippet.into(),
                 })
             }
         }
@@ -357,7 +356,7 @@ impl GraphQLClient {
         let body = Q::build_query(variables);
         let operation = body.operation_name.to_string();
         let payload = serde_json::to_value(&body).map_err(|e| {
-            VkError::BadResponse(format!("serializing {operation} variables: {e}").boxed())
+            VkError::BadResponse(format!("serializing {operation} variables: {e}").into())
         })?;
         self.run_payload::<T>(&payload, &operation).await
     }

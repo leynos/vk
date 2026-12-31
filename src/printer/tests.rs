@@ -27,6 +27,25 @@ fn diff_comment(body: &str, url: &str) -> ReviewComment {
     }
 }
 
+#[test]
+fn write_formattable_example() {
+    let comment = ReviewComment {
+        author: Some(User {
+            login: "mona".into(),
+        }),
+        body: "Hello".into(),
+        ..Default::default()
+    };
+    let mut buf = Vec::new();
+    write_formattable(&mut buf, &MadSkin::default(), &comment).expect("write example");
+    let plain = strip_ansi_codes(&String::from_utf8(buf).expect("UTF-8 example"));
+    assert_eq!(
+        plain.trim_end(),
+        "💬  mona wrote:\nHello",
+        "documented banner and body"
+    );
+}
+
 /// Wrap `comments` in a `ReviewThread` with default thread metadata.
 fn thread_with(comments: Vec<ReviewComment>) -> ReviewThread {
     ReviewThread {
@@ -67,13 +86,11 @@ fn print_reviews_formats_authors_and_states() {
 }
 
 #[rstest]
-#[case(Some("bob"), "bob", "CHANGES_REQUESTED")]
-#[case(None, "(unknown)", "APPROVED")]
 fn write_review_formats_banner(
-    #[case] login: Option<&str>,
-    #[case] expected_login: &str,
-    #[case] state: &str,
+    #[values(Some("bob"), None)] login: Option<&str>,
+    #[values("APPROVED", "CHANGES_REQUESTED")] state: &str,
 ) {
+    let expected_login = login.unwrap_or("(unknown)");
     let review = PullRequestReview {
         body: "Nice".into(),
         submitted_at: Some(Utc::now()),
@@ -83,10 +100,13 @@ fn write_review_formats_banner(
     let mut buf = Vec::new();
     write_review(&mut buf, &MadSkin::default(), &review).expect("write review");
     let out = String::from_utf8(buf).expect("utf8");
-    assert!(out.contains(expected_login));
-    assert!(out.contains(state));
-    // The review banner must carry the memo icon from `vk::icons`.
-    assert!(out.contains(ICON_REVIEW));
+    let plain = strip_ansi_codes(&out);
+    let banner = format!("{ICON_REVIEW}  {expected_login} {state}:");
+    assert_eq!(
+        plain.lines().next(),
+        Some(banner.as_str()),
+        "review banner must show the supplied state independently of the author"
+    );
 }
 
 #[test]

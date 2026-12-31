@@ -38,7 +38,6 @@ use super::http::HttpResponse;
 use super::metrics::{GraphQLAttemptOutcome, record_transport_attempt};
 use super::types::Endpoint;
 use crate::VkError;
-use crate::boxed::BoxedStr;
 
 /// Maximum response-body size collected for one GraphQL response (one MiB).
 const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
@@ -89,8 +88,7 @@ impl RequestErrorContext {
 
     /// Add a known HTTP status to the stable error context.
     fn with_status(&self, status: Option<u16>) -> Box<str> {
-        // Disambiguate from `BodyExt::boxed`, which is also in scope.
-        BoxedStr::boxed(status.map_or_else(
+        Box::from(status.map_or_else(
             || self.base.clone(),
             |status| format!("{}; status {status}", self.base),
         ))

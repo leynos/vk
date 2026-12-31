@@ -10,7 +10,6 @@
 
 use std::collections::HashSet;
 
-use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, VkError};
 
@@ -42,14 +41,6 @@ pub struct FetchOptions {
 }
 
 impl FetchOptions {
-    /// Show only current unresolved threads.
-    #[must_use]
-    pub const fn unresolved_current() -> Self {
-        Self {
-            include_resolved: false,
-            include_outdated: true,
-        }
-    }
     /// Show all threads regardless of status.
     #[must_use]
     pub const fn all() -> Self {
@@ -60,9 +51,6 @@ impl FetchOptions {
     }
 }
 
-/// Fetch all unresolved review threads for a pull request.
-///
-/// Note:
 /// Fetch review threads with optional resolution and outdated filters.
 ///
 /// Pass [`FetchOptions`] to control inclusion of resolved or outdated threads.
@@ -173,7 +161,7 @@ async fn fetch_all_comments(
                         .ok_or_else(|| {
                             VkError::BadResponse(
                                 format!("Missing comment node in response for thread {thread_id}")
-                                    .boxed(),
+                                    .into(),
                             )
                         })?
                         .comments;
@@ -229,10 +217,6 @@ fn filter_unresolved_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
 pub fn exclude_outdated_threads(threads: Vec<ReviewThread>) -> Vec<ReviewThread> {
     threads.into_iter().filter(|t| !t.is_outdated).collect()
 }
-
-/// Retain only non-outdated review threads.
-/// Alias retained for documentation and CLI consistency.
-pub use exclude_outdated_threads as filter_outdated_threads;
 
 /// Filter review threads to those whose first comment matches one of `files`.
 ///

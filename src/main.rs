@@ -6,7 +6,6 @@
 pub mod api;
 #[path = "bool_predicates_lib.rs"]
 mod bool_predicates;
-mod boxed;
 mod cli_args;
 mod cli_common;
 mod commands;
@@ -36,8 +35,7 @@ pub use crate::api::GraphQLClient;
 pub use issues::{Issue, fetch_issue};
 pub use review_threads::{
     CommentConnection, FetchOptions, PageInfo, ReviewComment, ReviewThread, User,
-    exclude_outdated_threads, fetch_review_threads_with_options, filter_outdated_threads,
-    filter_threads_by_files,
+    exclude_outdated_threads, fetch_review_threads_with_options, filter_threads_by_files,
 };
 
 use crate::cli_args::{
@@ -93,7 +91,7 @@ enum Commands {
 #[derive(Debug, Parser)]
 #[command(
     name = "vk",
-    about = "View Komments - show unresolved PR comments",
+    about = "ViewKomment - show unresolved PR comments",
     version,
     subcommand_required = true,
     arg_required_else_help = true
@@ -125,7 +123,6 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 /// enlarge the type and still allocate for dynamic values, so boxing is
 /// preferred.
 #[derive(Error, Debug)]
-#[non_exhaustive]
 pub enum VkError {
     /// The repository could not be determined from the available references.
     #[error("unable to determine repository")]

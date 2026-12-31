@@ -6,6 +6,12 @@ use crate::ref_parser::RepoInfo;
 use crate::test_utils::{TestClient, start_server};
 use rstest::{fixture, rstest};
 
+/// The pagination cases include unresolved threads even on older revisions.
+pub(super) const UNRESOLVED_INCLUDING_OUTDATED: FetchOptions = FetchOptions {
+    include_resolved: false,
+    include_outdated: true,
+};
+
 #[fixture]
 pub(super) fn repo() -> RepoInfo {
     RepoInfo {
@@ -113,16 +119,15 @@ async fn missing_nodes_are_treated_as_empty(
 ) {
     let TestClient { client, join, .. } = missing_nodes_client.await;
     let result =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await;
+        fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED).await;
     assert!(result.expect("missing nodes are empty").is_empty());
     join.abort();
     let _ = join.await;
 }
 
-#[test]
-fn thread_for_comment_returns_slice_starting_at_id() {
-    let threads = vec![ReviewThread {
+#[fixture]
+fn two_comment_threads() -> Vec<ReviewThread> {
+    vec![ReviewThread {
         comments: CommentConnection {
             nodes: vec![
                 ReviewComment {
@@ -138,11 +143,24 @@ fn thread_for_comment_returns_slice_starting_at_id() {
             ..Default::default()
         },
         ..Default::default()
-    }];
+    }]
+}
+
+#[rstest]
+fn thread_for_comment_returns_slice_starting_at_id(two_comment_threads: Vec<ReviewThread>) {
+    let threads = two_comment_threads;
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "only the selected comment should remain"
+    );
     let body = thread.comments.nodes.first().map(|c| c.body.as_str());
-    assert_eq!(body, Some("second"));
+    assert_eq!(
+        body,
+        Some("second"),
+        "the selected comment must lead the suffix"
+    );
 }
 
 #[test]
@@ -185,7 +203,11 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
         },
     ];
     let thread = thread_for_comment(threads, 2).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), 1);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        1,
+        "only the selected comment should remain"
+    );
     let url = thread.comments.nodes.first().map(|c| c.url.as_str());
     assert_eq!(url, Some("https://example.com#discussion_r2"));
 }
@@ -193,25 +215,18 @@ fn thread_for_comment_picks_correct_thread_among_multiple() {
 #[rstest]
 #[case(1, 2)]
 #[case(2, 1)]
-fn thread_for_comment_handles_position(#[case] id: u64, #[case] expected: usize) {
-    let threads = vec![ReviewThread {
-        comments: CommentConnection {
-            nodes: vec![
-                ReviewComment {
-                    url: "https://example.com#discussion_r1".into(),
-                    ..Default::default()
-                },
-                ReviewComment {
-                    url: "https://example.com#discussion_r2".into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        },
-        ..Default::default()
-    }];
+fn thread_for_comment_handles_position(
+    two_comment_threads: Vec<ReviewThread>,
+    #[case] id: u64,
+    #[case] expected: usize,
+) {
+    let threads = two_comment_threads;
     let thread = thread_for_comment(threads, id).expect("thread present");
-    assert_eq!(thread.comments.nodes.len(), expected);
+    assert_eq!(
+        thread.comments.nodes.len(),
+        expected,
+        "wrong suffix for comment {id}"
+    );
 }
 
 #[rstest]
@@ -226,10 +241,9 @@ async fn comment_path_validation_error(
     path_variant_client: TestClient,
 ) {
     let TestClient { client, join, .. } = path_variant_client.await;
-    let err =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await
-            .expect_err("expected error");
+    let err = fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
+        .await
+        .expect_err("expected error");
     match err {
         VkError::EmptyCommentPath { thread_id, index } => {
             assert_eq!(thread_id.as_ref(), "t");
@@ -250,10 +264,9 @@ async fn null_comment_path_is_error(
     path_variant_client: TestClient,
 ) {
     let TestClient { client, join, .. } = path_variant_client.await;
-    let err =
-        fetch_review_threads_with_options(&client, &repo, 1, FetchOptions::unresolved_current())
-            .await
-            .expect_err("expected error");
+    let err = fetch_review_threads_with_options(&client, &repo, 1, UNRESOLVED_INCLUDING_OUTDATED)
+        .await
+        .expect_err("expected error");
     let VkError::BadResponseSerde {
         status,
         message,
@@ -337,7 +350,7 @@ fn exclude_outdated_threads_filters(
 
 #[rstest]
 #[case::outdated(
-    |threads| super::filter_outdated_threads(threads),
+    super::exclude_outdated_threads,
     |thread: &mut ReviewThread, value| thread.is_outdated = value,
     |thread: &ReviewThread| thread.is_outdated,
     "outdated",

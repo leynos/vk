@@ -6,7 +6,6 @@
 //! call into [`GraphQLClient`]. The mapping returns the parent module's
 //! [`Issue`] domain type, so no generated type escapes this submodule.
 
-use crate::boxed::BoxedStr;
 use crate::ref_parser::RepoInfo;
 use crate::{GraphQLClient, VkError};
 use graphql_client::GraphQLQuery;
@@ -39,7 +38,7 @@ pub(super) fn issue_from_response(
     let issue = data
         .repository
         .and_then(|repository| repository.issue)
-        .ok_or_else(|| VkError::BadResponse(format!("issue #{number} not found").boxed()))?;
+        .ok_or_else(|| VkError::BadResponse(format!("issue #{number} not found").into()))?;
     Ok(Issue {
         title: issue.title,
         body: issue.body,
