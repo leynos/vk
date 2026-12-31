@@ -59,6 +59,18 @@ pub(super) fn scripted_failure(script: &str) -> io::Result<Reply> {
     if matches!(signal, "truncated" | "stalled") {
         return partial(status, signal == "truncated");
     }
+    if matches!(signal, "primary" | "invalid delay") {
+        let mut reply = response(status, &json!({"message": "API rate limit exceeded"}))?;
+        reply
+            .headers_mut()
+            .insert("x-ratelimit-reset", http::HeaderValue::from_static("1"));
+        if signal == "invalid delay" {
+            reply
+                .headers_mut()
+                .insert("retry-after", http::HeaderValue::from_static("tomorrow"));
+        }
+        return Ok(reply);
+    }
     let message = if signal == "message" {
         "secondary RATE LIMIT, fixture-detail"
     } else {

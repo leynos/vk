@@ -231,7 +231,7 @@ async fn classifies_transport_failures(
     #[case] expected: AuthError,
 ) {
     let http = FakeHttp::default();
-    http.fail(failure);
+    http.fail(failure.clone());
     let error = mint(&http, &target).await.expect_err("transport fails");
     assert_eq!(error, expected, "unexpected classification of {failure:?}");
 }

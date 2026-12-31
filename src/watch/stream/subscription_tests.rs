@@ -156,7 +156,7 @@ fn a_final_refusal_is_named_exactly(
     #[case] expected: StreamLoss,
 ) {
     assert_eq!(
-        refusal(&reply(status, &[], &body)),
+        refusal(&reply(status, &[], &body), std::time::UNIX_EPOCH),
         Refusal::Final(expected),
         "HTTP {status} with {body}"
     );
@@ -177,7 +177,7 @@ fn a_passing_refusal_is_retried(
     let body = json!({ "message": "Event subscriptions are not enabled for this account." });
     let after = after.map(Duration::from_secs);
     assert_eq!(
-        refusal(&reply(status, headers, &body)),
+        refusal(&reply(status, headers, &body), std::time::UNIX_EPOCH),
         Refusal::Retry {
             loss: StreamLoss::Disconnected,
             after
@@ -193,7 +193,7 @@ fn a_passing_refusal_is_retried(
 #[tokio::test]
 async fn a_request_that_fails_is_classified(#[case] error: HttpError, #[case] expected: Refusal) {
     let http = FakeHttp::default();
-    http.fail(error);
+    http.fail(error.clone());
     assert_eq!(
         subscribed(&http, &OpenBudget::default()).await,
         Err(expected),
@@ -214,4 +214,23 @@ async fn a_deferred_request_is_not_sent_and_is_retried() {
         "the shared budget decides, and may decide otherwise later"
     );
     assert_eq!(http.sent(), [], "a deferred request never leaves");
+}
+
+#[test]
+fn date_hint_uses_the_supplied_observation_time() {
+    let body = json!({});
+    let response = reply(
+        429,
+        &[("retry-after", "Thu, 01 Jan 1970 00:02:00 GMT")],
+        &body,
+    );
+    let observed = std::time::UNIX_EPOCH + Duration::from_secs(60);
+    assert_eq!(
+        refusal(&response, observed),
+        Refusal::Retry {
+            loss: StreamLoss::Disconnected,
+            after: Some(Duration::from_secs(60))
+        },
+        "date-form refusal delay must use the injected watch clock"
+    );
 }

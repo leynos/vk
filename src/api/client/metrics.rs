@@ -153,6 +153,27 @@ pub(super) fn record_transport_attempt(started_at: Instant, outcome: GraphQLAtte
     .record(started_at.elapsed().as_secs_f64());
 }
 
+/// Record one GraphQL attempt stopped by an authoritative rate limit.
+pub(super) fn record_rate_limit(
+    limit: crate::github_rate_limit::RateLimit,
+    operation: &str,
+    status: u16,
+    observed: std::time::SystemTime,
+) {
+    metrics::describe_counter!(
+        "vk.api.graphql.rate_limit.total",
+        "GraphQL attempts stopped by GitHub rate limits"
+    );
+    counter!("vk.api.graphql.rate_limit.total", "adapter" => "graphql", "kind" => limit.kind.as_str(), "outcome" => "stopped").increment(1);
+    tracing::warn!(
+        operation,
+        status,
+        kind = limit.kind.as_str(),
+        retry_after_seconds = limit.retry_after_seconds(observed),
+        "GitHub rate limit stopped the GraphQL attempt"
+    );
+}
+
 #[cfg(test)]
 mod tests {
     //! Tests for GraphQL transport metrics.
@@ -201,6 +222,38 @@ mod tests {
             ) && *unit == Some(Unit::Seconds)
                 && matches!(value, DebugValue::Histogram(samples) if samples.len() == 1)
         }));
+    }
+
+    #[test]
+    fn rate_limit_counter_records_one_stopped_attempt() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        let limit = crate::github_rate_limit::RateLimit {
+            kind: crate::github_rate_limit::LimitKind::Secondary,
+            wait: None,
+        };
+        with_local_recorder(&recorder, || {
+            record_rate_limit(limit, "Test", 429, std::time::UNIX_EPOCH);
+        });
+        let expected = Key::from_parts(
+            "vk.api.graphql.rate_limit.total",
+            vec![
+                Label::new("adapter", "graphql"),
+                Label::new("kind", "secondary"),
+                Label::new("outcome", "stopped"),
+            ],
+        );
+        assert!(
+            snapshotter
+                .snapshot()
+                .into_vec()
+                .iter()
+                .any(|(key, _, _, value)| {
+                    *key == metrics_util::CompositeKey::new(MetricKind::Counter, expected.clone())
+                        && matches!(value, DebugValue::Counter(1))
+                }),
+            "one classified attempt must emit one bounded stop counter"
+        );
     }
 
     proptest! {

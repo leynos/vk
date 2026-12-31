@@ -439,6 +439,10 @@ the ledger is a cooperative admission mechanism, not an exact remote
 transaction counter. Honour primary resets and secondary cooldowns
 separately.[^R4]
 
+The shared classifier in `src/github_rate_limit.rs` interprets GitHub's
+rate-limit status, message, and `Retry-After` header. Watch keeps ownership of
+ledger admission and cooldown decisions.
+
 Apply the same accounting to startup, subscription control, reconnect
 reconciliation, final checks, and diagnostics. The credential helper accounts
 for its own authentication calls in the appropriate family; do not pretend

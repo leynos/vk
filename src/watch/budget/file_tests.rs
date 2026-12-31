@@ -369,3 +369,6 @@ async fn a_cooldown_is_counted_by_whether_the_ledger_kept_it(
         "a cooldown is counted once, by whether the ledger kept it"
     );
 }
+
+#[path = "file_date_tests.rs"]
+mod date_tests;

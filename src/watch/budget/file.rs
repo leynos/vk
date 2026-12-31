@@ -193,6 +193,9 @@ fn observed(report: &RateReport, now: DateTime<Utc>) -> Observed {
 }
 
 impl<C: Clock> Budget for FileBudget<'_, C> {
+    fn observed_at(&self) -> std::time::SystemTime {
+        self.clock.now().into()
+    }
     fn reserve(&self, bucket: Bucket) -> Admission<'_> {
         Box::pin(self.reserve_when_free(bucket))
     }

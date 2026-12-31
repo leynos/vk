@@ -23,7 +23,9 @@ pub(crate) fn answered(
     response: Result<Response<Bytes>, ApiError>,
 ) -> Result<Response<Bytes>, FetchFailure> {
     let response = response.map_err(|error| match error {
-        ApiError::Http(HttpError::Timeout | HttpError::Transport) => FetchFailure::Transient,
+        ApiError::Http(HttpError::RateLimited(_) | HttpError::Timeout | HttpError::Transport) => {
+            FetchFailure::Transient
+        }
         ApiError::Http(HttpError::BodyTooLarge) | ApiError::InvalidRequest => {
             FetchFailure::Protocol
         }

@@ -1,12 +1,13 @@
 //! Read what a response says about the allowance it was charged to: its
 //! rate-limit headers and, for a refusal, the limit its body names.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Utc};
-use http::{HeaderMap, Response, StatusCode};
+use http::{HeaderMap, Response};
 use hyper::body::Bytes;
-use serde::Deserialize;
+
+use crate::github_rate_limit::{self, RateLimit, Wait};
 
 /// How long GitHub asked a client to stay away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,56 +38,19 @@ fn number<T: std::str::FromStr>(headers: &HeaderMap, name: &str) -> Option<T> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
-/// The parts of a refusal's body that can name a rate limit. The rest of
-/// the body, which for a GraphQL answer is its data, is skipped unread.
-#[derive(Deserialize)]
-struct Refusal {
-    /// The message of a REST error.
-    #[serde(default)]
-    message: Option<String>,
-    /// The errors of a GraphQL answer.
-    #[serde(default)]
-    errors: Vec<serde_json::Value>,
-}
-
-/// Whether `text` is one of GitHub's rate-limit messages, primary
-/// ("API rate limit exceeded") or secondary ("a secondary rate limit").
-fn names_rate_limit(text: &str) -> bool {
-    text.to_ascii_lowercase().contains("rate limit")
-}
-
-/// Whether a GraphQL error is a rate limit, by its type or its message.
-fn is_limit_error(error: &serde_json::Value) -> bool {
-    let text = |key: &str| error.get(key).and_then(serde_json::Value::as_str);
-    text("type") == Some("RATE_LIMITED") || text("message").is_some_and(names_rate_limit)
-}
-
-/// Whether the body of `response` names a rate limit: in the message of a
-/// REST refusal, or among the errors of a GraphQL answer.
-fn is_limited_by_body(response: &Response<Bytes>) -> bool {
-    let Ok(refusal) = serde_json::from_slice::<Refusal>(response.body()) else {
-        return false;
-    };
-    match response.status() {
-        StatusCode::FORBIDDEN => refusal.message.as_deref().is_some_and(names_rate_limit),
-        StatusCode::OK => refusal.errors.iter().any(is_limit_error),
-        _ => false,
-    }
-}
-
 /// Return true for a primary or secondary rate-limit response.
 ///
 /// A 429 is always one, whatever it carries. A 403 is one only when a header
 /// or its message says so, because GitHub also answers 403 for a missing
 /// permission. GraphQL reports a limit in an answer whose status is 200.
 pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
-    let headers = response.headers();
-    let is_exhausted = number::<u32>(headers, "x-ratelimit-remaining") == Some(0);
-    match response.status() {
-        StatusCode::TOO_MANY_REQUESTS => true,
-        StatusCode::FORBIDDEN if is_exhausted || headers.contains_key("retry-after") => true,
-        _ => is_limited_by_body(response),
-    }
+    github_rate_limit::classify(
+        response.status(),
+        response.headers(),
+        response.body(),
+        std::time::UNIX_EPOCH,
+    )
+    .is_some()
 }
 
 /// The pause a rate-limited response asks for.
@@ -94,24 +58,24 @@ pub(crate) fn is_rate_limited(response: &Response<Bytes>) -> bool {
 /// An exhausted allowance waits for its reset only when the response says
 /// when that is; without one the caller's fallback pause applies, because
 /// "until reset" with no reset is no pause at all.
-fn pause(response: &Response<Bytes>, report: &RateReport) -> Option<Pause> {
-    if !is_rate_limited(response) {
-        return None;
+fn pause(limit: RateLimit, report: &RateReport) -> Pause {
+    match limit.wait {
+        Some(Wait::For(duration)) => Pause::For(duration),
+        Some(Wait::Until(_)) if report.reset_at.is_some() => Pause::UntilReset,
+        _ => Pause::Unspecified,
     }
-    if let Some(seconds) = number::<u64>(response.headers(), "retry-after") {
-        return Some(Pause::For(Duration::from_secs(seconds)));
-    }
-    if report.remaining == Some(0) && report.reset_at.is_some() {
-        return Some(Pause::UntilReset);
-    }
-    Some(Pause::Unspecified)
 }
 
 /// Read the rate-limit facts from `response`.
 ///
 /// Headers that are absent or malformed are reported as unknown; they are
 /// never guessed at.
-pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
+pub(crate) fn rate_report(response: &Response<Bytes>, observed: SystemTime) -> RateReport {
+    rate_report_at(response, observed)
+}
+
+/// Read a report with an explicit observation time for date-form hints.
+fn rate_report_at(response: &Response<Bytes>, observed: SystemTime) -> RateReport {
     let headers = response.headers();
     let report = RateReport {
         limit: number(headers, "x-ratelimit-limit"),
@@ -121,7 +85,8 @@ pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
         pause: None,
     };
     RateReport {
-        pause: pause(response, &report),
+        pause: github_rate_limit::classify(response.status(), headers, response.body(), observed)
+            .map(|limit| pause(limit, &report)),
         ..report
     }
 }
@@ -130,7 +95,7 @@ pub(crate) fn rate_report(response: &Response<Bytes>) -> RateReport {
 mod tests {
     //! Tests for reading rate-limit headers.
 
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use chrono::{DateTime, Utc};
     use http::Response;
@@ -138,7 +103,11 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
-    use super::{Pause, RateReport, is_rate_limited, rate_report};
+    use super::{Pause, RateReport, is_rate_limited, rate_report_at};
+
+    fn rate_report(response: &http::Response<bytes::Bytes>) -> RateReport {
+        rate_report_at(response, UNIX_EPOCH)
+    }
 
     /// A response with `status` and the given headers.
     fn response(status: u16, headers: &[(&str, &str)]) -> Response<Bytes> {
@@ -183,6 +152,20 @@ mod tests {
         );
     }
 
+    /// Header and body evidence must agree with the shared limit classifier.
+    fn assert_pause(response: &Response<Bytes>, expected: Option<Pause>) {
+        assert_eq!(
+            rate_report(response).pause,
+            expected,
+            "unexpected pause for {response:?}"
+        );
+        assert_eq!(
+            is_rate_limited(response),
+            expected.is_some(),
+            "a pause is reported exactly when the response is a rate limit"
+        );
+    }
+
     #[rstest]
     #[case::retry_after(429, &[("retry-after", "90")], Some(Pause::For(Duration::from_secs(90))))]
     #[case::secondary(403, &[("retry-after", "60")], Some(Pause::For(Duration::from_secs(60))))]
@@ -202,16 +185,24 @@ mod tests {
         #[case] headers: &[(&str, &str)],
         #[case] expected: Option<Pause>,
     ) {
-        let response = response(status, headers);
+        assert_pause(&response(status, headers), expected);
+    }
+
+    #[test]
+    fn body_identifies_primary_reset_without_remaining() {
+        let mut answer = response(429, &[("x-ratelimit-reset", "180")]);
+        *answer.body_mut() = Bytes::from_static(br#"{"message":"API rate limit exceeded"}"#);
+        assert_pause(&answer, Some(Pause::UntilReset));
+    }
+
+    #[test]
+    fn a_date_form_retry_after_sets_the_watch_pause() {
+        let response = response(429, &[("retry-after", "Thu, 01 Jan 1970 00:02:00 GMT")]);
+        let observed = UNIX_EPOCH + Duration::from_secs(60);
         assert_eq!(
-            rate_report(&response).pause,
-            expected,
-            "unexpected pause for {status} with {headers:?}"
-        );
-        assert_eq!(
-            is_rate_limited(&response),
-            expected.is_some(),
-            "a pause is reported exactly when the response is a rate limit"
+            rate_report_at(&response, observed).pause,
+            Some(Pause::For(Duration::from_secs(60))),
+            "watch must honour the shared HTTP-date parser"
         );
     }
 
@@ -257,16 +248,6 @@ mod tests {
         #[case] body: serde_json::Value,
         #[case] expected: Option<Pause>,
     ) {
-        let response = answer(status, &body);
-        assert_eq!(
-            rate_report(&response).pause,
-            expected,
-            "unexpected pause for {status} with {body}"
-        );
-        assert_eq!(
-            is_rate_limited(&response),
-            expected.is_some(),
-            "a pause is reported exactly when the response is a rate limit"
-        );
+        assert_pause(&answer(status, &body), expected);
     }
 }

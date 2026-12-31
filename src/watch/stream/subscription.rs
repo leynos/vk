@@ -71,6 +71,9 @@ impl Refusal {
 impl From<ApiError> for Refusal {
     fn from(error: ApiError) -> Self {
         match error {
+            ApiError::Http(HttpError::RateLimited(failure)) => {
+                refusal(&failure.response(), failure.observed)
+            }
             ApiError::Http(HttpError::Timeout | HttpError::Transport) => {
                 Self::retry(StreamLoss::Disconnected)
             }
@@ -121,21 +124,8 @@ impl ErrorReply {
     }
 }
 
-/// The pause a `retry-after` header asks for.
-fn retry_after(response: &Response<Bytes>) -> Option<Duration> {
-    response
-        .headers()
-        .get("retry-after")?
-        .to_str()
-        .ok()?
-        .trim()
-        .parse()
-        .ok()
-        .map(Duration::from_secs)
-}
-
 /// Interpret a reply that is neither a subscription nor a stream.
-pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
+pub(crate) fn refusal(response: &Response<Bytes>, observed: std::time::SystemTime) -> Refusal {
     let status = response.status();
     // A server error may carry its own `Retry-After`; the listener waits the
     // longer of that and its own backoff.
@@ -145,7 +135,7 @@ pub(crate) fn refusal(response: &Response<Bytes>) -> Refusal {
     if is_passing {
         return Refusal::Retry {
             loss: StreamLoss::Disconnected,
-            after: retry_after(response),
+            after: crate::github_rate_limit::retry_after(response.headers(), observed),
         };
     }
     let reply = ErrorReply::of(response);
@@ -181,7 +171,7 @@ pub(crate) async fn subscribe<H: HttpPort>(
     let body = json!({ "resource_url": resource_url, "event_types": EVENT_TYPES });
     let response = api.post("/event-subscriptions", token, &body).await?;
     if !response.status().is_success() {
-        return Err(refusal(&response));
+        return Err(refusal(&response, api.observed_at()));
     }
     serde_json::from_slice::<SubscriptionReply>(response.body())
         .ok()

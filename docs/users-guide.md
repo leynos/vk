@@ -33,6 +33,17 @@ The token needs read access for pull request and issue data. Use `public_repo`
 for public repositories or `repo` for private repositories. See the
 [GitHub token guide](github-token.md) for token creation and storage details.
 
+When GitHub refuses a GraphQL read for a rate limit, `vk` reports whether the
+limit is primary, secondary or unspecified. It reports a valid `Retry-After`
+delay for any limit and uses the reset time only for a primary limit. Wait for
+that delay before repeating the command. If GitHub supplies no usable delay,
+the GraphQL diagnostic reports that the retry delay is unspecified.
+
+`vk reply` stops after a rate-limited write and reports its retry delay only
+when known. Otherwise, it omits the human-readable delay line and the JSON
+`retry_after_seconds` field. Wait before retrying and follow any guidance from
+GitHub.
+
 ## Configure default values
 
 Configuration is powered by `ortho_config`. The most common global option is
@@ -520,6 +531,14 @@ from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,
 or through `VK_CMDS_WATCH_*` variables, and the file may not use `extends`.
 `VK_WATCH_HOST_CONFIG` names an alternative file, so whoever sets the
 environment chooses the key: set it only where they are trusted to.
+
+### Rate-limited watch responses
+
+Watch honours both seconds and HTTP-date forms of `Retry-After`. Limited
+responses pause polling using the reported delay. A primary limit can pause
+until its allowance resets. When no usable delay is provided, watch uses its
+fallback pause. See the [watch design](vk-watch-design.md) for scheduling and
+shared-ledger details.
 
 ### Shared request allowance
 

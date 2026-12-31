@@ -198,6 +198,62 @@ fn payload_for(op_name: &str) -> Value {
         "operationName": op_name,
     })
 }
+
+#[rstest::rstest]
+#[case::secondary_message(
+    StatusCode::FORBIDDEN,
+    None,
+    r#"{"message":"You have exceeded a secondary rate limit"}"#,
+    None
+)]
+#[case::oversized_429(StatusCode::TOO_MANY_REQUESTS, None, "oversized", None)]
+#[case::oversized_403(StatusCode::FORBIDDEN, Some("60"), "oversized", Some(60))]
+#[case::retry_hint(StatusCode::TOO_MANY_REQUESTS, Some("60"), "{}", Some(60))]
+#[tokio::test]
+async fn rate_limit_response_stops_after_one_attempt(
+    #[case] status: StatusCode,
+    #[case] hint: Option<&'static str>,
+    #[case] body: &'static str,
+    #[case] expected_delay: Option<u64>,
+) {
+    let (client, join, requests) = create_test_server(move |_| async move {
+        let body = if body == "oversized" {
+            "x".repeat(super::transport::MAX_RESPONSE_BODY_BYTES + 1)
+        } else {
+            body.to_owned()
+        };
+        let mut response = Response::builder().status(status);
+        if let Some(hint) = hint {
+            response = response.header("retry-after", hint);
+        }
+        Ok::<_, Infallible>(
+            response
+                .body(Body::from(body))
+                .expect("build rate response"),
+        )
+    });
+    let error = client
+        .run_payload::<Value>(&payload_for("RateLimited"), "RateLimited")
+        .await
+        .expect_err("rate limit must stop the read");
+    let VkError::RequestContext { source, .. } = &error else {
+        panic!("rate limit must have request context: {error:?}");
+    };
+    let limit = source
+        .downcast_ref::<crate::github_rate_limit::RateLimitError>()
+        .expect("rate-limit source must be typed");
+    assert_eq!(
+        limit.retry_after_seconds, expected_delay,
+        "rate-limit diagnostic must retain the server delay"
+    );
+    assert_eq!(
+        requests.load(Ordering::SeqCst),
+        1,
+        "a rate limit is not retried blindly"
+    );
+    join.abort();
+    let _ = join.await;
+}
 #[tokio::test]
 async fn run_payload_retries_missing_data() {
     let responses = vec![

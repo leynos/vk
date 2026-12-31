@@ -348,7 +348,7 @@ async fn classifies_http_and_transport_failures(
     let http = FakeHttp::default();
     match answer {
         Ok((status, headers)) => http.reply_with(status, headers, &json!({ "message": "no" })),
-        Err(failure) => http.fail(failure),
+        Err(ref failure) => http.fail(failure.clone()),
     };
     assert_eq!(
         fetch(&http).await.result,

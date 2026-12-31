@@ -337,3 +337,41 @@ async fn pooled_transport_keeps_concurrent_responses_and_transcripts_isolated() 
     }
     assert_transcript_pairs(&transcript, &operations);
 }
+
+#[tokio::test]
+async fn oversized_rate_limit_preserves_the_collection_error_source() {
+    let (address, server_task) = start_loopback_server(|_request| async {
+        Ok::<_, Infallible>(
+            Response::builder()
+                .status(StatusCode::TOO_MANY_REQUESTS)
+                .header("retry-after", "60")
+                .body(Body::from(vec![b'x'; MAX_RESPONSE_BODY_BYTES + 1]))
+                .expect("valid refusal response"),
+        )
+    });
+    let client = GraphQLClient::with_endpoint_retry(
+        "token",
+        format!("http://{address}"),
+        None,
+        loopback_retry(Duration::from_secs(10)),
+    )
+    .expect("build loopback client");
+    let payload = json!({"query": "query Limit { viewer { login } }", "variables": {}, "operationName": "Limit"});
+    let outcome = client.run_payload::<Value>(&payload, "Limit").await;
+    stop_loopback_server(server_task).await;
+    let VkError::RequestContext { source, .. } = outcome.expect_err("oversized refusal must fail")
+    else {
+        panic!("refusal must retain request context")
+    };
+    let limit = source
+        .downcast_ref::<crate::github_rate_limit::RateLimitError>()
+        .expect("typed rate limit source");
+    assert_eq!(limit.status, 429, "keep authoritative refusal status");
+    assert!(
+        limit.collection_failure.is_some(),
+        "typed refusal must preserve its original collection failure"
+    );
+}
+
+#[path = "transport_refusal_tests.rs"]
+mod refusal_tests;

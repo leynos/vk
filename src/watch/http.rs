@@ -11,13 +11,14 @@
 use std::time::Duration;
 
 use http::{Request, Response};
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
 use thiserror::Error;
+use tokio::time::{Instant, timeout_at};
 
 /// Largest response body collected for one short request (one MiB).
 pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
@@ -25,8 +26,11 @@ pub(crate) const MAX_RESPONSE_BODY_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Why a request produced no response.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub(crate) enum HttpError {
+    /// A refusal head survived a failed body read.
+    #[error("rate-limited response body failed: {0}")]
+    RateLimited(#[source] Box<LimitedBody>),
     /// The request did not complete within its deadline.
     #[error("request timed out")]
     Timeout,
@@ -40,14 +44,19 @@ pub(crate) enum HttpError {
 
 impl HttpError {
     /// Stable name used as a metric label.
-    pub(crate) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(&self) -> &'static str {
         match self {
+            Self::RateLimited(_) => "rate_limited_body",
             Self::Timeout => "timeout",
             Self::Transport => "transport",
             Self::BodyTooLarge => "body_too_large",
         }
     }
 }
+
+#[path = "http/limited_body.rs"]
+mod limited_body;
+pub(crate) use limited_body::LimitedBody;
 
 /// Sends one bounded request and collects its response.
 pub(crate) trait HttpPort {
@@ -104,35 +113,21 @@ impl HyperHttp {
         }
     }
 
-    /// Send the request and collect a bounded body, without a deadline.
-    async fn exchange(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
-        collect(self.head(request).await?).await
-    }
-
-    /// Send the request and return when the response head arrives.
-    async fn head(&self, request: Request<Bytes>) -> Result<Response<Incoming>, HttpError> {
-        self.client
-            .request(request.map(Full::new))
+    /// Send the request under the same deadline as body collection.
+    async fn head(
+        &self,
+        request: Request<Bytes>,
+        deadline: Instant,
+    ) -> Result<Response<Incoming>, HttpError> {
+        timeout_at(deadline, self.client.request(request.map(Full::new)))
             .await
+            .map_err(|_| HttpError::Timeout)?
             .map_err(|_| HttpError::Transport)
     }
 }
 
-/// Collect a response body, up to the bound for a short request.
-async fn collect(response: Response<Incoming>) -> Result<Response<Bytes>, HttpError> {
-    let (parts, body) = response.into_parts();
-    let collected = Limited::new(body, MAX_RESPONSE_BODY_BYTES)
-        .collect()
-        .await
-        .map_err(|error| {
-            if error.is::<http_body_util::LengthLimitError>() {
-                HttpError::BodyTooLarge
-            } else {
-                HttpError::Transport
-            }
-        })?;
-    Ok(Response::from_parts(parts, collected.to_bytes()))
-}
+mod collection;
+use collection::collect;
 
 /// Whether `response` is the start of an event stream.
 fn is_event_stream(response: &Response<Incoming>) -> bool {
@@ -170,24 +165,19 @@ impl StreamPort for HyperHttp {
     async fn open(&self, request: Request<Bytes>) -> Result<Opened<HyperChunks>, HttpError> {
         // The deadline covers the head, and the body of a refusal. A stream
         // has no deadline of its own: its reader watches for silence.
-        let opening = async {
-            let response = self.head(request).await?;
-            if is_event_stream(&response) {
-                return Ok(Opened::Stream(HyperChunks(response.into_body())));
-            }
-            collect(response).await.map(Opened::Refused)
-        };
-        tokio::time::timeout(REQUEST_TIMEOUT, opening)
-            .await
-            .map_err(|_| HttpError::Timeout)?
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let response = self.head(request, deadline).await?;
+        if is_event_stream(&response) {
+            return Ok(Opened::Stream(HyperChunks(response.into_body())));
+        }
+        collect(response, deadline).await.map(Opened::Refused)
     }
 }
 
 impl HttpPort for HyperHttp {
     async fn send(&self, request: Request<Bytes>) -> Result<Response<Bytes>, HttpError> {
-        tokio::time::timeout(REQUEST_TIMEOUT, self.exchange(request))
-            .await
-            .map_err(|_| HttpError::Timeout)?
+        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        collect(self.head(request, deadline).await?, deadline).await
     }
 }
 
