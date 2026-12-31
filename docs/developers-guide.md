@@ -275,16 +275,29 @@ Table: Ownership within `src/watch/`.
 | `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
 | `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
 | `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
-| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
+| `budget`                      | The `Budget` port, shared `Deferral` and `DeferralReason`, pure model, and ledger file.    |
 | `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
 | `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
 | `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
 | `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
 | `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
 | `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
-| `output`                      | Result documents, diagnostics, and the human transcript.                                   |
+| `output`                      | Result documents, diagnostics, human transcript, and presentation-only `Window`.           |
 
 Rules that hold across these modules:
+
+- Use `output::Window` in human, result and stream renderers to bound
+  presentation. Verdicts never read this helper or its truncated records.
+- Return shared `budget::Deferral` and `DeferralReason` from `budget::model`.
+  Keep one refusal representation throughout the watch budget.
+- Read private `snapshot::Tokens` state through `clock()` for the clock and
+  `installation_id()` for provenance.
+- Preserve local request construction failures from `ApiError::InvalidRequest`
+  through auth, fetch, reducer and stream adapters. Retain the machine code and
+  exit class, and describe the failure as local request construction.
+- Keep malformed-token fixtures in the watch GitHub stub. Its token override
+  serves process and BDD request-construction tests and never changes
+  production credential handling.
 
 - The reducer decides; adapters do. A change to when a verdict is published
   belongs in `reducer` and must keep
@@ -420,7 +433,8 @@ declared default is not the one the command uses.
   the adapter, and only when a test shows the command honours it. A command
   that declares no output gets none.
 - Add an exit class to `WatchArgs` when adding a `DiagnosticClass`; a test
-  compares the two.
+  compares published classes with the variants derived from `Verdict` and
+  `DiagnosticClass` using their test-only `ValueEnum` implementations.
 - The module is an interim adapter owned by `main`: nothing else may call it.
   Replace it when an OrthoConfig release generates the document, including
   positional operands, from the derive alone.

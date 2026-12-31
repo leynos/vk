@@ -172,7 +172,7 @@ impl<H: HttpPort + StreamPort, C: Clock, P: TokenProvider> Session<'_, H, C, P> 
             tokens,
             clock: self.clock,
             capability: self.capability,
-            installation_id: tokens.credential.borrow().installation_id,
+            installation_id: tokens.installation_id(),
             resource_url: self.plan.target.url(),
         };
         let (signals, mut hints) = stream::connection();

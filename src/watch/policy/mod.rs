@@ -75,7 +75,7 @@ where
             observed,
             target,
             api,
-            clock: tokens.clock,
+            clock: tokens.clock(),
             tokens,
             known: RefCell::new(None),
         }

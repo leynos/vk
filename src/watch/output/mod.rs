@@ -4,6 +4,34 @@
 //! Human framing writes sanitized text. Neither depends on a terminal.
 
 pub(crate) mod human;
+
+/// Count a bounded presentation independently of its underlying evidence.
+struct Window {
+    /// Matching records before the presentation limit.
+    total: usize,
+    /// Records included in this response.
+    returned: usize,
+}
+
+impl Window {
+    /// Apply a limit without changing the verdict input.
+    fn new(total: usize, limit: usize) -> Self {
+        Self {
+            total,
+            returned: total.min(limit),
+        }
+    }
+
+    /// Limit the ordered records to the advertised count.
+    fn visible<I: Iterator>(&self, items: I) -> std::iter::Take<I> {
+        items.take(self.returned)
+    }
+
+    /// Count records omitted from the display.
+    const fn hidden(&self) -> usize {
+        self.total - self.returned
+    }
+}
 pub(crate) mod result;
 pub(crate) mod stream;
 
@@ -117,9 +145,20 @@ mod tests {
 
     use std::time::Duration;
 
-    use super::{HEARTBEAT_INTERVAL, Silence, write_diagnostic};
+    use super::{HEARTBEAT_INTERVAL, Silence, Window, write_diagnostic};
     use crate::watch::diagnostic::Diagnostic;
     use crate::watch::plan::OutputMode;
+
+    proptest::proptest! {
+        #[test]
+        fn presentation_window_conserves_records(total in 0usize..=10_000, limit in 0usize..=10_000) {
+            let window = Window::new(total, limit);
+            proptest::prop_assert_eq!(window.returned, total.min(limit));
+            proptest::prop_assert!(window.returned <= total && window.returned <= limit);
+            proptest::prop_assert_eq!(window.visible(0..total).count(), window.returned);
+            proptest::prop_assert_eq!(window.hidden() + window.returned, total);
+        }
+    }
 
     /// Render a diagnostic to a string in `mode`.
     fn render(mode: OutputMode, diagnostic: &Diagnostic) -> String {

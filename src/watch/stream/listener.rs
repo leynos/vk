@@ -163,6 +163,7 @@ impl Recovery {
 /// How an attempt ends when the token to make it with cannot be had.
 fn without_token(failure: FetchFailure) -> Ended {
     match failure {
+        FetchFailure::InvalidRequest => Ended::Final(StreamLoss::InvalidRenewal),
         FetchFailure::Deferred(_) => Refusal::retry(StreamLoss::Deferred).into(),
         FetchFailure::Transient => Refusal::retry(StreamLoss::Disconnected).into(),
         // Reading a token never fails for want of a policy; the last three are

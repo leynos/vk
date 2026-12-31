@@ -17,6 +17,9 @@ mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub};
 use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
 
+#[path = "watch_observe/local.rs"]
+mod local;
+
 #[path = "watch_observe/events.rs"]
 mod events;
 #[path = "watch_observe/quota.rs"]

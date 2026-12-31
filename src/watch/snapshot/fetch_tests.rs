@@ -33,6 +33,22 @@ struct Fetched {
 
 /// Fetch one snapshot against `http` with a long-lived token.
 async fn fetch(http: &FakeHttp) -> Fetched {
+    fetch_number(http, 7).await
+}
+
+#[tokio::test]
+async fn oversized_number_is_a_local_request_error() {
+    let http = FakeHttp::default();
+    let fetched = fetch_number(&http, u64::MAX).await;
+    assert_eq!(
+        fetched.result.expect_err("number exceeds the wire type"),
+        FetchFailure::InvalidRequest,
+        "local conversion failed"
+    );
+    assert_eq!(http.sent(), [], "no request should reach GitHub");
+}
+
+async fn fetch_number(http: &FakeHttp, number: u64) -> Fetched {
     let provider = FakeProvider::issuing("ghs_renewed");
     let origin = ApiOrigin::github();
     let counts = RequestCounts::default();
@@ -41,7 +57,7 @@ async fn fetch(http: &FakeHttp) -> Fetched {
     let target = PullRequestTarget {
         owner: "octo".to_owned(),
         repo: "widgets".to_owned(),
-        number: 7,
+        number,
     };
     let held = credential("ghs_first", 3600);
     let tokens = Tokens::new(&clock, &provider, target.token_scope(), held);
@@ -355,4 +371,21 @@ async fn classifies_http_and_transport_failures(
         Err(expected),
         "unexpected classification of {answer:?}"
     );
+}
+
+proptest::proptest! {
+    #[test]
+    fn numeric_conversion_respects_the_wire_range(number in proptest::prelude::any::<u64>()) {
+        let http = FakeHttp::default();
+        http.reply(200, &page(HEAD, HEAD, &json!([check_run("build", "COMPLETED", Some("SUCCESS"))]), None));
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let fetched = runtime.block_on(fetch_number(&http, number));
+        if number > i64::MAX as u64 {
+            proptest::prop_assert!(matches!(fetched.result, Err(FetchFailure::InvalidRequest)));
+            proptest::prop_assert!(http.sent().is_empty());
+        } else {
+            proptest::prop_assert!(fetched.result.is_ok());
+            proptest::prop_assert_eq!(http.sent().len(), 1);
+        }
+    }
 }

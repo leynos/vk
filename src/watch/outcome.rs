@@ -46,6 +46,9 @@ pub(crate) fn stop_diagnostic(stop: Stop) -> Diagnostic {
         ),
         Stop::AccessDenied => access_denied(),
         Stop::Signing => signing_failed(),
+        Stop::InvalidRequest => {
+            unavailable("unexpected_response", "vk could not build the request")
+        }
         Stop::Protocol => unavailable(
             "unexpected_response",
             "GitHub returned a response vk could not interpret",
@@ -196,6 +199,7 @@ mod tests {
     #[case::access(Stop::AccessDenied, 3, "access_denied")]
     #[case::signing(Stop::Signing, 3, "signing_failed")]
     #[case::protocol(Stop::Protocol, 5, "unexpected_response")]
+    #[case::local(Stop::InvalidRequest, 5, "unexpected_response")]
     #[case::policy(
         Stop::RequirementsUnavailable(PolicyLoss::ProtectionInaccessible),
         5,

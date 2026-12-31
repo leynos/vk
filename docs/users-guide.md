@@ -407,6 +407,11 @@ A verdict describes the checks of a revision, so a merged or closed pull
 request whose checks have finished still gets one; `target.state` is `open`,
 `closed`, or `merged`.
 
+### Local request failures in watch
+
+When a diagnostic says that `vk` could not build a request, the request did not
+reach GitHub. Check local configuration before retrying.
+
 ### Watch only the required checks
 
 ```sh

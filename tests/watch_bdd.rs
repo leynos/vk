@@ -370,3 +370,6 @@ fn personal_token_is_never_used(world: RefCell<World>) {
 fn deadline_ends_an_inconclusive_watch(world: RefCell<World>) {
     drop(world);
 }
+
+#[path = "watch_bdd/local.rs"]
+mod local;
