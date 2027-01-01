@@ -507,15 +507,15 @@ installation that cannot read the target, is `access_denied` instead.
 
 Table: Keys of `watch-host.toml`.
 
-| Key                 | Default                  | Meaning                                                                  |
-| ------------------- | ------------------------ | ------------------------------------------------------------------------ |
-| `app_id`            | required                 | The App ID or client ID.                                                 |
-| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.     |
-| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
-| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
-| `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
-| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
-| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                      |
+| Key                 | Default                  | Meaning                                                                          |
+| ------------------- | ------------------------ | -------------------------------------------------------------------------------- |
+| `app_id`            | required                 | The App ID or client ID.                                                         |
+| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.             |
+| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests; others are refused. |
+| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                                    |
+| `poll_interval_max` | `120s`                   | Longest pause between reads.                                                     |
+| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                                  |
+| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                              |
 
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,

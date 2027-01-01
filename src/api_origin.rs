@@ -84,6 +84,9 @@ fn is_bare_origin(url: &Url) -> bool {
 }
 
 #[cfg(test)]
+mod property_tests;
+
+#[cfg(test)]
 mod tests {
     //! Normalized origins must drive every authenticated adapter consistently.
 

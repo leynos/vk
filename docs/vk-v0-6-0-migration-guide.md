@@ -83,6 +83,26 @@ If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set
 `RUST_LOG=warn` to see the warning.
 
+## `api_origin` accepts only GitHub.com or a loopback address
+
+`vk reply` and `vk watch` send credentials only to `https://api.github.com`, or
+over plain HTTP to an IPv4 or IPv6 loopback address for tests. Every other
+origin is refused, including other `https://` hosts and `localhost` spelt as a
+name.
+
+Both commands are new in v0.6.0, so an upgrade from v0.5.0 has nothing to
+change. Installations that built either command from an earlier development
+revision should check two files before upgrading:
+
+- In the `[reply]` table of the default host configuration, remove
+  `api_origin` or set it to `https://api.github.com`. Earlier revisions of
+  `vk reply` accepted any `https://` origin, which is now refused. See
+  [Reply to a comment](users-guide.md#reply-to-a-comment-experimental).
+- In `watch-host.toml`, remove `api_origin` or set it to
+  `https://api.github.com` if it names anything else. `vk watch` refused other
+  origins before, and still does. See
+  [Set up the GitHub App](users-guide.md#set-up-the-github-app).
+
 ## Verification
 
 Run the repository gates after upgrading:
