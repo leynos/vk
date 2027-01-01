@@ -981,3 +981,10 @@ The reply process status policy lives in `src/reply/entry/exit_code.rs`. The UI
 suite includes this production match with an additional failure category, so
 introducing a wildcard would invalidate its compile-fail contract. Keep this
 adapter limited to translating domain categories to exit codes.
+
+## YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. CI installs both tools with the shared
+`install-yaml-lint` action.

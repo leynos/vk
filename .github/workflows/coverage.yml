@@ -74,6 +74,8 @@ jobs:
           # The Cranelift component stays installed so the opt-in selection in
           # .cargo/config.toml still works for the lint suite's toolchain.
           cranelift: 'true'
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@e4193921e37f79a246609f55f0c8eff17a81c23f
       - name: Lint
         run: make lint
       - name: Generate coverage
@@ -87,10 +89,10 @@ jobs:
           use-cargo-nextest: 'false'
           with-ratchet: 'true'
           publish-artefact: 'false'
-      # Nothing contacts CodeScene here. This lane generates coverage for
-      # its own ratchet check and stops; `coverage-main.yml` owns every
-      # persistent coverage output, the upload included. See "Coverage:
-      # what each lane owns" in the developers' guide.
+  # Nothing contacts CodeScene here. This lane generates coverage for
+  # its own ratchet check and stops; `coverage-main.yml` owns every
+  # persistent coverage output, the upload included. See "Coverage:
+  # what each lane owns" in the developers' guide.
 
   # Exercise the experimental REST-based resolve path, ensuring lints and the
   # tests that exist only with the `unstable-rest-resolve` feature pass. The
