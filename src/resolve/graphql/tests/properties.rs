@@ -1,4 +1,11 @@
-//! Pagination reaches a comment across any run of pages, with or without nodes.
+//! Property-test review-thread pagination in `get_thread_id`.
+//!
+//! Generate runs of one to seven pages, any of which may lack its nodes, with
+//! the requested comment on one page or on none. A lookup that stopped early
+//! would report an existing comment as missing, and `vk resolve` would then
+//! refuse to act on it. The parent `graphql/tests.rs` module supplies the page
+//! builders, and its `MockReviewCommentsFetcher` checks each cursor and the
+//! number of requests.
 
 use super::*;
 use proptest::prelude::*;

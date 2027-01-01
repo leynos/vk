@@ -1,4 +1,11 @@
-//! Properties of the reply boundary over arbitrary bodies and statuses.
+//! Property-test the REST reply boundary of the parent `rest` module.
+//!
+//! Generate Unicode bodies, both blank and not, and every HTTP status from 100
+//! to 999. A reply is public and cannot be taken back, and `vk resolve` tells
+//! the user whether it was posted, so no blank body may be sent and only a
+//! successful status may count as acknowledged. Bodies go through
+//! `post_reply` to a loopback server started here; statuses go straight to the
+//! parent's response mapping.
 
 use super::*;
 use crate::ref_parser::RepoInfo;

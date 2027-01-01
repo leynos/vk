@@ -456,9 +456,14 @@ status to `VkError::RequestContext` with the route and status.
 acknowledges the reply with a successful status. An empty or whitespace-only
 body skips the request and returns `Ok(false)`. A 404 also returns `Ok(false)`
 so resolution can continue without claiming that a reply was posted. When a
-reply succeeds but `resolve_thread` fails, `resolve_comment` returns a partial-
-success error that says the reply was posted and advises checking the thread
-before retrying without `--message`.
+reply succeeds but `resolve_thread` fails, `resolve_comment` returns a
+partial-success error that says the reply was posted and advises checking the
+thread before retrying without `--message`.
+
+`resolve_thread` returns `BadResponse("missing resolveReviewThread")` when the
+mutation payload is null, so a null answer never counts as resolved.
+`get_thread_id` treats a page with absent nodes as empty, keeps following the
+cursor, and returns `CommentNotFound` only after the last page.
 
 `resolve_comment` builds the GraphQL client and its optional transcript writer,
 looks up the thread, posts an optional REST reply when the

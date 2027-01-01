@@ -1,4 +1,11 @@
-//! Unit tests for GraphQL review-thread resolution.
+//! Unit tests for the parent `graphql` module of `vk resolve`.
+//!
+//! Cover cursor validation, pagination errors, comment matching, pages with no
+//! nodes and the null mutation payload. Each of these decides whether
+//! `vk resolve` writes to the right thread or reports success it cannot
+//! confirm. Lookups run against `MockReviewCommentsFetcher`; the mutation runs
+//! against a loopback server. The `properties` submodule generalizes the
+//! pagination cases.
 
 mod properties;
 

@@ -1,4 +1,11 @@
-//! Verify that lookup failures prevent both reply and resolution writes.
+//! Verify that a failed thread lookup prevents both reply and resolution writes.
+//!
+//! Cover named and generated failures: unmatched comments, GraphQL errors and
+//! missing repository or pull request objects. A reply posted before a failed
+//! lookup would be a public comment on a thread that `vk resolve` cannot then
+//! resolve. The parent `tests/resolve.rs` harness supplies the capture server,
+//! the isolated command and `assert_reply_request`, and builds this module only
+//! with `unstable-rest-resolve`.
 
 use super::*;
 use proptest::prelude::*;
