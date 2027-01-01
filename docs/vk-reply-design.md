@@ -1244,15 +1244,17 @@ unposted. After that point, an interruption without an authoritative response
 leaves the outcome unknown. Only the service may begin dispatch. An adapter can
 record acceptance or refusal when headers arrive.
 
-The adapter records a validated URL on the accepted attempt before decoding the
-rest of the response. Publication retains that URL across decode failures and
-records a reconciled comment URL before verification. At completion the service
-attaches one recovery context with the tracking identifier, observed author
-match and available URL. Output failures use the completed reply to assemble
-the same context. The failure class, write state, and reconciliation result are
-separate enums. Only diagnostics and telemetry convert those values to labels.
-The exit policy explicitly covers every failure class. Mention eligibility is a
-domain rule alongside the author kind.
+The adapter records a validated URL on the accepted attempt once the response
+body has decoded as JSON, and before it validates the stored comment. A body
+that is not JSON leaves no URL to keep. Publication retains a recorded URL
+across later validation failures and records a reconciled comment URL before
+verification. At completion the service attaches one recovery context with the
+tracking identifier, observed author match and available URL. Output failures
+use the completed reply to assemble the same context. The failure class, write
+state, and reconciliation result are separate enums. Only diagnostics and
+telemetry convert those values to labels. The exit policy explicitly covers
+every failure class. Mention eligibility is a domain rule alongside the author
+kind.
 
 The binary dispatches `Commands::Reply(ReplyArgs)` before loading global
 credentials. The following modules live under `src/reply/`.
@@ -1269,7 +1271,8 @@ credentials. The following modules live under `src/reply/`.
 | `entry/output`        | Construct the result document from validated metadata.                                           |
 | `api`                 | Implement REST operations with Hyper and translate account fields into author facts.             |
 | `runtime`             | Enforce deadlines and cancellation and record stage observations.                                |
-| `entry/diagnostic`    | Map failure categories to messages, exit codes and JSON.                                         |
+| `entry/diagnostic`    | Map failure categories to messages and JSON, taking each exit code from `entry/exit_code`.       |
+| `entry/exit_code`     | Own the exhaustive match from failure category to process status.                                |
 | `outcome`             | Keep write state and stable failure fields together.                                             |
 
 _Table 13: Reply module responsibilities._
