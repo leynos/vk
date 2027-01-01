@@ -348,7 +348,23 @@ have accepted part of the document. Diagnostics are best effort. A blocked
 stderr can lose diagnostics after 100 ms.
 
 A refusal from GitHub remains `not_posted` even if the response body is
-interrupted. A 201 response establishes `posted` immediately.
+interrupted. A 201 response establishes `posted` immediately, but the reply
+counts as verified only when the returned comment belongs to the intended
+repository and discussion and a second read finds the same comment there. Each
+of these outcomes exits with code 5 and `write_state` `posted`:
+
+- `post_response_invalid`: the answer to the write is incomplete or names
+  another repository, discussion or comment. `reply_url` is given only when the
+  answer ties that link to the intended discussion, and is otherwise absent.
+- `read_back_failed` or `read_back_mismatch`: the second read failed, or found
+  another comment, author, place or body. `reply_url` names the accepted reply.
+
+A comment exists in all of these cases, and the command does not post again.
+Without a `reply_url`, look for the reply in the discussion by its tracking ID.
+
+If the comment being answered belongs to another repository, pull request or
+issue than the one requested, the command stops with `target_mismatch` or
+`unexpected_target_url`, exit code 4, before it posts anything.
 
 **Read `write_state` before retrying.** For `posted`, inspect the comment. For
 `unknown`, inspect the discussion before retrying; allow time for the write to
