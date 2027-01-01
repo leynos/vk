@@ -26,36 +26,36 @@ pub(super) enum ReplyAttemptOutcome {
         result: ReplyStatus,
     },
     /// The total request deadline expired.
-    Timeout,
+    Timeout(tokio::time::error::Elapsed),
     /// The REST transport failed before receiving a response.
-    TransportFailure,
+    TransportFailure(Box<octocrab::Error>),
 }
 
 impl ReplyAttemptOutcome {
     /// Return the bounded metric labels for this outcome.
-    fn labels(self) -> (&'static str, &'static str, &'static str) {
+    fn labels(&self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Response {
                 status,
                 result: ReplyStatus::Success,
-            } => ("success", status_class(status), "none"),
+            } => ("success", status_class(*status), "none"),
             Self::Response {
                 status,
                 result: ReplyStatus::NotFound,
-            } => ("not_found", status_class(status), "none"),
+            } => ("not_found", status_class(*status), "none"),
             Self::Response {
                 status,
                 result: ReplyStatus::Failure,
-            } => ("failure", status_class(status), "http_status"),
-            Self::Timeout => ("failure", "none", "timeout"),
-            Self::TransportFailure => ("failure", "none", "transport"),
+            } => ("failure", status_class(*status), "http_status"),
+            Self::Timeout(_) => ("failure", "none", "timeout"),
+            Self::TransportFailure(_) => ("failure", "none", "transport"),
         }
     }
 }
 
 /// Records one REST reply attempt and its elapsed duration.
-pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOutcome) {
-    let (outcome, status_class, failure_category) = outcome.labels();
+pub(super) fn record_reply_attempt(started_at: Instant, attempt: &ReplyAttemptOutcome) {
+    let (outcome, status_class, failure_category) = attempt.labels();
     counter!(
         description: "Count REST review-comment reply attempts by bounded outcome.",
         REQUEST_COUNT,
@@ -73,7 +73,7 @@ pub(super) fn record_reply_attempt(started_at: Instant, outcome: ReplyAttemptOut
         "failure_category" => failure_category,
     )
     .record(started_at.elapsed().as_secs_f64());
-    if matches!(failure_category, "timeout") {
+    if matches!(attempt, ReplyAttemptOutcome::Timeout(_)) {
         counter!(
             description: "Count REST review-comment replies whose total deadline expired.",
             TIMEOUT_COUNT,

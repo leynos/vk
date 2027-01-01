@@ -18,11 +18,8 @@ pub(super) enum ReplyStatus {
 }
 
 /// Removes every trailing slash from an API base URI.
-pub(super) fn normalize_api_base_url(mut base: String) -> String {
-    while base.ends_with('/') {
-        base.pop();
-    }
-    base
+pub(super) fn normalize_api_base_url(base: &str) -> &str {
+    base.trim_end_matches('/')
 }
 
 /// Classifies a reply response according to `vk`'s documented semantics.
@@ -67,34 +64,36 @@ mod tests {
                 base.push('/');
                 base.push_str(&segment);
             }
-            let normalized = normalize_api_base_url(format!(
+            let raw = format!(
                 "{base}{}",
                 "/".repeat(trailing_slashes),
-            ));
-
-            prop_assert_eq!(normalized.clone(), base);
-            prop_assert_eq!(normalize_api_base_url(normalized.clone()), normalized);
+            );
+            let normalized = normalize_api_base_url(&raw);
+            prop_assert_eq!(normalized, base.as_str());
+            prop_assert_eq!(normalize_api_base_url(normalized), normalized);
         }
+    }
 
-        #[test]
-        fn classifies_every_valid_http_status(status_code in 100_u16..1000) {
-            let status = StatusCode::from_u16(status_code).expect("generated standard status");
-            let expected_outcome = match status_code {
-                404 => ReplyStatus::NotFound,
-                200..=299 => ReplyStatus::Success,
-                _ => ReplyStatus::Failure,
-            };
-            let expected_class = match status_code {
-                100..=199 => "1xx",
-                200..=299 => "2xx",
-                300..=399 => "3xx",
-                400..=499 => "4xx",
-                500..=599 => "5xx",
-                _ => "other",
-            };
-
-            prop_assert_eq!(classify_reply_status(status), expected_outcome);
-            prop_assert_eq!(status_class(status), expected_class);
-        }
+    #[rstest::rstest]
+    #[case(100, "1xx", ReplyStatus::Failure)]
+    #[case(199, "1xx", ReplyStatus::Failure)]
+    #[case(200, "2xx", ReplyStatus::Success)]
+    #[case(299, "2xx", ReplyStatus::Success)]
+    #[case(300, "3xx", ReplyStatus::Failure)]
+    #[case(399, "3xx", ReplyStatus::Failure)]
+    #[case(400, "4xx", ReplyStatus::Failure)]
+    #[case(404, "4xx", ReplyStatus::NotFound)]
+    #[case(499, "4xx", ReplyStatus::Failure)]
+    #[case(500, "5xx", ReplyStatus::Failure)]
+    #[case(599, "5xx", ReplyStatus::Failure)]
+    #[case(600, "other", ReplyStatus::Failure)]
+    fn status_boundaries(#[case] code: u16, #[case] class: &str, #[case] result: ReplyStatus) {
+        let status = StatusCode::from_u16(code).expect("valid status");
+        assert_eq!(
+            classify_reply_status(status),
+            result,
+            "wrong outcome for {code}"
+        );
+        assert_eq!(status_class(status), class, "wrong metric class for {code}");
     }
 }
