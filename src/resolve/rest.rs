@@ -98,6 +98,9 @@ impl RestClient {
 /// the reply route and the failing status.
 /// Returns [`ReplyOutcome::Posted`] only when the server acknowledged the
 /// reply. An empty body or a missing target is [`ReplyOutcome::NotPosted`].
+///
+/// The body is sent trimmed. [`resolve_comment`](super::resolve_comment) does
+/// not call this with a blank body; the blank check here guards direct callers.
 pub(crate) async fn post_reply(
     rest: &RestClient,
     reference: CommentRef<'_>,
