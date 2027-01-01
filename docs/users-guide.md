@@ -360,7 +360,15 @@ of these outcomes exits with code 5 and `write_state` `posted`:
   another comment, author, place or body. `reply_url` names the accepted reply.
 
 A comment exists in all of these cases, and the command does not post again.
-Without a `reply_url`, look for the reply in the discussion by its tracking ID.
+Without a `reply_url`, look for the reply by its tracking ID. Unless a visible
+tracking line was requested, GitHub does not show the ID on the page, because
+it is in a hidden marker. Search the raw comment bodies instead; for a reply in
+a review thread, use `pulls` in place of `issues`:
+
+```bash
+gh api --paginate repos/OWNER/REPO/issues/NUMBER/comments \
+  --jq '.[] | select(.body | contains("TRACKING-ID")) | .html_url'
+```
 
 If the comment being answered belongs to another repository, pull request or
 issue than the one requested, the command stops with `target_mismatch` or
