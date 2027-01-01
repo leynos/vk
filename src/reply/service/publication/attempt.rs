@@ -13,7 +13,8 @@ pub(crate) struct PostAttempt<'a> {
     pub(crate) body: &'a str,
     /// Stays available to the caller when cancellation drops the future.
     phase: Cell<PostPhase>,
-    /// Validated link observed before the rest of an accepted response is decoded.
+    /// Validated link taken from an accepted response once its body decodes as
+    /// JSON, before the stored comment is validated.
     pub(super) accepted_url: Cell<Option<String>>,
     /// Definite HTTP refusal received before response-body decoding.
     refusal: RefCell<Option<Failure>>,
