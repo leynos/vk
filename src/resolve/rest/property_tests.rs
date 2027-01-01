@@ -123,9 +123,9 @@ proptest! {
         };
         let outcome = handle_reply_response(status, Instant::now(), reference, "/replies");
         match code {
-            200..=299 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::Posted)), "{code}: {outcome:?}"),
-            404 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::NotPosted)), "{code}: {outcome:?}"),
-            _ => prop_assert!(outcome.is_err(), "{code}: {outcome:?}"),
+            200..=299 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::Posted)), "{code}: expected Posted, got {outcome:?}"),
+            404 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::NotPosted)), "{code}: expected NotPosted, got {outcome:?}"),
+            _ => prop_assert!(outcome.is_err(), "{code}: expected an error, got {outcome:?}"),
         }
     }
 }

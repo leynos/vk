@@ -228,7 +228,8 @@ async fn resolve_normalizes_api_uri_trailing_slashes(#[case] api_uri_suffix: &st
             "POST /graphql",
             "POST /repos/o/r/pulls/83/comments/1/replies",
             "POST /graphql",
-        ]
+        ],
+        "expected lookup, reply, then resolution"
     );
 }
 

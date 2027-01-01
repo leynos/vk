@@ -130,7 +130,11 @@ fn no_failed_lookup_is_followed_by_a_write() {
         .run(&failing_lookup(), |lookup_response| {
             let (output, calls) = runtime.block_on(resolve_with_lookup(lookup_response));
             prop_assert!(!output.status.success(), "the command must fail");
-            prop_assert_eq!(calls, ["POST /graphql"]);
+            prop_assert_eq!(
+                calls,
+                ["POST /graphql"],
+                "expected only the lookup, with no write"
+            );
             Ok(())
         })
         .expect("every failed lookup must prevent writes");

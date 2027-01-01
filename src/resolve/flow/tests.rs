@@ -117,7 +117,11 @@ async fn looks_the_thread_up_before_resolving_in_every_build() {
     resolve_comment(&api, reference, &options)
         .await
         .expect("resolution succeeds");
-    assert_eq!(api.calls(), [Call::Lookup, Call::Resolve("thread".into())]);
+    assert_eq!(
+        api.calls(),
+        [Call::Lookup, Call::Resolve("thread".into())],
+        "expected the lookup, then the resolution"
+    );
 }
 
 #[tokio::test]
@@ -128,8 +132,15 @@ async fn a_failed_lookup_writes_nothing() {
     };
     let message = cfg!(feature = "unstable-rest-resolve").then_some("thanks");
     let error = run(&api, message).await.expect_err("lookup fails");
-    assert!(matches!(error, ResolveError::Api(_)), "{error:?}");
-    assert_eq!(api.calls(), [Call::Lookup]);
+    assert!(
+        matches!(error, ResolveError::Api(_)),
+        "expected ResolveError::Api for a failed lookup, got {error:?}"
+    );
+    assert_eq!(
+        api.calls(),
+        [Call::Lookup],
+        "expected no call after a failed lookup"
+    );
 }
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -151,7 +162,8 @@ async fn replies_between_lookup_and_resolution(#[case] outcome: ReplyOutcome) {
             Call::Lookup,
             Call::Reply("thanks".into()),
             Call::Resolve("thread".into())
-        ]
+        ],
+        "expected lookup, reply, then resolution for a {outcome:?} reply"
     );
 }
 
@@ -163,7 +175,11 @@ async fn replies_between_lookup_and_resolution(#[case] outcome: ReplyOutcome) {
 async fn a_blank_body_is_not_sent(#[case] body: &str) {
     let api = Fake::default();
     run(&api, Some(body)).await.expect("resolution succeeds");
-    assert_eq!(api.calls(), [Call::Lookup, Call::Resolve("thread".into())]);
+    assert_eq!(
+        api.calls(),
+        [Call::Lookup, Call::Resolve("thread".into())],
+        "expected no reply call for the blank body {body:?}"
+    );
 }
 
 #[cfg(feature = "unstable-rest-resolve")]
@@ -171,8 +187,15 @@ async fn a_blank_body_is_not_sent(#[case] body: &str) {
 async fn a_failed_reply_leaves_the_thread_unresolved() {
     let api = Fake::default();
     let error = run(&api, Some("thanks")).await.expect_err("reply fails");
-    assert!(matches!(error, ResolveError::Api(_)), "{error:?}");
-    assert_eq!(api.calls(), [Call::Lookup, Call::Reply("thanks".into())]);
+    assert!(
+        matches!(error, ResolveError::Api(_)),
+        "expected ResolveError::Api for a failed reply, got {error:?}"
+    );
+    assert_eq!(
+        api.calls(),
+        [Call::Lookup, Call::Reply("thanks".into())],
+        "expected no resolution after a failed reply"
+    );
 }
 
 /// Only an acknowledged reply turns a failed resolution into a partial one.
@@ -196,7 +219,8 @@ async fn reports_a_partial_success_only_after_a_posted_reply(
     assert_eq!(
         matches!(error, ResolveError::ReplyPostedResolutionUnconfirmed(_)),
         partial,
-        "{error:?}"
+        "expected ReplyPostedResolutionUnconfirmed to be {partial} for a {outcome:?} reply, \
+         got {error:?}"
     );
 }
 
@@ -208,5 +232,8 @@ async fn a_failed_resolution_without_a_reply_is_a_plain_failure() {
         ..Fake::default()
     };
     let error = run(&api, None).await.expect_err("resolution fails");
-    assert!(matches!(error, ResolveError::Api(_)), "{error:?}");
+    assert!(
+        matches!(error, ResolveError::Api(_)),
+        "expected ResolveError::Api without a reply, got {error:?}"
+    );
 }

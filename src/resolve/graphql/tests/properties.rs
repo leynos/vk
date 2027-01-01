@@ -66,11 +66,11 @@ proptest! {
         match matching {
             Some(_) => prop_assert!(
                 matches!(&result, Ok(id) if id == "thread-42"),
-                "{result:?}"
+                "expected thread-42 to be found, got {result:?}"
             ),
             None => prop_assert!(
                 matches!(result, Err(VkError::CommentNotFound { comment_id: 42 })),
-                "{result:?}"
+                "expected CommentNotFound for comment 42, got {result:?}"
             ),
         }
         mock.checkpoint();
