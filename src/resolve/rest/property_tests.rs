@@ -1,15 +1,17 @@
 //! Property-test the REST reply boundary of the parent `rest` module.
 //!
-//! Generate Unicode bodies, both blank and not, and every HTTP status from 100
-//! to 999. A reply is public and cannot be taken back, and `vk resolve` tells
+//! Generate Unicode bodies, both blank and not, and try every HTTP status from
+//! 100 to 999. A reply is public and cannot be taken back, and `vk resolve` tells
 //! the user whether it was posted, so no blank body may be sent and only a
 //! successful status may count as acknowledged. Bodies go through
 //! `post_reply` to a loopback server started here; statuses go straight to the
-//! parent's response mapping.
+//! parent's recording and response mapping, which must tell the same story.
 
 use super::*;
 use crate::ref_parser::RepoInfo;
 use http::StatusCode;
+use metrics::with_local_recorder;
+use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 use proptest::prelude::*;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -103,34 +105,77 @@ fn a_reply_is_sent_exactly_when_the_body_is_not_blank() {
     });
 }
 
-/// Every valid status, drawing the two tolerated outcomes often enough that a
-/// run cannot miss them.
-fn reply_status() -> impl Strategy<Value = u16> {
-    prop_oneof![Just(404_u16), 200_u16..300, 100_u16..1000]
+/// Record and map one response as `post_reply` does, returning the command
+/// result and the `outcome` and `failure_category` of each recorded attempt.
+fn record_and_map(status: StatusCode) -> (Result<ReplyOutcome, VkError>, Vec<(String, String)>) {
+    let repo = RepoInfo {
+        owner: "o".into(),
+        name: "r".into(),
+    };
+    let reference = CommentRef {
+        repo: &repo,
+        pull_number: 1,
+        comment_id: 42,
+    };
+    let attempt = ReplyAttemptOutcome::Response {
+        status,
+        result: classify_reply_status(status),
+    };
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let result = with_local_recorder(&recorder, || {
+        record_reply_attempt(Instant::now(), &attempt);
+        reply_result(attempt, reference, "/replies")
+    });
+    let attempts = snapshotter
+        .snapshot()
+        .into_vec()
+        .into_iter()
+        .filter(|(key, ..)| key.key().name() == "vk.resolve.rest_reply.requests.total")
+        .flat_map(|(key, _, _, value)| {
+            let label = |name: &str| {
+                key.key()
+                    .labels()
+                    .find(|label| label.key() == name)
+                    .map_or_else(String::new, |label| label.value().to_owned())
+            };
+            let labels = (label("outcome"), label("failure_category"));
+            let count = match value {
+                DebugValue::Counter(count) => usize::try_from(count).expect("small count"),
+                _ => 0,
+            };
+            std::iter::repeat_n(labels, count)
+        })
+        .collect();
+    (result, attempts)
 }
 
-proptest! {
-    #[test]
-    fn only_success_acknowledges_and_only_not_found_is_tolerated(code in reply_status()) {
-        let status = StatusCode::from_u16(code).expect("generated standard status");
-        let repo = RepoInfo {
-            owner: "o".into(),
-            name: "r".into(),
+/// Every valid status, not a sample: one wrong code among 900 is easy for a
+/// generator to miss.
+#[test]
+fn the_recorded_attempt_agrees_with_the_command_result() {
+    for code in 100_u16..1000 {
+        let status = StatusCode::from_u16(code).expect("standard status");
+        let (result, recorded) = record_and_map(status);
+        let (outcome, failure_category) = match &result {
+            Ok(ReplyOutcome::Posted) => ("success", "none"),
+            Ok(ReplyOutcome::NotPosted) => ("not_found", "none"),
+            Err(_) => ("failure", "http_status"),
         };
-        let reference = CommentRef {
-            repo: &repo,
-            pull_number: 1,
-            comment_id: 42,
-        };
-        let attempt = ReplyAttemptOutcome::Response {
-            status,
-            result: classify_reply_status(status),
-        };
-        let outcome = reply_result(attempt, reference, "/replies");
-        match code {
-            200..=299 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::Posted)), "{code}: expected Posted, got {outcome:?}"),
-            404 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::NotPosted)), "{code}: expected NotPosted, got {outcome:?}"),
-            _ => prop_assert!(outcome.is_err(), "{code}: expected an error, got {outcome:?}"),
-        }
+        assert_eq!(
+            recorded,
+            vec![(outcome.to_owned(), failure_category.to_owned())],
+            "{code}: one attempt must be recorded, matching {result:?}"
+        );
+        assert_eq!(
+            matches!(result, Ok(ReplyOutcome::Posted)),
+            (200..300).contains(&code),
+            "{code}: only a 2xx status may be reported as posted"
+        );
+        assert_eq!(
+            matches!(result, Ok(ReplyOutcome::NotPosted)),
+            code == 404,
+            "{code}: only 404 may be tolerated"
+        );
     }
 }

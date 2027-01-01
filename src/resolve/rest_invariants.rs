@@ -72,27 +72,6 @@ mod tests {
             prop_assert_eq!(normalized, base.as_str());
             prop_assert_eq!(normalize_api_base_url(normalized), normalized);
         }
-
-        #[test]
-        fn classifies_every_valid_http_status(status_code in 100_u16..1000) {
-            let status = StatusCode::from_u16(status_code).expect("generated standard status");
-            let expected_outcome = match status_code {
-                404 => ReplyStatus::NotFound,
-                200..=299 => ReplyStatus::Success,
-                _ => ReplyStatus::Failure,
-            };
-            let expected_class = match status_code {
-                100..=199 => "1xx",
-                200..=299 => "2xx",
-                300..=399 => "3xx",
-                400..=499 => "4xx",
-                500..=599 => "5xx",
-                _ => "other",
-            };
-
-            prop_assert_eq!(classify_reply_status(status), expected_outcome);
-            prop_assert_eq!(status_class(status), expected_class);
-        }
     }
 
     #[rstest::rstest]
