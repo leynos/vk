@@ -13,6 +13,9 @@ const TARGET: &str = "https://github.com/acme/widgets/pull/123#issuecomment-4002
 /// Long enough for an eager client to connect to a loopback listener.
 const QUIET: Duration = Duration::from_millis(200);
 
+/// Longer than the client's own limits, so their failures are reported first.
+const EXCHANGE: Duration = Duration::from_secs(15);
+
 /// Accept one request, read it whole, and acknowledge the write.
 async fn acknowledge(listener: &TcpListener) -> String {
     let (mut stream, _) = listener.accept().await.expect("one connection");
@@ -79,7 +82,11 @@ async fn preparing_a_post_sends_nothing_until_it_is_polled() {
     );
     assert_eq!(api.requests(), 0, "preparing must not count a request");
 
-    let (stored, request) = tokio::join!(write, acknowledge(&listener));
+    // A write that fails before it connects leaves the listener waiting.
+    let exchange = async { tokio::join!(write, acknowledge(&listener)) };
+    let (stored, request) = tokio::time::timeout(EXCHANGE, exchange)
+        .await
+        .expect("the write must reach the listener");
 
     assert_eq!(
         stored.ok().map(|stored| stored.comment.id),
