@@ -1,4 +1,14 @@
 //! Verify the REST reply boundary against an active loopback listener.
+//!
+//! A reply is public and cannot be withdrawn, so a blank one must send no
+//! request, and a non-blank one must reach the REST route with a trimmed JSON
+//! body and report success. The tests use `post_reply` and `RestClient` from
+//! the parent `rest` module against a loopback listener, and `reply_result`
+//! with `classify_reply_status` for the acknowledgement table.
+//!
+//! The property over reply bodies and the check of every status from 100 to 999
+//! are in `rest/property_tests.rs`. The status-class boundary table is in
+//! `rest_invariants.rs`.
 
 use super::{
     ReplyAttemptOutcome, ReplyOutcome, RestClient, classify_reply_status, post_reply, reply_result,
