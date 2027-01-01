@@ -330,8 +330,7 @@ pub async fn run_resolve(
             pull_number: number,
             comment_id,
         },
-        #[cfg(feature = "unstable-rest-resolve")]
-        options.message.as_deref(),
+        &options,
     )
     .await
     .map_err(resolve_failure)

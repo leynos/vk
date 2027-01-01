@@ -464,6 +464,7 @@ mutation payload is null, so a null answer never counts as resolved.
 cursor, and returns `CommentNotFound` only after the last page.
 
 `resolve_comment` in `src/resolve/flow.rs` owns the order of one resolution and
+takes the same `(api, reference, &ResolveOptions)` arguments in every build. It
 reaches GitHub only through the `ResolutionApi` port: it looks up the thread,
 posts an optional non-blank reply when the `unstable-rest-resolve` feature is
 enabled, then resolves the thread. `GitHubResolution` in

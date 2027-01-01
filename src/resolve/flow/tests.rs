@@ -6,6 +6,8 @@ use super::*;
 use crate::ref_parser::RepoInfo;
 use rstest::rstest;
 use std::sync::Mutex;
+#[cfg(feature = "unstable-rest-resolve")]
+use std::time::Duration;
 
 /// One call made through the port.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -69,8 +71,6 @@ impl ResolutionApi for Fake {
 
 /// Run one resolution of a fixed comment against `api`.
 async fn run(api: &Fake, message: Option<&str>) -> Result<(), ResolveError> {
-    #[cfg(not(feature = "unstable-rest-resolve"))]
-    assert!(message.is_none(), "this build cannot send a message");
     let repo = RepoInfo {
         owner: "o".into(),
         name: "r".into(),
@@ -80,19 +80,43 @@ async fn run(api: &Fake, message: Option<&str>) -> Result<(), ResolveError> {
         pull_number: 1,
         comment_id: 2,
     };
-    resolve_comment(
-        api,
-        reference,
-        #[cfg(feature = "unstable-rest-resolve")]
-        message,
-    )
-    .await
+    resolve_comment(api, reference, &options(message)).await
 }
 
+/// Options carrying `message`, which only a feature build can hold.
+fn options(message: Option<&str>) -> ResolveOptions<'static> {
+    #[cfg(not(feature = "unstable-rest-resolve"))]
+    assert!(message.is_none(), "this build cannot send a message");
+    ResolveOptions {
+        transcript: None,
+        #[cfg(feature = "unstable-rest-resolve")]
+        message: message.map(str::to_owned),
+        #[cfg(feature = "unstable-rest-resolve")]
+        timeout: Duration::from_secs(1),
+        #[cfg(feature = "unstable-rest-resolve")]
+        connect_timeout: Duration::from_secs(1),
+    }
+}
+
+/// The lookup comes before the resolution. The call is written out in full and is
+/// the same in both builds, so a feature-gated parameter on `resolve_comment`
+/// fails to compile in one of them.
 #[tokio::test]
-async fn looks_the_thread_up_before_resolving_it() {
+async fn looks_the_thread_up_before_resolving_in_every_build() {
     let api = Fake::default();
-    run(&api, None).await.expect("resolution succeeds");
+    let repo = RepoInfo {
+        owner: "o".into(),
+        name: "r".into(),
+    };
+    let reference = CommentRef {
+        repo: &repo,
+        pull_number: 1,
+        comment_id: 2,
+    };
+    let options = options(None);
+    resolve_comment(&api, reference, &options)
+        .await
+        .expect("resolution succeeds");
     assert_eq!(api.calls(), [Call::Lookup, Call::Resolve("thread".into())]);
 }
 
@@ -102,10 +126,7 @@ async fn a_failed_lookup_writes_nothing() {
         lookup_fails: true,
         ..Fake::default()
     };
-    #[cfg(feature = "unstable-rest-resolve")]
-    let message = Some("thanks");
-    #[cfg(not(feature = "unstable-rest-resolve"))]
-    let message = None;
+    let message = cfg!(feature = "unstable-rest-resolve").then_some("thanks");
     let error = run(&api, message).await.expect_err("lookup fails");
     assert!(matches!(error, ResolveError::Api(_)), "{error:?}");
     assert_eq!(api.calls(), [Call::Lookup]);

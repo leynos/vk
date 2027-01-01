@@ -5,7 +5,7 @@
 //! reply is reported as its own outcome so the caller can warn against posting
 //! twice.
 
-use super::CommentRef;
+use super::{CommentRef, ResolveOptions};
 use crate::VkError;
 use thiserror::Error;
 use tracing::{Instrument, debug_span};
@@ -47,7 +47,9 @@ pub enum ResolveError {
 
 /// Resolve a pull request review comment and optionally post a reply.
 ///
-/// A blank `message` is not sent. A failed lookup or reply stops the
+/// The signature is the same in every build. A build with
+/// `unstable-rest-resolve` replies with `options.message`; a blank one is
+/// not sent. A failed lookup or reply stops the
 /// resolution, and a reply whose target has gone does not.
 ///
 /// Returns [`ResolveError::Api`] with [`VkError::CommentNotFound`] if the
@@ -58,12 +60,12 @@ pub enum ResolveError {
 ///
 /// ```ignore
 /// let api = GitHubResolution::connect("token", &options)?;
-/// resolve_comment(&api, reference, options.message.as_deref()).await?;
+/// resolve_comment(&api, reference, &options).await?;
 /// ```
 pub(crate) async fn resolve_comment(
     api: &impl ResolutionApi,
     reference: CommentRef<'_>,
-    #[cfg(feature = "unstable-rest-resolve")] message: Option<&str>,
+    options: &ResolveOptions<'_>,
 ) -> Result<(), ResolveError> {
     let span = debug_span!(
         "resolve_comment",
@@ -77,8 +79,15 @@ pub(crate) async fn resolve_comment(
         .thread_id(reference)
         .instrument(debug_span!("thread_lookup"))
         .await?;
+    // This build has no reply to send, so nothing in the options applies here.
+    #[cfg(not(feature = "unstable-rest-resolve"))]
+    let _ = options;
     #[cfg(feature = "unstable-rest-resolve")]
-    let reply = match message.filter(|body| !body.trim().is_empty()) {
+    let reply = match options
+        .message
+        .as_deref()
+        .filter(|body| !body.trim().is_empty())
+    {
         Some(body) => {
             api.reply(reference, body)
                 .instrument(debug_span!("post_reply"))
