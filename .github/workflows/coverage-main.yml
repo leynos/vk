@@ -92,3 +92,31 @@ jobs:
           # the pull-request gate this repository no longer runs.
           mode: upload
           access-token: ${{ secrets.CS_ACCESS_TOKEN }}
+
+  # Build-only: runs the pull-request lane's compiling lint targets on Ubicloud
+  # with the same toolchain and flags, so a pull request's first `make lint`
+  # reads the compiler objects from main's cache instead of building them cold.
+  lint-warmup:
+    runs-on: >-
+      ${{ (github.event.pull_request.head.repo.fork
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
+      && 'ubuntu-latest' || 'ubicloud-standard-2' }}
+    # A cold lint took up to 21.5 min on this runner, before the set-up.
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        with:
+          install-mold: 'true'
+      - name: Install Whitaker
+        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
+        with:
+          cranelift: 'true'
+      - name: Warm the lint build
+        run: make lint-clippy lint-whitaker

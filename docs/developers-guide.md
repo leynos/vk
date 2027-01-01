@@ -605,6 +605,10 @@ to `main`, generates ratcheted coverage and uploads it to CodeScene.
 check, and contacts CodeScene not at all. The decision and its alternatives are
 recorded in [ADR 002](adrs/adr-0002-main-owns-coverage-publication.md).
 
+`coverage-main.yml` also carries `lint-warmup`, which runs the lint lane's
+compiling targets on Ubicloud so a pull request's first lint reads a warm
+compiler cache.
+
 `make test-workflow-contracts` holds the coverage split by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
 (`packages/cv005-contracts`), from a full commit named by `CV005_CONTRACTS_REF`
@@ -709,10 +713,10 @@ This repository's pull-request, push and tag lanes run on Ubicloud
 lanes stay on GitHub-hosted runners, where minutes are free for a public
 repository. The coverage upload on `main` is the exception among push lanes: it
 blocks no one's work, so it runs on a GitHub-hosted runner.
-`tests/workflow_contracts/placement.rs` holds the rules, deriving
-what it asserts from each workflow's own triggers rather than from a list of
-job names, so adding a lane asks the placement question again instead of
-slipping past a contract keyed on names. It is a module of the same
+`tests/workflow_contracts/placement.rs` holds the rules, deriving what it
+asserts from each workflow's own triggers rather than from a list of job names,
+so adding a lane asks the placement question again instead of slipping past a
+contract keyed on names. It is a module of the same
 `tests/workflow_contracts.rs` binary as the other workflow contracts and reads
 the workflows through the same fallible reader; the actionlint registry is read
 through a capability for `.github` opened in its own fixture.
@@ -722,12 +726,13 @@ through a capability for `.github` opened in its own fixture.
 A pull request from a fork cannot obtain a paid runner, so a pull-request lane
 naming one outright would leave every fork contributor's pull request with no
 runner at all. Setting the repository variable `UBICLOUD_RUNNERS` to `off`
-sends each lane that names Ubicloud to a hosted runner as well. A pull request Dependabot opened takes the hosted arm too:
-hosted minutes cost nothing on a public repository, and Dependabot opens many
-pull requests, which therefore build cold. The guard tests the pull request's
-author, not `github.actor`, because the actor is whoever triggered the run, so
-a person pushing to a Dependabot branch would flip the runner. The `build-test`
-lane in `coverage.yml` therefore chooses:
+sends each lane that names Ubicloud to a hosted runner as well. A pull request
+Dependabot opened takes the hosted arm too: hosted minutes cost nothing on a
+public repository, and Dependabot opens many pull requests, which therefore
+build cold. The guard tests the pull request's author, not `github.actor`,
+because the actor is whoever triggered the run, so a person pushing to a
+Dependabot branch would flip the runner. The `build-test` lane in
+`coverage.yml` therefore chooses:
 
 ```yaml
     runs-on: >-
@@ -809,8 +814,9 @@ and surrounding whitespace, and over a malformed expression whose final quote
 is missing: a reader inventing an arm from the dangling run would let a
 mistyped fallback satisfy the fork-fallback contract. The labels in use are
 compared with a reference model over generated jobs written in every `runs-on`
-form, group-only mappings and delegating jobs included. And each measured ceiling is checked to pass exactly within its band.
-Trigger shapes are covered by the shared reader's own cases and properties.
+form, group-only mappings and delegating jobs included. And each measured
+ceiling is checked to pass exactly within its band. Trigger shapes are covered
+by the shared reader's own cases and properties.
 
 ### The actionlint registry
 

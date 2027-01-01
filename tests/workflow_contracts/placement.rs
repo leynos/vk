@@ -47,7 +47,8 @@ pub(crate) const UBICLOUD_LABEL: &str = "ubicloud-standard-2";
 /// handful of times a year, so there is no distribution to size against and
 /// nothing is spent by leaving headroom, whereas a ceiling cancelling a
 /// release build is expensive in a way no other lane here is.
-pub(crate) const CEILING_BOUNDS: [(&str, u64, u64); 4] = [
+pub(crate) const CEILING_BOUNDS: [(&str, u64, u64); 5] = [
+    ("lint-warmup", 30, 45),
     ("build-test", 15, 45),
     ("coverage-upload", 10, 45),
     ("build", 8, 45),
