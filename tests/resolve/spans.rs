@@ -1,4 +1,9 @@
 //! Request span parentage across lookup, reply and resolution.
+//!
+//! This is a submodule of the `tests/resolve.rs` harness and uses its
+//! `ScriptReplies` and `run_script`. It checks that the `post_reply`,
+//! `thread_lookup` and `resolve_thread` warnings are logged in spans that are
+//! children of `resolve_comment`.
 
 /// Confirms each request warning retains the resolve command's parent span.
 #[tokio::test]

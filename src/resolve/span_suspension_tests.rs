@@ -1,4 +1,10 @@
 //! Exercise the real resolve operation while it is suspended on GraphQL I/O.
+//!
+//! The test runs `resolve_comment` against a GraphQL request that is held open.
+//! The parent test starts a child test process, which `VK_RESOLVE_SPAN_CHILD`
+//! enables, and the two coordinate through the loopback gate named in
+//! `VK_RESOLVE_SPAN_GATE`. The child is needed because the endpoint setting
+//! must stay out of the parent process.
 
 use super::{CommentRef, GitHubResolution, ResolveOptions, resolve_comment};
 use crate::ref_parser::RepoInfo;
