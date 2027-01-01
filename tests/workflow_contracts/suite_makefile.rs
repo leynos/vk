@@ -107,7 +107,7 @@ fn first_goal(line: &str) -> Option<String> {
 enum Group {
     /// The `resolve` integration test.
     Integration,
-    /// The `resolve::rest` unit tests.
+    /// The `resolve::flow` and `resolve::rest` unit tests.
     Unit,
 }
 
@@ -165,10 +165,18 @@ impl<'a> Line<'a> {
         self.arguments_are(&["--features", FEATURE, "--test", "resolve"])
     }
 
-    /// Returns `true` if the line runs the `resolve::rest` unit tests alone,
-    /// with no further filter.
+    /// Returns `true` if the line runs the `resolve::flow` and `resolve::rest`
+    /// unit tests alone, with no further filter.
     fn is_unit_run(&self) -> bool {
-        self.arguments_are(&["--features", FEATURE, "--bin", "$(APP)", "resolve::rest"])
+        self.arguments_are(&[
+            "--features",
+            FEATURE,
+            "--bin",
+            "$(APP)",
+            "--",
+            "resolve::flow",
+            "resolve::rest",
+        ])
     }
 
     /// Returns the group the line runs, or `None` for a line that is not a
@@ -222,7 +230,7 @@ impl Recipe {
             faults.push("no line runs the `resolve` integration test".to_owned());
         }
         if !groups.contains(&Group::Unit) {
-            faults.push("no line runs the `resolve::rest` unit tests".to_owned());
+            faults.push("no line runs the `resolve` unit tests".to_owned());
         }
         faults
     }

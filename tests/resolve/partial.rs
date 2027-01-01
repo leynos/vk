@@ -30,8 +30,12 @@ async fn resolution_failure_reports_only_acknowledged_replies(
     assert!(!exit.success(), "resolution failed but command succeeded");
     let message = String::from_utf8_lossy(&stderr);
     assert!(message.contains(cause), "missing cause: {message}");
+    let recovery = concat!(
+        "reply posted but resolution unconfirmed. ",
+        "Check the thread before retrying without --message"
+    );
     assert_eq!(
-        message.contains("reply posted"),
+        message.contains(recovery),
         posted,
         "incorrect write state: {message}"
     );

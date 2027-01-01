@@ -16,7 +16,7 @@ fn deployed_recipe() -> Recipe {
             "RUSTFLAGS=\"-D warnings\" $(CARGO) test --features {FEATURE} --test resolve $(BUILD_JOBS)"
         ),
         format!(
-            "RUSTFLAGS=\"-D warnings\" $(CARGO) test --features {FEATURE} --bin $(APP) resolve::rest $(BUILD_JOBS)"
+            "RUSTFLAGS=\"-D warnings\" $(CARGO) test --features {FEATURE} --bin $(APP) $(BUILD_JOBS) -- resolve::flow resolve::rest"
         ),
     ])
 }
@@ -28,8 +28,8 @@ fn deployed_recipe() -> Recipe {
     "--test resolve some_test $(BUILD_JOBS)"
 )]
 #[case::filter_after_the_unit_tests(
-    "resolve::rest $(BUILD_JOBS)",
-    "resolve::rest --exact one_test $(BUILD_JOBS)"
+    "-- resolve::flow resolve::rest",
+    "-- resolve::flow resolve::rest --exact one_test"
 )]
 #[case::skip_flag_after_the_integration_test(
     "--test resolve $(BUILD_JOBS)",
@@ -83,11 +83,8 @@ fn the_deployed_recipe_reports_no_fault() {
     "--test other",
     "no line runs the `resolve` integration test"
 )]
-#[case::unit_tests_dropped(
-    " resolve::rest",
-    " other",
-    "no line runs the `resolve::rest` unit tests"
-)]
+#[case::unit_tests_dropped(" resolve::rest", " other", "no line runs the `resolve` unit tests")]
+#[case::flow_tests_dropped(" resolve::flow", "", "no line runs the `resolve` unit tests")]
 fn a_recipe_that_strays_from_the_features_tests_is_rejected(
     #[case] from: &str,
     #[case] to: &str,
@@ -131,7 +128,7 @@ fn a_recipe_that_strays_from_the_features_tests_is_rejected(
     "is not a `$(CARGO) test` run"
 )]
 #[case::both_groups_in_one_line(
-    "$(CARGO) test --features unstable-rest-resolve --test resolve --bin $(APP) resolve::rest",
+    "$(CARGO) test --features unstable-rest-resolve --test resolve --bin $(APP) -- resolve::flow resolve::rest",
     "is not a `$(CARGO) test` run"
 )]
 fn an_extra_recipe_line_is_rejected(#[case] extra: &str, #[case] fragment: &str) {

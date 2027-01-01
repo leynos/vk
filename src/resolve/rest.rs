@@ -7,7 +7,7 @@
 //! non-2xx status is fatal.
 
 use super::{
-    CommentRef,
+    CommentRef, ReplyOutcome,
     rest_invariants::{ReplyStatus, classify_reply_status, normalize_api_base_url},
     rest_metrics::{ReplyAttemptOutcome, record_reply_attempt},
 };
@@ -105,17 +105,17 @@ impl RestClient {
 /// have gone away, so the caller continues to resolve the thread. Any other
 /// non-2xx status is mapped to [`VkError::RequestContext`], whose message names
 /// the reply route and the failing status.
-/// Returns true only when the server acknowledged the reply. An empty body
-/// or a missing target returns false.
+/// Returns [`ReplyOutcome::Posted`] only when the server acknowledged the
+/// reply. An empty body or a missing target is [`ReplyOutcome::NotPosted`].
 pub(crate) async fn post_reply(
     rest: &RestClient,
     reference: CommentRef<'_>,
     body: &str,
-) -> Result<bool, VkError> {
+) -> Result<ReplyOutcome, VkError> {
     let body = body.trim();
     if body.is_empty() {
         // Avoid GitHub 422s by skipping empty replies.
-        return Ok(false);
+        return Ok(ReplyOutcome::NotPosted);
     }
 
     let route = format!(
@@ -157,7 +157,7 @@ fn handle_reply_response(
     started_at: Instant,
     reference: CommentRef<'_>,
     route: &str,
-) -> Result<bool, VkError> {
+) -> Result<ReplyOutcome, VkError> {
     match classify_reply_status(status) {
         ReplyStatus::NotFound => {
             record_reply_attempt(
@@ -177,7 +177,7 @@ fn handle_reply_response(
                 "reply target not found"
             );
             // Treat missing original comment as non-fatal: continue to resolve.
-            Ok(false)
+            Ok(ReplyOutcome::NotPosted)
         }
         ReplyStatus::Success => {
             record_reply_attempt(
@@ -187,7 +187,7 @@ fn handle_reply_response(
                     result: ReplyStatus::Success,
                 },
             );
-            Ok(true)
+            Ok(ReplyOutcome::Posted)
         }
         ReplyStatus::Failure => {
             record_reply_attempt(
@@ -243,7 +243,11 @@ mod tests {
         let posted = post_reply(&rest, reference, body)
             .await
             .expect("skip whitespace reply");
-        assert!(!posted, "empty replies must not be reported as posted");
+        assert_eq!(
+            posted,
+            ReplyOutcome::NotPosted,
+            "empty replies must not be reported as posted"
+        );
         assert_eq!(
             rest.request_count.load(Ordering::SeqCst),
             0,
@@ -251,11 +255,14 @@ mod tests {
         );
     }
     #[rstest::rstest]
-    #[case(StatusCode::NOT_FOUND, false)]
-    #[case(StatusCode::OK, true)]
-    #[case(StatusCode::CREATED, true)]
-    #[case(StatusCode::NO_CONTENT, true)]
-    fn response_reports_acknowledgement(#[case] status: StatusCode, #[case] expected: bool) {
+    #[case(StatusCode::NOT_FOUND, ReplyOutcome::NotPosted)]
+    #[case(StatusCode::OK, ReplyOutcome::Posted)]
+    #[case(StatusCode::CREATED, ReplyOutcome::Posted)]
+    #[case(StatusCode::NO_CONTENT, ReplyOutcome::Posted)]
+    fn response_reports_acknowledgement(
+        #[case] status: StatusCode,
+        #[case] expected: ReplyOutcome,
+    ) {
         let repo = RepoInfo {
             owner: "o".into(),
             name: "r".into(),

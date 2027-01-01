@@ -322,16 +322,37 @@ pub async fn run_resolve(
         #[cfg(feature = "unstable-rest-resolve")]
         args.message,
     );
+    let api = resolve::GitHubResolution::connect(&token, &options)?;
     resolve::resolve_comment(
-        &token,
+        &api,
         resolve::CommentRef {
             repo: &repo,
             pull_number: number,
             comment_id,
         },
-        options,
+        #[cfg(feature = "unstable-rest-resolve")]
+        options.message.as_deref(),
     )
     .await
+    .map_err(resolve_failure)
+}
+
+/// Word a resolution failure for the command line.
+fn resolve_failure(error: resolve::ResolveError) -> VkError {
+    match error {
+        resolve::ResolveError::Api(error) => error,
+        #[cfg(feature = "unstable-rest-resolve")]
+        resolve::ResolveError::ReplyPostedResolutionUnconfirmed(source) => {
+            VkError::RequestContext {
+                context: concat!(
+                    "reply posted but resolution unconfirmed. ",
+                    "Check the thread before retrying without --message"
+                )
+                .into(),
+                source,
+            }
+        }
+    }
 }
 
 /// Return whether `value` names a UTF-8 locale according to `pattern`.

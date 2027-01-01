@@ -91,7 +91,8 @@ fn a_reply_is_sent_exactly_when_the_body_is_not_blank() {
         } else {
             vec![serde_json::to_vec(&json!({ "body": text.trim() })).expect("encode")]
         };
-        prop_assert_eq!(posted, !expected.is_empty(), "acknowledgement for {:?}", text);
+        let acknowledged = posted == ReplyOutcome::Posted;
+        prop_assert_eq!(acknowledged, !expected.is_empty(), "acknowledgement for {:?}", text);
         prop_assert_eq!(
             received.lock().expect("lock bodies").clone(),
             expected,
@@ -122,8 +123,8 @@ proptest! {
         };
         let outcome = handle_reply_response(status, Instant::now(), reference, "/replies");
         match code {
-            200..=299 => prop_assert!(matches!(outcome, Ok(true)), "{code}: {outcome:?}"),
-            404 => prop_assert!(matches!(outcome, Ok(false)), "{code}: {outcome:?}"),
+            200..=299 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::Posted)), "{code}: {outcome:?}"),
+            404 => prop_assert!(matches!(outcome, Ok(ReplyOutcome::NotPosted)), "{code}: {outcome:?}"),
             _ => prop_assert!(outcome.is_err(), "{code}: {outcome:?}"),
         }
     }
