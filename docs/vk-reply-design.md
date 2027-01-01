@@ -907,8 +907,17 @@ Unlike `resolve`, a 404 is never treated as success.
 
 ### Read-back verification
 
-The 201 response is parsed, and the new comment is then fetched by its
-identifier. Verification passes when all of these hold:
+The 201 response is parsed, and its ownership is checked before anything else:
+`html_url` must name the returned identifier and the target's repository,
+comment kind and number, and the owner URL (`issue_url` or `pull_request_url`)
+must be a `https://api.github.com` URL for the same repository and number. A
+response that fails is class 5, code `post_response_invalid`, with `write_state`
+`posted`. Its diagnostic carries the reply's URL only when the owner URL and
+the permalink both name the intended discussion and the permalink agrees with
+any returned identifier, so a foreign link is never offered for recovery.
+
+The new comment is then fetched by its identifier and its ownership checked in
+the same way. Verification passes when all of these hold:
 
 - the identifier and `html_url` are those the write returned;
 - `user.login` equals the preflight login under ASCII case folding;
@@ -917,9 +926,10 @@ identifier. Verification passes when all of these hold:
 - for an inline reply, `in_reply_to_id` is the intended first comment;
 - for an issue-comment reply, `issue_url` names the intended number.
 
-A mismatch, or a failed read after a 201, is class 5 with `write_state`
-`posted` and the reply's URL in the diagnostic. The comment exists; the caller
-must inspect it rather than post again.
+A mismatch (`read_back_mismatch`), or a failed read after an accepted response
+(`read_back_failed`), is class 5 with `write_state` `posted` and the URL from
+that response in the diagnostic. In every case the comment exists and no second
+`POST` is sent; the caller must inspect the discussion rather than post again.
 
 ## 9. Idempotency and duplicate protection
 
@@ -1086,13 +1096,13 @@ github_token_file = "~/.config/vk/reply-token"
 # api_origin = "https://api.github.com"
 ```
 
-| Key                          | Default                  | Rule                                                                                                                                    |
-| ---------------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `github_token_file`          | None; one key required   | One token file. Absolute, or starts with `~/`. Mutually exclusive with `github_token_files`.                                            |
-| `github_token_files`         | None; one key required   | Ordered pool of 1–64 files. Paths are absolute, `~/`, or leading `${CREDENTIALS_DIRECTORY}/`. Mutually exclusive with the singular key. |
-| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                                |
-| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error.     |
-| `api_origin`                 | `https://api.github.com` | `https` only, except `http` on a loopback address for tests.                                                                            |
+| Key                          | Default                  | Rule                                                                                                                                                     |
+| ---------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `github_token_file`          | None; one key required   | One token file. Absolute, or starts with `~/`. Mutually exclusive with `github_token_files`.                                                             |
+| `github_token_files`         | None; one key required   | Ordered pool of 1–64 files. Paths are absolute, `~/`, or leading `${CREDENTIALS_DIRECTORY}/`. Mutually exclusive with the singular key.                  |
+| `lifecycle_login`            | None; see the next row   | Overrides `gh` when set. Matches `[A-Za-z0-9_-]{1,100}`.                                                                                                 |
+| `trust_gh_lifecycle_account` | `false`                  | When `true`, `gh api user` supplies the lifecycle login if `lifecycle_login` is absent. When `false`, that combination is an error.                      |
+| `api_origin`                 | `https://api.github.com` | Only `https://api.github.com` or HTTP on a loopback IP address for tests. Both `reply` and `watch` use `src/api_origin.rs` before attaching credentials. |
 
 _Table 11: Keys of the `[reply]` table. Unknown keys in it are rejected._
 

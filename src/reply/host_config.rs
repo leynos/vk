@@ -16,11 +16,11 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use crate::api_origin::ApiOrigin;
 use ortho_config::EnvSource;
 use serde::Deserialize;
 use tokio::time::{Instant, timeout_at};
 use tracing::Instrument;
-use url::{Host, Url};
 use zeroize::Zeroizing;
 
 use crate::fs_access::PrivateFileError;
@@ -296,16 +296,7 @@ fn validate_token(text: &str) -> Result<&str, &'static str> {
 
 /// Reduce the configured URL to a bare origin before any credential is attached.
 fn validate_origin(text: &str) -> Result<String, &'static str> {
-    let url = Url::parse(text).map_err(|_| INVALID)?;
-    let loopback = match url.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        _ => false,
-    };
-    let allowed = url.scheme() == "https" || (url.scheme() == "http" && loopback);
-    let origin = url.origin().ascii_serialization();
-    if !allowed || url.as_str() != format!("{origin}/") {
-        return Err(INVALID);
-    }
-    Ok(origin)
+    ApiOrigin::parse(text)
+        .map(ApiOrigin::into_string)
+        .map_err(|_| INVALID)
 }

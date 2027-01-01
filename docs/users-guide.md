@@ -268,8 +268,10 @@ A selected project configuration can set `json`, `track`, `mention` and
 `timeout` under `[cmds.reply]`. Environment preferences such as
 `VK_CMDS_REPLY_TRACK` override those values, and command-line options take
 precedence. Only the default host file controls credentials, the pool,
-lifecycle policy and the API origin. Personal token and transcript flags are
-rejected.
+lifecycle policy and the API origin. Only `https://api.github.com` and HTTP
+loopback IP addresses for testing are supported. Accepted loopback origins are
+normalized before constructing requests. Replace any other `api_origin` before
+upgrading. Personal token and transcript flags are rejected.
 
 Preview the exact message first. A preview authenticates and reads the target.
 It sends no comment. Human preview output includes `Posting as: @LOGIN`, and
@@ -346,7 +348,31 @@ have accepted part of the document. Diagnostics are best effort. A blocked
 stderr can lose diagnostics after 100 ms.
 
 A refusal from GitHub remains `not_posted` even if the response body is
-interrupted. A 201 response establishes `posted` immediately.
+interrupted. A 201 response establishes `posted` immediately, but the reply
+counts as verified only when the returned comment belongs to the intended
+repository and discussion and a second read finds the same comment there. Each
+of these outcomes exits with code 5 and `write_state` `posted`:
+
+- `post_response_invalid`: the answer to the write is incomplete or names
+  another repository, discussion or comment. `reply_url` is given only when the
+  answer ties that link to the intended discussion, and is otherwise absent.
+- `read_back_failed` or `read_back_mismatch`: the second read failed, or found
+  another comment, author, place or body. `reply_url` names the accepted reply.
+
+A comment exists in all of these cases, and the command does not post again.
+Without a `reply_url`, look for the reply by its tracking ID. Unless a visible
+tracking line was requested, GitHub does not show the ID on the page, because
+it is in a hidden marker. Search the raw comment bodies instead; for a reply in
+a review thread, use `pulls` in place of `issues`:
+
+```bash
+gh api --paginate repos/OWNER/REPO/issues/NUMBER/comments \
+  --jq '.[] | select(.body | contains("TRACKING-ID")) | .html_url'
+```
+
+If the comment being answered belongs to another repository, pull request or
+issue than the one requested, the command stops with `target_mismatch` or
+`unexpected_target_url`, exit code 4, before it posts anything.
 
 **Read `write_state` before retrying.** For `posted`, inspect the comment. For
 `unknown`, inspect the discussion before retrying; allow time for the write to
@@ -505,15 +531,15 @@ installation that cannot read the target, is `access_denied` instead.
 
 Table: Keys of `watch-host.toml`.
 
-| Key                 | Default                  | Meaning                                                                  |
-| ------------------- | ------------------------ | ------------------------------------------------------------------------ |
-| `app_id`            | required                 | The App ID or client ID.                                                 |
-| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.     |
-| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests, is allowed. |
-| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                            |
-| `poll_interval_max` | `120s`                   | Longest pause between reads.                                             |
-| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                          |
-| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                      |
+| Key                 | Default                  | Meaning                                                                          |
+| ------------------- | ------------------------ | -------------------------------------------------------------------------------- |
+| `app_id`            | required                 | The App ID or client ID.                                                         |
+| `private_key_path`  | `github-app.pem`         | Key location; a relative path is resolved from the file's directory.             |
+| `api_origin`        | `https://api.github.com` | Only GitHub.com, or an `http://` loopback address for tests; others are refused. |
+| `poll_interval_min` | `60s`                    | Shortest pause between reads.                                                    |
+| `poll_interval_max` | `120s`                   | Longest pause between reads.                                                     |
+| `rest_reserve`      | `1500`                   | REST calls per hour that watches leave unspent.                                  |
+| `graphql_reserve`   | `1000`                   | GraphQL points per hour that watches leave unspent.                              |
 
 These keys decide where a credential is created and sent, so they are read only
 from this file. They cannot be set in `.vk.toml`, in a `[cmds.watch]` section,

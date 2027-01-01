@@ -6,7 +6,8 @@ use futures::FutureExt;
 use rstest::rstest;
 use serde_json::json;
 
-use super::{ApiClient, ApiError, ApiOrigin, OriginError, RequestCounts, Secret};
+use super::{ApiClient, ApiError, ApiOrigin, RequestCounts, Secret};
+use crate::api_origin::OriginError;
 use crate::watch::budget::fake::{ClosedBudget, OpenBudget};
 use crate::watch::budget::{Account, Bucket, DeferralReason, Family, Pause, RateReport};
 use crate::watch::http::HttpError;

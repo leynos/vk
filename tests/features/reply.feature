@@ -90,6 +90,13 @@ Feature: Reply as one verified dedicated account
     Then the command exits 0 after 1 write
     And only the selected preferences affected the reply
 
+  Scenario: Refuse a different comment returned by GitHub
+    Given a conversation with "a different comment"
+    When I reply to "issuecomment-4002"
+    Then the command exits 4 after 0 writes
+    And the diagnostic reports "target_mismatch" and "not_posted"
+    And the last request fetched the referenced comment
+
   Scenario: Reject the wrong pull request number
     Given a conversation with "the wrong reference number"
     When I reply to "issuecomment-4002"

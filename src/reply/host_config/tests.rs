@@ -250,6 +250,7 @@ fn validates_one_record(#[case] record: &str, #[case] expected: Result<&str, &st
 
 #[rstest]
 #[case("http://example.net")]
+#[case("https://example.net")]
 #[case("https://example.net/?query")]
 #[case("https://user@github.com")]
 #[case("http://127.0.0.1:90/path")]
@@ -336,7 +337,7 @@ async fn injected_reader_rejects_invalid_origin_before_token_access() {
     let error = load(&env, deadline(), None, move |path| {
         let _ = sender.send(path.to_path_buf());
         Ok(zeroize::Zeroizing::new(
-            "[reply]\ngithub_token_file = '~/token'\napi_origin = 'http://example.org'".into(),
+            "[reply]\ngithub_token_file = '~/token'\napi_origin = 'https://example.net'".into(),
         ))
     })
     .await

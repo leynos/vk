@@ -235,6 +235,9 @@ impl Github {
             "/repos/acme/widgets/issues/comments/4001" => {
                 comment(4001, "coderabbitai[bot]", None, "Review")
             }
+            "/repos/acme/widgets/issues/comments/4002" if self.case == "a different comment" => {
+                comment(4003, "mona", None, "Review")
+            }
             "/repos/acme/widgets/issues/comments/4002" if self.case == "same author" => {
                 comment(4002, login, None, "Review")
             }
@@ -376,6 +379,7 @@ impl Github {
             _ => return response(404, &json!({})),
         };
         let mut stored = comment(6001, login, root, body);
+        stored = model::post_ownership(stored, &self.case);
         if let Some(url) = self.case.strip_prefix("recovery ")
             && let Some(fields) = stored.as_object_mut()
         {

@@ -218,6 +218,16 @@ clears the child environment and confines configuration discovery to a sandbox,
 plus transcript readers and operation assertions. `tests/resolve_transcript.rs`
 and `tests/resolve/transcript.rs` include them.
 
+### Trusted API origins
+
+`src/api_origin.rs` owns the trusted destination policy shared by reply host
+configuration and the watch API adapter. `ApiOrigin::parse` accepts
+`https://api.github.com` or HTTP on a loopback IP address for tests and stores
+the normalized origin. Both adapters validate the origin before attaching
+credentials. New credential-bearing callers must reuse this policy. Its
+`authority` supplies the quota key, `url` builds request destinations, and
+`into_string` transfers the validated origin to the reply adapter.
+
 ### Filesystem access
 
 Whitaker's capability-filesystem policy rejects `std::fs`, so production code
@@ -268,21 +278,21 @@ owns its own HTTP port, and never reads a personal token. Its design is
 
 Table: Ownership within `src/watch/`.
 
-| Module                        | Owns                                                                                       |
-| ----------------------------- | ------------------------------------------------------------------------------------------ |
-| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.  |
-| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                        |
-| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and API origin.  |
-| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                   |
-| `http`, `api`                 | The `HttpPort` every watch request crosses, origin validation, and request counting.       |
-| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.     |
-| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.         |
-| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.  |
-| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.      |
-| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.   |
-| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports. |
-| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                    |
-| `output`                      | Result documents, diagnostics, and the human transcript.                                   |
+| Module                        | Owns                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `early_mode`, `entry`         | Framing decided from `argv` before parsing; the composition root for production adapters.                                |
+| `plan`, `target`, `duration`  | Validation of the invocation. Pure.                                                                                      |
+| `host_config`                 | The trusted `watch-host.toml`. The only source of App identity, key path, and raw API origin for `ApiOrigin` validation. |
+| `auth`                        | The `TokenProvider` port and the in-process key adapter.                                                                 |
+| `http`, `api`                 | The `HttpPort` every watch request crosses, validation through `src/api_origin.rs`, and request counting.                |
+| `budget`                      | The `Budget` port, the pure admission model, and the ledger file that processes share.                                   |
+| `stream`                      | The GitHub Event Streams adapter: frame parser, subscription client, and listener.                                       |
+| `policy`                      | Required checks: reads rulesets and branch protection, and selects the evidence for them.                                |
+| `snapshot`                    | The GraphQL read of a pull request, the REST read of a run, and check classification.                                    |
+| `verdict`, `reducer`          | The verdict table and the observation state machine. Pure; no I/O, clock, or randomness.                                 |
+| `observe`, `session`, `clock` | The driver that performs the reducer's effects, and one whole session over injected ports.                               |
+| `outcome`, `diagnostic`       | Exit classes and the mapping from stops to diagnostics.                                                                  |
+| `output`                      | Result documents, diagnostics, and the human transcript.                                                                 |
 
 Rules that hold across these modules:
 
@@ -873,6 +883,8 @@ Keep [Documentation contents](contents.md) synchronized whenever documents are
 added, renamed, or removed.
 
 ## Maintaining comment replies
+
+Reply host configuration validates `api_origin` through `src/api_origin.rs`.
 
 The binary routes `Commands::Reply` through `src/reply/entry.rs` before
 personal authentication. Keep body sources, the reference, the tracking ID,
