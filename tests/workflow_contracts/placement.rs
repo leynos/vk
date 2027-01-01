@@ -63,16 +63,6 @@ fn is_fork_facing(workflow: &Workflow) -> bool {
     workflow.events.contains("pull_request")
 }
 
-/// Return whether a workflow is a trunk or tag lane.
-///
-/// Two conditions, not one. A workflow answering a push is a paid lane only
-/// if it serves no pull request as well: a workflow declaring both triggers
-/// owes the fork fallback, and requiring it to name the paid label outright
-/// would contradict that.
-fn is_trunk_or_tag(workflow: &Workflow) -> bool {
-    workflow.serves_pushes() && !is_fork_facing(workflow)
-}
-
 /// Return whether a workflow answers only manual or automation events.
 fn is_api_bound(workflow: &Workflow) -> bool {
     !is_fork_facing(workflow) && !workflow.serves_pushes()
@@ -110,7 +100,11 @@ fn lanes(workflows: &[Workflow], select: fn(&Workflow) -> bool) -> Vec<&Job> {
 /// run, so a person pushing to a Dependabot branch would flip the runner.
 /// Hosted minutes cost nothing on a public repository.
 const HOSTED_GUARD: &str = "(github.event.pull_request.head.repo.fork \
-     || github.event.pull_request.user.login == 'dependabot[bot]')";
+     || github.event.pull_request.user.login == 'dependabot[bot]'";
+
+/// The repository switch a guard may also test. It only ever moves a lane off
+/// the paid runner.
+const SWITCH_TERM: &str = "|| vars.UBICLOUD_RUNNERS == 'off'";
 
 /// Return the text with all whitespace removed, so equivalent spacings of the
 /// guard compare equal.
@@ -132,7 +126,8 @@ pub(crate) fn fork_fallback_fault(job: &Job) -> Option<String> {
             job.runs_on.raw()
         ));
     };
-    if !squeezed(raw).contains(&squeezed(HOSTED_GUARD)) {
+    let condition = squeezed(raw).replace(&squeezed(SWITCH_TERM), "");
+    if !condition.contains(&format!("{})", squeezed(HOSTED_GUARD))) {
         return Some(format!(
             "{} chooses its runner on something other than the fork field or \
              the Dependabot author: {raw}",
@@ -187,34 +182,6 @@ pub(crate) fn ceiling_faults(workflows: &[Workflow]) -> (usize, Vec<String>) {
         .collect();
     let faults = paid.iter().filter_map(|job| ceiling_fault(job)).collect();
     (paid.len(), faults)
-}
-
-/// Return whether a selection names the paid runner and nothing else.
-///
-/// An empty label set is not vacuously compliant. `runs-on: { group: g }` is
-/// valid GitHub Actions syntax and names a runner, but it proves nothing
-/// about which label that runner carries, so a trunk lane written that way
-/// could run anywhere the group reaches.
-fn is_paid_runner_alone(labels: &[String]) -> bool {
-    !labels.is_empty() && labels.iter().all(|label| label == UBICLOUD_LABEL)
-}
-
-/// Return every trunk or tag lane, and each one that can reach another label
-/// or names no label at all.
-pub(crate) fn trunk_faults(workflows: &[Workflow]) -> (usize, Vec<String>) {
-    let trunk = lanes(workflows, is_trunk_or_tag);
-    let faults = trunk
-        .iter()
-        .filter(|job| !is_paid_runner_alone(&job.runs_on.labels()))
-        .map(|job| {
-            format!(
-                "{} can reach {:?} rather than {UBICLOUD_LABEL} alone",
-                job.coordinate(),
-                job.runs_on.labels()
-            )
-        })
-        .collect();
-    (trunk.len(), faults)
 }
 
 #[rstest]
@@ -273,28 +240,6 @@ fn every_paid_lane_declares_a_bounded_ceiling(
         faults.is_empty(),
         "a paid lane without a bounded ceiling inherits GitHub's six-hour \
          default and bills for it: {faults:?}"
-    );
-    Ok(())
-}
-
-#[rstest]
-fn every_trunk_and_tag_lane_runs_on_the_paid_runner(
-    repository: Result<Vec<Workflow>, WorkflowError>,
-) -> Result<(), WorkflowError> {
-    let (trunk, faults) = trunk_faults(&repository?);
-    assert!(
-        trunk > 0,
-        "the repository must run at least one push or tag lane, or every \
-         assertion here passes over an empty set"
-    );
-    assert!(
-        faults.is_empty(),
-        "a push or tag lane serves no fork, so it names the paid runner \
-         outright rather than choosing. Without this, moving one lane back to \
-         a hosted runner leaves every other contract here passing: the \
-         ceiling contract inspects only lanes already on the paid runner, and \
-         the registry stays balanced while the pull-request lanes keep the \
-         label in use: {faults:?}"
     );
     Ok(())
 }

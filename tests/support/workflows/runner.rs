@@ -73,6 +73,10 @@ impl RunnerSelection {
 /// `runs-on` expression as a quoted literal but names no runner.
 const DEPENDABOT_LOGIN: &str = "dependabot[bot]";
 
+/// The value of the `UBICLOUD_RUNNERS` repository variable that sends a lane
+/// to the hosted pool: a quoted operand of the condition, not a runner label.
+const SWITCH_OFF: &str = "off";
+
 /// Return the expression arms a `runs-on` can evaluate to.
 ///
 /// The arms are the single-quoted literals in the expression. Reading them
@@ -109,7 +113,7 @@ pub(crate) fn arms_of(raw: &str) -> Vec<String> {
         .map(|arm| (*arm).to_owned())
         // The Dependabot author test compares against this literal; it is an
         // operand of the condition, not a runner label.
-        .filter(|arm| arm != DEPENDABOT_LOGIN)
+        .filter(|arm| arm != DEPENDABOT_LOGIN && arm != SWITCH_OFF)
         .collect()
 }
 
