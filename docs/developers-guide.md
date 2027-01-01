@@ -461,11 +461,10 @@ Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx
 status to `VkError::RequestContext` with the route and status.
 
-`post_reply` and `handle_reply_response` return `ReplyOutcome::Posted` only
-when the server acknowledges the reply with a successful status. An empty or
-whitespace-only body skips the request, and it and a 404 are
-`ReplyOutcome::NotPosted`, so resolution continues without claiming that a
-reply was posted.
+`post_reply` returns `ReplyOutcome::Posted` only when the server acknowledges
+the reply with a successful status. An empty or whitespace-only body skips the
+request, and it and a 404 are `ReplyOutcome::NotPosted`, so resolution
+continues without claiming that a reply was posted.
 
 `resolve_thread` returns `BadResponse("missing resolveReviewThread")` when the
 mutation payload is null, so a null answer never counts as resolved.
