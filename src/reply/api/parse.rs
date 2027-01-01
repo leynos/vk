@@ -1,6 +1,7 @@
 //! Decode GitHub comments and validate their ownership.
 
 use super::super::{Comment, CommentKind, Failure, Reference};
+use crate::reply::outcome::FailureClass;
 use serde_json::Value;
 
 /// Convert GitHub fields into validated reply data.
@@ -27,21 +28,82 @@ pub(super) fn parse_comment(value: &Value, reference: &Reference) -> Result<Comm
         .ok_or_else(|| Failure::target("target_author_unmentionable"))?;
     let root_id = parse_root_id(value)?;
     let author = string_field(user, "login").unwrap_or_default();
-    let author_type = author_kind(
-        &author,
-        user.get("type").and_then(Value::as_str).unwrap_or_default(),
-    );
+    let account_type = user.get("type").and_then(Value::as_str).unwrap_or_default();
+    let is_bot = account_type == "Bot" || author.ends_with("[bot]");
+    let is_supported = matches!(account_type, "User" | "Bot") && author != "ghost";
+    let author_type = crate::reply::core::author_kind(is_supported, is_bot);
+    let mention_name = author.strip_suffix("[bot]").unwrap_or(&author).to_owned();
     Ok(Comment {
         id,
         number,
         url,
         author,
+        mention_name,
         author_id: user.get("id").and_then(Value::as_u64),
         author_type,
         kind: reference.kind,
         root_id,
         body: string_field(value, "body").unwrap_or_default(),
     })
+}
+
+#[cfg(test)]
+mod author_tests {
+    //! Check that REST account fields become explicit reply author facts.
+
+    use super::parse_comment;
+    use crate::reply::{ComposeOptions, compose_message, core::AuthorKind, parse_reference};
+    use rstest::rstest;
+    use serde_json::json;
+
+    #[rstest]
+    #[case("mona", "User", AuthorKind::User, "mona")]
+    #[case("mona", "Bot", AuthorKind::Bot, "mona")]
+    #[case("mona[bot]", "User", AuthorKind::Bot, "mona")]
+    #[case("mona[bot]", "Mannequin", AuthorKind::UnmentionableBot, "mona")]
+    #[case("ghost", "User", AuthorKind::Unmentionable, "ghost")]
+    #[case("mona", "Organization", AuthorKind::Unmentionable, "mona")]
+    fn translates_rest_author_fields(
+        #[case] login: &str,
+        #[case] account_type: &str,
+        #[case] expected: AuthorKind,
+        #[case] expected_mention: &str,
+    ) {
+        let reference = parse_reference(
+            "https://github.com/acme/widgets/issues/123#issuecomment-4002",
+            None.into(),
+        )
+        .expect("valid target reference");
+        let value = json!({
+            "id": 4002,
+            "html_url": "https://github.com/acme/widgets/issues/123#issuecomment-4002",
+            "issue_url": "https://api.github.com/repos/acme/widgets/issues/123",
+            "user": {"login": login, "type": account_type}
+        });
+        let comment = parse_comment(&value, &reference).expect("valid target representation");
+        assert_eq!(comment.author_type, expected, "REST author classification");
+        assert_eq!(
+            comment.mention_name, expected_mention,
+            "normalized mention name"
+        );
+        assert_eq!(comment.author, login, "raw author login remains available");
+        let composed =
+            compose_message(&comment, "Fixed.", "tracking-id", ComposeOptions::default());
+        if matches!(expected, AuthorKind::User | AuthorKind::Bot) {
+            assert!(
+                composed
+                    .expect("mentionable author")
+                    .starts_with(&format!("@{expected_mention} ")),
+                "composed reply must use the normalized mention name"
+            );
+        } else {
+            assert_eq!(
+                composed.err().map(|failure| failure.code),
+                Some("target_author_unmentionable"),
+                "unsupported authors must be refused before posting"
+            );
+        }
+    }
 }
 
 /// Verify the API owner URL against the repository and comment family.
@@ -112,23 +174,10 @@ pub(super) fn string_field(value: &Value, field: &str) -> Option<String> {
 /// Require a usable server timestamp for response searches and result framing.
 pub(super) fn created_at(value: &Value) -> Result<String, Failure> {
     let timestamp = string_field(value, "created_at")
-        .ok_or_else(|| Failure::new("upstream_unavailable", "invalid_created_at"))?;
+        .ok_or_else(|| Failure::new(FailureClass::UpstreamUnavailable, "invalid_created_at"))?;
     chrono::DateTime::parse_from_rfc3339(&timestamp)
-        .map_err(|_| Failure::new("upstream_unavailable", "invalid_created_at"))?;
+        .map_err(|_| Failure::new(FailureClass::UpstreamUnavailable, "invalid_created_at"))?;
     Ok(timestamp)
-}
-
-/// A bot suffix can establish automation but cannot prove mentionability.
-pub(crate) fn author_kind(login: &str, account_type: &str) -> crate::reply::core::AuthorKind {
-    use crate::reply::core::AuthorKind;
-    let bot = account_type == "Bot" || login.ends_with("[bot]");
-    let supported = matches!(account_type, "User" | "Bot") && login != "ghost";
-    match (supported, bot) {
-        (true, true) => AuthorKind::Bot,
-        (true, false) => AuthorKind::User,
-        (false, false) => AuthorKind::Unmentionable,
-        (false, true) => AuthorKind::UnmentionableBot,
-    }
 }
 
 #[cfg(test)]

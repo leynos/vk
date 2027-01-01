@@ -1,6 +1,7 @@
 //! Load layered preferences within the original command budget.
 
 use super::{Cancel, Failure, ReplyArgs};
+use crate::reply::outcome::FailureClass;
 use crate::{cli_common, config_loader};
 use std::{path::Path, time::Duration};
 use tokio::time::Instant;
@@ -30,9 +31,9 @@ pub(super) async fn load_preferences(
     });
     tokio::select! {
         biased;
-        () = cancel.clone() => Err(Failure::new("interrupted", "interrupted")),
-        () = tokio::time::sleep_until(limit) => Err(Failure::new("timeout", "timeout")),
-        result = task => result.map_err(|_| Failure::new("failed", "input_unavailable"))?,
+        () = cancel.clone() => Err(Failure::new(FailureClass::Interrupted, "interrupted")),
+        () = tokio::time::sleep_until(limit) => Err(Failure::new(FailureClass::Timeout, "timeout")),
+        result = task => result.map_err(|_| Failure::new(FailureClass::Failed, "input_unavailable"))?,
     }
 }
 

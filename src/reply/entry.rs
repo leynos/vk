@@ -2,6 +2,7 @@
 
 pub(crate) mod diagnostic;
 mod discovery;
+mod exit_code;
 pub(crate) mod output;
 mod preferences;
 mod presentation;
@@ -217,8 +218,8 @@ async fn invoke(
 
     let (input, api, lifecycle) = tokio::select! {
         biased;
-        () = cancel.clone() => return Err(Failure::new("interrupted", "interrupted").into()),
-        () = tokio::time::sleep_until(deadline) => return Err(Failure::new("timeout", "timeout").into()),
+        () = cancel.clone() => return Err(Failure::new(crate::reply::outcome::FailureClass::Interrupted, "interrupted").into()),
+        () = tokio::time::sleep_until(deadline) => return Err(Failure::new(crate::reply::outcome::FailureClass::Timeout, "timeout").into()),
         result = prepare(invocation, deadline, effects) => result?,
     };
     let stages = runtime::Stages::new(deadline, cancel, effects.clock.now);
@@ -264,7 +265,12 @@ async fn prepare(
     let stdin = effects.streams.input;
     let input = tokio::task::spawn_blocking(move || inputs(command, reference, stdin))
         .await
-        .map_err(|_| Failure::new("failed", "input_unavailable"))??;
+        .map_err(|_| {
+            Failure::new(
+                crate::reply::outcome::FailureClass::Failed,
+                "input_unavailable",
+            )
+        })??;
     let pending = host_config::load(effects.env, deadline, selector.as_deref(), effects.read)
         .await
         .map_err(|error| host_failure(&error))?;
@@ -291,7 +297,7 @@ fn host_failure(error: &host_config::HostError) -> CommandFailure {
         | "duplicate_token_name"
         | "credential_selection_required"
         | "unknown_reply_credential" => Failure::usage(error.code),
-        "timeout" => Failure::new("timeout", "timeout"),
+        "timeout" => Failure::new(crate::reply::outcome::FailureClass::Timeout, "timeout"),
         code => Failure::authentication(code),
     };
     CommandFailure {

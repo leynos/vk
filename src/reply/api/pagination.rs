@@ -1,6 +1,7 @@
 //! Read GitHub pagination relations without trusting a continuation URL.
 
 use crate::reply::Failure;
+use crate::reply::outcome::WriteState;
 use http::{HeaderMap, header};
 
 /// A full final page can have only previous and first links. Reject unreadable
@@ -38,7 +39,7 @@ fn next_relation(links: &str) -> Result<bool, Failure> {
 
 /// Keep the write suppressed if pagination cannot be interpreted.
 fn incomplete() -> Failure {
-    Failure::unverified("duplicate_check_incomplete", "not_posted")
+    Failure::unverified("duplicate_check_incomplete", WriteState::NotPosted)
 }
 
 #[cfg(test)]

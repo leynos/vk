@@ -75,9 +75,9 @@ pub(crate) async fn bounded<T>(
     tokio::select! {
             biased;
             () = tokio::time::sleep_until(deadline) =>
-                Err(Failure::new("timeout", "deadline_exceeded")),
+                Err(Failure::new(crate::reply::outcome::FailureClass::Timeout, "deadline_exceeded")),
             () = cancellation =>
-                Err(Failure::new("interrupted", "interrupted")),
+                Err(Failure::new(crate::reply::outcome::FailureClass::Interrupted, "interrupted")),
             result = operation => Ok(result),
     }
 }

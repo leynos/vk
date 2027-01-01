@@ -44,6 +44,7 @@ fn validates_body(#[case] body: &str, #[case] is_valid: bool) {
 fn composes_bot_reply_with_mention_and_tracking_request() {
     let comment = Comment {
         author: "coderabbitai[bot]".into(),
+        mention_name: "coderabbitai".into(),
         author_type: crate::reply::core::AuthorKind::Bot,
         ..issue_comment()
     };
@@ -69,25 +70,24 @@ fn composes_bot_reply_with_mention_and_tracking_request() {
     );
 }
 
-/// Paired REST author fields that determine whether a mention is safe.
+/// Author facts and login validity that determine whether a mention is safe.
 struct AuthorCase {
-    /// Login returned by GitHub.
+    /// Original login retained for the reply result.
     login: &'static str,
-    /// REST user type returned by GitHub.
-    user_type: &'static str,
+    /// Whether the adapter recognizes this account type and login.
+    is_supported: bool,
 }
 
 #[rstest]
-#[case(AuthorCase { login: "ghost", user_type: "User" })]
-#[case(AuthorCase { login: "", user_type: "User" })]
-#[case(AuthorCase { login: "mona", user_type: "Mannequin" })]
-#[case(AuthorCase { login: "mona", user_type: "Organization" })]
-#[case(AuthorCase { login: "mona", user_type: "Unexpected" })]
-#[case(AuthorCase { login: "mona example", user_type: "User" })]
+#[case(AuthorCase { login: "ghost", is_supported: false })]
+#[case(AuthorCase { login: "", is_supported: true })]
+#[case(AuthorCase { login: "mona", is_supported: false })]
+#[case(AuthorCase { login: "mona example", is_supported: true })]
 fn refuses_unmentionable_issue_authors(#[case] author: AuthorCase) {
     let comment = Comment {
         author: author.login.into(),
-        author_type: crate::reply::api::author_kind(author.login, author.user_type),
+        mention_name: author.login.into(),
+        author_type: crate::reply::core::author_kind(author.is_supported, false),
         ..issue_comment()
     };
     let result = compose_message(
@@ -110,6 +110,7 @@ fn issue_comment() -> Comment {
         number: 12,
         url: "https://github.com/acme/tool/pull/12#issuecomment-42".into(),
         author: "mona".into(),
+        mention_name: "mona".into(),
         author_id: Some(19),
         author_type: crate::reply::core::AuthorKind::User,
         kind: CommentKind::Issue,
@@ -212,14 +213,15 @@ fn valid_body_text() -> impl Strategy<Value = String> {
 
 /// Vary the target surface and the two independent bot signals.
 fn composition_target(is_inline: bool, author_case: u8) -> Comment {
-    let (author, author_type) = match author_case {
-        0 => ("mona", "User"),
-        1 => ("coderabbitai[bot]", "Bot"),
-        _ => ("mona[bot]", "User"),
+    let (author, mention_name, is_bot) = match author_case {
+        0 => ("mona", "mona", false),
+        1 => ("coderabbitai[bot]", "coderabbitai", true),
+        _ => ("mona[bot]", "mona", true),
     };
     let mut target = issue_comment();
     target.author = author.into();
-    target.author_type = crate::reply::api::author_kind(author, author_type);
+    target.mention_name = mention_name.into();
+    target.author_type = crate::reply::core::author_kind(true, is_bot);
     if is_inline {
         target.kind = CommentKind::Inline;
         target.root_id = Some(41);
@@ -243,7 +245,7 @@ proptest! {
         let id = SUPPLIED_ID;
         let message = compose_message(&target, &body, id, options)
             .expect("generated target has a mentionable author");
-        let mention_name = target.author.strip_suffix("[bot]").unwrap_or(&target.author);
+        let mention_name = &target.mention_name;
         let prefix = if is_inline {
             if options.mention { format!("@{mention_name}\n\n") } else { String::new() }
         } else {

@@ -1237,6 +1237,25 @@ supersede its reply path afterwards.
 
 ## 14. Implementation fit
 
+The service owns the dispatch transition. The adapter builds a request without
+sending it and returns a future. The service marks the write as dispatched
+before polling that future. Cancellation before the first poll leaves the write
+unposted. After that point, an interruption without an authoritative response
+leaves the outcome unknown. Only the service may begin dispatch. An adapter can
+record acceptance or refusal when headers arrive.
+
+The adapter records a validated URL on the accepted attempt once the response
+body has decoded as JSON, and before it validates the stored comment. A body
+that is not JSON leaves no URL to keep. Publication retains a recorded URL
+across later validation failures and records a reconciled comment URL before
+verification. At completion the service attaches one recovery context with the
+tracking identifier, observed author match and available URL. Output failures
+use the completed reply to assemble the same context. The failure class, write
+state, and reconciliation result are separate enums. Only diagnostics and
+telemetry convert those values to labels. The exit policy explicitly covers
+every failure class. Mention eligibility is a domain rule alongside the author
+kind.
+
 The binary dispatches `Commands::Reply(ReplyArgs)` before loading global
 credentials. The following modules live under `src/reply/`.
 
@@ -1244,15 +1263,16 @@ credentials. The following modules live under `src/reply/`.
 | --------------------- | ------------------------------------------------------------------------------------------------ |
 | `reference/inbound`   | Parse URLs and fragments into a typed reference for this command.                                |
 | `entry`               | Merge preferences, read bounded input, compose adapters and render results.                      |
-| `core`                | Normalize text, classify authors and compose the tracking marker or request.                     |
+| `core`                | Normalize text, classify supplied author facts and compose the tracking marker or request.       |
 | `host_config`         | Check the host and credential files, select one pool entry and establish the lifecycle identity. |
 | `host_config/pool`    | Validate pool paths, placeholders, names, duplicates and CLI selection before token reads.       |
 | `service`             | Own the API port and order preflight, target reads and composition.                              |
 | `service/publication` | Search for duplicates, dispatch once and verify the result.                                      |
 | `entry/output`        | Construct the result document from validated metadata.                                           |
-| `api`                 | Implement REST operations with Hyper.                                                            |
+| `api`                 | Implement REST operations with Hyper and translate account fields into author facts.             |
 | `runtime`             | Enforce deadlines and cancellation and record stage observations.                                |
-| `entry/diagnostic`    | Map failure categories to messages, exit codes and JSON.                                         |
+| `entry/diagnostic`    | Map failure categories to messages and JSON, taking each exit code from `entry/exit_code`.       |
+| `entry/exit_code`     | Own the exhaustive match from failure category to process status.                                |
 | `outcome`             | Keep write state and stable failure fields together.                                             |
 
 _Table 13: Reply module responsibilities._
@@ -1295,12 +1315,15 @@ retries on stale connections. The adapter reads status before body bytes to
 preserve HTTP 201 and definite refusals on cancellation. Only a 403 may need
 body text to identify a secondary rate limit.
 
-The API adapter translates account types into `AuthorKind` and write responses
-into acceptance or rejection. The service receives the comment and server date
-together. A recent listing takes an explicit date from that read.
-`deduplicated` describes an exact match seen before dispatch. Concurrent
-invocations can both observe absence. The entry point injects cancellation and
-the deadline, and adds the request count to the result.
+The API adapter translates REST account types, deleted authors and bot login
+suffixes into supported and bot facts, plus a mention name without that suffix.
+The core classifies those facts into `AuthorKind` and never reads raw REST type
+strings. The adapter translates write responses into acceptance or rejection.
+The service receives the comment and server date together. A recent listing
+takes an explicit date from that read. `deduplicated` describes an exact match
+seen before dispatch. Concurrent invocations can both observe absence. The
+entry point injects cancellation and the deadline, and adds the request count
+to the result.
 
 A single shared cancellation future stays registered across all stages. The
 HTTP adapter uses `httpdate` to interpret date-valued retry headers. Only the

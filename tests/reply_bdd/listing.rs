@@ -125,3 +125,65 @@ fn successful_post_on_another_pull_is_unverified(#[case] scenario: &str) -> std:
     );
     Ok(())
 }
+
+/// A failed verification cannot erase the permalink confirmed by the POST.
+#[test]
+fn failed_read_back_keeps_accepted_url() -> std::io::Result<()> {
+    let result = sandbox::run("a missing server timestamp", "issuecomment-4002", false)?;
+    assert_eq!(result.code, 5, "the reply must be unverified");
+    assert_eq!(
+        result.document.get("code"),
+        Some(&json!("read_back_failed")),
+        "the POST must have succeeded before verification failed"
+    );
+    assert_eq!(
+        result.document.get("reply_url"),
+        Some(&json!(
+            "https://github.com/acme/widgets/pull/123#issuecomment-6001"
+        )),
+        "the accepted reply must remain discoverable"
+    );
+    Ok(())
+}
+
+/// A 201 acknowledges the write even when its complete body is not JSON.
+#[test]
+fn acceptance_that_is_not_json_is_posted_without_a_link() -> std::io::Result<()> {
+    let result = sandbox::run("an acceptance that is not JSON", "issuecomment-4002", false)?;
+    assert_eq!(result.code, 5, "an unreadable acceptance is unverified");
+    assert_eq!(
+        result.document.get("code"),
+        Some(&json!("post_response_invalid")),
+        "name the response, not the request, as the fault"
+    );
+    assert_eq!(
+        result.document.get("write_state"),
+        Some(&json!("posted")),
+        "the status alone proves that the reply exists"
+    );
+    assert!(
+        result
+            .document
+            .get("reply_url")
+            .and_then(Value::as_str)
+            .is_none(),
+        "no link can be read from the body"
+    );
+    assert_eq!(
+        result.record.routes.last().map(String::as_str),
+        Some("POST /repos/acme/widgets/issues/123/comments"),
+        "the write is the last request: {:?}",
+        result.record.routes
+    );
+    assert_eq!(
+        result
+            .record
+            .routes
+            .iter()
+            .filter(|route| route.starts_with("POST "))
+            .count(),
+        1,
+        "never repeat the write"
+    );
+    Ok(())
+}

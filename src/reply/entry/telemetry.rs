@@ -112,7 +112,11 @@ pub(super) fn record_attempt(
         Err(error) => error.reconciliation,
     };
     if let Some(outcome) = recovery {
-        tracing::info!(stage = "reconciliation", outcome, "reply reconciliation");
+        tracing::info!(
+            stage = "reconciliation",
+            outcome = outcome.as_str(),
+            "reply reconciliation"
+        );
     }
     let surface = match kind {
         super::CommentKind::Issue => "issue_comment",
@@ -138,15 +142,15 @@ fn classify(
         Ok(completion) if completion.deduplicated => ("deduplicated", "not_posted"),
         Ok(completion) if completion.preview.is_some() => ("preview", "not_posted"),
         Ok(_) => ("posted", "posted"),
-        Err(error) if error.class == "outcome_unverified" => {
+        Err(error) if error.class == crate::reply::outcome::FailureClass::OutcomeUnverified => {
             let outcome = match error.write_state {
-                "posted" => "unverified_posted",
-                "unknown" => "unverified_unknown",
-                _ => "unverified_not_posted",
+                crate::reply::outcome::WriteState::Posted => "unverified_posted",
+                crate::reply::outcome::WriteState::Unknown => "unverified_unknown",
+                crate::reply::outcome::WriteState::NotPosted => "unverified_not_posted",
             };
-            (outcome, error.write_state)
+            (outcome, error.write_state.as_str())
         }
-        Err(error) => (error.class, error.write_state),
+        Err(error) => (error.class.as_str(), error.write_state.as_str()),
     }
 }
 
@@ -155,14 +159,17 @@ mod tests {
     //! Classification preserves the remote write state independently of recording.
     use super::*;
     #[rstest::rstest]
-    #[case("posted", "unverified_posted")]
-    #[case("unknown", "unverified_unknown")]
-    #[case("not_posted", "unverified_not_posted")]
-    fn uncertain_outcome_labels(#[case] state: &'static str, #[case] label: &str) {
+    #[case(crate::reply::outcome::WriteState::Posted, "unverified_posted")]
+    #[case(crate::reply::outcome::WriteState::Unknown, "unverified_unknown")]
+    #[case(crate::reply::outcome::WriteState::NotPosted, "unverified_not_posted")]
+    fn uncertain_outcome_labels(
+        #[case] state: crate::reply::outcome::WriteState,
+        #[case] label: &str,
+    ) {
         let error = crate::reply::Failure::unverified("test_failure", state);
         assert_eq!(
             classify(&Err(error)),
-            (label, state),
+            (label, state.as_str()),
             "wrong recovery class"
         );
     }

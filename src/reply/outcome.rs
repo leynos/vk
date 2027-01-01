@@ -1,5 +1,94 @@
 //! Reply failures carry recovery facts independent of the output format.
 
+/// Semantic failure category used for recovery and exit policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FailureClass {
+    /// Diagnostic label `usage`.
+    Usage,
+    /// Diagnostic label `authentication`.
+    Authentication,
+    /// Diagnostic label `target_unavailable`.
+    TargetUnavailable,
+    /// Diagnostic label `outcome_unverified`.
+    OutcomeUnverified,
+    /// Diagnostic label `rate_limited`.
+    RateLimited,
+    /// Diagnostic label `upstream_unavailable`.
+    UpstreamUnavailable,
+    /// Diagnostic label `timeout`.
+    Timeout,
+    /// Diagnostic label `interrupted`.
+    Interrupted,
+    /// Diagnostic label `failed`.
+    Failed,
+}
+impl FailureClass {
+    /// Stable label for diagnostics and telemetry.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Usage => "usage",
+            Self::Authentication => "authentication",
+            Self::TargetUnavailable => "target_unavailable",
+            Self::OutcomeUnverified => "outcome_unverified",
+            Self::RateLimited => "rate_limited",
+            Self::UpstreamUnavailable => "upstream_unavailable",
+            Self::Timeout => "timeout",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        }
+    }
+}
+/// Known remote effect of the sole authorized write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteState {
+    /// Diagnostic label `not_posted`.
+    NotPosted,
+    /// Diagnostic label `posted`.
+    Posted,
+    /// Diagnostic label `unknown`.
+    Unknown,
+}
+impl WriteState {
+    /// Stable label for diagnostics and telemetry.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotPosted => "not_posted",
+            Self::Posted => "posted",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+/// Result of the bounded recovery search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reconciliation {
+    /// Diagnostic label `matched`.
+    Matched,
+    /// Diagnostic label `missing`.
+    Missing,
+    /// Diagnostic label `failed`.
+    Failed,
+}
+impl Reconciliation {
+    /// Stable label for diagnostics and telemetry.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Matched => "matched",
+            Self::Missing => "missing",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Invocation facts attached once at the command boundary.
+#[derive(Debug, Default)]
+pub(crate) struct RecoveryContext {
+    /// Verified or accepted comment URL.
+    pub(crate) reply_url: Option<String>,
+    /// Caller-visible correlation identifier.
+    pub(crate) tracking_id: Option<String>,
+    /// True only after a verified target matches the posting identity.
+    pub(crate) author_is_reply_author: bool,
+}
 /// Small owned diagnostic that carries no raw upstream error or credential.
 #[derive(Debug)]
 pub(crate) struct Failure(Box<Details>);
@@ -16,73 +105,64 @@ impl std::ops::Deref for Failure {
 #[derive(Debug)]
 pub(crate) struct Details {
     /// Semantic category used by recovery policy.
-    pub(crate) class: &'static str,
+    pub(crate) class: FailureClass,
     /// Stable failure reason.
     pub(crate) code: &'static str,
     /// Whether a delayed retry may succeed.
     pub(crate) retryable: bool,
     /// Known effect of the attempted write.
-    pub(crate) write_state: &'static str,
-    /// Correlation identifier when available.
-    pub(crate) tracking_id: Option<String>,
-    /// Verified or accepted comment URL.
-    pub(crate) reply_url: Option<String>,
+    pub(crate) write_state: WriteState,
+    /// Recovery information for the command boundary.
+    pub(crate) context: RecoveryContext,
     /// Suggested wait before retrying.
     pub(crate) retry_after_seconds: Option<u64>,
-    /// Whether the posting identity authored the target already read.
-    pub(crate) author_is_reply_author: bool,
+
     /// Outcome of an attempted uncertain-write reconciliation.
-    pub(crate) reconciliation: Option<&'static str>,
+    pub(crate) reconciliation: Option<Reconciliation>,
 }
 
 impl Failure {
     /// Create a failure before any known write.
-    pub(crate) fn new(class: &'static str, code: &'static str) -> Self {
+    pub(crate) fn new(class: FailureClass, code: &'static str) -> Self {
         Self(Box::new(Details {
             class,
             code,
             retryable: false,
-            write_state: "not_posted",
-            tracking_id: None,
-            reply_url: None,
+            write_state: WriteState::NotPosted,
+            context: RecoveryContext::default(),
             retry_after_seconds: None,
-            author_is_reply_author: false,
+
             reconciliation: None,
         }))
     }
     /// Report invalid caller input before any write.
     pub(crate) fn usage(code: &'static str) -> Self {
-        Self::new("usage", code)
+        Self::new(FailureClass::Usage, code)
     }
     /// Report a missing or mismatched target.
     pub(crate) fn target(code: &'static str) -> Self {
-        Self::new("target_unavailable", code)
+        Self::new(FailureClass::TargetUnavailable, code)
     }
     /// Report an unusable posting identity.
     pub(crate) fn authentication(code: &'static str) -> Self {
-        Self::new("authentication", code)
+        Self::new(FailureClass::Authentication, code)
     }
     /// Report an uncertain or unverified write.
-    pub(crate) fn unverified(code: &'static str, state: &'static str) -> Self {
-        let mut failure = Self::new("outcome_unverified", code);
+    pub(crate) fn unverified(code: &'static str, state: WriteState) -> Self {
+        let mut failure = Self::new(FailureClass::OutcomeUnverified, code);
         failure.0.write_state = state;
         failure
     }
 
-    /// Retain the public identifier even after delivery failure.
-    pub(crate) fn set_tracking_id(&mut self, id: String) {
-        self.0.tracking_id = Some(id);
-    }
-
-    /// Record a verified URL when available.
-    pub(crate) fn set_reply_url(&mut self, url: Option<String>) {
-        self.0.reply_url = url;
+    /// Attach invocation facts without mutating a failure held elsewhere.
+    pub(crate) fn with_context(mut self, context: RecoveryContext) -> Self {
+        self.0.context = context;
+        self
     }
 
     /// Mark an accepted reply whose output could not be delivered.
-    pub(crate) fn mark_posted(&mut self, url: String) {
-        self.0.write_state = "posted";
-        self.set_reply_url(Some(url));
+    pub(crate) fn mark_posted(&mut self) {
+        self.0.write_state = WriteState::Posted;
     }
 
     /// Only definite refusals can authorize a retry.
@@ -95,13 +175,8 @@ impl Failure {
         self.0.retry_after_seconds = delay;
     }
 
-    /// Retain the observed author match across a later failure.
-    pub(crate) fn set_author_match(&mut self, matches: bool) {
-        self.0.author_is_reply_author = matches;
-    }
-
     /// Preserve the final recovery observation independently of the HTTP status.
-    pub(crate) fn set_reconciliation(&mut self, outcome: Option<&'static str>) {
+    pub(crate) fn set_reconciliation(&mut self, outcome: Option<Reconciliation>) {
         self.0.reconciliation = outcome;
     }
 }

@@ -4,24 +4,32 @@
 //! These snapshots guard the schema, safe messages and optional recovery fields.
 
 use crate::reply::Failure;
+use crate::reply::outcome::{FailureClass, RecoveryContext, WriteState};
 
 /// Model representative failures including both optional recovery fields.
 fn failures() -> [(u8, Failure); 9] {
-    let mut unknown = Failure::unverified("write_outcome_unknown", "unknown");
-    unknown.set_tracking_id("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a".into());
-    let mut limited = Failure::new("rate_limited", "rate_limited");
+    let unknown = Failure::unverified("write_outcome_unknown", WriteState::Unknown).with_context(
+        RecoveryContext {
+            tracking_id: Some("6f1c2b9e-3d4a-4e8b-9a57-0c2d8e1f4b6a".into()),
+            ..Default::default()
+        },
+    );
+    let mut limited = Failure::new(FailureClass::RateLimited, "rate_limited");
     limited.mark_retryable();
     limited.set_retry_after(Some(60));
     [
-        (1, Failure::new("failed", "rejected")),
+        (1, Failure::new(FailureClass::Failed, "rejected")),
         (2, Failure::usage("invalid_body")),
         (3, Failure::authentication("authentication_failed")),
         (4, Failure::target("target_gone")),
         (5, unknown),
         (6, limited),
-        (7, Failure::new("upstream_unavailable", "server_error")),
-        (8, Failure::new("timeout", "deadline_exceeded")),
-        (130, Failure::new("interrupted", "interrupted")),
+        (
+            7,
+            Failure::new(FailureClass::UpstreamUnavailable, "server_error"),
+        ),
+        (8, Failure::new(FailureClass::Timeout, "deadline_exceeded")),
+        (130, Failure::new(FailureClass::Interrupted, "interrupted")),
     ]
 }
 

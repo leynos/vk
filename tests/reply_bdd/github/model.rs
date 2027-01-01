@@ -2,9 +2,10 @@
 
 use std::io;
 
+use hyper::body::Bytes;
 use serde_json::{Value, json};
 
-use super::{LOGIN_A, Reply, partial, response};
+use super::{LOGIN_A, Reply, complete, partial, response};
 
 /// A stable numeric identifier for each fixture login.
 fn author_id(login: &str) -> u64 {
@@ -71,6 +72,15 @@ pub(super) fn scripted_failure(script: &str) -> io::Result<Reply> {
             .insert("x-ratelimit-remaining", http::HeaderValue::from_static("0"));
     }
     Ok(reply)
+}
+
+/// Acknowledge the write with a complete body that no JSON parser accepts.
+pub(super) fn unreadable_acceptance() -> io::Result<Reply> {
+    http::Response::builder()
+        .status(201)
+        .header("content-type", "application/json")
+        .body(complete(Bytes::from_static(b"<html>Created</html>")))
+        .map_err(io::Error::other)
 }
 
 /// Vary the API owner alone or move both ownership fields together.
