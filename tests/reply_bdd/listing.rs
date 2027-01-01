@@ -145,3 +145,45 @@ fn failed_read_back_keeps_accepted_url() -> std::io::Result<()> {
     );
     Ok(())
 }
+
+/// A 201 acknowledges the write even when its complete body is not JSON.
+#[test]
+fn acceptance_that_is_not_json_is_posted_without_a_link() -> std::io::Result<()> {
+    let result = sandbox::run("an acceptance that is not JSON", "issuecomment-4002", false)?;
+    assert_eq!(result.code, 5, "an unreadable acceptance is unverified");
+    assert_eq!(
+        result.document.get("code"),
+        Some(&json!("post_response_invalid")),
+        "name the response, not the request, as the fault"
+    );
+    assert_eq!(
+        result.document.get("write_state"),
+        Some(&json!("posted")),
+        "the status alone proves that the reply exists"
+    );
+    assert!(
+        result
+            .document
+            .get("reply_url")
+            .and_then(Value::as_str)
+            .is_none(),
+        "no link can be read from the body"
+    );
+    assert_eq!(
+        result.record.routes.last().map(String::as_str),
+        Some("POST /repos/acme/widgets/issues/123/comments"),
+        "the write is the last request: {:?}",
+        result.record.routes
+    );
+    assert_eq!(
+        result
+            .record
+            .routes
+            .iter()
+            .filter(|route| route.starts_with("POST "))
+            .count(),
+        1,
+        "never repeat the write"
+    );
+    Ok(())
+}

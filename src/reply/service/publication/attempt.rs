@@ -35,7 +35,7 @@ pub(super) enum PostPhase {
 
 impl<'a> PostAttempt<'a> {
     /// Start before the POST future is first polled.
-    pub(super) fn new(body: &'a str) -> Self {
+    pub(in crate::reply) fn new(body: &'a str) -> Self {
         Self {
             body,
             phase: Cell::new(PostPhase::Idle),

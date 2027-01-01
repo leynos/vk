@@ -371,6 +371,7 @@ impl Github {
             | "a disconnect without storage" => {
                 return Err(io::ErrorKind::ConnectionReset.into());
             }
+            "an acceptance that is not JSON" => return model::unreadable_acceptance(),
             _ => {}
         }
         let root = match path {
