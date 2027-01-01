@@ -77,6 +77,7 @@ fn scripted_responses() -> Vec<String> {
 /// Run `vk resolve` with the supplied transcript setting against the stub.
 async fn run_resolve(
     setting: TranscriptSetting,
+    extra_args: &'static [&'static str],
     rust_log: Option<&'static str>,
 ) -> (Output, Vec<String>) {
     let (addr, handler, shutdown) = start_mitm().await.expect("start server");
@@ -108,10 +109,9 @@ async fn run_resolve(
             command.env("RUST_LOG", filter);
         }
         setting.configure(&mut command);
-        command
-            .args(["resolve", RESOLVE_URL])
-            .output()
-            .expect("run command")
+        command.args(["resolve", RESOLVE_URL]);
+        command.args(extra_args);
+        command.output().expect("run command")
     })
     .await
     .expect("spawn blocking");
@@ -177,7 +177,7 @@ fn assert_successful_resolve(output: &Output, calls: &[String]) {
 async fn resolve_records_graphql_transcript_from_flag() {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("graphql.jsonl");
-    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), None).await;
+    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), &[], None).await;
 
     assert_successful_resolve(&output, &calls);
     assert_recorded_transcript(&transcript);
@@ -187,7 +187,7 @@ async fn resolve_records_graphql_transcript_from_flag() {
 async fn resolve_records_graphql_transcript_from_environment() {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("graphql.jsonl");
-    let (output, calls) = run_resolve(TranscriptSetting::Env(transcript.clone()), None).await;
+    let (output, calls) = run_resolve(TranscriptSetting::Env(transcript.clone()), &[], None).await;
 
     assert_successful_resolve(&output, &calls);
     assert_recorded_transcript(&transcript);
@@ -195,7 +195,7 @@ async fn resolve_records_graphql_transcript_from_environment() {
 
 #[tokio::test]
 async fn resolve_succeeds_without_a_configured_transcript() {
-    let (output, calls) = run_resolve(TranscriptSetting::Unset, None).await;
+    let (output, calls) = run_resolve(TranscriptSetting::Unset, &[], None).await;
 
     assert_successful_resolve(&output, &calls);
 }
@@ -210,7 +210,8 @@ async fn resolve_continues_when_transcript_cannot_be_created(
 ) {
     let directory = tempfile::tempdir().expect("create transcript directory");
     let transcript = directory.path().join("missing").join("graphql.jsonl");
-    let (output, calls) = run_resolve(TranscriptSetting::Flag(transcript.clone()), rust_log).await;
+    let (output, calls) =
+        run_resolve(TranscriptSetting::Flag(transcript.clone()), &[], rust_log).await;
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(
@@ -241,5 +242,21 @@ async fn resolve_continues_when_transcript_cannot_be_created(
     assert!(
         !transcript_exists(&transcript),
         "an uncreatable transcript must not appear"
+    );
+}
+
+#[cfg(not(feature = "unstable-rest-resolve"))]
+#[tokio::test]
+async fn unsupported_reply_fails_before_any_request() {
+    let (output, calls) = run_resolve(TranscriptSetting::Unset, &["-m", "done"], None).await;
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "unsupported option must be a usage error"
+    );
+    assert!(calls.is_empty(), "unexpected requests: {calls:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("vk reply"),
+        "the diagnostic should identify the supported alternative"
     );
 }

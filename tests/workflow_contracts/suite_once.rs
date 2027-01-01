@@ -5,8 +5,9 @@
 //! `cargo test --all-targets --all-features`, so every default-feature test
 //! ran a second time beside the coverage step. It now runs
 //! `make test-unstable-rest-resolve`, whose recipe runs the `resolve`
-//! integration test and the `resolve::rest` unit tests: the tests that are
-//! compiled out without the feature, and no others.
+//! integration test and the `resolve::flow` and `resolve::rest` unit tests:
+//! the tests that are compiled out without the feature, and the few that share
+//! `resolve::flow` with them.
 //!
 //! The steps are matched by what they invoke, not by their names, through
 //! `suite_shell.rs`, which splits a command the way the shell does: a step

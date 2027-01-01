@@ -138,6 +138,16 @@ mod tests {
             matches!(self, Self::Timeout)
         }
 
+        /// Only the timeout case may expire. A short deadline on the others
+        /// turns a busy machine into a failed reply.
+        fn deadline(self) -> Duration {
+            if self.is_timeout() {
+                Duration::from_millis(100)
+            } else {
+                Duration::from_secs(30)
+            }
+        }
+
         async fn serve(self, listener: TcpListener) {
             let (stream, _) = listener.accept().await.expect("accept REST request");
             match self {
@@ -190,7 +200,7 @@ mod tests {
                 let rest = RestClient::new(
                     "token",
                     Some(&format!("http://{address}")),
-                    Duration::from_millis(100),
+                    attempt.deadline(),
                     Duration::from_secs(1),
                 )
                 .expect("build REST client");

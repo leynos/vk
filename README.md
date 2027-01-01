@@ -59,8 +59,8 @@ The CLI provides three subcommands:
   post a reply before resolving (only when built with the
   `unstable-rest-resolve` feature).
 
-When the feature is disabled, the message flag is ignored and only the GraphQL
-resolution is performed.
+Default builds reject `vk resolve -m` and `--message` with exit code 2 before
+making any request. Use `vk reply` to post a reply, then run `vk resolve`.
 
 `vk` loads default values for subcommands from configuration files and
 environment variables. When these defaults omit the required `reference` field,

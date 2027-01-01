@@ -211,12 +211,12 @@ transcript and fallback behaviour cannot drift.
 The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
 `src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
 `connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
-`run_resolve` in `src/commands.rs` builds the value through `resolve_options`,
-and `resolve_comment` takes it as its third argument. The transcript test
-helpers in `tests/support/transcript.rs` provide `isolated_vk_command`, which
-clears the child environment and confines configuration discovery to a sandbox,
-plus transcript readers and operation assertions. `tests/resolve_transcript.rs`
-and `tests/resolve/transcript.rs` include them.
+`run_resolve` in `src/commands.rs` builds the value through `resolve_options`
+and passes it to `GitHubResolution::connect`. The transcript test helpers in
+`tests/support/transcript.rs` provide `isolated_vk_command`, which clears the
+child environment and confines configuration discovery to a sandbox, plus
+transcript readers and operation assertions. `tests/resolve_transcript.rs` and
+`tests/resolve/transcript.rs` include them.
 
 ### Trusted API origins
 
@@ -452,6 +452,33 @@ Status interpretation remains in `vk`: the resolve client warns and continues
 for HTTP 404, accepts other successful statuses, and maps every other non-2xx
 status to `VkError::RequestContext` with the route and status.
 
+`post_reply` and `handle_reply_response` return `ReplyOutcome::Posted` only
+when the server acknowledges the reply with a successful status. An empty or
+whitespace-only body skips the request, and it and a 404 are
+`ReplyOutcome::NotPosted`, so resolution continues without claiming that a
+reply was posted.
+
+`resolve_thread` returns `BadResponse("missing resolveReviewThread")` when the
+mutation payload is null, so a null answer never counts as resolved.
+`get_thread_id` treats a page with absent nodes as empty, keeps following the
+cursor, and returns `CommentNotFound` only after the last page.
+
+`resolve_comment` in `src/resolve/flow.rs` owns the order of one resolution and
+takes the same `(api, reference, &ResolveOptions)` arguments in every build. It
+reaches GitHub only through the `ResolutionApi` port: it looks up the thread,
+posts an optional non-blank reply when the `unstable-rest-resolve` feature is
+enabled, then resolves the thread. `GitHubResolution` in
+`src/resolve/github.rs` is the port's adapter; `run_resolve` builds it, and
+with it the GraphQL client and its optional transcript writer. The adapter
+builds the REST client only when a reply is sent. When resolution fails after
+an acknowledged reply, `resolve_comment` returns
+`ResolveError::ReplyPostedResolutionUnconfirmed`, which carries no command-line
+wording; `src/commands.rs` words it, advising a check of the thread before
+retrying without `--message`. The order and the partial outcome are tested with
+a fake port in `src/resolve/flow/tests.rs`. Without the feature, supplying
+`--message` returns `VkError::ReplyUnavailable` with exit code 2 before any
+request.
+
 The REST reply boundary emits bounded metrics through the `metrics` crate. The
 `vk.resolve.rest_reply.requests.total` counter and
 `vk.resolve.rest_reply.duration.seconds` histogram use the fixed `outcome`,
@@ -609,17 +636,18 @@ A pull request runs each test once. The coverage step in `coverage.yml` runs
 the suite. The `unstable-rest-resolve` job lints the feature
 (`make lint-clippy`) and runs `make test-unstable-rest-resolve`, whose recipe
 runs only the tests that exist with the feature: the `resolve` integration
-test, which is compiled out without it, and the `resolve::rest` unit tests. It
-once ran `make test`, which repeated every default-feature test beside the
-coverage step. `--list` under each feature set shows the difference is exactly
-those tests, so a new feature-gated test outside `tests/resolve.rs` and
-`resolve::rest` must be added to the recipe.
-`tests/workflow_contracts/suite_once.rs` reads each pull-request step by the
-command it runs, through `suite_shell.rs`, which splits a command the way the
-shell does, and holds the split: no step runs the suite, the coverage step runs
-unconditionally, the feature job runs its target and lints the feature, and the
-target's recipe enables the feature and is not widened with `--all-targets`,
-`--all-features` or `--workspace`.
+test, which is compiled out without it, and the `resolve::flow` and
+`resolve::rest` unit tests. It once ran `make test`, which repeated every
+default-feature test beside the coverage step. `--list` under each feature set
+shows the difference is exactly those tests, apart from the few in
+`resolve::flow` that run under both, so a new feature-gated test outside
+`tests/resolve.rs`, `resolve::flow` and `resolve::rest` must be added to the
+recipe. `tests/workflow_contracts/suite_once.rs` reads each pull-request step
+by the command it runs, through `suite_shell.rs`, which splits a command the
+way the shell does, and holds the split: no step runs the suite, the coverage
+step runs unconditionally, the feature job runs its target and lints the
+feature, and the target's recipe enables the feature and is not widened with
+`--all-targets`, `--all-features` or `--workspace`.
 
 ### Reading the workflows
 

@@ -74,11 +74,12 @@ test: ## Run tests with warnings treated as errors
 
 # The tests that exist only with `unstable-rest-resolve`: the `resolve`
 # integration test, which is compiled out without the feature, and the unit
-# tests under `resolve::rest`. Every other test is feature-independent and is
-# run by the coverage step, so running `make test` here repeated them.
+# tests under `resolve::flow` and `resolve::rest`. Every other test is
+# feature-independent and is run by the coverage step, so running `make test`
+# here repeated them.
 test-unstable-rest-resolve: ## Run only the tests the unstable-rest-resolve feature adds
 	$(GATE_RUSTFLAGS) $(CARGO) test --features unstable-rest-resolve --test resolve $(BUILD_JOBS)
-	$(GATE_RUSTFLAGS) $(CARGO) test --features unstable-rest-resolve --bin $(APP) resolve::rest $(BUILD_JOBS)
+	$(GATE_RUSTFLAGS) $(CARGO) test --features unstable-rest-resolve --bin $(APP) $(BUILD_JOBS) -- resolve::flow resolve::rest
 
 typecheck: ## Check all targets and features
 	$(GATE_RUSTFLAGS) $(CARGO) check --all-targets --all-features $(BUILD_JOBS)

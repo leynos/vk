@@ -120,10 +120,7 @@ type SharedConfigError = Arc<ortho_config::OrthoError>;
 
 /// Error type for the `vk` binary.
 ///
-/// String payloads and external errors are boxed to keep the enum small. A
-/// `Cow<'static, str>` would avoid allocations for static strings but would
-/// enlarge the type and still allocate for dynamic values, so boxing is
-/// preferred.
+/// Box large payloads to keep the error small.
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum VkError {
@@ -142,6 +139,9 @@ pub enum VkError {
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,
+    /// This build cannot honour a requested reply.
+    #[error("resolve --message unavailable in this build. Use vk reply first")]
+    ReplyUnavailable,
     /// The repository is in detached HEAD state and has no branch to inspect.
     #[error("cannot auto-detect PR: repository is in detached HEAD state")]
     DetachedHead,
@@ -361,7 +361,7 @@ fn exit_on_failure(early_mode: cli_common::early_mode::EarlyMode, error: &VkErro
     }
     eprintln!("Error: {error}");
     let code = match error {
-        VkError::MissingAuth => 2,
+        VkError::MissingAuth | VkError::ReplyUnavailable => 2,
         VkError::CommentNotFound { .. } => 3,
         _ => 1,
     };
