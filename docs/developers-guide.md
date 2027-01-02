@@ -233,9 +233,10 @@ The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
 `src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
 `connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
 `run_resolve` in `src/commands/resolve.rs` builds the options for either path.
-The personal branch passes them to `GitHubResolution::connect`; the App branch
-passes them with no message to `AppResolution::new` around the App GraphQL
-client. Both branches call `resolve_comment(&api, reference, &options)` and
+The personal branch passes them to `GitHubResolution::connect`. The App branch
+constructs `AppResolution::new(&client)` around the App GraphQL client, passes
+the no-message options to `resolve_comment`, and so never reaches the REST
+reply path. Both branches call `resolve_comment(&api, reference, &options)` and
 share the `resolve_failure` wording in `src/commands/resolve.rs`. The
 transcript test helpers in `tests/support/transcript.rs` provide
 `isolated_vk_command`, which clears the child environment and confines
