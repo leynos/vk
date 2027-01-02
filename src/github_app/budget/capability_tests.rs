@@ -9,8 +9,8 @@ use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::StreamCapability;
-use crate::watch::budget::{FileBudget, LedgerStore, Reserves, StoreError};
-use crate::watch::clock::fake::FakeClock;
+use crate::github_app::budget::{FileBudget, LedgerStore, Reserves, StoreError};
+use crate::github_app::clock::fake::FakeClock;
 
 /// A state home that is removed when the test ends.
 #[fixture]

@@ -6,7 +6,7 @@ use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
 use super::stub_github::PolicyScript;
-use super::watch_support::field;
+use super::watch_assertions::field;
 use super::{HEAD, world};
 
 #[given("the base branch requires the check {context:string} by a ruleset")]

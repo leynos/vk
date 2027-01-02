@@ -3,9 +3,9 @@
 use serde_json::{Value, json};
 
 use super::{plan, pretty, run, single_document};
-use crate::watch::auth::fake::FakeProvider;
+use crate::github_app::auth::fake::FakeProvider;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::diagnostic::DiagnosticClass;
-use crate::watch::http::fake::FakeHttp;
 use crate::watch::plan::{OutputMode, WatchPlan};
 use crate::watch::snapshot::fixtures::HEAD;
 

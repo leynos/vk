@@ -19,6 +19,7 @@ listing.
 │   ├── branch_pr/
 │   ├── cli_common/
 │   ├── commands/
+│   ├── github_app/
 │   ├── printer/
 │   ├── ref_parser/
 │   ├── reply/
@@ -55,21 +56,24 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/agent_context.rs`: The `vk context` document, assembled from the
   `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
-- `src/api_origin.rs`: Trusted API origin validation shared by reply and watch.
+- `src/api_origin.rs`: Trusted API origin validation shared by reply and GitHub
+  App API adapters.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
   Git-reported paths.
+- `src/github_app/`: Shared GitHub App host configuration, key provider,
+  permission scopes, metered API adapters, and the request ledger.
 - `src/printer/`: Terminal output formatting and presentation logic.
 - `src/ref_parser/`: GitHub reference parsing and Git integration helpers.
 - `src/reply/` owns comment validation, composition, the reply use case,
   credential checks and the REST adapter. Executable scenarios live in
   `tests/features/reply.feature` and `tests/reply_bdd/`.
-- `src/resolve/`: Review-thread resolution through GraphQL and optional REST
-  paths.
+- `src/resolve/`: Review-thread resolution through a port served by personal and
+  App adapters, with optional REST replies.
 - `src/review_threads/`: Review-thread domain modelling and related behaviour.
-- `src/watch/`: The `vk watch` observer: GitHub App authentication, the
-  observation state machine, and its output documents.
+- `src/watch/`: The `vk watch` observer: the observation state machine,
+  stream adapter, and its output documents.
 - `tests/`: Integration, command-line, end-to-end, and regression tests.
 - `tests/e2e/`: End-to-end tests that exercise externally observable workflows.
 - `tests/features/`: Gherkin feature files bound by `rstest-bdd` step

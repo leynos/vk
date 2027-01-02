@@ -4,6 +4,9 @@ use super::*;
 use crate::test_utils::GitRepoFixture;
 use rstest::{fixture, rstest};
 
+#[path = "tests/segment_properties.rs"]
+mod segment_properties;
+
 /// rstest fixture for a repository on a feature branch.
 #[fixture]
 fn feature_branch_repo() -> GitRepoFixture {
@@ -72,6 +75,22 @@ fn parse_repo_str_git_suffix() {
     let repo = parse_repo_str("a/b.git").expect("parse repo");
     assert_eq!(repo.owner, "a");
     assert_eq!(repo.name, "b");
+}
+
+#[test]
+fn parse_repo_str_rejects_unsafe_segments() {
+    for input in [
+        "owner/repo?x",
+        "owner?x/repo",
+        "owner/repo#fragment",
+        "owner/..",
+        "owner/repo%3Fx",
+    ] {
+        assert!(
+            parse_repo_str(input).is_none(),
+            "unsafe repository text must not be parsed: {input:?}"
+        );
+    }
 }
 
 #[test]
@@ -249,6 +268,26 @@ fn bare_number_falls_back_to_origin_without_fetch_head(#[case] resource_type: Re
     assert_eq!(repo.owner, "leynos");
     assert_eq!(repo.name, "chutoro");
     assert_eq!(number, 17);
+}
+
+#[rstest]
+#[case::pull_request(ResourceType::PullRequest)]
+#[case::issue(ResourceType::Issues)]
+fn bare_number_rejects_invalid_explicit_repo_without_fallback(#[case] resource_type: ResourceType) {
+    let fixture = fork_and_upstream_fixture();
+
+    let error = parse_reference(
+        "3",
+        DefaultRepo::from(Some("owner/repo?x")),
+        resource_type,
+        Some(fixture.path()),
+    )
+    .expect_err("invalid explicit repo must not fall back to FETCH_HEAD or origin");
+
+    assert!(
+        matches!(error, VkError::InvalidRef),
+        "invalid explicit repo is an invalid reference: {error:?}"
+    );
 }
 
 #[rstest]

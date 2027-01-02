@@ -8,9 +8,12 @@
 use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 
+#[path = "support/watch/watch_assertions.rs"]
+mod watch_assertions;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
-use watch_support::{PR_URL, WatchSandbox, field};
+use watch_assertions::field;
+use watch_support::{PR_URL, WatchSandbox};
 
 #[path = "watch_cli/context.rs"]
 mod context;

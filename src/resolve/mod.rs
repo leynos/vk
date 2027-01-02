@@ -10,6 +10,7 @@ use std::path::Path;
 #[cfg(feature = "unstable-rest-resolve")]
 use std::time::Duration;
 
+mod app;
 mod flow;
 mod github;
 mod graphql;
@@ -22,6 +23,7 @@ mod rest_metrics;
 #[cfg(test)]
 mod span_suspension_tests;
 
+pub(crate) use app::AppResolution;
 #[cfg(feature = "unstable-rest-resolve")]
 pub(crate) use flow::ReplyOutcome;
 pub(crate) use flow::{ResolutionApi, ResolveError, resolve_comment};
@@ -40,16 +42,17 @@ pub struct CommentRef<'a> {
 
 /// Options controlling comment resolution.
 ///
-/// When `transcript` is provided, each GraphQL request and up to 500
+/// When `transcript` is provided, entry contents depend on the authentication
+/// mode. With personal authentication, each GraphQL request and up to 500
 /// characters of the response body (with `...` appended when truncated) is
-/// recorded to that file. A transport failure, including a response-body read
+/// recorded. With App authentication, each entry records only the operation
+/// name and HTTP status. A transport failure, including a response-body read
 /// failure after headers arrive, produces no entry for that attempt. If the
 /// transcript file cannot be opened, a warning is logged (visible when
 /// `RUST_LOG` enables warnings) and resolution continues without recording.
 #[derive(Debug)]
 pub struct ResolveOptions<'a> {
-    /// Optional path for recording GraphQL requests and responses as JSON
-    /// Lines.
+    /// Optional path for recording GraphQL transcript entries as JSON Lines.
     pub transcript: Option<&'a Path>,
     /// Reply text to post before resolving.
     #[cfg(feature = "unstable-rest-resolve")]

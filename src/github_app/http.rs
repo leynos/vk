@@ -1,8 +1,8 @@
-//! The HTTP port for watch traffic.
+//! The HTTP port for App-authenticated traffic.
 //!
-//! Watch needs response headers (rate-limit and retry information) and owns
+//! Commands need response headers (rate-limit and retry information) and own
 //! its own retries, so it cannot use the GraphQL client's header-free,
-//! retrying transport. [`HttpPort`] is the single seam every watch request
+//! retrying transport. [`HttpPort`] is the single seam every metered request
 //! crosses — authentication included — which gives request accounting one
 //! place to stand and lets tests substitute a scripted transport.
 //! [`StreamPort`] is the same seam for the one long-lived response, the
@@ -83,7 +83,7 @@ pub(crate) trait StreamPort {
 
 /// Production transport: a pooled Hyper client over rustls.
 pub(crate) struct HyperHttp {
-    /// Pooled client shared by every watch request.
+    /// Pooled client shared by every App request.
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
 }
 
@@ -154,7 +154,7 @@ impl Chunks for HyperChunks {
                 None => return Ok(None),
                 Some(Err(_)) => return Err(HttpError::Transport),
                 Some(Ok(frame)) => {
-                    // Trailers carry nothing a watch reads.
+                    // Trailers carry nothing an App command reads.
                     if let Ok(data) = frame.into_data() {
                         return Ok(Some(data));
                     }

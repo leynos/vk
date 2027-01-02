@@ -4,7 +4,8 @@ use insta::assert_snapshot;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::watch_support::{WatchRun, field};
+use super::watch_assertions::field;
+use super::watch_support::WatchRun;
 use super::{HEAD, Harness, harness};
 
 /// Parse stdout as JSON Lines.

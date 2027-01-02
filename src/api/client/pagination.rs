@@ -1,96 +1,19 @@
-//! Pagination helpers for the GraphQL client.
-
-use super::GraphQLClient;
-use super::metrics::record_page_limit;
-use crate::VkError;
-use crate::api::{CursorHistory, CursorVariables, page_limit_error, page_limit_exceeded};
-use serde::de::DeserializeOwned;
-
-/// Advance pagination only when the API returned a new cursor.
-fn next_cursor(
-    cursor_history: &mut CursorHistory,
-    page_info: &crate::PageInfo,
-) -> Result<Option<String>, VkError> {
-    let Some(next) = page_info.next_cursor()? else {
-        return Ok(None);
-    };
-    cursor_history.record_next(next)?;
-    Ok(Some(next.to_string()))
-}
-
-impl GraphQLClient {
-    /// Fetch and concatenate all pages of a codegen'd operation, decoding each
-    /// page into `T` rather than the generated `ResponseData`.
-    ///
-    /// This is the paginated counterpart to
-    /// [`run_operation_as`](Self::run_operation_as): the query is built from `Q`
-    /// (so the selection is schema-checked at compile time) and the cursor is
-    /// advanced through the [`CursorVariables`] impl, while each page body is
-    /// deserialized into the hand-written domain struct `T`. It is used by the
-    /// paginated operations whose generated `ResponseData` would be stricter
-    /// than the documented behaviour the tests and fixtures depend on (the
-    /// review-thread listing, per-thread comment paging, and the reviews
-    /// listing).
-    ///
-    /// Pagination rejects any repeated cursor and stops after 1000 pages if
-    /// the API misbehaves. Any items fetched before an error are discarded.
-    ///
-    /// # Errors
-    ///
-    /// Propagates any [`VkError`] returned by the underlying request or the
-    /// `map` closure, and returns [`VkError::BadResponse`] if a cursor repeats
-    /// or the page cap is exceeded.
-    pub(crate) async fn paginate_operation_as<Q, T, Item, Mapper>(
-        &self,
-        variables: Q::Variables,
-        start_cursor: Option<String>,
-        mut map: Mapper,
-    ) -> Result<Vec<Item>, VkError>
-    where
-        Q: graphql_client::GraphQLQuery,
-        Q::Variables: CursorVariables + Clone,
-        T: DeserializeOwned,
-        Mapper: FnMut(T) -> Result<(Vec<Item>, crate::PageInfo), VkError>,
-    {
-        let mut items = Vec::new();
-        let mut cursor = start_cursor;
-        let mut cursor_history = CursorHistory::new(cursor.as_deref());
-        let mut pages_seen = 0usize;
-        loop {
-            pages_seen += 1;
-            if page_limit_exceeded(pages_seen) {
-                record_page_limit();
-                return Err(page_limit_error());
-            }
-            let mut vars = variables.clone();
-            let request_cursor = cursor.take();
-            vars.set_cursor(request_cursor.clone());
-            let data = self.run_operation_as::<Q, T>(vars).await?;
-            let (mut page, info) = map(data)?;
-            items.append(&mut page);
-            let Some(next) = next_cursor(&mut cursor_history, &info)? else {
-                break;
-            };
-            cursor = Some(next);
-        }
-        Ok(items)
-    }
-}
+//! Tests for typed cursor pagination helpers.
 
 #[cfg(test)]
 mod tests {
     //! Tests typed cursor traversal against a scripted GraphQL server.
     //!
-    //! They exercise [`GraphQLClient::paginate_operation_as`],
-    //! [`CursorVariables`], cursor advancement, and pagination error handling.
+    //! They exercise [`paginate_operation_as`], [`CursorVariables`], cursor
+    //! advancement, and pagination error handling.
 
-    use super::*;
-    use crate::api::CursorVariables;
+    use crate::VkError;
+    use crate::api::{CursorVariables, GraphQLClient, paginate_operation_as};
     use crate::test_utils::start_server;
     use graphql_client::GraphQLQuery;
 
     /// Minimal paginated operation used to exercise [`CursorVariables`] and
-    /// [`GraphQLClient::paginate_operation_as`] against the scripted stub server.
+    /// [`paginate_operation_as`] against the scripted stub server.
     #[derive(GraphQLQuery)]
     #[graphql(
         schema_path = "graphql/schema.docs.graphql",
@@ -155,14 +78,19 @@ mod tests {
         page_bodies: Vec<String>,
     ) -> (Result<Vec<String>, VkError>, usize) {
         let server = start_server(page_bodies);
-        let result = server
-            .client
-            .paginate_operation_as::<PageTestQuery, page_test_query::ResponseData, String, _>(
-                page_test_query::Variables { cursor: None },
-                None,
-                map_page,
-            )
-            .await;
+        let result = paginate_operation_as::<
+            GraphQLClient,
+            PageTestQuery,
+            page_test_query::ResponseData,
+            String,
+            _,
+        >(
+            &server.client,
+            page_test_query::Variables { cursor: None },
+            None,
+            map_page,
+        )
+        .await;
         let hits = server.hits.load(std::sync::atomic::Ordering::SeqCst);
         server.join.abort();
         let _ = server.join.await;
@@ -200,8 +128,9 @@ mod tests {
     #[tokio::test]
     async fn paginate_operation_sends_cursor_in_request_variables(#[case] prior: Option<&str>) {
         let (client, captured, join) = super::super::tests::mock_server_with_capture();
-        let _ = client
-            .paginate_operation_as::<PageTestQuery, serde_json::Value, String, _>(
+        let _ =
+            paginate_operation_as::<GraphQLClient, PageTestQuery, serde_json::Value, String, _>(
+                &client,
                 page_test_query::Variables {
                     cursor: prior.map(ToOwned::to_owned),
                 },
@@ -230,14 +159,19 @@ mod tests {
         })
         .to_string();
         let server = start_server(vec![page_body("a", true, Some("c1")), error_body]);
-        let result = server
-            .client
-            .paginate_operation_as::<PageTestQuery, page_test_query::ResponseData, String, _>(
-                page_test_query::Variables { cursor: None },
-                None,
-                map_page,
-            )
-            .await;
+        let result = paginate_operation_as::<
+            GraphQLClient,
+            PageTestQuery,
+            page_test_query::ResponseData,
+            String,
+            _,
+        >(
+            &server.client,
+            page_test_query::Variables { cursor: None },
+            None,
+            map_page,
+        )
+        .await;
         assert!(
             matches!(result, Err(VkError::ApiErrors(_))),
             "expected the second page's GraphQL error to abort the traversal, got {result:?}"
@@ -253,14 +187,19 @@ mod tests {
             .collect();
         let server = start_server(pages);
 
-        let result = server
-            .client
-            .paginate_operation_as::<PageTestQuery, page_test_query::ResponseData, String, _>(
-                page_test_query::Variables { cursor: None },
-                None,
-                map_page,
-            )
-            .await;
+        let result = paginate_operation_as::<
+            GraphQLClient,
+            PageTestQuery,
+            page_test_query::ResponseData,
+            String,
+            _,
+        >(
+            &server.client,
+            page_test_query::Variables { cursor: None },
+            None,
+            map_page,
+        )
+        .await;
 
         assert!(
             matches!(result, Err(VkError::BadResponse(message)) if message.contains("max pages"))

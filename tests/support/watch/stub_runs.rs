@@ -6,36 +6,21 @@
 
 use std::collections::VecDeque;
 
-use serde_json::{Value, json};
-
-/// One job to report: name, status, and conclusion, in REST vocabulary.
-pub type Job<'a> = (&'a str, &'a str, Option<&'a str>);
-
-/// What a run looks like at one moment.
-pub struct RunState<'a> {
-    /// Commit the run was started for.
-    pub head: &'a str,
-    /// Attempt the run is on.
-    pub attempt: u64,
-    /// Lifecycle status, such as `in_progress` or `completed`.
-    pub status: &'a str,
-    /// Conclusion, once completed.
-    pub conclusion: Option<&'a str>,
-}
+use serde_json::json;
 
 /// The two replies that make up one read of a run.
-struct RunRead {
+pub(crate) struct RunRead {
     /// Body of the run reply.
-    run: String,
+    pub(crate) run: String,
     /// Body of the jobs reply.
-    jobs: String,
+    pub(crate) jobs: String,
 }
 
 /// Scripted reads of one workflow run; the last one repeats.
 #[derive(Default)]
-pub(super) struct RunScript {
+pub(crate) struct RunScript {
     /// Reads not yet started.
-    reads: VecDeque<RunRead>,
+    pub(crate) reads: VecDeque<RunRead>,
     /// Jobs belonging to the run reply given most recently.
     current_jobs: Option<String>,
 }
@@ -46,34 +31,6 @@ pub(super) fn is_run_path(path: &str) -> bool {
 }
 
 impl RunScript {
-    /// Queue one read of a run in `state` with the given `jobs`.
-    pub(super) fn push(&mut self, state: &RunState<'_>, jobs: &[Job<'_>]) {
-        let run = json!({
-            "id": 42,
-            "name": "CI",
-            "run_attempt": state.attempt,
-            "status": state.status,
-            "conclusion": state.conclusion,
-            "head_sha": state.head,
-            "html_url": "https://github.com/leynos/example/actions/runs/42"
-        });
-        let jobs: Vec<Value> = jobs
-            .iter()
-            .map(|(name, status, conclusion)| {
-                json!({
-                    "name": name,
-                    "status": status,
-                    "conclusion": conclusion,
-                    "html_url": format!("https://ci.example/job/{name}")
-                })
-            })
-            .collect();
-        self.reads.push_back(RunRead {
-            run: run.to_string(),
-            jobs: json!({ "total_count": jobs.len(), "jobs": jobs }).to_string(),
-        });
-    }
-
     /// Answer a request for the run or for its jobs.
     pub(super) fn answer(&mut self, path: &str) -> (u16, String) {
         let body = if path.contains("/jobs") {

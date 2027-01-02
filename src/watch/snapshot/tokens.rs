@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use chrono::Duration as ChronoDuration;
 
-use crate::watch::api::Secret;
-use crate::watch::auth::{AuthError, InstallationCredential, TokenProvider, TokenScope};
-use crate::watch::clock::Clock;
+use crate::github_app::api::Secret;
+use crate::github_app::auth::{AuthError, InstallationCredential, TokenProvider, TokenScope};
+use crate::github_app::clock::Clock;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::telemetry;
 
@@ -124,7 +124,7 @@ fn fetch_failure(error: &AuthError) -> FetchFailure {
         | AuthError::KeyTooPermissive { .. }
         | AuthError::KeyInvalid { .. }
         | AuthError::Signing => FetchFailure::Signing,
-        AuthError::Protocol => FetchFailure::Protocol,
+        AuthError::Protocol | AuthError::InvalidRepository { .. } => FetchFailure::Protocol,
         AuthError::AppRejected
         | AuthError::NotInstalled { .. }
         | AuthError::PermissionsUnavailable { .. } => FetchFailure::AccessDenied,
@@ -143,7 +143,7 @@ const fn renewal_outcome(error: Option<&AuthError>) -> &'static str {
             | AuthError::KeyInvalid { .. }
             | AuthError::Signing,
         ) => "signing",
-        Some(AuthError::Protocol) => "protocol",
+        Some(AuthError::Protocol | AuthError::InvalidRepository { .. }) => "protocol",
         Some(
             AuthError::AppRejected
             | AuthError::NotInstalled { .. }
@@ -159,11 +159,11 @@ mod tests {
     use rstest::rstest;
 
     use super::Tokens;
-    use crate::watch::api::Secret;
-    use crate::watch::auth::fake::{FakeProvider, credential};
-    use crate::watch::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenScope};
-    use crate::watch::budget::DeferralReason;
-    use crate::watch::clock::fake::FakeClock;
+    use crate::github_app::api::Secret;
+    use crate::github_app::auth::fake::{FakeProvider, credential};
+    use crate::github_app::auth::{AuthError, PULL_REQUEST_PERMISSIONS, TokenScope};
+    use crate::github_app::budget::DeferralReason;
+    use crate::github_app::clock::fake::FakeClock;
     use crate::watch::reducer::FetchFailure;
     use crate::watch::telemetry::recorded;
 

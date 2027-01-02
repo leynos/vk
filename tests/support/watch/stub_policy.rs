@@ -10,13 +10,15 @@ const NOT_ACCESSIBLE: &str = "Resource not accessible by integration";
 #[derive(Default)]
 pub struct PolicyScript {
     /// Checks a ruleset requires.
-    ruleset: Vec<String>,
+    pub(crate) ruleset: Vec<String>,
     /// Checks classic branch protection requires.
-    protection: Vec<String>,
+    pub(crate) protection: Vec<String>,
     /// Whether the installation lacks the Administration permission.
-    is_administration_withheld: bool,
+    pub(crate) is_administration_withheld: bool,
+    /// Repository permission names the installation refuses to grant.
+    pub(crate) withheld_permissions: Vec<String>,
     /// Whether the protection endpoint hides its answer from any token.
-    is_protection_refused: bool,
+    pub(crate) is_protection_refused: bool,
 }
 
 /// Which part of a branch's policy a read asks for.
@@ -42,16 +44,6 @@ impl PolicyRead {
 }
 
 impl PolicyScript {
-    /// Require `context` through a ruleset.
-    pub fn require_by_ruleset(&mut self, context: &str) {
-        self.ruleset.push(context.to_owned());
-    }
-
-    /// Require `context` through classic branch protection.
-    pub fn require_by_protection(&mut self, context: &str) {
-        self.protection.push(context.to_owned());
-    }
-
     /// Whether either part of the policy requires `context`.
     pub fn requires(&self, context: &str) -> bool {
         self.ruleset
@@ -60,23 +52,22 @@ impl PolicyScript {
             .any(|required| required == context)
     }
 
-    /// Install the App without the Administration permission.
-    pub const fn withhold_administration(&mut self) {
-        self.is_administration_withheld = true;
-    }
-
-    /// Hide classic protection behind a `404`, whatever the token holds.
-    pub const fn refuse_protection(&mut self) {
-        self.is_protection_refused = true;
-    }
-
     /// Whether a token with the permissions in `body` can be issued.
     pub fn grants(&self, body: &str) -> bool {
-        let asks_for_administration = serde_json::from_str::<Value>(body)
+        let Some(permissions) = serde_json::from_str::<Value>(body)
             .ok()
-            .and_then(|request| request.pointer("/permissions/administration").cloned())
-            .is_some();
-        !(self.is_administration_withheld && asks_for_administration)
+            .and_then(|request| request.pointer("/permissions").cloned())
+            .and_then(|permissions| permissions.as_object().cloned())
+        else {
+            return false;
+        };
+        let asks_for_administration = permissions.contains_key("administration");
+        let asks_for_withheld = permissions
+            .keys()
+            .any(|name| self.withheld_permissions.contains(name));
+        let is_refused =
+            asks_for_withheld || (self.is_administration_withheld && asks_for_administration);
+        !is_refused
     }
 
     /// Answer a read of `part` of the policy.

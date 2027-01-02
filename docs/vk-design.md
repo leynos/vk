@@ -73,22 +73,26 @@ identity and explicit token-pool selection.
   validation exposed the latent bug. An accepted limitation follows: a comment
   beyond the first 100 comments of a single thread is not found. Pagination
   detects repeated or non-advancing cursors and aborts with an error rather
-  than looping indefinitely. This subcommand requires `GITHUB_TOKEN` with
-  sufficient scopes. A REST reply needs only `Pull requests` repository
-  permission set to write on a fine-grained token. Separately, resolving the
-  GraphQL thread requires an actor GitHub permits to resolve that thread
-  (`viewerCanResolve`); a classic token needs the appropriate repository scope.
-  If no token is supplied, the command aborts rather than performing anonymous
-  calls. Resolution steps emit debug spans via `tracing` to aid diagnostics;
-  the binary initializes `tracing_subscriber::fmt()` with an environment
-  filter, so running with `RUST_LOG=vk=debug` (or a more specific filter)
-  surfaces the spans on stderr. The resolver constructs its GraphQL client
+  than looping indefinitely. On a host with `watch-host.toml` it authenticates
+  as the GitHub App unless an explicit non-empty `--github-token` selects the
+  personal path; under the App, `--message` is refused before any request (ADR
+  0012). Otherwise it requires `GITHUB_TOKEN` with sufficient scopes. A REST
+  reply needs only `Pull requests` repository permission set to write on a
+  fine-grained token. Separately, resolving the GraphQL thread requires an
+  actor GitHub permits to resolve that thread (`viewerCanResolve`); a classic
+  token needs the appropriate repository scope. If no credential is supplied,
+  the command aborts rather than performing anonymous calls. Resolution steps
+  emit debug spans via `tracing` to aid diagnostics; the binary initializes
+  `tracing_subscriber::fmt()` with an environment filter, so running with
+  `RUST_LOG=vk=debug` (or a more specific filter) surfaces the spans on stderr.
+  With personal authentication, the resolver constructs its GraphQL client
   through the shared builder before any REST reply, so `--transcript` records
   its thread lookup and resolve mutation; the REST reply itself is not
-  recorded. Each transcript entry contains the request payload and up to 500
-  characters of the response body, with a trailing `...` appended when
+  recorded. Each personal transcript entry contains the request payload and up
+  to 500 characters of the response body, with a trailing `...` appended when
   truncated; a transport failure, including a response-body read failure after
-  headers arrive, produces no entry for that attempt. A transcript that cannot
+  headers arrive, produces no entry for that attempt. App-authenticated entries
+  contain only the GraphQL operation and HTTP status. A transcript that cannot
   be opened emits a `WARN` event, visible when `RUST_LOG` enables warnings, and
   resolution continues without recording. If a reply was acknowledged but
   resolution fails, the error reports the posted reply and advises checking the
@@ -163,11 +167,18 @@ preserve legacy fixture compatibility.
 
 ### Watching CI and describing commands
 
-`vk watch` is a separate observer with its own authentication, state machine,
-and output contract; [VK watch design](vk-watch-design.md) describes it and
+`vk watch` is a separate observer with its own state machine and output
+contract; [VK watch design](vk-watch-design.md) describes it and
 [ADR 003](adrs/adr-0003-watch-app-authentication.md) records why it
-authenticates as a GitHub App. It shares the configuration loader and the
-argument module with the other commands and nothing else. `vk context` writes a
+authenticates as a GitHub App. `vk pr`, `vk issue`, and `vk resolve` share the
+App sign-in, `watch-host.toml` loader, and request ledger under
+[src/github_app/](../src/github_app/). [ADR 0012][shared-app-authentication]
+records that boundary and the per-command permissions. The App GraphQL adapter
+keeps response text out of diagnostics and transcripts, retries transient read
+failures within a fixed bound, classifies rate-limited 403 replies as rate
+limits, and sends mutations once with an uncertain outcome reported when the
+response is lost, ambiguous, or lacks the expected payload. Commands without
+App configuration keep the personal-token path. `vk context` writes a
 machine-readable description of every command, assembled in
 [src/agent_context.rs](../src/agent_context.rs) from the parser's own grammar.
 
@@ -407,7 +418,8 @@ order, when they have to map a bare PR or issue number to a GitHub repository:
 
 1. **`--repo` flag or `VK_REPO`** — the configured default, parsed via
    `parse_repo_str`. Highest precedence because the user has stated it
-   explicitly.
+   explicitly. A value that fails validation is an error; it never falls
+   through to the Git-derived sources.
 2. **`.git/FETCH_HEAD`** — populated by `git fetch`. In fork workflows it
    continues to point at the upstream repository where pull requests live, so
    it must beat `origin`.
@@ -474,3 +486,5 @@ selected file because v0.12.0 marks every non-empty selector as a required
 discovery candidate; parse and selection failures are propagated as
 `VkError::Config` so the user sees a `configuration error: …` message instead
 of a silent fallback.
+
+[shared-app-authentication]: adrs/adr-0012-shared-app-authentication-for-commands.md

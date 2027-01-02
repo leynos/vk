@@ -8,7 +8,8 @@ use std::cell::RefCell;
 use rstest_bdd_macros::{given, scenario, then};
 
 use super::state::World;
-use super::stub_github::{RunState, StubGitHub};
+use super::stub_github::StubGitHub;
+use super::stub_github_runs::RunState;
 use super::{HEAD, world};
 
 /// The run on `attempt` in the given status and conclusion.

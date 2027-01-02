@@ -15,14 +15,14 @@ use super::Listener;
 
 #[path = "listener_tests/endings.rs"]
 mod endings;
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::fake::{FakeProvider, credential};
-use crate::watch::auth::{PULL_REQUEST_PERMISSIONS, TokenScope};
-use crate::watch::budget::Budget;
-use crate::watch::budget::fake::{FakeCapability, OpenBudget};
-use crate::watch::clock::Clock as _;
-use crate::watch::clock::fake::FakeClock;
-use crate::watch::http::fake::{FakeBody, FakeHttp};
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts};
+use crate::github_app::auth::fake::{FakeProvider, credential};
+use crate::github_app::auth::{PULL_REQUEST_PERMISSIONS, TokenScope};
+use crate::github_app::budget::Budget;
+use crate::github_app::budget::fake::{FakeCapability, OpenBudget};
+use crate::github_app::clock::Clock as _;
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::http::fake::{FakeBody, FakeHttp};
 use crate::watch::reducer::{StreamLoss, StreamSignal};
 use crate::watch::snapshot::Tokens;
 use crate::watch::stream::beside;

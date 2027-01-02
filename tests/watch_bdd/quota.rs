@@ -14,7 +14,8 @@ use cap_std::fs::Dir;
 use rstest_bdd_macros::{given, scenario, then, when};
 
 use super::state::World;
-use super::watch_support::{WatchRun, field};
+use super::watch_assertions::field;
+use super::watch_support::WatchRun;
 use super::{PR_URL, world};
 
 #[given("GitHub has {points:u32} points of its GraphQL allowance left")]

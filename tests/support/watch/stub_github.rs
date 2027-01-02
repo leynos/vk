@@ -7,6 +7,7 @@
 //! tests can assert which credentials were presented, and it refuses reads
 //! that do not carry the installation token it issued.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,23 +17,20 @@ use std::thread::JoinHandle;
 use serde_json::json;
 
 #[path = "stub_checks.rs"]
-mod checks;
+pub(super) mod checks;
 #[path = "stub_config.rs"]
 mod config;
 #[path = "stub_events.rs"]
-mod events;
+pub(super) mod events;
 #[path = "stub_policy.rs"]
-mod policy;
+pub(super) mod policy;
 #[path = "stub_quota.rs"]
-mod quota;
+pub(super) mod quota;
 #[path = "stub_request.rs"]
 mod request;
 #[path = "stub_runs.rs"]
-mod runs;
-pub use checks::Check;
-pub use events::StreamStep;
+pub(super) mod runs;
 pub use policy::PolicyScript;
-pub use runs::{Job, RunState};
 
 /// Installation token the stub issues.
 pub const STUB_TOKEN: &str = "ghs_stubInstallationToken";
@@ -56,19 +54,21 @@ pub struct Recorded {
 
 /// What the stub will answer and what it has seen.
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// Status for the installation lookup; 200 when unset.
-    installation_status: Option<u16>,
+    pub(super) installation_status: Option<u16>,
+    /// Command GraphQL responses to return in order.
+    pub(super) command_pages: VecDeque<String>,
     /// GraphQL pages to return in order; the last one repeats.
-    pages: checks::Pages,
+    pub(super) pages: checks::Pages,
     /// Scripted reads of a workflow run.
-    runs: runs::RunScript,
+    pub(super) runs: runs::RunScript,
     /// Scripted rate-limit behaviour.
-    quota: quota::Quota,
+    pub(super) quota: quota::Quota,
     /// Scripted event subscriptions and streams.
-    events: events::EventScript,
+    pub(super) events: events::EventScript,
     /// Policy of the base branch.
-    policy: policy::PolicyScript,
+    pub(super) policy: policy::PolicyScript,
     /// Requests received.
     requests: Vec<Recorded>,
 }
@@ -78,7 +78,7 @@ pub struct StubGitHub {
     /// Address the stub listens on.
     address: SocketAddr,
     /// Shared script and record.
-    state: Arc<Mutex<State>>,
+    pub(super) state: Arc<Mutex<State>>,
     /// Tells the accept loop to stop.
     is_stopping: Arc<AtomicBool>,
     /// Accept loop.
@@ -86,7 +86,7 @@ pub struct StubGitHub {
 }
 
 /// Lock the shared state, tolerating a panicked holder.
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+pub(super) fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -139,63 +139,13 @@ impl StubGitHub {
         lock(&self.state).installation_status = Some(status);
     }
 
-    /// Queue one complete page of checks for a pull request at `head`.
-    pub fn enqueue_checks(&self, head: &str, checks: &[Check<'_>]) {
-        self.enqueue_page(head, checks, None);
-    }
-
-    /// Queue one page of checks, with a cursor when more pages follow. A
-    /// check is marked required when the policy scripted so far requires it,
-    /// so script the policy first.
-    pub fn enqueue_page(&self, head: &str, checks: &[Check<'_>], next_cursor: Option<&str>) {
-        let mut state = lock(&self.state);
-        let body = checks::page(head, checks, next_cursor, &|name| {
-            state.policy.requires(name)
-        });
-        state.pages.push(body, next_cursor);
-    }
-
-    /// Queue one read of the workflow run in `state` with the given `jobs`.
-    pub fn enqueue_run(&self, state: &RunState<'_>, jobs: &[Job<'_>]) {
-        lock(&self.state).runs.push(state, jobs);
-    }
-
     /// Meter GraphQL requests against an allowance of `points`, which each
     /// reply counts down and reports.
     pub fn grant_graphql(&self, points: u32) {
         lock(&self.state).quota.grant_graphql(points);
     }
 
-    /// Refuse the next GraphQL request, asking for a wait of `seconds`.
-    pub fn limit_next_graphql(&self, seconds: u32) {
-        lock(&self.state).quota.limit_next_graphql(seconds);
-    }
-
-    /// Leave GraphQL requests unanswered, as requests in flight, for as
-    /// long as the stub runs. Other requests are answered as usual.
-    pub fn hold_graphql(&self) {
-        lock(&self.state).quota.hold_graphql();
-    }
-
-    /// GraphQL requests received and not yet answered.
-    #[must_use]
-    pub fn graphql_in_flight(&self) -> usize {
-        lock(&self.state).quota.in_flight()
-    }
-
-    /// Enrol the account in the Event Streams preview. The first stream
-    /// attached follows `steps`; every stream then idles on heartbeats.
-    pub fn stream_events(&self, steps: &[StreamStep]) {
-        lock(&self.state).events.enable(steps);
-    }
-
-    /// Enrol the account, but answer the stream request with plain JSON.
-    pub fn answer_streams_with_json(&self) {
-        lock(&self.state).events.enable_without_streams();
-    }
-
-    /// Change the policy of the base branch, which requires nothing until
-    /// a test says otherwise.
+    /// Change the policy of the base branch, which requires nothing by default.
     pub fn with_policy(&self, change: impl FnOnce(&mut PolicyScript)) {
         change(&mut lock(&self.state).policy);
     }
@@ -377,6 +327,9 @@ fn answer_graphql(request: &Recorded, state: &mut State) -> (u16, String) {
         return refusal;
     }
     state.quota.meter_graphql();
+    if let Some(body) = state.command_pages.pop_front() {
+        return (200, body);
+    }
     // The last page repeats, so a test scripts only the states it cares about.
     state.pages.answer(&request.body)
 }

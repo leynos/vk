@@ -6,11 +6,11 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::{JOBS_PER_PAGE, RunSnapshots};
-use crate::watch::api::{ApiClient, ApiOrigin, RequestCounts};
-use crate::watch::auth::fake::{FakeProvider, credential};
-use crate::watch::budget::fake::OpenBudget;
-use crate::watch::clock::fake::FakeClock;
-use crate::watch::http::fake::FakeHttp;
+use crate::github_app::api::{ApiClient, ApiOrigin, RequestCounts};
+use crate::github_app::auth::fake::{FakeProvider, credential};
+use crate::github_app::budget::fake::OpenBudget;
+use crate::github_app::clock::fake::FakeClock;
+use crate::github_app::http::fake::FakeHttp;
 use crate::watch::reducer::FetchFailure;
 use crate::watch::snapshot::{
     CheckKind, CheckState, Completeness, IncompleteReason, MAX_RECORDS, Snapshot, SnapshotSource,

@@ -4,8 +4,10 @@ use insta::assert_snapshot;
 use rstest::{fixture, rstest};
 use serde_json::{Value, json};
 
-use super::stub_github::{RunState, STUB_TOKEN, StubGitHub};
-use super::watch_support::{WatchRun, WatchSandbox, field};
+use super::stub_github::{STUB_TOKEN, StubGitHub};
+use super::stub_github_runs::RunState;
+use super::watch_assertions::field;
+use super::watch_support::{WatchRun, WatchSandbox};
 use super::{HEAD, Harness, without_timestamp};
 
 /// The workflow run these tests watch.

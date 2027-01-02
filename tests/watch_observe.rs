@@ -12,10 +12,19 @@ use serde_json::{Value, json};
 
 #[path = "support/watch/stub_github.rs"]
 mod stub_github;
+#[path = "support/watch/stub_github_runs.rs"]
+mod stub_github_runs;
+#[path = "support/watch/stub_github_watch.rs"]
+mod stub_github_watch;
+#[path = "support/watch/stub_github_watch_controls.rs"]
+mod stub_github_watch_controls;
+#[path = "support/watch/watch_assertions.rs"]
+mod watch_assertions;
 #[path = "support/watch/mod.rs"]
 mod watch_support;
 use stub_github::{STUB_TOKEN, StubGitHub};
-use watch_support::{PR_URL, WatchRun, WatchSandbox, field};
+use watch_assertions::field;
+use watch_support::{PR_URL, WatchRun, WatchSandbox};
 
 #[path = "watch_observe/events.rs"]
 mod events;

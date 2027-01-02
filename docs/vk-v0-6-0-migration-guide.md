@@ -50,23 +50,53 @@ Windows drive-relative selector such as `C:selected.toml`, or a selector that
 still has no absolute drive after anchoring, is rejected instead of resolving
 against process state.
 
-## New commands leave existing configuration alone
+## GitHub App identity for existing commands
 
 `vk watch` waits for a pull request's or workflow run's checks as a GitHub App
 installation, and never reads the personal token; see
 [Watch CI for a pull request](users-guide.md#watch-ci-for-a-pull-request).
 `vk context --json` describes the commands to an agent; see
 [Describe the commands to an agent](users-guide.md#describe-the-commands-to-an-agent).
-Existing configuration needs no change beyond those described above, but
-`vk watch` needs new setup: a GitHub App, its host configuration, and the App's
-private key; see [Set up the GitHub App](users-guide.md#set-up-the-github-app).
+On a host with `watch-host.toml`, `vk pr`, `vk issue`, and `vk resolve` now
+use the same GitHub App identity instead of a configured personal token. An
+explicit non-empty `--github-token` selects the personal token for one
+invocation and bypasses host-file loading. With no `VK_WATCH_HOST_CONFIG`
+override, hosts without the default file keep their previous identity
+selection. See
+[Authenticate with GitHub](users-guide.md#authenticate-with-github).
+
+### Upgrade an existing GitHub App host
+
+Before upgrading a host with `watch-host.toml`, approve the App's additional
+`pull_requests: read`, `issues: read`, and `contents: write` grants and approve
+them for its repository installation. `vk issue` and `vk resolve` report a
+withheld grant instead of falling back to a personal token. A holder of the App
+private key can mint a token with the contents write grant, so retain the host
+file and key permissions described under
+[Set up the GitHub App](users-guide.md#set-up-the-github-app) and review the
+[per-command grants](users-guide.md#github-app-permissions).
+
+On that host, `vk resolve --message` is refused under the App even when its
+value is empty or whitespace-only. Omit `--message` to resolve without posting
+a reply. To post a reply with a personal token on that host, build with
+`unstable-rest-resolve` enabled and supply a message together with a non-empty
+`--github-token`. A host without an App configuration keeps the previous
+personal-token behaviour with its configured or environment token. See
+[Resolve a review thread](users-guide.md#resolve-a-review-thread).
+
+Without a non-empty `--github-token` override, a missing file selected by
+`VK_WATCH_HOST_CONFIG` makes `vk pr`, `vk issue`, and `vk resolve` report a
+GitHub App configuration error. They do not fall back to a personal token. An
+explicit non-empty CLI token selects personal authentication before host-file
+loading. Unset the variable to use normal host-file discovery, or point it at
+an existing trusted file. See
+[Set up the GitHub App](users-guide.md#set-up-the-github-app).
 
 ### New experimental reply command
 
 The new, opt-in `vk reply` posts one public reply using a dedicated credential.
-Existing commands keep their behaviour and need no configuration change. Only
-callers using this experimental command need `[reply].github_token_file` in the
-default host configuration. Project preferences under `[cmds.reply]` are
+Only callers using this experimental command need `[reply].github_token_file`
+in the default host configuration. Project preferences under `[cmds.reply]` are
 optional. See
 [Reply to a comment](users-guide.md#reply-to-a-comment-experimental).
 
@@ -74,10 +104,11 @@ optional. See
 
 `vk resolve` now records each completed GraphQL exchange when the global
 `--transcript PATH` option or `VK_TRANSCRIPT` is set. Previously the option and
-environment variable had no effect on `vk resolve`. Each entry contains the
-request payload and up to 500 characters of the response body, with a trailing
-`...` appended when truncated; see
-[Resolve a review thread](users-guide.md#resolve-a-review-thread).
+environment variable had no effect on `vk resolve`. With personal
+authentication, each entry contains the request payload and up to 500
+characters of the response body, with a trailing `...` appended when truncated.
+App-authenticated entries contain only the GraphQL operation and HTTP status.
+See [Resolve a review thread](users-guide.md#resolve-a-review-thread).
 
 If the transcript cannot be opened, `vk` emits a `WARN` event and continues
 without recording. The default log filter shows errors only; set

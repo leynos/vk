@@ -28,43 +28,29 @@ const EVENT: &[u8] = b"event: com.github.pull_request.check_suite.status.changed
 /// Pause between looks at the script.
 const TICK: Duration = Duration::from_millis(5);
 
-/// One thing a scripted stream does, once the stub has received at least
-/// the given number of checks reads.
+/// A stream action scheduled after a number of checks reads.
 #[derive(Debug, Clone, Copy)]
-pub enum StreamStep {
-    /// Send an event.
-    EventAfterReads(usize),
-    /// Hang up.
-    CloseAfterReads(usize),
+pub(crate) struct ScheduledStep {
+    /// Number of checks reads required before the action runs.
+    pub(crate) after_reads: usize,
+    /// Whether the stream closes instead of sending an event.
+    pub(crate) should_close: bool,
 }
 
 /// Scripted subscriptions and streams.
 #[derive(Default)]
 pub struct EventScript {
     /// Whether the account is enrolled in the preview.
-    is_enabled: bool,
+    pub(crate) is_enabled: bool,
     /// Whether a request for the stream is answered with a JSON document.
-    is_stream_json: bool,
+    pub(crate) is_stream_json: bool,
     /// What the next stream attached does before it idles.
-    steps: VecDeque<StreamStep>,
+    pub(crate) steps: VecDeque<ScheduledStep>,
     /// Streams being served.
     workers: Vec<JoinHandle<()>>,
 }
 
 impl EventScript {
-    /// Enrol the account and script the first stream attached.
-    pub fn enable(&mut self, steps: &[StreamStep]) {
-        self.is_enabled = true;
-        self.steps = steps.iter().copied().collect();
-    }
-
-    /// Enrol the account, but answer a request for the stream with a JSON
-    /// document, as a server that does not speak the protocol would.
-    pub const fn enable_without_streams(&mut self) {
-        self.is_enabled = true;
-        self.is_stream_json = true;
-    }
-
     /// Take the threads serving streams, to wait for them to finish.
     pub fn take_workers(&mut self) -> Vec<JoinHandle<()>> {
         std::mem::take(&mut self.workers)
@@ -143,10 +129,8 @@ fn checks_reads(state: &Mutex<State>) -> usize {
 }
 
 /// Take the step at the front of `steps` if `reads` makes it due.
-fn take_due(steps: &mut VecDeque<StreamStep>, reads: usize) -> Option<StreamStep> {
-    let is_due = match steps.front()? {
-        StreamStep::EventAfterReads(due) | StreamStep::CloseAfterReads(due) => reads >= *due,
-    };
+fn take_due(steps: &mut VecDeque<ScheduledStep>, reads: usize) -> Option<ScheduledStep> {
+    let is_due = steps.front().is_some_and(|step| reads >= step.after_reads);
     if is_due { steps.pop_front() } else { None }
 }
 
@@ -164,15 +148,20 @@ fn beat(stream: &mut TcpStream, last: &mut Option<Instant>) -> std::io::Result<(
 /// client hangs up.
 fn run_stream(
     mut stream: TcpStream,
-    mut steps: VecDeque<StreamStep>,
+    mut steps: VecDeque<ScheduledStep>,
     state: &Mutex<State>,
     is_stopping: &AtomicBool,
 ) -> std::io::Result<()> {
     let mut last_heartbeat = None;
     while !is_stopping.load(Ordering::SeqCst) {
         match take_due(&mut steps, checks_reads(state)) {
-            Some(StreamStep::CloseAfterReads(_)) => return Ok(()),
-            Some(StreamStep::EventAfterReads(_)) => {
+            Some(ScheduledStep {
+                should_close: true, ..
+            }) => return Ok(()),
+            Some(ScheduledStep {
+                should_close: false,
+                ..
+            }) => {
                 stream.write_all(EVENT)?;
                 stream.flush()?;
             }

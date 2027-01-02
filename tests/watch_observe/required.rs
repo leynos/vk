@@ -7,7 +7,7 @@ use insta::assert_snapshot;
 use rstest::rstest;
 use serde_json::{Value, json};
 
-use super::watch_support::field;
+use super::watch_assertions::field;
 use super::{HEAD, Harness, harness, without_timestamp};
 
 /// A deadline for watches that should end at once. Without it a watch that

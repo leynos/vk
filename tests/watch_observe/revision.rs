@@ -5,7 +5,8 @@ use rstest::{fixture, rstest};
 use serde_json::json;
 
 use super::stub_github::{STUB_BASE, StubGitHub};
-use super::watch_support::{WatchSandbox, field};
+use super::watch_assertions::field;
+use super::watch_support::WatchSandbox;
 use super::{HEAD, Harness, OTHER as PUSHED};
 
 /// A stub whose pull request is pushed to while its first check runs, and

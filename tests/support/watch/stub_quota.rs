@@ -30,13 +30,13 @@ pub struct Quota {
     /// When the metered window resets, in seconds since the Unix epoch.
     resets_at: u64,
     /// Seconds the next GraphQL request is told to wait, when scripted.
-    retry_after: Option<u32>,
+    pub(crate) retry_after: Option<u32>,
     /// Header lines owed to the reply being written.
     owed_headers: String,
     /// Whether GraphQL requests are left unanswered for now.
-    is_holding: bool,
+    pub(crate) is_holding: bool,
     /// GraphQL requests received and not yet answered.
-    in_flight: usize,
+    pub(crate) in_flight: usize,
     /// Threads that answer the held requests once they are released.
     workers: Vec<JoinHandle<()>>,
 }
@@ -68,16 +68,6 @@ pub fn park(
 }
 
 impl Quota {
-    /// Leave GraphQL requests unanswered from now on.
-    pub const fn hold_graphql(&mut self) {
-        self.is_holding = true;
-    }
-
-    /// GraphQL requests received and not yet answered.
-    pub const fn in_flight(&self) -> usize {
-        self.in_flight
-    }
-
     /// Take the threads answering held requests, to join them.
     pub fn take_workers(&mut self) -> Vec<JoinHandle<()>> {
         std::mem::take(&mut self.workers)
@@ -91,11 +81,6 @@ impl Quota {
         self.graphql_remaining = Some(points);
         // One window for the whole test, as GitHub keeps one for an hour.
         self.resets_at = now + WINDOW_SECONDS;
-    }
-
-    /// Refuse the next GraphQL request, asking for a wait of `seconds`.
-    pub const fn limit_next_graphql(&mut self, seconds: u32) {
-        self.retry_after = Some(seconds);
     }
 
     /// The refusal owed to a GraphQL request, if one is scripted.

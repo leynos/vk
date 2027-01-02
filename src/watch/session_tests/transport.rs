@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 
 use super::{one_check, plan, run, single_document};
 use crate::cli_args::TransportPolicy;
-use crate::watch::auth::fake::FakeProvider;
+use crate::github_app::auth::fake::FakeProvider;
+use crate::github_app::http::fake::{FakeBody, FakeHttp};
 use crate::watch::diagnostic::DiagnosticClass;
-use crate::watch::http::fake::{FakeBody, FakeHttp};
 use crate::watch::plan::OutputMode;
 
 /// GitHub's refusal to an account outside the preview.

@@ -238,7 +238,7 @@ impl<'a, H: HttpPort> ApiClient<'a, H> {
     }
 
     /// Settle `reservation` with what its response reported, counting a
-    /// response of `family` that asked the watch to stay away.
+    /// response of `family` that asked the client to stay away.
     fn settle(&self, reservation: Reservation, report: Option<&RateReport>, family: &'static str) {
         if report.is_some_and(|report| report.pause.is_some()) {
             telemetry::record_rate_limited(family);

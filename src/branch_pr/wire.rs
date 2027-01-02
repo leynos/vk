@@ -14,6 +14,7 @@
     )
 )]
 
+use crate::api::{GraphqlExecutor, run_operation_as};
 use crate::{GraphQLClient, PageInfo, VkError};
 use graphql_client::GraphQLQuery;
 use serde::Deserialize;
@@ -149,17 +150,40 @@ impl PrForBranchFetcher for GraphQLClient {
         reason = "must match the trait's explicit lifetime for automock"
     )]
     async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError> {
-        let variables = pr_for_branch_query::Variables {
-            owner: request.owner.to_string(),
-            name: request.name.to_string(),
-            head_ref: request.branch.to_string(),
-            after: request.after,
-        };
-        let data: PrForBranchData = self
-            .run_operation_as::<PrForBranchQuery, PrForBranchData>(variables)
-            .await?;
-        Ok(data.into_page())
+        fetch_pr_page_with(self, request).await
     }
+}
+
+/// Adapts any GraphQL executor to the branch pull-request fetcher port.
+pub(super) struct ExecutorFetcher<'a, E: ?Sized> {
+    /// Executor supplying the GraphQL operations.
+    pub(super) executor: &'a E,
+}
+
+impl<E: GraphqlExecutor + ?Sized> PrForBranchFetcher for ExecutorFetcher<'_, E> {
+    #[expect(
+        clippy::elidable_lifetime_names,
+        reason = "must match the trait's explicit lifetime for automock"
+    )]
+    async fn fetch_pr_page<'a>(&self, request: PrPageRequest<'a>) -> Result<PrPage, VkError> {
+        fetch_pr_page_with(self.executor, request).await
+    }
+}
+
+/// Fetch one branch pull-request page through any GraphQL executor.
+pub(crate) async fn fetch_pr_page_with<E: GraphqlExecutor + ?Sized>(
+    executor: &E,
+    request: PrPageRequest<'_>,
+) -> Result<PrPage, VkError> {
+    let variables = pr_for_branch_query::Variables {
+        owner: request.owner.to_string(),
+        name: request.name.to_string(),
+        head_ref: request.branch.to_string(),
+        after: request.after,
+    };
+    let data: PrForBranchData =
+        run_operation_as::<E, PrForBranchQuery, PrForBranchData>(executor, variables).await?;
+    Ok(data.into_page())
 }
 
 #[cfg(test)]
