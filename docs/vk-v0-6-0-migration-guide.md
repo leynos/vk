@@ -78,7 +78,10 @@ file and key permissions described under
 
 On that host, `vk resolve --message` is refused under the App even when its
 value is empty or whitespace-only. Omit `--message` to resolve without posting
-a reply, or pass `--github-token` to use the personal-token reply path. See
+a reply. To post a reply with a personal token on that host, build with
+`unstable-rest-resolve` enabled and supply a message together with a non-empty
+`--github-token`. A host without an App configuration keeps the previous
+personal-token behaviour with its configured or environment token. See
 [Resolve a review thread](users-guide.md#resolve-a-review-thread).
 
 Without a non-empty `--github-token` override, a missing file selected by

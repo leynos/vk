@@ -56,7 +56,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/agent_context.rs`: The `vk context` document, assembled from the
   `clap` grammar and each command's declared metadata.
 - `src/api/`: GitHub API access, pagination, and retry behaviour.
-- `src/api_origin.rs`: Trusted API origin validation shared by reply and watch.
+- `src/api_origin.rs`: Trusted API origin validation shared by reply and GitHub
+  App API adapters.
 - `src/branch_pr/`: Pull request discovery for the current Git branch.
 - `src/commands/`: Command handlers and command-level orchestration.
 - `src/fs_access.rs`: Capability-based file access for user-supplied and
@@ -68,8 +69,8 @@ _Figure 1: Compact repository tree for contributor orientation._
 - `src/reply/` owns comment validation, composition, the reply use case,
   credential checks and the REST adapter. Executable scenarios live in
   `tests/features/reply.feature` and `tests/reply_bdd/`.
-- `src/resolve/`: Review-thread resolution through GraphQL and optional REST
-  paths.
+- `src/resolve/`: Review-thread resolution through a port served by personal and
+  App adapters, with optional REST replies.
 - `src/review_threads/`: Review-thread domain modelling and related behaviour.
 - `src/watch/`: The `vk watch` observer: the observation state machine,
   stream adapter, and its output documents.

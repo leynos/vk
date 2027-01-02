@@ -7,16 +7,20 @@ On a host configured with `watch-host.toml`, `vk pr`, `vk issue`, and
 personal token's allowance. Each command mints one repository-scoped token with
 only the permissions it needs, shares the existing host ledger, and reports an
 App failure without silently falling back to another identity. Hosts without
-the App keep their previous personal-token behaviour, and an explicit
+the App keep their previous personal-token behaviour, and an explicit non-empty
 `--github-token` still selects a personal token.
 
 ## Constraints and out-of-scope
 
 - `vk watch` remains read-only, as ADR 003 requires.
-- Under the App, `vk resolve --message` is refused before any request. On the
-  personal path, `--message` posts with the personal token from
-  `--github-token`, configuration, or the environment. The dedicated reply
-  identity in ADR 004 belongs to `vk reply`.
+- Under the App, any supplied `vk resolve --message` value is refused before
+  any credential or request in every build. On the personal path, `--message`
+  posts with the personal token from `--github-token`, configuration, or the
+  environment only when `unstable-rest-resolve` is enabled; default builds
+  reject `--message` with `VkError::ReplyUnavailable` before any request. On a
+  host with App configuration, a personal reply requires a message and a
+  non-empty `--github-token` override. The dedicated reply identity in ADR 004
+  belongs to `vk reply`.
 - The App credential stays inside the metered adapter; keys and tokens never
   appear in logs, errors, or transcripts.
 - Keep `watch-host.toml` and `VK_WATCH_HOST_CONFIG` for compatibility.
@@ -39,6 +43,19 @@ the App keep their previous personal-token behaviour, and an explicit
 - A `VK_WATCH_HOST_CONFIG` path that names no file is reported as an App
   configuration error; only a missing default `watch-host.toml` keeps the
   personal-token behaviour.
+- The resolution flow exposes a `ResolutionApi` port in `src/resolve/flow.rs`.
+  `GitHubResolution` in `src/resolve/github.rs` serves the personal path with
+  GraphQL and optional REST reply; `AppResolution` in `src/resolve/app.rs`
+  adapts any `GraphqlExecutor` for the App path and refuses a reply before any
+  request. `run_resolve` builds the options and `resolve_failure` wording for
+  either adapter. The personal executor keeps
+  `BadResponse("missing resolveReviewThread")` for a null mutation payload; the
+  App executor overrides `mutation_unconfirmed` to report
+  `VkError::AppMutationUncertain` with thread-check guidance.
+- Structured GraphQL error types (`RATE_LIMITED`, `FORBIDDEN`, `NOT_FOUND`) take
+  precedence over message text; message matching is only a fallback. This
+  prevents a repository name containing `permission` from misclassifying a
+  `NOT_FOUND` response.
 
 ## Milestones
 
@@ -84,6 +101,21 @@ the App keep their previous personal-token behaviour, and an explicit
       resolution, observed with the tested grant; the fixture was retired.
 - [x] Verified private review reads with `ReviewsQuery` and confirmed that
   `vk pr` displayed the expected review comment and diff hunk.
+- [x] Rebased onto `62f87f7` and integrated the main `ResolutionApi` flow:
+  personal `GitHubResolution` and App `AppResolution` adapters, shared
+  `resolve_failure` wording, restored `ReplyUnavailable` default-build gate,
+  App message refusal unchanged, and `missing resolveReviewThread` preserved
+  for personal mutation payloads.
+- [x] Repaired structured GraphQL error classification, added a `NOT_FOUND`
+  repository-name regression, adopted shared `src/api_origin.rs` after removing
+  duplicated origin validation, and reconciled users, design, developer,
+  migration, and layout documentation.
+- [x] Post-rebase gates passed on the integrated candidate: `make check-fmt`,
+      `make markdownlint`, `make nixie`, `make lint` (clippy, rustdoc,
+      Whitaker, yamllint, actionlint), `make typecheck`, `make test`,
+      `make test-unstable-rest-resolve`, and `make test-workflow-contracts`.
+- [ ] Push, hosted CI, CodeRabbit review, and assessment reconciliation
+      pending.
 
 ## Acceptance commands
 
@@ -149,3 +181,17 @@ grant allows a holder of the App private key to mint a token that can change
 repository contents; this risk is recorded in ADR 0012. Both drafts were closed
 without merging. Their branches were deleted and the default branch remained
 unchanged.
+
+Post-rebase integration (2027-01-02) resolved the merge with target main's
+`ResolutionApi` flow while preserving the App command support. The personal
+path uses `GitHubResolution`; the App path uses `AppResolution` over
+`AppCommand`'s metered `AppGraphql`. `run_resolve` now shares `resolve_failure`
+wording across both paths, and the default build again rejects `--message` with
+exit code 2 for the personal path. App-authenticated `--message` values are
+still refused before any credential or request in every build. The resolution
+transcript is opened before the GraphQL lookup and records metadata only for
+App entries, as implemented by the shared `Transcript` helpers. Structured
+GraphQL error classification now prefers explicit error types over message
+text, with a regression for a `NOT_FOUND` repository name containing
+`permission`. Full repository gates, publication, and fresh hosted review
+remain to be completed for this candidate.

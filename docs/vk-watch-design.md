@@ -231,8 +231,9 @@ Watch must bypass VK's existing personal-token resolver. Inherited
 `VK_GITHUB_TOKEN` or `GITHUB_TOKEN` values cannot become a fallback. An
 explicit personal-token CLI argument conflicts with app-only watch
 authentication and produces a clear error. On configured hosts, `pr`, `issue`,
-and `resolve` use shared App identity selection unless an explicit personal
-token is supplied. Unconfigured hosts retain their personal-token rules.
+and `resolve` use shared App identity selection unless an explicit non-empty
+personal token is supplied. Unconfigured hosts retain their personal-token
+rules.
 
 ## 5. Observation model
 

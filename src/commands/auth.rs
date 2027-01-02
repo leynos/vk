@@ -1,8 +1,8 @@
 //! Identity selection and App runtime setup for one-shot commands.
 //!
 //! A host configured for the GitHub App uses the App unless the caller
-//! explicitly passes `--github-token`. Hosts without host configuration keep
-//! the existing personal-token and anonymous behaviour.
+//! explicitly passes a non-empty `--github-token`. Hosts without host
+//! configuration keep the existing personal-token and anonymous behaviour.
 
 use std::path::PathBuf;
 
@@ -30,11 +30,12 @@ pub(crate) enum CommandIdentity {
 impl CommandIdentity {
     /// Choose the identity for one command invocation.
     ///
-    /// An explicit `--github-token` always selects the personal path. When no
-    /// token is given on the command line, a configured App host selects the
-    /// App; a host without configuration keeps the existing personal-token
-    /// precedence. A broken App configuration or a failed App token request is
-    /// reported and never silently falls back to a personal token.
+    /// An explicit non-empty `--github-token` always selects the personal
+    /// path. When no token is given on the command line, a configured App host
+    /// selects the App; a host without configuration keeps the existing
+    /// personal-token precedence. A broken App configuration or a failed App
+    /// token request is reported and never silently falls back to a personal
+    /// token.
     ///
     /// The personal path still resolves the configured or environment token
     /// when `--github-token` is absent, matching the previous behaviour.

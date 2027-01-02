@@ -230,14 +230,20 @@ pub(crate) fn decode_app_response<T: DeserializeOwned>(body: &str) -> Result<T, 
 
 /// Classify GraphQL errors by their type or message semantics only.
 fn classify_graphql_errors(errors: &[Value]) -> AppRequestCause {
-    if errors.iter().any(is_graphql_rate_limit) {
-        AppRequestCause::RateLimited
-    } else if errors.iter().any(is_graphql_permission) {
-        AppRequestCause::PermissionDenied
-    } else if errors.iter().any(is_graphql_not_found) {
-        AppRequestCause::NotFound
-    } else {
-        AppRequestCause::GraphqlErrors(errors.len())
+    errors
+        .iter()
+        .filter_map(classify_graphql_error)
+        .max_by_key(cause_rank)
+        .unwrap_or(AppRequestCause::GraphqlErrors(errors.len()))
+}
+
+/// Precedence of a classified cause when several errors are present.
+const fn cause_rank(cause: &AppRequestCause) -> u8 {
+    match cause {
+        AppRequestCause::RateLimited => 3,
+        AppRequestCause::PermissionDenied => 2,
+        AppRequestCause::NotFound => 1,
+        _ => 0,
     }
 }
 
@@ -250,25 +256,53 @@ fn error_field(error: &Value, field: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Whether an error names a GraphQL rate limit.
-fn is_graphql_rate_limit(error: &Value) -> bool {
-    error_field(error, "type") == "rate_limited"
-        || error_field(error, "message").contains("rate limit")
+/// Classify one GraphQL error, preferring its structured type over message
+/// text so resource names cannot masquerade as permissions.
+fn classify_graphql_error(error: &Value) -> Option<AppRequestCause> {
+    let typed = match error_field(error, "type").as_str() {
+        "rate_limited" => Some(AppRequestCause::RateLimited),
+        "forbidden" => Some(AppRequestCause::PermissionDenied),
+        "not_found" => Some(AppRequestCause::NotFound),
+        _ => None,
+    };
+    typed.or_else(|| classify_graphql_message(&error_field(error, "message")))
 }
 
-/// Whether an error names a permission or integration-access refusal.
-fn is_graphql_permission(error: &Value) -> bool {
-    error_field(error, "type") == "forbidden"
-        || error_field(error, "message").contains("not accessible")
-        || error_field(error, "message").contains("permission")
-        || error_field(error, "message").contains("forbidden")
+/// A message predicate paired with the cause it identifies.
+type MessageCause = (fn(&str) -> bool, AppRequestCause);
+
+/// Message predicates in precedence order, used only when the error type is
+/// unrecognized.
+const MESSAGE_CAUSES: [MessageCause; 3] = [
+    (is_rate_limit_message, AppRequestCause::RateLimited),
+    (is_permission_message, AppRequestCause::PermissionDenied),
+    (is_not_found_message, AppRequestCause::NotFound),
+];
+
+/// Infer a cause from a GraphQL error message when its type is unrecognized.
+fn classify_graphql_message(message: &str) -> Option<AppRequestCause> {
+    MESSAGE_CAUSES
+        .iter()
+        .find_map(|(matches, cause)| matches(message).then_some(*cause))
 }
 
-/// Whether an error names a missing resource.
-fn is_graphql_not_found(error: &Value) -> bool {
-    error_field(error, "type") == "not_found"
-        || error_field(error, "message").contains("not found")
-        || error_field(error, "message").contains("could not resolve")
+/// Whether a message names a rate limit.
+fn is_rate_limit_message(message: &str) -> bool {
+    message.contains("rate limit")
+}
+
+/// Whether a message names a permission or integration-access refusal.
+fn is_permission_message(message: &str) -> bool {
+    ["not accessible", "permission", "forbidden"]
+        .iter()
+        .any(|needle| message.contains(needle))
+}
+
+/// Whether a message names a missing resource.
+fn is_not_found_message(message: &str) -> bool {
+    ["not found", "could not resolve"]
+        .iter()
+        .any(|needle| message.contains(needle))
 }
 
 #[cfg(test)]
@@ -313,6 +347,15 @@ mod tests {
             ),
             (
                 json!({"errors": [{"message": "Could not resolve to a Repository"}]}),
+                AppRequestCause::NotFound,
+            ),
+            (
+                json!({
+                    "errors": [{
+                        "type": "NOT_FOUND",
+                        "message": "Could not resolve to a Repository with the name 'owner/permissions'."
+                    }]
+                }),
                 AppRequestCause::NotFound,
             ),
         ];

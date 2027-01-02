@@ -35,6 +35,9 @@ pub enum VkError {
     /// A supplied repository or pull-request reference is invalid.
     #[error("invalid reference")]
     InvalidRef,
+    /// This build cannot honour a requested reply.
+    #[error("resolve --message unavailable in this build. Use vk reply first")]
+    ReplyUnavailable,
     /// The repository is in detached HEAD state and has no branch to inspect.
     #[error("cannot auto-detect PR: repository is in detached HEAD state")]
     DetachedHead,

@@ -183,13 +183,19 @@ vk resolve https://github.com/leynos/vk/pull/191#discussion_r123456789 \
   --message "Addressed in the latest commit."
 ```
 
+Omitting `-m` or `--message` resolves the thread without posting a reply. On a
+host without an App configuration, supplying a message in a build with
+`unstable-rest-resolve` uses the personal token from `--github-token`,
+configuration, or the environment. To post a reply under a personal token on a
+host that has an App configuration, supply a message together with a non-empty
+`--github-token`, in a build with `unstable-rest-resolve` enabled.
+
 When `vk` resolves as the GitHub App, GitHub attributes the resolution to the
 App installation rather than to a person. This is expected, including for
 review bots that react to thread resolution. Any supplied `--message` value,
 including an empty or whitespace-only one, is refused before any request under
-the App identity; omit `--message` or pass `--github-token` to post a reply
-with a personal token. The dedicated reply posting identity in ADR 004 belongs
-to `vk reply`.
+the App identity; omit `--message` to resolve without posting a reply. The
+dedicated reply posting identity in ADR 004 belongs to `vk reply`.
 
 App reads retry transient transport failures and server errors for up to three
 attempts, each admitted through the shared request ledger. Mutations are sent
@@ -214,18 +220,17 @@ check the thread and retry resolution without `--message` to avoid a duplicate.
 
 The global `--transcript PATH` option, also configurable through
 `VK_TRANSCRIPT`, records each completed GraphQL exchange made during resolution
-as JSON Lines, after any reply that is posted. With personal authentication,
-each entry contains the request payload and up to 500 characters of the
-response body, with a trailing `...` appended when truncated; a transport
-failure, including a response-body read failure after headers arrive, produces
-no entry for that attempt. App-authenticated entries contain only the GraphQL
-operation and HTTP status. REST reply traffic is not included. The transcript
-file is created or truncated after any reply that is posted, before the GraphQL
-lookup starts. Personal transcript entries may contain sensitive repository
-content; protect the file accordingly. If the transcript cannot be opened, `vk`
-emits a `WARN` event and continues without recording, matching the other
-GraphQL commands. The default log filter shows errors only; set `RUST_LOG=warn`
-(or a more specific filter) to see the warning.
+as JSON Lines. With personal authentication, each entry contains the request
+payload and up to 500 characters of the response body, with a trailing `...`
+appended when truncated; a transport failure, including a response-body read
+failure after headers arrive, produces no entry for that attempt.
+App-authenticated entries contain only the GraphQL operation and HTTP status.
+REST reply traffic is not included. The transcript file is created or truncated
+before the GraphQL lookup starts. Personal transcript entries may contain
+sensitive repository content; protect the file accordingly. If the transcript
+cannot be opened, `vk` emits a `WARN` event and continues without recording,
+matching the other GraphQL commands. The default log filter shows errors only;
+set `RUST_LOG=warn` (or a more specific filter) to see the warning.
 
 ### GraphQL networking limitations
 
@@ -547,8 +552,8 @@ to metadata and Actions, and asks for no other permission.
 token: `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, and the `github_token` configuration
 key are ignored, and `--github-token` is refused. `vk pr`, `vk issue`, and
 `vk resolve` also use this App when the host file below exists; an explicit
-`--github-token` selects a personal token instead. The App must be installed on
-the repository with the grants listed under
+non-empty `--github-token` selects a personal token instead. The App must be
+installed on the repository with the grants listed under
 [GitHub App permissions](#github-app-permissions). Contents is what lets a pull
 request watch see the head commit of a private repository; without it GitHub
 refuses the token and the watch exits 3. Set `RUST_LOG=vk=debug` to see why a

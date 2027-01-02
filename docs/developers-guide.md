@@ -232,23 +232,27 @@ status.
 The `vk resolve` flow keeps its options in a `ResolveOptions` value defined in
 `src/resolve/mod.rs`. `transcript` is always present; `message`, `timeout`, and
 `connect_timeout` exist only in builds with the `unstable-rest-resolve` feature.
-`run_resolve` in `src/commands/resolve.rs` builds the value for the personal
-path and passes it to `GitHubResolution::connect`; `resolve_comment` takes it
-as its third argument. The transcript test helpers in
-`tests/support/transcript.rs` provide `isolated_vk_command`, which clears the
-child environment and confines configuration discovery to a sandbox, plus
-transcript readers and operation assertions. `tests/resolve_transcript.rs` and
-`tests/resolve/transcript.rs` include them.
+`run_resolve` in `src/commands/resolve.rs` builds the options for either path.
+The personal branch passes them to `GitHubResolution::connect`; the App branch
+passes them with no message to `AppResolution::new` around the App GraphQL
+client. Both branches call `resolve_comment(&api, reference, &options)` and
+share the `resolve_failure` wording in `src/commands/resolve.rs`. The
+transcript test helpers in `tests/support/transcript.rs` provide
+`isolated_vk_command`, which clears the child environment and confines
+configuration discovery to a sandbox, plus transcript readers and operation
+assertions. `tests/resolve_transcript.rs` and `tests/resolve/transcript.rs`
+include them.
 
 ### Trusted API origins
 
 `src/api_origin.rs` owns the trusted destination policy shared by reply host
-configuration and the watch API adapter. `ApiOrigin::parse` accepts
-`https://api.github.com` or HTTP on a loopback IP address for tests and stores
-the normalized origin. Both adapters validate the origin before attaching
-credentials. New credential-bearing callers must reuse this policy. Its
-`authority` supplies the quota key, `url` builds request destinations, and
-`into_string` transfers the validated origin to the reply adapter.
+configuration and the shared GitHub App API adapter in `src/github_app/api.rs`.
+`ApiOrigin::parse` accepts `https://api.github.com` or HTTP on a loopback IP
+address for tests and stores the normalized origin. Both adapters validate the
+origin before attaching credentials. New credential-bearing callers must reuse
+this policy. Its `authority` supplies the quota key, `url` builds request
+destinations, and `into_string` transfers the validated origin to the reply
+adapter.
 
 ### Filesystem access
 
@@ -555,7 +559,9 @@ request, and it and a 404 are `ReplyOutcome::NotPosted`, so resolution
 continues without claiming that a reply was posted.
 
 `resolve_thread` returns `BadResponse("missing resolveReviewThread")` when the
-mutation payload is null, so a null answer never counts as resolved.
+mutation payload is null on the personal path, so a null answer never counts as
+resolved. The App adapter overrides the executor's mutation report and returns
+`VkError::AppMutationUncertain` with thread-check guidance instead.
 `get_thread_id` treats a page with absent nodes as empty, keeps following the
 cursor, and returns `CommentNotFound` only after the last page.
 
@@ -564,16 +570,20 @@ takes the same `(api, reference, &ResolveOptions)` arguments in every build. It
 reaches GitHub only through the `ResolutionApi` port: it looks up the thread,
 posts an optional non-blank reply when the `unstable-rest-resolve` feature is
 enabled, then resolves the thread. `GitHubResolution` in
-`src/resolve/github.rs` is the port's adapter; `run_resolve` builds it, and
+`src/resolve/github.rs` is the personal adapter; `run_resolve` builds it, and
 with it the GraphQL client and its optional transcript writer. The adapter
-builds the REST client only when a reply is sent. When resolution fails after
-an acknowledged reply, `resolve_comment` returns
+builds the REST client only when a reply is sent. `AppResolution` in
+`src/resolve/app.rs` is the App adapter over the shared `GraphqlExecutor` and
+refuses a reply before sending any request. When resolution fails after an
+acknowledged reply, `resolve_comment` returns
 `ResolveError::ReplyPostedResolutionUnconfirmed`, which carries no command-line
-wording; `src/commands.rs` words it, advising a check of the thread before
-retrying without `--message`. The order and the partial outcome are tested with
-a fake port in `src/resolve/flow/tests.rs`. Without the feature, supplying
-`--message` returns `VkError::ReplyUnavailable` with exit code 2 before any
-request.
+wording; `src/commands/resolve.rs` words it, advising a check of the thread
+before retrying without `--message`. The order and the partial outcome are
+tested with a fake port in `src/resolve/flow/tests.rs`. Without the feature,
+supplying `--message` on the personal path returns `VkError::ReplyUnavailable`
+with exit code 2 before any request. Under the App, any supplied message is
+refused with `VkError::AppReplyUnsupported` before any credential or request in
+every build.
 
 The REST reply boundary emits bounded metrics through the `metrics` crate. The
 `vk.resolve.rest_reply.requests.total` counter and

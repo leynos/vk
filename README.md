@@ -60,9 +60,9 @@ The CLI provides three subcommands:
   `unstable-rest-resolve` feature).
 
 Default builds reject `vk resolve -m` and `--message` with exit code 2 before
-making any request. Use `vk reply` to post a reply, then run `vk resolve`. Under
-the GitHub App identity, any supplied `--message` value is refused before any
-request in every build.
+making any request. Use `vk reply` to post a reply, then run `vk resolve`.
+Under the GitHub App identity, any supplied `--message` value is refused before
+any request in every build.
 
 `vk` loads default values for subcommands from configuration files and
 environment variables. When these defaults omit the required `reference` field,
@@ -86,17 +86,17 @@ only a number.
 
 `vk` uses the GitHub GraphQL API. On a host with `watch-host.toml`, `vk pr`,
 `vk issue`, and `vk resolve` authenticate as a GitHub App installation; an
-explicit `--github-token` still selects a personal token. Otherwise, set
-`GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, pass `--github-token`, or add `github_token`
-to `~/.config/vk/config.toml` (or the path provided via `VK_CONFIG_PATH`) to
-authenticate. If no token is set, you'll get a warning and anonymous requests
-may be rate limited. When `VK_CONFIG_PATH` or `--config-path` names a file,
-that file must be readable and valid; otherwise `vk` exits early with a
-`configuration error: …` message rather than silently falling back to
-auto-discovered configuration. The selected file also supplies each subcommand's
-`[cmds.<name>]` section and replaces automatic file discovery. Leave
-`VK_CONFIG_PATH` unset or empty to use automatic discovery; an empty
-`--config-path=` is rejected because the option requires a non-empty path.
+explicit non-empty `--github-token` still selects a personal token. Otherwise,
+set `GITHUB_TOKEN`, `VK_GITHUB_TOKEN`, pass `--github-token`, or add
+`github_token` to `~/.config/vk/config.toml` (or the path provided via
+`VK_CONFIG_PATH`) to authenticate. If no token is set, you'll get a warning and
+anonymous requests may be rate limited. When `VK_CONFIG_PATH` or
+`--config-path` names a file, that file must be readable and valid; otherwise
+`vk` exits early with a `configuration error: …` message rather than silently
+falling back to auto-discovered configuration. The selected file also supplies
+each subcommand's `[cmds.<name>]` section and replaces automatic file
+discovery. Leave `VK_CONFIG_PATH` unset or empty to use automatic discovery; an
+empty `--config-path=` is rejected because the option requires a non-empty path.
 
 The token only needs read access. Select the `public_repo` scope (or `repo` for
 private repositories). See [docs/github-token.md](docs/github-token.md) for a
