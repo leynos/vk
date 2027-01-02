@@ -726,13 +726,14 @@ through a capability for `.github` opened in its own fixture.
 A pull request from a fork cannot obtain a paid runner, so a pull-request lane
 naming one outright would leave every fork contributor's pull request with no
 runner at all. Setting the repository variable `UBICLOUD_RUNNERS` to `off`
-sends each lane that names Ubicloud to a hosted runner as well. A pull request
-Dependabot opened takes the hosted arm too: hosted minutes cost nothing on a
-public repository, and Dependabot opens many pull requests, which therefore
-build cold. The guard tests the pull request's author, not `github.actor`,
-because the actor is whoever triggered the run, so a person pushing to a
-Dependabot branch would flip the runner. The `build-test` lane in
-`coverage.yml` therefore chooses:
+sends each lane that names Ubicloud to a hosted runner as well; the `build` and
+`release` jobs in `release.yml` then run on `ubuntu-24.04`, which keeps the
+release binaries' glibc floor. A pull request Dependabot opened takes the
+hosted arm too: hosted minutes cost nothing on a public repository, and
+Dependabot opens many pull requests, which therefore build cold. The guard
+tests the pull request's author, not `github.actor`, because the actor is
+whoever triggered the run, so a person pushing to a Dependabot branch would
+flip the runner. The `build-test` lane in `coverage.yml` therefore chooses:
 
 ```yaml
     runs-on: >-

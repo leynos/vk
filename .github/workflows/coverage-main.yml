@@ -114,6 +114,9 @@ jobs:
         uses: leynos/shared-actions/.github/actions/setup-rust@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           install-mold: 'true'
+          # On a hosted runner the compiler cache is keyed by job id, so name
+          # the job that reads it. Ubicloud's cache is shared between jobs.
+          sccache-cache-discriminator: build-test
       - name: Install Whitaker
         uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
         with:
