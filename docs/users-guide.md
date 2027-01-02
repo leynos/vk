@@ -114,6 +114,11 @@ dismissed, so the newest review can be `COMMENTED` while the decision is still
 the per-author states together rather than treating the summary as a merge
 recommendation.
 
+Diff excerpts show the end of the commented range with up to five lines of
+context on each side. The thread identifies which side of the diff to read.
+When both the original and current coordinates match, the excerpt uses the one
+nearest the end of the hunk. If neither matches, it shows the last 20 lines.
+
 ## Inspect an issue
 
 Show an issue from the configured repository by number:

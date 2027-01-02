@@ -17,7 +17,8 @@ use crate::{GraphQLClient, VkError};
 mod wire;
 
 pub use wire::{
-    CommentConnection, CommentQuery, PageInfo, ReviewComment, ReviewThread, ThreadsQuery, User,
+    CommentConnection, CommentQuery, DiffSide, PageInfo, ReviewComment, ReviewThread, ThreadsQuery,
+    User,
 };
 use wire::{CommentNode, NodeWrapper, ThreadData, comment_query, threads_query};
 

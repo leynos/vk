@@ -246,6 +246,7 @@ classDiagram
         +ID! id
         +Boolean! isResolved
         +Boolean isOutdated
+        +DiffSide! diffSide
         +CommentConnection! comments
     }
     class CommentConnection {
@@ -255,8 +256,8 @@ classDiagram
     class ReviewComment {
         +String! body
         +String! diffHunk
-        +Int originalPosition
-        +Int position
+        +Int originalLine
+        +Int line
         +String! path
         +String! url
         +User author
@@ -277,6 +278,13 @@ classDiagram
         +fetchReviewThreads(client: GraphQLClient, repo: String, number: Int): [ReviewThread!]!
     }
 ```
+
+The thread carries `diffSide` through comment pagination. Only the first
+displayed comment needs an excerpt. The renderer’s private `matches_target`
+predicate compares both revision coordinates against that side, choosing the
+match nearest the end of the historical hunk. Older transcripts without a side
+retain the new-line and old-original-line pairing. Missing-newline markers
+consume no file lines.
 
 ## GraphQL Error Handling
 

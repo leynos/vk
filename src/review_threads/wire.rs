@@ -118,6 +118,20 @@ pub(super) type ReviewThreadConnection = Connection<ReviewThread>;
 /// The paginated review-comment connection returned by GitHub.
 pub type CommentConnection = Connection<ReviewComment>;
 
+/// Side of the diff on which the review thread was placed.
+#[derive(Debug, Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum DiffSide {
+    /// The old file, including deletions.
+    Left,
+    /// The new file, including additions.
+    Right,
+    /// Older transcripts lack the thread side.
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 /// Details of a single review thread.
 #[derive(Debug, Deserialize, Default)]
 pub struct ReviewThread {
@@ -129,6 +143,9 @@ pub struct ReviewThread {
     #[serde(default, rename = "isOutdated")]
     /// Whether the thread refers to an outdated diff.
     pub is_outdated: bool,
+    /// File side shared by the comments, including later pages.
+    #[serde(default, rename = "diffSide")]
+    pub diff_side: DiffSide,
     /// Comments belonging to the thread.
     pub comments: CommentConnection,
 }
@@ -141,11 +158,11 @@ pub struct ReviewComment {
     #[serde(rename = "diffHunk")]
     /// Diff hunk surrounding the comment.
     pub diff_hunk: String,
-    #[serde(rename = "originalPosition")]
-    /// Original line position before later diffs moved the comment.
-    pub original_position: Option<i32>,
-    /// Current line position, when GitHub provides one.
-    pub position: Option<i32>,
+    #[serde(rename = "originalLine")]
+    /// Original file line at the end of the commented range.
+    pub original_line: Option<i32>,
+    /// Current file line at the end of the range, when available.
+    pub line: Option<i32>,
     /// Repository-relative path containing the comment.
     pub path: String,
     /// Web URL for the comment.
@@ -211,4 +228,34 @@ impl PageInfo {
 pub struct User {
     /// GitHub login for the user.
     pub login: String,
+}
+
+#[cfg(test)]
+mod side_tests {
+    //! Check transcript side spellings and backwards-compatible defaults.
+
+    #[rstest::rstest]
+    #[case::left(Some("LEFT"), "left")]
+    #[case::right(Some("RIGHT"), "right")]
+    #[case::future(Some("FUTURE"), "unknown")]
+    #[case::missing(None, "unknown")]
+    fn deserializes_thread_side(#[case] side: Option<&str>, #[case] expected: &str) {
+        let mut value = serde_json::json!({"id":"t", "isResolved":false, "comments":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}});
+        if let Some(side) = side {
+            value
+                .as_object_mut()
+                .expect("thread fixture is an object")
+                .insert("diffSide".into(), side.into());
+        }
+        let thread: super::ReviewThread = serde_json::from_value(value).expect("decode thread");
+        let actual = match thread.diff_side {
+            super::DiffSide::Left => "left",
+            super::DiffSide::Right => "right",
+            super::DiffSide::Unknown => "unknown",
+        };
+        assert_eq!(
+            actual, expected,
+            "unexpected decoded thread side for {side:?}"
+        );
+    }
 }

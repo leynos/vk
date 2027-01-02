@@ -13,8 +13,8 @@
                   {
                     "body": "obsolete",
                     "diffHunk": "@@ -1 +1 @@\n-old\n+new\n",
-                    "originalPosition": null,
-                    "position": null,
+                    "originalLine": null,
+                    "line": null,
                     "path": "file.rs",
                     "url": "http://example.com",
                     "author": null

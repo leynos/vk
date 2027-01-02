@@ -13,8 +13,8 @@
                   {
                     "body": "Needs changes",
                     "diffHunk": "@@ -1 +1 @@\n-old\n+new\n",
-                    "originalPosition": null,
-                    "position": null,
+                    "originalLine": null,
+                    "line": null,
                     "path": "src/lib.rs",
                     "url": "http://example.com/1",
                     "author": {"login": "alice"}
@@ -22,8 +22,8 @@
                   {
                     "body": "Add docs",
                     "diffHunk": "@@ -2 +2 @@\n-foo\n+bar\n",
-                    "originalPosition": null,
-                    "position": null,
+                    "originalLine": null,
+                    "line": null,
                     "path": "src/lib.rs",
                     "url": "http://example.com/2",
                     "author": {"login": "bob"}
@@ -41,8 +41,8 @@
                   {
                     "body": "Typo",
                     "diffHunk": "@@ -3 +3 @@\n-a\n+b\n",
-                    "originalPosition": null,
-                    "position": null,
+                    "originalLine": null,
+                    "line": null,
                     "path": "README.md",
                     "url": "http://example.com/3",
                     "author": {"login": "carol"}

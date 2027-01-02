@@ -2,8 +2,8 @@ fragment ThreadCommentFields on PullRequestReviewCommentConnection {
   nodes {
     body
     diffHunk
-    originalPosition
-    position
+    originalLine
+    line
     path
     url
     author {
@@ -25,6 +25,7 @@ query ThreadsQuery($owner: String!, $name: String!, $number: Int!, $cursor: Stri
           id
           isResolved
           isOutdated
+          diffSide
           comments(first: 100) {
             ...ThreadCommentFields
           }
