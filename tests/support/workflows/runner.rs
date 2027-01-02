@@ -73,6 +73,19 @@ impl RunnerSelection {
 /// `runs-on` expression as a quoted literal but names no runner.
 const DEPENDABOT_LOGIN: &str = "dependabot[bot]";
 
+/// The repository variable that sends a lane to the hosted pool. A literal
+/// compared with it is an operand of the condition, not a runner label.
+const SWITCH: &str = "vars.UBICLOUD_RUNNERS";
+
+/// Return whether the text before a literal compares it with the switch.
+fn compares_the_switch(before: &str) -> bool {
+    let before = before.trim_end();
+    before
+        .strip_suffix("==")
+        .or_else(|| before.strip_suffix("!="))
+        .is_some_and(|rest| rest.trim_end().ends_with(SWITCH))
+}
+
 /// Return the expression arms a `runs-on` can evaluate to.
 ///
 /// The arms are the single-quoted literals in the expression. Reading them
@@ -96,20 +109,21 @@ pub(crate) fn arms_of(raw: &str) -> Vec<String> {
     // then present two arms and satisfy the fork-fallback contract while
     // GitHub evaluated something else entirely.
     //
-    // Taking the segments in pairs is what tells the two apart. After the
-    // leading segment, each closed run is followed by the text up to the next
-    // quote, so a run with nothing following it was never closed.
+    // Taking the segments in threes, two apart, is what tells the two apart:
+    // the text before a run, the run, and the text after its closing quote.
+    // A run with nothing following it was never closed.
     let segments: Vec<&str> = raw.split('\'').collect();
     segments
-        .get(1..)
-        .unwrap_or_default()
-        .chunks(2)
-        .filter(|pair| pair.len() == 2)
-        .filter_map(|pair| pair.first())
-        .map(|arm| (*arm).to_owned())
+        .windows(3)
+        .step_by(2)
+        .filter_map(|run| match run {
+            [before, arm, _] => Some((*before, *arm)),
+            _ => None,
+        })
         // The Dependabot author test compares against this literal; it is an
         // operand of the condition, not a runner label.
-        .filter(|arm| arm != DEPENDABOT_LOGIN)
+        .filter(|&(before, arm)| arm != DEPENDABOT_LOGIN && !compares_the_switch(before))
+        .map(|(_, arm)| arm.to_owned())
         .collect()
 }
 

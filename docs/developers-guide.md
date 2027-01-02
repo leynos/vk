@@ -605,6 +605,10 @@ to `main`, generates ratcheted coverage and uploads it to CodeScene.
 check, and contacts CodeScene not at all. The decision and its alternatives are
 recorded in [ADR 002](adrs/adr-0002-main-owns-coverage-publication.md).
 
+`coverage-main.yml` also carries `lint-warmup`, which runs the lint lane's
+compiling targets on Ubicloud so a pull request's first lint reads a warm
+compiler cache.
+
 `make test-workflow-contracts` holds the coverage split by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
 (`packages/cv005-contracts`), from a full commit named by `CV005_CONTRACTS_REF`
@@ -707,10 +711,12 @@ runner image carries, which is not a pin at all.
 This repository's pull-request, push and tag lanes run on Ubicloud
 (`ubicloud-standard-2`) and are billed per minute. Its manual and automation
 lanes stay on GitHub-hosted runners, where minutes are free for a public
-repository. `tests/workflow_contracts/placement.rs` holds all of it, deriving
-what it asserts from each workflow's own triggers rather than from a list of
-job names, so adding a lane asks the placement question again instead of
-slipping past a contract keyed on names. It is a module of the same
+repository. The coverage upload on `main` is the exception among push lanes: it
+blocks no one's work, so it runs on a GitHub-hosted runner.
+`tests/workflow_contracts/placement.rs` holds the rules, deriving what it
+asserts from each workflow's own triggers rather than from a list of job names,
+so adding a lane asks the placement question again instead of slipping past a
+contract keyed on names. It is a module of the same
 `tests/workflow_contracts.rs` binary as the other workflow contracts and reads
 the workflows through the same fallible reader; the actionlint registry is read
 through a capability for `.github` opened in its own fixture.
@@ -719,17 +725,21 @@ through a capability for `.github` opened in its own fixture.
 
 A pull request from a fork cannot obtain a paid runner, so a pull-request lane
 naming one outright would leave every fork contributor's pull request with no
-runner at all. A pull request Dependabot opened takes the hosted arm too:
-hosted minutes cost nothing on a public repository, and Dependabot opens many
-pull requests, which therefore build cold. The guard tests the pull request's
-author, not `github.actor`, because the actor is whoever triggered the run, so
-a person pushing to a Dependabot branch would flip the runner. The `build-test`
-lane in `coverage.yml` therefore chooses:
+runner at all. Setting the repository variable `UBICLOUD_RUNNERS` to `off`
+sends each lane that names Ubicloud to a hosted runner as well; the `build` and
+`release` jobs in `release.yml` then run on `ubuntu-24.04`, which keeps the
+release binaries' glibc floor. A pull request Dependabot opened takes the
+hosted arm too: hosted minutes cost nothing on a public repository, and
+Dependabot opens many pull requests, which therefore build cold. The guard
+tests the pull request's author, not `github.actor`, because the actor is
+whoever triggered the run, so a person pushing to a Dependabot branch would
+flip the runner. The `build-test` lane in `coverage.yml` therefore chooses:
 
 ```yaml
     runs-on: >-
       ${{ (github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
 ```
 
@@ -791,37 +801,13 @@ All three forms are now modelled, and a shape GitHub does not accept is refused
 loudly rather than read as an absent runner. `Delegated` now means one thing
 only: the key is not there, because the job calls a reusable workflow.
 
-### Trunk and tag lanes
-
-`every_trunk_and_tag_lane_runs_on_the_paid_runner` requires every lane in a
-push or tag workflow to name `ubicloud-standard-2` outright. Without it the
-suite had a hole a reviewer found: reverting `coverage-main.yml` to
-`ubuntu-latest` left all six other contracts passing. The ceiling contract
-inspects only lanes already on the paid runner, so a lane leaving that set
-leaves its scope; and the registry stays balanced because the pull-request
-lanes keep the label in use. A contract suite can be individually sound and
-still leave a change undetected.
-
-A runner group with no labels, `runs-on: { group: some-group }`, is valid
-GitHub Actions syntax and names a runner, but it proves nothing about which
-label that runner carries. The contract therefore requires a trunk or tag lane
-to name at least one label, and every label it names to be the paid one; a
-group-only lane is refused rather than passing with nothing to check. A group's
-own name is never read as a label, so it cannot satisfy the registry either.
-
-The predicate asks two things before a workflow counts: that it answers a push,
-**and** that it serves no pull request. A workflow declaring both owes the fork
-fallback, so requiring it to name the paid label outright would contradict the
-fallback rule. No workflow here declares both today, which is why the predicate
-has to say so now rather than when one is added.
-
 ### Rules tested one break at a time, and properties
 
 `tests/workflow_contracts/placement_tests.rs` breaks each placement rule one
 way at a time against constructed workflows: a bare paid label on a
-pull-request lane, a fallback on the wrong field or with the wrong arm, a trunk
-lane reverted to a hosted runner or naming only a runner group, a paid lane
-with no ceiling or no measured bounds, and a `runs-on` of no accepted shape.
+pull-request lane, a fallback on the wrong field or with the wrong arm, a paid
+lane with no ceiling or no measured bounds, and a `runs-on` of no accepted
+shape.
 
 The readings that take input a maintainer writes by hand are stated as
 `proptest` properties. `arms_of` is driven over arbitrary arm counts, orders
@@ -829,9 +815,9 @@ and surrounding whitespace, and over a malformed expression whose final quote
 is missing: a reader inventing an arm from the dangling run would let a
 mistyped fallback satisfy the fork-fallback contract. The labels in use are
 compared with a reference model over generated jobs written in every `runs-on`
-form, group-only mappings and delegating jobs included, and so is the trunk
-rule. And each measured ceiling is checked to pass exactly within its band.
-Trigger shapes are covered by the shared reader's own cases and properties.
+form, group-only mappings and delegating jobs included. And each measured
+ceiling is checked to pass exactly within its band. Trigger shapes are covered
+by the shared reader's own cases and properties.
 
 ### The actionlint registry
 
@@ -1002,3 +988,10 @@ The reply process status policy lives in `src/reply/entry/exit_code.rs`. The UI
 suite includes this production match with an additional failure category, so
 introducing a wildcard would invalidate its compile-fail contract. Keep this
 adapter limited to translating domain categories to exit codes.
+
+## YAML and workflow linting
+
+`make lint` runs `make yamllint`, which lints every tracked YAML file strictly,
+and `make actionlint`. `.yamllint.yml` extends the estate base in
+`.yamllint-estate.yml`. CI installs both tools with the shared
+`install-yaml-lint` action.

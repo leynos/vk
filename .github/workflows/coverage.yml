@@ -24,9 +24,12 @@ jobs:
     # Dependabot pull requests run on the hosted pool too (free on a public
     # repository). The author is tested, not the actor, which changes when
     # someone else pushes to the branch.
+    # Setting the repository variable UBICLOUD_RUNNERS to 'off' sends this
+    # job to the hosted arm too.
     runs-on: >-
       ${{ (github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
       && 'ubuntu-latest' || 'ubicloud-standard-2' }}
     # A cold run builds every dependency twice (lint, then instrumented tests) and
     # then compiles the trybuild fixtures, which took the whole 25 minutes the
@@ -66,11 +69,13 @@ jobs:
         with:
           globs: '**/*.md'
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
+        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555
         with:
           # The Cranelift component stays installed so the opt-in selection in
           # .cargo/config.toml still works for the lint suite's toolchain.
           cranelift: 'true'
+      - name: Install the YAML lint tools
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@e4193921e37f79a246609f55f0c8eff17a81c23f
       - name: Lint
         run: make lint
       - name: Generate coverage
@@ -84,10 +89,10 @@ jobs:
           use-cargo-nextest: 'false'
           with-ratchet: 'true'
           publish-artefact: 'false'
-      # Nothing contacts CodeScene here. This lane generates coverage for
-      # its own ratchet check and stops; `coverage-main.yml` owns every
-      # persistent coverage output, the upload included. See "Coverage:
-      # what each lane owns" in the developers' guide.
+  # Nothing contacts CodeScene here. This lane generates coverage for
+  # its own ratchet check and stops; `coverage-main.yml` owns every
+  # persistent coverage output, the upload included. See "Coverage:
+  # what each lane owns" in the developers' guide.
 
   # Exercise the experimental REST-based resolve path, ensuring lints and the
   # tests that exist only with the `unstable-rest-resolve` feature pass. The

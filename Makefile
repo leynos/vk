@@ -1,4 +1,4 @@
-.PHONY: help all clean test test-unstable-rest-resolve typecheck build release lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie test-workflow-contracts
+.PHONY: help all clean test test-unstable-rest-resolve typecheck build release lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie test-workflow-contracts yamllint actionlint
 
 APP ?= vk
 CARGO ?= cargo
@@ -87,7 +87,7 @@ typecheck: ## Check all targets and features
 target/%/$(APP): Cargo.toml ## Build binary in debug or release mode
 	$(if $(findstring release,$(@)),$(RELEASE_RUSTFLAGS),$(DEBUG_RUSTFLAGS)) $(CARGO) build $(BUILD_JOBS) $(if $(findstring release,$(@)),--release) --bin $(APP)
 
-lint: lint-clippy lint-whitaker ## Run Clippy, rustdoc and the Whitaker suite with warnings denied
+lint: lint-clippy lint-whitaker yamllint actionlint ## Run Clippy, rustdoc and the Whitaker suite with warnings denied
 
 lint-clippy: ## Run Clippy and rustdoc with warnings denied
 	$(GATE_RUSTFLAGS) $(CARGO) clippy $(CLIPPY_FLAGS)
@@ -114,3 +114,15 @@ nixie: ## Validate Mermaid diagrams
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":"; printf "Available targets:\n"} {printf "  %-20s %s\n", $$1, $$2}'
+
+YAMLLINT ?= yamllint
+ACTIONLINT ?= actionlint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
+
+actionlint: ## Lint the GitHub Actions workflows, including their shell scripts
+	$(ACTIONLINT)

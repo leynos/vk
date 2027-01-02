@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 use rstest::rstest;
 
-use crate::placement::{CEILING_BOUNDS, ceiling_fault, fork_fallback_fault, trunk_faults};
+use crate::placement::{CEILING_BOUNDS, ceiling_fault, fork_fallback_fault};
 use crate::reader::{Job, RunnerSelection, Workflow, WorkflowError, arms_of, parse_workflow};
 use crate::registry::labels_in_use;
 
@@ -134,33 +134,6 @@ fn a_hosted_label_inside_a_runner_group_is_not_hosted() -> Result<(), WorkflowEr
 }
 
 #[test]
-fn a_trunk_lane_reverted_to_a_hosted_runner_is_refused() -> Result<(), WorkflowError> {
-    let hosted = [workflow("push", "build", "    runs-on: ubuntu-latest\n")?];
-    let paid = [workflow(
-        "push",
-        "build",
-        "    runs-on: ubicloud-standard-2\n",
-    )?];
-    assert_eq!(trunk_faults(&hosted).1.len(), 1);
-    assert_eq!(trunk_faults(&paid), (1, Vec::new()));
-    Ok(())
-}
-
-#[test]
-fn a_trunk_lane_naming_only_a_runner_group_is_refused() -> Result<(), WorkflowError> {
-    // Valid syntax that names a runner without naming its label: the group
-    // could reach any runner, so it does not prove the paid one.
-    let group_only = [workflow(
-        "push",
-        "build",
-        "    runs-on: {group: arbitrary-runners}\n",
-    )?];
-    assert_eq!(trunk_faults(&group_only).1.len(), 1);
-    assert_eq!(labels_in_use(&group_only), BTreeSet::new());
-    Ok(())
-}
-
-#[test]
 fn a_paid_lane_without_measured_bounds_is_refused() -> Result<(), WorkflowError> {
     let unknown = workflow(
         "push",
@@ -264,17 +237,6 @@ proptest! {
             .filter(|label| !crate::registry::HOSTED_LABELS.contains(&label.as_str()))
             .collect();
         prop_assert_eq!(labels_in_use(&[parsed]), model);
-    }
-
-    #[test]
-    fn a_trunk_lane_passes_exactly_when_it_names_the_paid_runner_alone(
-        (runs_on, labels) in selection(),
-    ) {
-        let parsed = workflow("push", "build", &format!("    runs-on: {runs_on}\n"))
-            .map_err(|err| TestCaseError::fail(err.to_string()))?;
-        let is_valid = !labels.is_empty()
-            && labels.iter().all(|label| label == crate::placement::UBICLOUD_LABEL);
-        prop_assert_eq!(trunk_faults(&[parsed]).1.is_empty(), is_valid, "{}", runs_on);
     }
 
     #[test]

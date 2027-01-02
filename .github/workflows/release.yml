@@ -17,7 +17,13 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubicloud-standard-2
+    # Setting the repository variable UBICLOUD_RUNNERS to 'off' sends this
+    # job to the hosted arm too.
+    runs-on: >-
+      ${{ (github.event.pull_request.head.repo.fork
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
+      && 'ubuntu-24.04' || 'ubicloud-standard-2' }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -94,7 +100,13 @@ jobs:
 
   release:
     needs: build
-    runs-on: ubicloud-standard-2
+    # Setting the repository variable UBICLOUD_RUNNERS to 'off' sends this
+    # job to the hosted arm too.
+    runs-on: >-
+      ${{ (github.event.pull_request.head.repo.fork
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
+      && 'ubuntu-24.04' || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     permissions:
       contents: write
@@ -104,7 +116,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: release-artifacts
-      #- uses: softprops/action-gh-release@v2
+      # - uses: softprops/action-gh-release@v2
       #  with:
       #    tag_name: ${{ github.ref_name }}
       #    generate_release_notes: true
